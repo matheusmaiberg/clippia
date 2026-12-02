@@ -1,0 +1,12 @@
+{
+  "schema": "factory/1",
+  "nome": "runs",
+  "camada": "diagnostico",
+  "descricao": "Lista os runs/<id>/ de uma campanha/episodio, mostra o estágio concluído de cada um e ajuda a recuperar o run_id",
+  "entradas": ["campanha, episodio"],
+  "saidas": [],
+  "versao": "1",
+  "comandos": [
+    "runs"
+  ]
+}

@@ -116,18 +116,95 @@ def _taste_examples(c: Campaign, idx: UnitIndex, per_grade: int = 4) -> list[str
     return out
 
 
+def _split_batches(idx: UnitIndex, batch_s: float) -> list[tuple[int, list, float, float]]:
+    """Divide unidades em lotes por janela de tempo (batch_s segundos), mantendo IDs globais."""
+    units = idx.units
+    batches: list[tuple[int, list, float, float]] = []
+    current: list = []
+    current_start: float | None = None
+    bidx = 1
+    for u in units:
+        if not current:
+            current_start = u.start
+            current = [u]
+        elif u.start - current_start >= batch_s:
+            batches.append((bidx, current, current_start, current[-1].end))
+            bidx += 1
+            current = [u]
+            current_start = u.start
+        else:
+            current.append(u)
+    if current:
+        batches.append((bidx, current, current_start, current[-1].end))
+    return batches
+
+
+def _verifica_episodio(c: Campaign, episode: str) -> Path:
+    """Valida que o episódio existe e tem transcrição pronta antes de gerar lotes.
+
+    Devolve o caminho de <campanha>/transcricao/<episode>.json ou encerra com
+    mensagem clara dizendo para rodar `transcribe` primeiro.
+    """
+    ep = c.transcript(episode)
+    if not ep.exists():
+        raise SystemExit(
+            f"episódio {episode!r} sem transcrição pronta em {c.transcricao}:\n"
+            f"  falta {ep.name}\n"
+            f"  rode primeiro: clippia transcribe --campaign {c.name} --episode {episode}"
+        )
+    return ep
+
+
 def cmd_llm_prepare(a) -> None:
     c = Campaign.find(a.campaign)
+    if a.check:
+        _verifica_episodio(c, a.episode)
+        print(f"check OK: {c.name}/{a.episode} tem transcrição pronta ({c.transcript(a.episode)})")
     _, idx = units_for(c, a.episode)
     cuts = llc.read_cuts(llc.find_llc(c.raw)) if llc.find_llc(c.raw) else []
     run_dir = c.new_run_dir("llm")
     prompt = llm.render_prompt(a.t_min)
     write_text(run_dir / "prompt.md", prompt)
-    write_text(run_dir / "llm_input.md", llm.build_input(idx, cuts, a.t_min, read_json(c.transcript(a.episode)).get("duration"),
-                                                         _approved_examples(c, idx) + _taste_examples(c, idx)))
-    write_json(run_dir / "llm_meta.json", {"t_min": a.t_min, "top": a.top, "prompt_sha1": sha1_text(prompt)}, indent=1)
-    print(f"{run_dir.name}\n  prompt:  {run_dir / 'prompt.md'}\n  entrada: {run_dir / 'llm_input.md'}\n"
-          f"  saída esperada: {run_dir / 'llm_raw.json'}  (depois: llm-ingest --run {run_dir.name})")
+
+    duration = read_json(c.transcript(a.episode)).get("duration")
+    batch_s = a.batch_min * 60.0
+    batches = _split_batches(idx, batch_s)
+
+    examples = _approved_examples(c, idx) + _taste_examples(c, idx)
+    batch_meta: list[dict] = []
+    for bidx, batch_units, b_start, b_end in batches:
+        batch_idx = UnitIndex(batch_units)
+        batch_input = llm.build_input(batch_idx, cuts, a.t_min, duration, examples)
+        batch_file = run_dir / f"llm_input_{bidx:02d}.md"
+        write_text(batch_file, batch_input)
+        batch_meta.append({
+            "batch": bidx,
+            "file": batch_file.name,
+            "start_s": round(b_start, 3),
+            "end_s": round(b_end, 3),
+            "n_units": len(batch_units),
+            "first_uid": batch_units[0].uid,
+            "last_uid": batch_units[-1].uid,
+        })
+
+    write_json(run_dir / "llm_meta.json", {
+        "t_min": a.t_min,
+        "top": a.top,
+        "batch_min": a.batch_min,
+        "num_batches": len(batches),
+        "batches": batch_meta,
+        "prompt_sha1": sha1_text(prompt),
+    }, indent=1)
+
+    print(f"{run_dir.name}\n  prompt:  {run_dir / 'prompt.md'}")
+    for bm in batch_meta:
+        print(f"  entrada: {run_dir / bm['file']}  ({bm['n_units']} unidades, {bm['start_s']:.0f}s–{bm['end_s']:.0f}s)")
+    print(f"  saída esperada: {run_dir / 'llm_raw_NN.json'}  (depois: llm-ingest --run {run_dir.name})")
+
+    if a.check:
+        print(f"\n  lotes criados: {len(batches)}  ({run_dir / 'llm_input_01.md'} … {run_dir / f'llm_input_{len(batches):02d}.md'})")
+        print(f"  preencha cada {run_dir / 'llm_raw_NN.json'} com IDs de unidade (u0001, u0007…), NÃO segundos.")
+        print(f"  depois: clippia llm-ingest --campaign {c.name} --episode {a.episode} --run {run_dir.name}")
 
 
 def cmd_llm_ingest(a) -> None:
@@ -136,18 +213,96 @@ def cmd_llm_ingest(a) -> None:
     ures, idx = units_for(c, a.episode)
     run_dir = c.runs / a.run
     meta = read_json(run_dir / "llm_meta.json")
-    raw = llm.parse_raw((run_dir / "llm_raw.json").read_text(encoding="utf-8-sig"))
-    moments, stats = llm.ingest(idx, raw, t_min=meta["t_min"], top=meta["top"])
-    method = {"name": "llm", "version": llm.VERSION, "executor": a.executor, "prompt_sha1": meta["prompt_sha1"],
-              "params": {"t_min": meta["t_min"], "top": meta["top"], "descartes": {k: v for k, v in stats.items() if k != "erros"}}}
-    _save_run(c, run_dir, ures, method, moments, a.executor, Path(llm.__file__), time.perf_counter() - t0,
-              {"descartes": {k: v for k, v in stats.items() if k != "erros"}})
-    print(f"{a.run}: {len(moments)} válidos de {stats['recebidos']} | descartes: "
-          f"{ {k: v for k, v in stats.items() if k not in ('erros', 'recebidos')} }")
-    for e in stats["erros"][:8]:
+
+    # Se existe llm_raw.json (modo legado, um lote), processa normalmente.
+    raw_legacy = run_dir / "llm_raw.json"
+    if raw_legacy.exists():
+        raw = llm.parse_raw(raw_legacy.read_text(encoding="utf-8-sig"))
+        moments, stats = llm.ingest(idx, raw, t_min=meta["t_min"], top=meta["top"])
+        method = {"name": "llm", "version": llm.VERSION, "executor": a.executor, "prompt_sha1": meta["prompt_sha1"],
+                  "params": {"t_min": meta["t_min"], "top": meta["top"], "descartes": {k: v for k, v in stats.items() if k != "erros"}}}
+        _save_run(c, run_dir, ures, method, moments, a.executor, Path(llm.__file__), time.perf_counter() - t0,
+                  {"descartes": {k: v for k, v in stats.items() if k not in ("erros", "recebidos")}})
+        print(f"{a.run}: {len(moments)} válidos de {stats['recebidos']} | descartes: "
+              f"{ {k: v for k, v in stats.items() if k not in ('erros', 'recebidos')} }")
+        for e in stats["erros"][:8]:
+            print("  descartado:", e)
+        return {"run": a.run, "validos": len(moments), "recebidos": stats["recebidos"],
+                "descartes": {k: v for k, v in stats.items() if k not in ("erros", "recebidos")}}
+
+    # Modo múltiplo lote (--batch-min): consolida todos os llm_raw_NN.json.
+    if "batches" not in meta:
+        raise SystemExit(f"run {a.run} não é um lote de llm-prepare com --batch-min (sem 'batches' em llm_meta.json) "
+                         f"e não tem llm_raw.json. Rode llm-prepare com --batch-min ou crie llm_raw.json.")
+    batches = meta["batches"]
+    t_min = meta["t_min"]
+    top_global = meta["top"]
+    all_moments: list[dict] = []
+    all_stats = {"recebidos": 0, "invalidos": 0, "hook_nao_literal": 0, "antes_de_t_min": 0,
+                 "sobrepostos": 0, "overlay_invalido": 0, "montados": 0, "patrocinio": 0,
+                 "hook_longo": 0, "duracao": 0, "erros": []}
+    taken: list[tuple[int, int]] = []
+
+    for bm in batches:
+        raw_file = run_dir / f"llm_raw_{bm['batch']:02d}.json"
+        if not raw_file.exists():
+            print(f"  aviso: {raw_file.name} não encontrado, pulando lote {bm['batch']}")
+            continue
+        raw = llm.parse_raw(raw_file.read_text(encoding="utf-8-sig"))
+        moments, stats = llm.ingest(idx, raw, t_min=t_min, top=top_global)
+
+        # Estatísticas acumuladas
+        for k, v in stats.items():
+            if k == "erros":
+                all_stats["erros"].extend(v)
+            elif k != "recebidos":
+                all_stats[k] = all_stats.get(k, 0) + v
+        all_stats["recebidos"] += stats["recebidos"]
+
+        # Valida sobreposição entre lotes (fora do llm.ingest, que só vê um lote)
+        for m in moments:
+            i, j = idx.span(m["u_start"], m["u_end"])
+            if any(not (j < a or i > b) for a, b in taken):
+                all_stats["sobrepostos"] += 1
+                all_stats["erros"].append(f"{m['u_start']}-{m['u_end']}: sobrepõe lote anterior")
+                continue
+            taken.append((i, j))
+            all_moments.append(m)
+
+    # Re-rankear globalmente por score (já vem ordenado dentro de cada lote)
+    all_moments.sort(key=lambda m: m.get("score", 0), reverse=True)
+    kept = all_moments[:top_global]
+    for rank, m in enumerate(kept, start=1):
+        m["rank"] = rank
+        m["id"] = f"m{rank:03d}"
+
+    from core.contracts import make_moments_doc, validate_moments_doc
+    doc = make_moments_doc(c.transcript().stem, ures.key,
+                           {"name": "llm", "version": llm.VERSION, "executor": a.executor,
+                            "prompt_sha1": meta["prompt_sha1"],
+                            "params": {"t_min": t_min, "top": top_global, "batch_min": meta["batch_min"],
+                                       "num_batches": meta["num_batches"]}},
+                           kept)
+    errs = validate_moments_doc(doc, idx)
+    if errs:
+        raise SystemExit("moments.json inválido:\n  " + "\n  ".join(errs))
+
+    wall_s = time.perf_counter() - t0
+    write_json(run_dir / "moments.json", doc, indent=1)
+    from core.experiment import log_run
+    log_run(c.registro, run_id=run_dir.name, method="llm", script=Path(llm.__file__),
+            out_path=(run_dir / "moments.json").relative_to(c.root),
+            params={"t_min": t_min, "top": top_global, "batch_min": meta["batch_min"],
+                    "num_batches": meta["num_batches"]},
+            inputs_sha1={"units_key": ures.key}, executor=a.executor, wall_s=wall_s,
+            metrics={"n_moments": len(kept), **{k: v for k, v in all_stats.items() if k != "erros"}})
+
+    print(f"{a.run}: {len(kept)} válidos de {all_stats['recebidos']} | descartes: "
+          f"{ {k: v for k, v in all_stats.items() if k not in ('erros', 'recebidos')} }")
+    for e in all_stats["erros"][:8]:
         print("  descartado:", e)
-    return {"run": a.run, "validos": len(moments), "recebidos": stats["recebidos"],
-            "descartes": {k: v for k, v in stats.items() if k not in ("erros", "recebidos")}}
+    return {"run": a.run, "validos": len(kept), "recebidos": all_stats["recebidos"],
+            "descartes": {k: v for k, v in all_stats.items() if k not in ("erros", "recebidos")}}
 
 
 def register(sub) -> None:
@@ -157,6 +312,8 @@ def register(sub) -> None:
     sp.add_argument("--top", type=int, default=10)
     sp.add_argument("--exclude-chapter", default="", help="regex de capítulo do yt_meta a excluir (faixas fixas da campanha ficam em <campanha>/exclusoes.json)")
     sp = sub.add_parser("llm-prepare"); add_campaign_args(sp); sp.set_defaults(fn=cmd_llm_prepare)
+    sp.add_argument("--check", action="store_true", help="valida episódio e transcrição antes de gerar os lotes e resume ao final")
     sp.add_argument("--t-min", type=float, default=434.0); sp.add_argument("--top", type=int, default=10)
+    sp.add_argument("--batch-min", type=int, default=20, help="tamanho do lote em minutos (padrão: 20)")
     sp = sub.add_parser("llm-ingest"); add_campaign_args(sp); sp.set_defaults(fn=cmd_llm_ingest)
     sp.add_argument("--run", required=True); sp.add_argument("--executor", default="subagente")

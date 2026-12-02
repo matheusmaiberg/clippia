@@ -86,9 +86,12 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     for f in fs:
         print(f"  pré-voo {f['nivel']} [{f['codigo']}] {f['t']:.1f}s: {f['msg']}")
     print(f"  roteiro e perguntas para a revisão: {out_dir / '_fontes' / 'preflight.md'}")
+    erros = [f for f in fs if f["nivel"] == "ERRO"]
     if getattr(a, "preflight_only", False):
+        if erros and getattr(a, "strict", False):
+            raise SystemExit(1)
         raise SystemExit(0)
-    if any(f["nivel"] == "ERRO" for f in fs) and not getattr(a, "ignore_preflight", False):
+    if erros and not getattr(a, "ignore_preflight", False):
         raise SystemExit("pré-voo reprovou (ERRO acima): corrija o corte ou rode com --ignore-preflight se aceitar o risco")
 
 

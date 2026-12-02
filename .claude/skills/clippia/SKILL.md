@@ -33,12 +33,12 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 | Transcrever o episódio | `clippia transcribe --campaign <c>` |
 | Unidades/"palavras com tempo" | `clippia units --campaign <c>` · `clippia words INI FIM --campaign <c>` |
 | Achar momentos sem LLM | `clippia find --method heuristic --campaign <c> --top 10` |
-| Preparar/ingerir momento por LLM | `clippia llm-prepare --campaign <c>` → `clippia llm-ingest --campaign <c> --run <id>` |
+| Preparar/ingerir momento por LLM | `clippia llm-prepare --campaign <c> [--batch-min 20]` → `clippia llm-ingest --campaign <c> --run <id>` |
 | Comparar métodos / julgamento cego | `clippia eval ...` · `clippia blind ...` · `clippia score --blind <pasta>` |
 | Montar clipe C## | `clippia clip --campaign <c> --id C## --name "..." (--units uA-uB | --moment m### --run <id> | --segs a-b,c-d) --hook "L1|L2" --title "..." --recipe podcasts/split` |
-| Pré-voo obrigatório | mesmo `clip`/`render` com `--preflight-only` **antes** de renderizar |
-| Renderizar spec existente | `clippia render --campaign <c> --spec <clip.json> --recipe <receita> [--version a]` |
-| Medir clipe pronto | `clippia clip-score --campaign <c> --clip C## [--all]` |
+| Pré-voo obrigatório | mesmo `clip`/`render` com `--preflight-only` **antes** de renderizar. Próximo: ler `cuts/C##/_fontes/preflight.md` |
+| Renderizar spec existente | `clippia render --campaign <c> --spec <clip.json> --recipe <receita> [--version a]` → depois `clip-score` |
+| Medir clipe pronto | `clippia clip-score --campaign <c> --clip C## [--all]` → depois pedir avaliação do usuário |
 | Ajustar emendas | `clippia seams --campaign <c> --clip C##` |
 | Biblioteca de elementos | `clippia assets-scan` · `assets-check` · `assets-find` · `assets-fetch` |
 | Referências de estilo | `clippia ref-add <url> --slug x` · `ref-analyze x` · `ref-style` |

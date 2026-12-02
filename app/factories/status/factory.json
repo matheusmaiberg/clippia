@@ -1,0 +1,10 @@
+{
+  "schema": "factory/1",
+  "nome": "status",
+  "camada": "diagnostico",
+  "descricao": "Mostra o progresso de uma campanha/episodio: transcricao, momentos, runs e clipes",
+  "entradas": ["campanha, episodio"],
+  "saidas": [],
+  "versao": "1",
+  "comandos": ["status"]
+}

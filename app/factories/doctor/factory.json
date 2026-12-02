@@ -1,0 +1,10 @@
+{
+  "schema": "factory/1",
+  "nome": "doctor",
+  "camada": "diagnostico",
+  "descricao": "Verifica ambiente: ffmpeg, yt-dlp e OPENROUTER_API_KEY definidos",
+  "entradas": [],
+  "saidas": [],
+  "versao": "1",
+  "comandos": ["doctor"]
+}
