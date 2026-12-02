@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
@@ -18,6 +19,7 @@ sys.path.insert(0, str(APP))
 from core.policy import FilePolicy  # noqa: E402
 from core.paths import Campaign  # noqa: E402
 from factories.edit import post  # noqa: E402
+from factories.moments.cli import resolve_t_min  # noqa: E402
 
 
 RECIPE = {"speed": 1.0, "post": {"base_tags": ["DoubleCoverage"], "title_max": 100}}
@@ -70,6 +72,13 @@ class FilePolicyTests(unittest.TestCase):
         self.assertEqual(p.checklist, ())
         self.assertEqual(p.exclusoes, ())
         self.assertEqual(p.fontes_sha1, ())
+
+
+class FindTMinTests(unittest.TestCase):
+    def test_explicito_vence_e_sem_explicito_usa_campanha(self):
+        p = SimpleNamespace(t_min=0.0)
+        self.assertEqual(resolve_t_min(None, p), 0.0)
+        self.assertEqual(resolve_t_min(434.0, p), 434.0)
 
 
 if __name__ == "__main__":

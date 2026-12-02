@@ -43,19 +43,27 @@ def _save_run(c: Campaign, run_dir: Path, units_res, method: dict, moments: list
             metrics={"n_moments": len(moments), **(extra_metrics or {})})
 
 
+def resolve_t_min(explicit: float | None, policy) -> float:
+    """`--t-min` explícito é soberano; sem ele vale o da campanha (0 = episódio inteiro). Nunca 434 legado."""
+    return float(explicit) if explicit is not None else float(policy.t_min)
+
+
 def cmd_find(a) -> None:
+    from core.policy import FilePolicy
+
     c = Campaign.find(a.campaign)
     t0 = time.perf_counter()
+    t_min = resolve_t_min(a.t_min, FilePolicy().load(c))
     ures, idx = units_for(c, a.episode)
     exclude = _chapter_ranges(c, a.exclude_chapter)
-    params = {"t_min": a.t_min, "top": a.top, "exclude_ranges": exclude}
+    params = {"t_min": t_min, "top": a.top, "exclude_ranges": exclude}
     if a.method == "heuristic":
         params |= {"min_dur": 25.0, "max_dur": 60.0, "weights": heuristic.WEIGHTS}
-        moments = heuristic.find_moments(idx, min_dur=25.0, max_dur=60.0, t_min=a.t_min, exclude=exclude, top=a.top)
+        moments = heuristic.find_moments(idx, min_dur=25.0, max_dur=60.0, t_min=t_min, exclude=exclude, top=a.top)
         ver, script = heuristic.VERSION, Path(heuristic.__file__)
     else:
         cands = read_json(c.runs / "candidatos_pre.json")
-        moments = [m for m in legacy.find_moments(idx, cands, t_min=a.t_min, top=a.top)
+        moments = [m for m in legacy.find_moments(idx, cands, t_min=t_min, top=a.top)
                    if not any(m["start"] < r1 and r0 < m["end"] for r0, r1 in exclude)]
         ver, script = legacy.VERSION, Path(legacy.__file__)
     method = {"name": a.method, "version": ver, "executor": "codigo", "prompt_sha1": None, "params": params}
@@ -145,7 +153,8 @@ def cmd_llm_ingest(a) -> None:
 def register(sub) -> None:
     sp = sub.add_parser("find"); add_campaign_args(sp); sp.set_defaults(fn=cmd_find)
     sp.add_argument("--method", choices=["heuristic", "legacy"], required=True)
-    sp.add_argument("--t-min", type=float, default=434.0); sp.add_argument("--top", type=int, default=10)
+    sp.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (0 = episódio inteiro)")
+    sp.add_argument("--top", type=int, default=10)
     sp.add_argument("--exclude-chapter", default="", help="regex de capítulo do yt_meta a excluir (faixas fixas da campanha ficam em <campanha>/exclusoes.json)")
     sp = sub.add_parser("llm-prepare"); add_campaign_args(sp); sp.set_defaults(fn=cmd_llm_prepare)
     sp.add_argument("--t-min", type=float, default=434.0); sp.add_argument("--top", type=int, default=10)
