@@ -6,13 +6,17 @@ Whisper, OpenRouter ou de campanha local específica.
 """
 from __future__ import annotations
 
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
+from core.policy import FilePolicy  # noqa: E402
+from core.paths import Campaign  # noqa: E402
 from factories.edit import post  # noqa: E402
 
 
@@ -29,6 +33,43 @@ class Characterization(unittest.TestCase):
         md = post.make_md(SPEC, RECIPE, "split", 10.0, [(0.0, 10.0)])
         self.assertIn("`#DoubleCoverage` na legenda", md)
         self.assertIn("Marca d'água do podcast visível", md)
+
+
+class FilePolicyTests(unittest.TestCase):
+    def test_le_config_regras_e_faixas(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "campanha.json").write_text(json.dumps({
+                "t_min": 0, "hashtags_base": ["fortnitecreative", "uefn"],
+                "marca_dagua": "nenhuma", "falantes": ["EMIRU", "EXTRAEMILY"],
+                "checklist": ["- [ ] English only"],
+                "fontes": {"emiru_20042s": "raw/emiru.mp4"},
+            }), encoding="utf-8")
+            (root / "REGRAS.md").write_text("# Regras", encoding="utf-8")
+            (root / "exclusoes.json").write_text(json.dumps({
+                "schema": "exclusoes/1", "ranges": [{"start": 10, "end": 20, "motivo": "teste"}]}), encoding="utf-8")
+            p = FilePolicy().load(Campaign(root=root))
+        self.assertEqual(p.t_min, 0.0)
+        self.assertEqual(p.hashtags_base, ("fortnitecreative", "uefn"))
+        self.assertEqual(p.marca_dagua, "nenhuma")
+        self.assertEqual(p.falantes, ("EMIRU", "EXTRAEMILY"))
+        self.assertEqual(p.checklist, ("- [ ] English only",))
+        self.assertEqual(p.fonte("emiru_20042s"), "raw/emiru.mp4")
+        self.assertEqual(p.regras_text, "# Regras")
+        self.assertTrue(p.bloqueia(15, 16))
+        self.assertFalse(p.bloqueia(25, 26))
+        self.assertEqual(len(p.fontes_sha1), 3)
+
+    def test_defaults_sem_arquivo_preservam_legado(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = FilePolicy().load(Campaign(root=Path(td)))
+        self.assertEqual(p.t_min, 0.0)
+        self.assertEqual(p.marca_dagua, "arquivo")
+        self.assertEqual(p.hashtags_base, ())
+        self.assertEqual(p.falantes, ())
+        self.assertEqual(p.checklist, ())
+        self.assertEqual(p.exclusoes, ())
+        self.assertEqual(p.fontes_sha1, ())
 
 
 if __name__ == "__main__":

@@ -22,8 +22,8 @@ def load_brands(path: Path = BRANDS_FILE, campaign=None) -> list[str]:
     """Marcas proibidas na tela: lista global do projeto + `marcas_bloqueadas` da campanha (campanha.json), se `campaign` for dado."""
     out = list(read_json(path)["marcas"]) if path.exists() else []
     if campaign is not None:
-        from core import campaign_cfg
-        out += [b for b in campaign_cfg.load(campaign)["marcas_bloqueadas"] if b not in out]
+        from core.policy import FilePolicy
+        out += [b for b in FilePolicy().load(campaign).marcas_bloqueadas if b not in out]
     return out
 
 

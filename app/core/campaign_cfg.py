@@ -21,19 +21,26 @@ from core.atomicio import read_json
 
 DEFAULTS = {"hashtags_base": [], "marcas_bloqueadas": [], "injetar_regras": False, "perfil": "", "episodio_url": "", "seo_foco": [],
             "t_min": None, "imagem_negativa_criterio": "", "speaker_aliases": {}, "exige_apresentador": False, "apresentador": "", "apresentador_min_share": 0.2,
-            "peso_60s": None, "swarm": {}}
+            "peso_60s": None, "swarm": {}, "marca_dagua": "arquivo", "checklist": [], "falantes": [], "fontes": {}}
 
 
 def load(c) -> dict:
+    """Compat: dict para o swarm. Os campos novos vêm do `PolicyProvider`, fonte única."""
+    from core.policy import FilePolicy
+
     f = c.root / "campanha.json"
-    return {**DEFAULTS, **(read_json(f) if f.exists() else {})}
+    cfg = {**DEFAULTS, **(read_json(f) if f.exists() else {})}
+    p = FilePolicy().load(c)
+    cfg.update({"marca_dagua": p.marca_dagua, "checklist": list(p.checklist),
+                "falantes": list(p.falantes), "fontes": dict(p.fontes)})
+    return cfg
 
 
 def regras_text(c) -> str:
     """REGRAS.md da campanha, se `injetar_regras`; '' caso contrário."""
-    cfg = load(c)
-    f = c.root / "REGRAS.md"
-    return f.read_text(encoding="utf-8") if cfg["injetar_regras"] and f.exists() else ""
+    from core.policy import FilePolicy
+
+    return FilePolicy().load(c).regras_text if load(c)["injetar_regras"] else ""
 
 
 def _merge(a: dict, b: dict) -> dict:
