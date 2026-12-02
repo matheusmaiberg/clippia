@@ -1,0 +1,186 @@
+"""Monta o filter_complex do ffmpeg e a lista de entradas a partir de (receita, clip). Sem I/O: só texto, fácil de testar.
+
+Ordem fixa do grafo (não é plugin livre): concat -> layout (standard: zoom+crop 9:16 | split: vídeo em cima + fotos embaixo | split-video: vídeo em cima + trechos de vídeo embaixo | split-cards: vídeo em cima + cartões ASS embaixo)
+-> marca d'água -> pops -> barra -> legenda/hook/cartões -> velocidade -> sfx -> loudnorm (entrega). Velocidade vem no fim para legenda, zoom, hook e barra acelerarem juntos sem dessincronizar.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .timeline import Timeline
+
+FPS_OUT = 30
+
+
+@dataclass
+class Plan:
+    filter: str
+    inputs: list[list[str]] = field(default_factory=list)   # argumentos de -i na ordem dos índices
+    audio_label: str = "[ca]"
+
+
+def cx_expr(default_cx: float, cameras: list[list[float]], tl: Timeline) -> str:
+    """Centro x por plano: if() aninhado, tempos convertidos de origem para a linha concatenada."""
+    cx = f"{default_cx}"
+    for i0, i1, c in cameras:
+        for (s0, s1), off in zip(tl.segments, tl.offsets):
+            lo, hi = max(i0, s0), min(i1, s1)
+            if lo < hi:
+                cx = f"if(between(t,{lo - s0 + off:.3f},{hi - s0 + off:.3f}),{c:g},{cx})"
+    return cx
+
+
+def _split_top(recipe: dict, tl: Timeline, cx: str) -> list[str]:
+    """Metade de CIMA dos layouts split e split-video: o podcast (1080 x video_h) com zoom-out inicial; sai em [vtop]."""
+    cv, ly, speed = recipe["canvas"], recipe["layout"], tl.speed
+    W, vh = cv["w"], ly["video_h"]
+    zm = recipe["zoom"]
+    Z = "1" if zm["amount"] == 0 else f"(1+{zm['amount']}*pow(1-min(t/{zm['duration'] * speed},1),2))"
+    sc, ay, sh = ly["scale"], ly["anchor_y_src"], ly["src_h"]
+    return [f"[cv]scale=w='trunc({cv['source_w']}*{sc}*{Z}/2)*2':h='trunc({sh}*{sc}*{Z}/2)*2':eval=frame,"
+            f"crop={W}:{vh}:x='clip(({cx})*iw/{cv['source_w']}-{W // 2},0,iw-{W})':y='clip({ay}*ih/{sh}-{vh // 2},0,ih-{vh})',setsar=1[vtop]"]
+
+
+def _split_video_layout(recipe: dict, tl: Timeline, cx: str, vclips: list[dict], pidx0: int) -> tuple[list[str], list[list[str]]]:
+    """Layout split-video: podcast em cima, TRECHOS DE VÍDEO externo embaixo (corte seco entre eles, sem áudio da fonte).
+    Cada trecho: `-ss src_start` (corte exato, recodifica) -> crop (w,h,x,y da FONTE) -> 1080 x (1920-video_h). Roda em `work_fps` (a luta a 60 fps não picota)
+    e o setpts=PTS/speed do fim do grafo acelera tudo junto com o podcast: a duração na fonte é a da vaga na linha concatenada (pre_dur)."""
+    cv, ly, speed = recipe["canvas"], recipe["layout"], tl.speed
+    W, H, vh = cv["w"], cv["h"], ly["video_h"]
+    ph_h, wf = H - vh, ly["work_fps"]
+    fg = _split_top(recipe, tl, cx) + [f"color=c={ly['bg']}:s={W}x{ph_h}:d={tl.pre_dur:.3f}:r={wf}[pb0]"]
+    inputs: list[list[str]] = []
+    for k, v in enumerate(vclips):
+        s, e = v["start"] * speed, v["end"] * speed
+        cw, ch, x0, y0 = v["crop"]
+        inputs.append(["-ss", f"{v['src_start']:.3f}", "-t", f"{e - s + 0.3:.3f}", "-i", v["file"]])
+        pi = pidx0 + k
+        fg.append(f"[{pi}:v]trim=duration={e - s:.4f},crop={cw}:{ch}:{x0}:{y0},scale={W}:{ph_h}:flags=lanczos,setsar=1,"
+                  f"fps={wf},setpts=PTS-STARTPTS+{s:.4f}/TB[ph{k}]")
+        fg.append(f"[pb{k}][ph{k}]overlay=x=0:y=0:enable='between(t,{s:.4f},{e:.4f})':eof_action=pass:format=auto[pb{k + 1}]")
+    fg.append(f"[vtop][pb{len(vclips)}]vstack=inputs=2[bg]")
+    return fg, inputs
+
+
+def _split_cards_layout(recipe: dict, tl: Timeline, cx: str) -> list[str]:
+    """Layout split-cards: podcast em cima; embaixo só o fundo liso (os cartões são eventos do ASS, desenhados por cima)."""
+    cv, ly = recipe["canvas"], recipe["layout"]
+    return _split_top(recipe, tl, cx) + [f"color=c={ly['bg']}:s={cv['w']}x{cv['h'] - ly['video_h']}:d={tl.pre_dur:.3f}[pb0]", "[vtop][pb0]vstack=inputs=2[bg]"]
+
+
+def _split_layout(recipe: dict, tl: Timeline, cx: str, photos: list[dict], pidx0: int) -> tuple[list[str], list[list[str]]]:
+    """Layout split: vídeo (1080 x video_h) em cima, fotos (1080 x 1920-video_h) embaixo; fotos trocam por corte seco."""
+    cv, ly, speed = recipe["canvas"], recipe["layout"], tl.speed
+    W, H, vh = cv["w"], cv["h"], ly["video_h"]
+    ph_h, zoom = H - vh, ly["photo_zoom"]
+    fg = _split_top(recipe, tl, cx) + [f"color=c={ly['photo_bg']}:s={W}x{ph_h}:d={tl.pre_dur:.3f}[pb0]"]
+    inputs: list[list[str]] = []
+    for k, p in enumerate(photos):
+        s, e = p["start"] * speed, p["end"] * speed
+        f = f"((1+{zoom}*clip((t-{s:.3f})/{max(e - s, 0.001):.3f},0,1))/(1+{zoom}))"
+        zoomed = f"scale=w='trunc(iw*{f}/2)*2':h='trunc(ih*{f}/2)*2':eval=frame"
+        inputs.append(["-loop", "1", "-framerate", str(cv["fps"]), "-t", f"{tl.pre_dur + 1:.3f}", "-i", p["file"]])
+        pi = pidx0 + k
+        if p["fit"] == "cutout":
+            fg.append(f"[{pi}:v]scale=-2:{int(ly['cutout_h'] * (1 + zoom))},format=rgba,{zoomed}[ph{k}]")
+            pos = f"x='(W-w)/2':y='H-{ly['cutout_bottom']}-h'"
+        else:
+            fg.append(f"[{pi}:v]scale={int(W * (1 + zoom)) + 2}:{int(ph_h * (1 + zoom)) + 2}:force_original_aspect_ratio=increase,{zoomed},"
+                      f"crop={W}:{ph_h}:x='clip({p.get('focus_x', 0.5)}*iw-{W // 2},0,iw-{W})':y='clip({p.get('focus_y', 0.5)}*ih-{ph_h // 2},0,ih-{ph_h})'[ph{k}]")
+            pos = "x=0:y=0"
+        fg.append(f"[pb{k}][ph{k}]overlay={pos}:enable='between(t,{s:.3f},{e:.3f})':shortest=1:format=auto[pb{k + 1}]")
+    fg.append(f"[vtop][pb{len(photos)}]vstack=inputs=2[bg]")
+    return fg, inputs
+
+
+def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, watermark: Path | None,
+          pops: list[dict], sfx: list[dict], cameras: list[list[float]], photos: list[dict] | None = None,
+          vclips: list[dict] | None = None, overlay: Path | None = None) -> Plan:
+    cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]
+    W, H = cv["w"], cv["h"]
+    Z = "1" if zm["amount"] == 0 else f"(1+{zm['amount']}*pow(1-min(t/{zm['duration'] * speed},1),2))"
+    cx = cx_expr(recipe["framing"]["default_cx"], cameras, tl)
+    n = len(tl.segments)
+    fg: list[str] = []
+    inputs: list[list[str]] = []
+    for i, (s0, s1) in enumerate(tl.segments):
+        L = s1 - s0
+        inputs.append(["-ss", f"{s0:.3f}", "-t", f"{L:.3f}", "-i", str(src)])
+        fg.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}]")
+        fg.append(f"[{i}:a]asetpts=PTS-STARTPTS,afade=t=in:d={au['edge_fade_s']},afade=t=out:st={L - au['edge_fade_s']:.3f}:d={au['edge_fade_s']}[a{i}]")
+    fg.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[cv][ca]")
+    layout = recipe.get("layout", {"type": "standard"})["type"]
+    if layout not in ("standard", "split", "split-video", "split-cards", "split-stage"):
+        raise SystemExit(f"layout desconhecido: {layout}")
+    if layout in ("split-cards", "split-stage"):
+        fg += _split_cards_layout(recipe, tl, cx)
+        photo_inputs = []
+    elif layout == "split-video":
+        if not vclips:
+            raise SystemExit("layout split-video exige ao menos um trecho de vídeo (split_videos no clip.json)")
+        lay_fg, photo_inputs = _split_video_layout(recipe, tl, cx, vclips, n + (1 if watermark else 0))
+        fg += lay_fg
+    elif layout == "split":
+        if not photos:
+            raise SystemExit("layout split exige ao menos uma foto (split_images no clip.json)")
+        lay_fg, photo_inputs = _split_layout(recipe, tl, cx, photos, n + (1 if watermark else 0))
+        fg += lay_fg
+    else:
+        photo_inputs = []
+        fg.append(f"[cv]scale=w='trunc({H}*16/9*{Z}/2)*2':h='trunc({H}*{Z}/2)*2':eval=frame,"
+                  f"crop={W}:{H}:x='clip(({cx})*iw/{cv['source_w']}-{W // 2},0,iw-{W})':y='(ih-{H})/2',setsar=1[bg]")
+    last, idx = "bg", n
+    ov_i = n + (1 if watermark else 0) + len(photo_inputs)
+    if overlay:                                           # camada HyperFrames (webm com alfa, 30 fps no tempo FINAL): [bg] vira 30/speed fps na linha pré-aceleração
+        fg.append(f"[bg]fps={FPS_OUT / speed:.6f}[bgf]")
+        fg.append(f"[{ov_i}:v]format=rgba,setpts=(PTS-STARTPTS)*{speed}[ovr]")
+        fg.append("[bgf][ovr]overlay=0:0:format=auto:eof_action=pass[bgo]")
+        last = "bgo"
+    if watermark:
+        inputs.append(["-i", str(watermark)])
+        fg.append(f"[{idx}:v]scale={W}:{H},format=rgba[wm]")
+        fg.append(f"[{last}][wm]overlay=0:0:format=auto[o1]")
+        last, idx = "o1", idx + 1
+    inputs += photo_inputs
+    idx += len(photo_inputs)
+    if overlay:
+        inputs.append(["-c:v", "libvpx-vp9", "-i", str(overlay)])
+        idx += 1
+    pp = recipe["pop"]
+    if pops and not pp.get("enabled", True):
+        raise SystemExit("esta receita desliga o pop (pop.enabled=false), mas o clip.json traz pops/triggers")
+    for pk, p in enumerate(pops):
+        ps, pd = p["at"] * speed, p["duration"] * speed            # 'at' e 'duration' são do vídeo FINAL
+        T, e = pp["slide_s"] * speed, ps + pd
+        k = f"(1-pow(1-min(clip((t-{ps:.3f})/{T:.3f},0,1),clip(({e:.3f}-t)/{T:.3f},0,1)),2))"
+        x = f"W-(w+{pp['margin']})*{k}" if p["side"] == "right" else f"-w+(w+{pp['margin']})*{k}"
+        inputs.append(["-loop", "1", "-t", f"{tl.pre_dur + 1:.3f}", "-i", p["file"]])
+        fg.append(f"[{idx}:v]scale=-2:{int(p['height'])},format=rgba[pk{pk}]")
+        fg.append(f"[{last}][pk{pk}]overlay=x='{x}':y={int(p['y'])}:enable='between(t,{ps:.3f},{e:.3f})':shortest=1:format=auto[op{pk}]")
+        last, idx = f"op{pk}", idx + 1
+    pb = recipe["progress_bar"]
+    if pb["enabled"]:
+        fg.append(f"color=c=white@0.95:s={W}x{pb['height']}:d={tl.pre_dur:.3f},format=rgba[bar]")
+        fg.append(f"[{last}][bar]overlay=x='-w+w*t/{tl.pre_dur:.3f}':y={pb['y']}:format=auto[o2]")
+        last = "o2"
+    if speed != 1.0:
+        fg.append(f"[{last}]ass={ass_name}[vo]")
+        fg.append(f"[vo]setpts=PTS/{speed}[v]")
+        fg.append(f"[ca]atempo={speed}[cas]")
+        audio = "[cas]"
+    else:
+        fg.append(f"[{last}]ass={ass_name}[v]")
+        audio = "[ca]"
+    for sk, s in enumerate(sfx):
+        ms = int(float(s["at_s"]) * 1000)
+        inputs.append(["-i", s["file"]])
+        fg.append(f"[{idx}:a]atrim=start={float(s['skip_s'])},asetpts=PTS-STARTPTS,volume={float(s['volume'])},adelay={ms}|{ms}[sx{sk}]")
+        fg.append(f"{audio}[sx{sk}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[am{sk}]")
+        audio = f"[am{sk}]"
+        idx += 1
+    ln = au.get("loudnorm")
+    if ln:                                                  # volume de entrega: o loudnorm sobe o áudio para o alvo e limita o pico; aresample porque ele sai a 192 kHz
+        fg.append(f"{audio}loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']},aresample=48000[aln]")
+        audio = "[aln]"
+    return Plan(";\n".join(fg), inputs, audio)

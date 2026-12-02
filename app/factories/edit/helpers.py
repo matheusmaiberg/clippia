@@ -1,0 +1,133 @@
+"""Helpers da factory edit: pré-voo (roteiro frio + achados) e scorecard do clipe pronto."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from core.atomicio import read_json, write_json, write_text
+from core.hashing import sha1_file
+from core.paths import ASSETS_ROOT, Campaign
+from core.units_index import units_for
+from factories import stages  # noqa: F401  (registra o estágio units, usado por units_for)
+
+
+def _slugify(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir: Path, a) -> None:
+    """Pré-voo: roteiro como espectador frio + achados determinísticos. ERRO bloqueia, a menos que --ignore-preflight."""
+    from factories.edit import people, preflight
+    from factories.edit.timeline import Timeline
+    cams = c.root / "cameras" / "cameras.json"
+    names = {float(v["cx"]): v.get("speaker", k).upper() for k, v in read_json(cams).items() if v.get("kind") != "ad"} if cams.exists() else preflight.DEFAULT_SPEAKERS
+    tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
+    script = preflight.build_script(spec, words, tl, names)
+    from factories.edit import compliance, scorecard
+    ctype = recipe.get("layout", {}).get("type")
+    cs, cw = None, []
+    from factories.edit import render as RD1
+    if RD1.cards_cfg(recipe)[0] and spec.get("split_cards"):
+        cs, cw = RD1.resolve_cards(spec, recipe, words, tl, c)
+    screen_txt = [x for c_ in (cs or []) for x in (c_.get("eyebrow", ""), c_.get("title", "")) if x] or list(spec.get("hook", []))
+    early = list(spec.get("hook", [])) + [x for c_ in (cs or []) if c_["start"] < 3.0 for x in (c_.get("eyebrow", ""), c_.get("title", "")) if x]     # o que está na tela nos 3 s iniciais
+    fs = preflight.findings(script, (early if cs else screen_txt)[:4], people.load_registry())
+    fs += [{"nivel": "AVISO", "codigo": "card_duracao", "t": 0.0, "msg": w} for w in cw]
+    fs += preflight.logo_findings(spec, tl, recipe, read_json(cams) if cams.exists() else {})
+    _, idx = units_for(c, spec.get("episode", "episodio"))
+    segs_t = [tuple(s) for s in spec["segments"]]
+    chg_f, changes = preflight.sentence_changes(words, idx, segs_t)
+    fs += chg_f + preflight.structural_findings(script, segs_t, words, tl.final_dur)
+    fs += preflight.camera_findings(segs_t, spec.get("cameras", []), cams.exists())
+    fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur)
+    wav = c.transcricao / "audio" / f"{spec.get('episode', 'episodio')}.wav"
+    if wav.exists():
+        from factories.edit import seams
+        au = seams.Audio(wav)
+        fs += preflight.seam_findings(seams.seam_levels(au, segs_t), au.threshold(), segs_t, words, (c.transcricao / f"{spec.get('episode', 'episodio')}.aligned.json").exists())
+    photos = None
+    if recipe.get("layout", {}).get("type") == "split":
+        from ..assets import manifest as AM
+        if spec.get("split_images"):
+            photos, pw = [{"file": x.get("file") or "pick:" + "+".join(x["pick"]["q"]), "start": 0, "end": 0, "person": "manual", "why": "split_images"}
+                          for x in spec["split_images"]], []
+        elif "split_auto" in spec:
+            photos, pw = spec["split_auto"], spec.get("split_auto_warnings", [])
+        else:
+            photos, pw = people.plan_photos(words, tl, people.load_registry(), AM.load(ASSETS_ROOT), recipe["layout"], spec.get("hook", []))
+        fs += preflight.photo_findings(photos, pw)
+    ws_final = scorecard.played_words(words, tl)
+    fs += preflight.hook_findings(ws_final, screen_txt, people.load_registry())
+    fields = {"title": spec.get("title", ""), "overlay": " / ".join(spec.get("hook", [])), "cta": spec.get("cta_question", ""),
+              "cards": " / ".join(screen_txt) if cs else ""}
+    fs += compliance.text_findings(fields, screen={"overlay", "cards"}, brands=compliance.load_brands(campaign=c))
+    if spec.get("cta_question"):
+        fs += [{"nivel": "ERRO", "codigo": "cta_invalida", "t": 0.0, "msg": e} for e in compliance.cta_errors(spec["cta_question"])]
+    else:
+        fs.append({"nivel": "AVISO", "codigo": "sem_cta", "t": 0.0, "msg": "sem cta_question no clip.json: o post sai sem pergunta de comentário"})
+    if spec.get("visual_plan") and recipe.get("overlay"):
+        from factories.edit import advanced
+        res = advanced.resolve(spec["visual_plan"], words, tl)
+        fs += advanced.validate(spec["visual_plan"], res)
+        fs += preflight.advanced_findings(res, spec, tl, read_json(cams) if cams.exists() else {}, recipe, {"marca_dagua": [20, 100, 350, 275]})
+    if spec.get("interludes") and recipe.get("interludes"):
+        from factories.edit import render as RD3
+        iw, ifs, _ = RD3.validate_interludes(c, spec, recipe=recipe, words=words, tl=tl)
+        fs += ifs
+        for w in iw:
+            print(f"  interlúdio {w['id']} {w['type']}: {w['t0']:.2f}-{w['t1']:.2f}s ({w['dur']:.2f}s)")
+        print(f"  podcast visível: {100 * (1 - sum(w['dur'] for w in iw) / tl.final_dur):.0f}% do clipe")
+    vclips = None
+    if recipe.get("layout", {}).get("type") == "split-video":
+        from factories.edit import render as RD0
+        vclips, vsrc, _ = RD0.resolve_video_clips(spec, recipe, words, tl, c)
+        fs += preflight.video_findings(vclips, vsrc, recipe["layout"])
+    write_text(out_dir / "_fontes" / "preflight.md", preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs))
+    for f in fs:
+        print(f"  pré-voo {f['nivel']} [{f['codigo']}] {f['t']:.1f}s: {f['msg']}")
+    print(f"  roteiro e perguntas para a revisão: {out_dir / '_fontes' / 'preflight.md'}")
+    if getattr(a, "preflight_only", False):
+        raise SystemExit(0)
+    if any(f["nivel"] == "ERRO" for f in fs) and not getattr(a, "ignore_preflight", False):
+        raise SystemExit("pré-voo reprovou (ERRO acima): corrija o corte ou rode com --ignore-preflight se aceitar o risco")
+
+
+def _score_clip(c: Campaign, clip_dir: Path, rn: str, metas: dict) -> dict:
+    """Mede um clipe pronto (rn = nome do arquivo sem .mp4, ex.: split-video-a) e grava _fontes/<rn>.score.json."""
+    from factories.edit import people, render as RD, resolve as RS, scorecard
+    from factories.edit.timeline import Timeline
+    fonts = clip_dir / "_fontes"
+    ver = rn.rsplit("-", 1)[-1] if re.search(r"-[a-z]$", rn) else ""
+    spec_p = fonts / f"{rn}.clip.json" if (fonts / f"{rn}.clip.json").exists() else fonts / (f"clip-{ver}.json" if ver and (fonts / f"clip-{ver}.json").exists() else "clip.json")
+    spec, recipe = read_json(spec_p), read_json(fonts / f"{rn}.recipe.json")
+    words = RS.load_words(c, spec.get("episode", "episodio"))
+    tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
+    ws = scorecard.played_words(words, tl)
+    ctype = recipe.get("layout", {}).get("type")
+    extra: list[tuple[float, str]] = []
+    if ctype == "split-video":
+        extra += [(v["start"], "video") for v in RD.resolve_video_clips(spec, recipe, words, tl, c)[0]]
+    elif (fonts / f"{rn}.motion.json").exists():                      # nível avançado: ritmo visual vem do plano de movimento
+        mo = read_json(fonts / f"{rn}.motion.json")
+        extra += [(i["t_in"], "elemento") for i in mo["items"] if i["el"] != "mesa_papel"] + [(m["t"], "cena") for m in mo.get("moves", [])]
+    elif RD.cards_cfg(recipe)[0] and spec.get("split_cards"):
+        extra += [(x["start"], "cartao") for x in RD.resolve_cards(spec, recipe, words, tl)[0]]
+    elif ctype == "split":
+        extra += [(x["start"], "foto") for x in RD.resolve_photos(spec, recipe, words, tl, c)[0]]
+    if (fonts / f"{rn}.interludes.json").exists():                    # interlúdios de motion contam como evento visual (entrada de cada janela)
+        extra += [(w["t0"], "interludio") for w in read_json(fonts / f"{rn}.interludes.json").get("janelas", [])]
+    if recipe.get("hook", {}).get("enabled") and spec.get("hook"):
+        extra.append((recipe["hook"]["start_s"], "texto_tela"))
+    ev = scorecard.visual_events(spec, tl, extra)
+    mp4 = clip_dir / f"{rn}.mp4"
+    au = scorecard.measure_audio(mp4)
+    screen = [x for x in spec.get("hook", [])]
+    m = {"dur_s": round(tl.final_dur, 1), "first_word_s": round(ws[0]["s"], 2) if ws else None, "wpm": scorecard.wpm(ws),
+         "pauses_ge_350ms": len(scorecard.pauses(ws)), **au, "hook_text_3s": scorecard.hook_text(ws)}
+    m["hook_features"] = scorecard.hook_features(m["hook_text_3s"], screen, people.load_registry())
+    m["visual_gap_max_s"], m["visual_gap_median_s"] = scorecard.gaps(ev, tl.final_dur)
+    m["visual_events"] = ev
+    res = {"schema": "clipscore/1", "clip": clip_dir.name, "receita": rn, "mp4_bytes": mp4.stat().st_size, **m,
+           "metas_sha1": sha1_file(Path(metas["_path"])), "resultado": scorecard.grade(m, metas["metas"])}
+    write_json(fonts / f"{rn}.score.json", res, indent=1)
+    return res

@@ -1,0 +1,183 @@
+"""Comandos da factory edit: clip, render, seams, clip-score (montar, renderizar e medir clipes). Usam os módulos do motor desta mesma pasta."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from core.atomicio import read_json, write_json
+from core.cliargs import add_campaign_args
+from core.paths import PROJECT_ROOT, Campaign
+from core.units_index import units_for
+from factories import stages  # noqa: F401  (registra o estágio units, usado por units_for)
+from .helpers import _preflight, _score_clip
+
+
+def cmd_clip(a) -> None:
+    """Momento (ou unidades, ou trechos manuais) -> clip.json -> <receita>.mp4 + .md. Tudo determinístico, sem LLM."""
+    from factories.edit import camera, recipe as R, render as RD, resolve as RS
+    c = Campaign.find(a.campaign)
+    _, idx = units_for(c, a.episode)
+    recipe = R.load(a.recipe)
+    words = RS.load_words(c, a.episode)
+    m = None
+    if a.segs:
+        segs = [tuple(map(float, s.split("-"))) for s in a.segs.split(",")]
+    else:
+        if a.units:
+            ranges = [r.split("-") for r in a.units.split(",")]          # "uA-uB,uC-uD": jump cut entre intervalos
+        else:
+            if not a.run:
+                raise SystemExit("--moment exige --run")
+            m = next((m for m in read_json(c.runs / a.run / "moments.json")["moments"] if m["id"] == a.moment), None)
+            if m is None:
+                raise SystemExit(f"momento {a.moment} não existe em {a.run}")
+            ranges = [[m["u_start"], m["u_end"]]]
+        if m and m.get("parts"):          # momento MONTADO: partes na ordem de reprodução (cold open etc.)
+            segs = RS.segments_from_parts(idx, words, m["parts"], recipe["cut_rules"])
+        else:
+            segs = []
+            for ua, ub in ranges:
+                i, j = idx.span(ua, ub)
+                segs += RS.segments_from_units(idx, words, i, j, recipe["cut_rules"])
+            segs = RS.normalize_segments(segs)
+    cams, warns = [], []
+    if not a.no_camera:
+        cams, warns, segs = camera.plan(RD.find_source(c, {}), segs, c.root / "cameras", recipe["framing"]["default_cx"], words)
+    snap_report = []
+    wav = c.transcricao / "audio" / f"{a.episode}.wav"
+    if wav.exists() and not a.no_snap:
+        from factories.edit import seams
+        segs_orig = [list(s) for s in segs]
+        segs, snap_report = seams.snap_segments(seams.Audio(wav), words, [tuple(s) for s in segs], units=idx.units)
+        warns += [f"emenda {r['emenda'] + 1}: fala dos dois lados ({r['depois_db'][0]:.0f}/{r['depois_db'][1]:.0f} dB), sem ponto melhor" for r in snap_report if r["ruim_depois"]]
+    triggers = []
+    for t in a.say:
+        phrase, _, fpath = t.partition("=")
+        triggers.append({"say": phrase.strip(), "file": fpath.strip()})
+    spec = {"schema": "clip/1", "recipe": a.recipe, "campaign": c.name, "episode": a.episode,
+            "segments": [list(s) for s in segs], "cameras": cams, "hook": [h for h in a.hook.split("|") if h] or (m or {}).get("overlay", []),
+            "title": a.title or (m or {}).get("title", ""), "tags": [t for t in a.tags.split(",") if t], "triggers": triggers}
+    if m and m.get("parts"):
+        from factories.edit.timeline import Timeline
+        spec["phases"] = RS.phases_for_parts(idx, words, m["parts"], recipe["cut_rules"], Timeline([tuple(s) for s in segs], recipe["speed"]).final_dur)
+    if getattr(a, "cards", ""):
+        spec["split_cards"] = {"schema": "split_cards/1", "items": read_json(Path(a.cards))}
+    if getattr(a, "cta", ""):
+        spec["cta_question"] = a.cta
+    cid = a.id or RD.next_clip_id(c)
+    spec["id"], spec["nome"] = cid, a.name
+    if snap_report:
+        spec["segments_origem"], spec["snap_report"] = segs_orig, snap_report
+    out_dir = c.root / "cuts" / cid
+    _preflight(c, spec, recipe, words, out_dir, a)
+    info = RD.render(c, spec, out_dir, dry=a.spec_only, version=getattr(a, "version", ""))
+    for w in warns + info["warnings"]:
+        print("  aviso:", w)
+    print(f"{cid} ({a.name}): {info['recipe']} -> {info['mp4']} ({info['final_dur']:.1f}s)" + ("" if a.spec_only else f" em {info.get('wall_s')}s"))
+    return {"id": cid, "nome": a.name, "receita": info["recipe"], "mp4": str(info["mp4"]),
+            "dur_s": round(info["final_dur"], 3), "avisos": len(warns) + len(info["warnings"]), "spec_only": bool(a.spec_only)}
+
+
+def cmd_render(a) -> None:
+    """Renderiza um clip.json existente (opcionalmente com OUTRA receita: gera <receita>.mp4 ao lado)."""
+    from factories.edit import render as RD, resolve as RS
+    spec_path = Path(a.spec).resolve()
+    spec = read_json(spec_path)
+    c = Campaign.find(a.campaign or spec["campaign"])
+    out_dir = Path(a.out).resolve() if a.out else spec_path.parent.parent
+    from factories.edit import recipe as R
+    rec = R.load(a.recipe or spec["recipe"], spec.get("overrides"))
+    from core.atomicio import read_json as _rj
+    words = RS.load_words(c, spec.get("episode", "episodio"))
+    wav = c.transcricao / "audio" / f"{spec.get('episode', 'episodio')}.wav"
+    if "snap_report" not in spec and wav.exists() and not getattr(a, "no_snap", False):      # clip.json antigo: ajusta as emendas ao re-renderizar
+        from factories.edit import seams
+        _, idx0 = units_for(c, spec.get("episode", "episodio"))
+        new, rep = seams.snap_segments(seams.Audio(wav), words, [tuple(s) for s in spec["segments"]], units=idx0.units)
+        spec["segments_origem"], spec["segments"], spec["snap_report"] = spec["segments"], [list(s) for s in new], rep
+        print("  emendas ajustadas ao vale de silêncio:", sum(1 for r in rep if r["acao"] != "-"), "emenda(s) mexida(s);", sum(1 for r in rep if r["ruim_depois"]), "com fala dos dois lados")
+    _preflight(c, spec, rec, words, out_dir, a)
+    info = RD.render(c, spec, out_dir, recipe_name=a.recipe, version=getattr(a, "version", ""))
+    for w in info["warnings"]:
+        print("  aviso:", w)
+    print(f"{info['recipe']} -> {info['mp4']} ({info['final_dur']:.1f}s) em {info.get('wall_s')}s")
+    return {"receita": info["recipe"], "mp4": str(info["mp4"]), "dur_s": round(info["final_dur"], 3),
+            "avisos": len(info["warnings"])}
+
+
+def cmd_seams(a) -> None:
+    """Mede (e com --apply grava) o ajuste das emendas de um clipe ao vale de silêncio. --out escreve um clip.json novo para A/B."""
+    from factories.edit import seams, resolve as RS
+    c = Campaign.find(a.campaign)
+    spec_path = c.root / "cuts" / a.clip / "_fontes" / "clip.json"
+    spec = read_json(spec_path)
+    words = RS.load_words(c, spec.get("episode", "episodio"))
+    au = seams.Audio(c.transcricao / "audio" / f"{spec.get('episode', 'episodio')}.wav")
+    segs = [tuple(s) for s in spec["segments"]]
+    _, idx = units_for(c, spec.get("episode", "episodio"))
+    new, rep = seams.snap_segments(au, words, segs, units=idx.units)
+    thr = au.threshold()
+    print(f"{a.clip}: piso de ruído {au.floor_db:.0f} dB, limite {thr:.0f} dB (emenda ruim = fala DOS DOIS lados do corte)")
+    for r in rep:
+        print(f"  emenda {r['emenda'] + 1}: fim/início {r['antes_db'][0]:.0f}/{r['antes_db'][1]:.0f} dB -> {r['depois_db'][0]:.0f}/{r['depois_db'][1]:.0f} dB "
+              f"{'RUIM' if r['ruim_depois'] else 'ok  '} [{r['acao']}]")
+    print(f"  emendas ruins: antes {sum(r['ruim_antes'] for r in rep)} -> depois {sum(r['ruim_depois'] for r in rep)} (de {len(rep)})")
+    if a.out:
+        out = Path(a.out)
+        spec2 = {**spec, "segments": [list(s) for s in new], "segments_origem": spec["segments"], "snap_report": rep}
+        write_json(out, spec2, indent=1)
+        print("  clip.json ajustado em", out)
+
+
+def cmd_clip_score(a) -> None:
+    """Scorecard do clipe pronto: fala, volume, gancho e ritmo visual contra docs/estilo/metas.json -> _fontes/<receita>.score.json."""
+    from factories.edit import scorecard
+    c = Campaign.find(a.campaign)
+    mp = PROJECT_ROOT / "docs" / "estilo" / "metas.json"
+    metas = {**read_json(mp), "_path": str(mp)}
+    targets = []
+    for d in sorted((c.root / "cuts").glob("C*")):
+        if a.clip and d.name != a.clip and not a.all:
+            continue
+        for f in sorted(d.glob("*.mp4")):
+            if (d / "_fontes" / f"{f.stem}.recipe.json").exists() and (not a.recipe or f.stem == a.recipe):
+                targets.append((d, f.stem))
+    if not targets:
+        raise SystemExit("nenhum clipe encontrado (use --clip C## [--recipe split-video-a] ou --all)")
+    scores = []
+    for d, rn in targets:
+        r = _score_clip(c, d, rn, metas)
+        print(f"\n{d.name}/{rn}:{r['dur_s']}s · {r['wpm']} palavras/min · {r['lufs_i']} LUFS · pico {r['true_peak_db']} dBTP · gancho {r['hook_features']} · maior intervalo visual {r['visual_gap_max_s']}s")
+        for x in r["resultado"]:
+            if x["status"] != "ok":
+                print(f"   {x['status'].upper():5} {x['metrica']} = {x['valor']} (meta {x['meta']})")
+        scores.append({"clip": d.name, "receita": rn, "dur_s": r["dur_s"], "wpm": r["wpm"], "lufs_i": r["lufs_i"],
+                       "fora_da_meta": [{"metrica": x["metrica"], "valor": x["valor"], "meta": x["meta"]}
+                                        for x in r["resultado"] if x["status"] != "ok"]})
+    return {"clipes": scores}
+
+
+def register(sub) -> None:
+    sp = sub.add_parser("clip"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip)
+    sp.add_argument("--name", default="", help="nome descritivo (vai no clip.json e no .md; a pasta é C01, C02...)")
+    sp.add_argument("--id", default="", help="id do segmento (ex.: C07, o mesmo do julgamento cego); padrão: próximo livre")
+    sp.add_argument("--recipe", default="podcasts/standard")
+    g = sp.add_mutually_exclusive_group(required=True)
+    g.add_argument("--moment", help="id do momento (ex.: m003); requer --run")
+    g.add_argument("--units", help="uA-uB[,uC-uD] (ex.: u0412-u0420,u0430-u0430)")
+    g.add_argument("--segs", help='trechos manuais de origem "a-b,c-d"')
+    sp.add_argument("--run"); sp.add_argument("--hook", default=""); sp.add_argument("--title", default="")
+    sp.add_argument("--tags", default="boxing"); sp.add_argument("--say", action="append", default=[], help='"frase=caminho.png" (pop quando a frase é dita)')
+    sp.add_argument("--version", default="", help="letra da versão: gera standard-b.mp4 etc. na raiz do clipe")
+    sp.add_argument("--cards", default="", help="JSON com os itens de split_cards/1 (receita split-cards)"); sp.add_argument("--cta", default="", help="pergunta de comentário do post (inglês, termina em ?)")
+    sp.add_argument("--no-camera", action="store_true"); sp.add_argument("--no-snap", action="store_true", help="não leva as emendas ao vale de silêncio")
+    sp.add_argument("--preflight-only", action="store_true", help="só monta o roteiro e os achados (preflight.md), sem renderizar")
+    sp.add_argument("--ignore-preflight", action="store_true", help="renderiza mesmo com ERRO no pré-voo")
+    sp.add_argument("--spec-only", action="store_true", help="monta tudo e valida, sem renderizar")
+    sp = sub.add_parser("render"); add_campaign_args(sp); sp.set_defaults(fn=cmd_render)
+    sp.add_argument("--spec", required=True); sp.add_argument("--recipe"); sp.add_argument("--out"); sp.set_defaults(campaign=None)
+    sp.add_argument("--preflight-only", action="store_true"); sp.add_argument("--ignore-preflight", action="store_true"); sp.add_argument("--no-snap", action="store_true")
+    sp.add_argument("--version", default="", help="letra da versão: gera <receita>-<letra>.mp4 na raiz do clipe")
+    sp = sub.add_parser("seams"); add_campaign_args(sp); sp.set_defaults(fn=cmd_seams)
+    sp.add_argument("--clip", required=True, help="id do clipe, ex.: C01"); sp.add_argument("--out", help="grava um clip.json com as emendas ajustadas (A/B)")
+    sp = sub.add_parser("clip-score"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_score)
+    sp.add_argument("--clip", default=""); sp.add_argument("--recipe", default="", help="nome do arquivo sem .mp4 (ex.: split-video-a)"); sp.add_argument("--all", action="store_true")

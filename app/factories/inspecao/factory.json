@@ -1,0 +1,16 @@
+{
+  "schema": "factory/1",
+  "nome": "inspecao",
+  "camada": "dados",
+  "descricao": "Ferramentas de leitura/depuração sobre dados da campanha (words: palavras de um intervalo com tempo)",
+  "entradas": [
+    "transcricao/<episodio>.aligned.json (ou .json)"
+  ],
+  "saidas": [
+    "texto no terminal"
+  ],
+  "versao": "1",
+  "comandos": [
+    "words"
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "factory/1",
+  "nome": "swarm",
+  "camada": "infra",
+  "descricao": "Orquestrador do swarm de IA (OpenRouter, só free): executa o grafo de fases de swarm.json (retomável, portões humanos) e a camada de análise: episode_map, moment_finder (votação entre 3 modelos), critic (debate em 2 rodadas); depois do portão: fit (ajuste determinístico de duração), creator (pacote de postagem + rascunho clip.json), rules_reviewer (revisão de regras que só agrava), visual_check (visão, opcional); swarm-benchmark mede contra prata/rótulos",
+  "entradas": [
+    "<campanha>/transcricao/<episodio>.json (units do estágio units)",
+    "app/prompts/{episode_map,moment_finder,critic,arbiter}_v1.md",
+    "app/factories/agents/models/routing.json",
+    "app/prompts/{creator,rules_reviewer,visual_check,visual_planner,interlude_planner,interlude_designer,interlude_critic}_v1.md"
+  ],
+  "saidas": [
+    "<campanha>/runs/<data>_swarm/<fase>.json (swarm_phase/1)",
+    "<campanha>/runs/<data>_swarm/<fase>.gate.md e <fase>.approved.json",
+    "<campanha>/runs/<data>_swarm/moments.json (moments/1)",
+    "<campanha>/runs/<data>_swarm/{fit,creator,rules_reviewer}.json e benchmark.json",
+    "<campanha>/cuts/C##/_fontes/clip-ai-draft.json (rascunho; nada é renderizado)",
+    "<campanha>/cuts/C##/_fontes/clip-adv-swarm.json (+ .md): clip.json com visual_plan/1 (visual_planner)",
+    "<campanha>/runs/<data>_swarm/{RESULTADO.md,resultado.json,make/<C##>.json} (swarm-make)",
+    "<campanha>/cuts/C##/_fontes/clip-i-swarm.json + <campanha>/runs/<data>_swarm/interludes_swarm.json (swarm-interludes: tipos novos interlude-template/1 em motion/catalog_ai/)",
+    "docs/planejamento/benchmark-swarm.md"
+  ],
+  "versao": "1",
+  "comandos": [
+    "swarm-run",
+    "swarm-status",
+    "swarm-approve",
+    "swarm-visual",
+    "swarm-benchmark",
+    "swarm-visual-plan",
+    "swarm-make",
+    "swarm-post",
+    "swarm-interludes"
+  ]
+}

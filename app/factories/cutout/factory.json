@@ -1,0 +1,17 @@
+{
+  "schema": "factory/1",
+  "nome": "cutout",
+  "camada": "assets",
+  "descricao": "Recorta o fundo de imagens (rembg, local, CPU) e salva PNG com transparência cortado na caixa do objeto",
+  "entradas": [
+    "imagens (jpg/png)"
+  ],
+  "saidas": [
+    "<out>/<nome>.png",
+    "<out>/_preview/<nome>.jpg"
+  ],
+  "versao": "1",
+  "comandos": [
+    "cutout"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "schema": "factory/1",
+  "nome": "assets",
+  "camada": "assets",
+  "descricao": "Biblioteca global de elementos (assets/): manifesto, bloqueios de licença/IA/logo, busca por manifesto visual e download do Wikimedia Commons",
+  "entradas": [
+    "assets/**",
+    "Wikimedia Commons (rede, só assets-fetch)"
+  ],
+  "saidas": [
+    "assets/manifesto.json",
+    "assets/**/*.meta.json",
+    "texto no terminal"
+  ],
+  "versao": "1",
+  "comandos": [
+    "assets-scan",
+    "assets-check",
+    "assets-find",
+    "assets-fetch"
+  ]
+}

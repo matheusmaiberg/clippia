@@ -1,0 +1,19 @@
+{
+  "schema": "factory/1",
+  "nome": "motion",
+  "camada": "edicao",
+  "descricao": "Catálogo de interlúdios de motion (title-slam, map-hop, speech-bubbles): HTML puro -> HyperFrames -> overlay WebM com alfa, ancorado em frases do clipe; a factory edit só compõe o overlay no ffmpeg",
+  "entradas": [
+    "clip.json (campo interludes, contrato interludes/1)",
+    "transcricao/<episodio>.aligned.json"
+  ],
+  "saidas": [
+    ".cache/hf/<clip>-<receita>/renders/overlay.webm",
+    "cuts/C##/_fontes/<receita>.interludes.json"
+  ],
+  "versao": "1",
+  "comandos": [
+    "interlude-list",
+    "interlude-proof"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "schema": "factory/1",
+  "nome": "transcribe",
+  "camada": "dados",
+  "descricao": "Transcrição com faster-whisper em blocos retomáveis (palavras com tempo); grava episodio.json/.srt/.txt",
+  "entradas": [
+    "wav 16 kHz mono (transcricao/audio/<episodio>.wav)"
+  ],
+  "saidas": [
+    "transcricao/<episodio>.json",
+    "transcricao/<episodio>.srt",
+    "transcricao/<episodio>.txt",
+    ".cache/whisper_blocks/blk_XXXX.json"
+  ],
+  "versao": "1",
+  "comandos": [
+    "transcribe"
+  ]
+}

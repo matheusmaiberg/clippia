@@ -1,0 +1,204 @@
+"""Regra: quando um famoso é NOMEADO pela primeira vez no vídeo, a foto dele desliza para a tela (o pop da receita).
+
+Tudo determinístico: busca as frases de `content/assets/imagens/pessoas/_pessoas.json` nas palavras que REALMENTE tocam, na ordem de
+reprodução; pega a 1ª ocorrência de cada pessoa; escolhe o melhor recorte PNG liberado pelo manifesto (licença/IA/logo/sensível);
+evita pops sobrepostos (adia até `max_shift_s` ou descarta com aviso). Famoso sem foto só gera aviso ("lista de compras").
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from factories.assets import manifest as AM, meta as AMeta
+from core.atomicio import read_json
+from core.paths import ASSETS_ROOT
+
+REGISTRY = ASSETS_ROOT / "imagens" / "pessoas" / "_pessoas.json"
+
+
+def tok(s: str) -> list[str]:
+    """Tokens minúsculos sem pontuação e sem possessivo ('s): "FOREMAN'S" casa com 'foreman'."""
+    out = []
+    for p in s.split():
+        t = re.sub(r"'s$", "", re.sub(r"[^\w']", "", p.lower()))
+        if t:
+            out.append(t)
+    return out
+
+
+def load_registry(path: Path = REGISTRY) -> dict[str, dict]:
+    return read_json(path)["pessoas"] if path.exists() else {}
+
+
+def pop_image(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT) -> str | None:
+    """Caminho relativo (a content/assets/) do recorte liberado da pessoa; None se não houver."""
+    if not person.get("pasta"):
+        return None
+    prefix = person["pasta"].rstrip("/") + "/recortes/"
+    cands = []
+    for it in itens.values():
+        if it["tipo"] != "imagens" or not it["path"].startswith(prefix) or AM.usable(it):
+            continue
+        m = AMeta.load(root / it["path"])
+        if m and (m.get("visual") or {}).get("sensivel"):
+            continue
+        cands.append(it["path"])
+    return sorted(cands)[0] if cands else None
+
+
+def first_mentions(words: list[dict], segments: list[tuple[float, float]], registry: dict[str, dict]) -> list[tuple[float, str, str]]:
+    """[(tempo de origem, id da pessoa, frase que bateu)] na ordem de reprodução, só a 1ª ocorrência de cada pessoa."""
+    played = [w for a, b in segments for w in words if w["s"] >= a - 0.02 and w["e"] <= b + 0.1]
+    toks = [tok(w["w"])[0] if tok(w["w"]) else "" for w in played]
+    phrases = sorted(((tok(n), pid, n) for pid, p in registry.items() for n in p["nomes"]), key=lambda x: -len(x[0]))
+    seen: dict[str, tuple[int, float, str, str]] = {}
+    for k in range(len(played)):
+        for ptoks, pid, name in phrases:
+            if pid not in seen and ptoks and toks[k:k + len(ptoks)] == ptoks:
+                seen[pid] = (k, played[k]["s"], pid, name)
+    return [(t, pid, name) for _, t, pid, name in sorted(seen.values())]
+
+
+def overlay_mentions(overlay: list[str], registry: dict[str, dict]) -> list[tuple[str, str]]:
+    """Pessoas nomeadas no texto da tela (hook): contam como a 1ª aparição, antes da fala."""
+    toks = tok(" ".join(overlay))
+    out = []
+    for pid, p in registry.items():
+        for n in sorted(p["nomes"], key=lambda x: -len(tok(x))):
+            nt = tok(n)
+            if any(toks[k:k + len(nt)] == nt for k in range(len(toks))):
+                out.append((pid, n))
+                break
+    return out
+
+
+def all_mentions(words: list[dict], segments: list[tuple[float, float]], registry: dict[str, dict]) -> list[tuple[float, str, str]]:
+    """TODAS as vezes que um famoso é nomeado (ordem de reprodução), sem repetir a mesma pessoa em seguida: o split mostra a foto de quem
+    está sendo falado naquele momento."""
+    played = [w for a, b in segments for w in words if w["s"] >= a - 0.02 and w["e"] <= b + 0.1]
+    toks = [tok(w["w"])[0] if tok(w["w"]) else "" for w in played]
+    phrases = sorted(((tok(n), pid, n) for pid, p in registry.items() for n in p["nomes"]), key=lambda x: -len(x[0]))
+    out, k = [], 0
+    while k < len(played):
+        hit = next(((len(pt), pid, n) for pt, pid, n in phrases if pt and toks[k:k + len(pt)] == pt), None)
+        if hit:
+            if not out or out[-1][1] != hit[1]:
+                out.append((played[k]["s"], hit[1], hit[2]))
+            k += hit[0]
+        else:
+            k += 1
+    return out
+
+
+def plan_pops(words: list[dict], tl, registry: dict[str, dict], itens: dict[str, dict], pop_cfg: dict,
+              skip_files: set[str] = frozenset(), busy: list[tuple[float, float]] = (), max_shift_s: float = 1.0,
+              overlay: list[str] = ()) -> tuple[list[dict], list[str]]:
+    """Pops automáticos (tempos em segundos do vídeo FINAL) e avisos. `skip_files`: arquivos que já têm pop manual;
+    `busy`: janelas (início, fim) já ocupadas por pops manuais."""
+    pops, warns = [], []
+    taken = list(busy)
+    ov = overlay_mentions(list(overlay), registry) if overlay else []
+    events = [(0.7, pid, name) for pid, name in ov]                       # nome no texto da tela: aparece em ~0,7 s
+    events += [(fin, pid, name) for src_t, pid, name in first_mentions(words, tl.segments, registry)
+               if pid not in {p for p, _ in ov} and (fin := tl.to_final(src_t)) is not None]
+    for fin, pid, name in events:
+        rel = pop_image(registry[pid], itens)
+        if rel is None:
+            warns.append(f"famoso '{name}' ({pid}) citado em {fin:.1f}s sem foto liberada: sem pop (baixar/recortar uma)")
+            continue
+        if rel in skip_files:
+            continue
+        at, dur = max(0.0, fin - pop_cfg["lead_s"]), pop_cfg["duration_s"]
+        clash = next((b for b in sorted(taken) if at < b[1] and b[0] < at + dur), None)
+        if clash:
+            if clash[1] + 0.15 - at > max_shift_s:
+                warns.append(f"famoso '{name}' em {fin:.1f}s: outro pop ainda na tela, descartado")
+                continue
+            at = clash[1] + 0.15
+        taken.append((at, at + dur))
+        pops.append({"file": "{assets}/" + rel, "at": round(at, 3), "duration": pop_cfg["duration_s"], "side": pop_cfg["side"],
+                     "height": pop_cfg["height"], "y": pop_cfg["y"], "person": pid, "said": name})
+    return pops, warns
+
+
+def cover_images(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT) -> list[str]:
+    """Fotos inteiras (não recortes) liberadas da pessoa para a metade de baixo do split, melhores primeiro:
+    manifesto visual preenchido, sem logo/sensível, <= 2 pessoas, sem multidão; retrato/rosto antes de cena."""
+    if not person.get("pasta"):
+        return []
+    prefix = person["pasta"].rstrip("/") + "/"
+    scored = []
+    for it in itens.values():
+        if it["tipo"] != "imagens" or not it["path"].startswith(prefix) or "/recortes/" in it["path"] or AM.usable(it):
+            continue
+        m = AMeta.load(root / it["path"])
+        v = (m or {}).get("visual")
+        if not v or v.get("sensivel") or v.get("pessoas", 9) > 2 or {"crowd", "group", "drawing"} & set(v.get("tags", [])):
+            continue
+        rank = (0 if "portrait" in v["tags"] else 1, 0 if v.get("pessoas") == 1 else 1, it["path"])
+        scored.append((rank, it["path"]))
+    return [p for _, p in sorted(scored)]
+
+
+def _entry(rel: str, root: Path, start: float, end: float, person: str, why: str) -> dict:
+    v = AMeta.load(root / rel)["visual"]
+    return {"file": "{assets}/" + rel, "fit": "cover", "focus_x": v["foco"]["x"], "focus_y": v["foco"]["y"],
+            "start": round(start, 3), "end": round(end, 3), "person": person, "why": why}
+
+
+def plan_photos(words: list[dict], tl, registry: dict[str, dict], itens: dict[str, dict], layout: dict, overlay: list[str] = (),
+                root: Path = ASSETS_ROOT) -> tuple[list[dict], list[str]]:
+    """Fotos da metade de baixo do split, determinístico: a foto de cada famoso entra quando ele é NOMEADO (texto de tela = desde o 0 s),
+    a 1ª ocupa o início, cada foto fica >= min_hold_s e, se passar de max_hold_s, troca por outra foto da mesma pessoa.
+    Sem famoso com foto: foto genérica de boxe (tags de `fallback_q`) com aviso. Devolve (entradas em segundos FINAIS, avisos)."""
+    warns: list[str] = []
+    events = [(0.0, pid, n) for pid, n in overlay_mentions(list(overlay), registry)]
+    for src_t, pid, n in all_mentions(words, tl.segments, registry):
+        fin = tl.to_final(src_t)
+        if fin is not None:
+            events.append((fin, pid, n))
+    events.sort()
+    dedup: list[tuple[float, str, str]] = []
+    for e in events:                                           # mesma pessoa em sequência não troca de foto
+        if not dedup or dedup[-1][1] != e[1]:
+            dedup.append(e)
+    events = dedup
+    usable_ev = []
+    warned: set[str] = set()
+    for fin, pid, n in events:
+        imgs = cover_images(registry[pid], itens, root)
+        if imgs:
+            usable_ev.append((fin, pid, imgs))
+        elif pid not in warned:
+            warned.add(pid)
+            warns.append(f"famoso '{n}' ({pid}) sem foto inteira liberada para o split")
+    dur = tl.final_dur
+    out: list[dict] = []
+    if not usable_ev:
+        q = AMeta.terms(" ".join(layout.get("fallback_q", ["fight", "ring"])))
+        max_hold = layout.get("max_hold_s", 8.0)
+        n = max(1, int(-(-dur // max_hold)))
+        res = [r for r in AMeta.find(root, itens, q, folder="imagens/pessoas", exclude=set(), limit=n) if r[0] > 0]
+        if not res:
+            return [], warns + ["nenhum famoso com foto e nenhuma foto genérica de boxe: use a receita standard"]
+        warns.append(f"nenhum famoso citado com foto: {len(res)} foto(s) GENÉRICA(S) de boxe; relevância fraca")
+        step = dur / len(res)
+        return [_entry(r[1], root, k * step, (k + 1) * step, "generica", "fallback") for k, r in enumerate(res)], warns
+    min_hold, max_hold = layout["min_hold_s"], layout.get("max_hold_s", 8.0)
+    spans: list[tuple[float, float, str, list[str]]] = []
+    for k, (fin, pid, imgs) in enumerate(usable_ev):
+        start = 0.0 if k == 0 else fin
+        end = usable_ev[k + 1][0] if k + 1 < len(usable_ev) else dur
+        if spans and start - spans[-1][0] < min_hold:                 # a foto anterior ficaria curta demais: absorve
+            warns.append(f"foto de {pid} em {start:.1f}s ficaria < {min_hold}s: descartada")
+            spans[-1] = (spans[-1][0], end, spans[-1][2], spans[-1][3])
+            continue
+        spans.append((start, end, pid, imgs))
+    for k, (a, b, pid, imgs) in enumerate(spans):
+        spans[k] = (a, b, pid, imgs)
+    for a, b, pid, imgs in spans:
+        n_chunks = max(1, int(-(-(b - a) // max_hold))) if len(imgs) > 1 else 1
+        step = (b - a) / n_chunks
+        for c in range(n_chunks):
+            out.append(_entry(imgs[c % len(imgs)], root, a + c * step, a + (c + 1) * step, pid, "nomeado" if c == 0 else "rodizio"))
+    return out, warns

@@ -1,0 +1,7 @@
+{
+  "schema": "prompts_index/1",
+  "nota": "Metadados dos prompts antigos que NAO podem ganhar frontmatter (sha1 preservado). Prompts novos usam frontmatter no proprio arquivo.",
+  "prompts": {
+    "moments_v1": {"id": "moments", "version": "1", "task": "moments_discover", "inputs": ["T_MIN"], "output_schema": "moments/1 (parts hook/setup/tension/payoff; ver core/contracts.py)"}
+  }
+}

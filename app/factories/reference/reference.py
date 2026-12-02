@@ -1,0 +1,173 @@
+"""Referências de estilo (passo 3 do fluxo de edição assistida): baixar 3 a 5 vídeos de criadores, medir o que dá para medir sem LLM,
+e juntar tudo num guia de estilo.
+
+  ref-add      baixa (yt-dlp) para content/referencias/<slug>/ e extrai áudio
+  ref-analyze  mede: duração, resolução, cortes (mudança de cena), duração média de plano, palavras por minuto (Whisper), pausas,
+               loudness (EBU R128) e gera contact sheets (1 sheet por 30 s) para a leitura visual
+  ref-style    agrega as análises em docs/estilo/guia-de-estilo.md (números + espaço para as observações qualitativas)
+
+O que exige olhar (posição/tamanho/animação da legenda, tipo de gráfico, ritmo do motion) NÃO é medido aqui: a skill `/estudo-de-referencia`
+manda ler as contact sheets e preencher a seção qualitativa. Nada daqui escreve fora de content/referencias/ e docs/estilo/.
+"""
+from __future__ import annotations
+
+import json
+import re
+import statistics as st
+import subprocess
+from pathlib import Path
+
+from core.atomicio import read_json, write_json, write_text
+from core.paths import PROJECT_ROOT
+
+REF_ROOT = PROJECT_ROOT / "content" / "referencias"
+STYLE_DOC = PROJECT_ROOT / "docs" / "estilo" / "guia-de-estilo.md"
+SCENE_THR = 0.25        # corte duro (câmera/plano)
+SOFT_THR = 0.06         # mudança suave: troca de gráfico, fade, motion em fundo escuro (0.25 não vê nada nesses vídeos)
+PAUSE_S = 0.35
+
+
+def _run(cmd: list[str]) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def slugify(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def add(url: str, slug: str) -> Path:
+    d = REF_ROOT / slug
+    d.mkdir(parents=True, exist_ok=True)
+    r = _run(["yt-dlp", "-o", str(d / "video.%(ext)s"), "--write-info-json", "--no-progress", "--no-playlist", url])
+    if r.returncode != 0:
+        raise SystemExit(f"yt-dlp falhou: {r.stderr[-400:]}")
+    info = next(d.glob("video.info.json"), None)
+    if info:
+        info.replace(d / "info.json")
+    vid = next(p for p in d.glob("video.*") if p.suffix.lower() in (".mp4", ".webm", ".mkv"))
+    r = _run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(vid), "-ac", "1", "-ar", "16000", str(d / "audio.wav")])
+    if r.returncode != 0:
+        raise SystemExit(f"ffmpeg falhou: {r.stderr[-300:]}")
+    return d
+
+
+def probe(video: Path) -> dict:
+    r = _run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate:format=duration", "-of", "json", str(video)])
+    d = json.loads(r.stdout)
+    num, den = d["streams"][0]["r_frame_rate"].split("/")
+    return {"w": int(d["streams"][0]["width"]), "h": int(d["streams"][0]["height"]), "fps": round(int(num) / int(den), 2), "dur": round(float(d["format"]["duration"]), 2)}
+
+
+def scene_cuts(video: Path, thr: float = SCENE_THR) -> list[float]:
+    r = _run(["ffmpeg", "-hide_banner", "-i", str(video), "-an", "-vf", f"select='gt(scene,{thr})',showinfo", "-f", "null", "-"])
+    return [round(float(m), 2) for m in re.findall(r"pts_time:([\d.]+)", r.stderr)]
+
+
+def loudness(video: Path) -> float | None:
+    r = _run(["ffmpeg", "-hide_banner", "-i", str(video), "-af", "ebur128", "-f", "null", "-"])
+    m = re.findall(r"I:\s+(-?[\d.]+) LUFS", r.stderr)
+    return float(m[-1]) if m else None
+
+
+def transcribe(wav: Path, model: str = "small") -> dict:
+    """Whisper com palavras: delega à factory `transcribe` (uma só implementação; carrega o wav em numpy, sem PyAV)."""
+    from ..transcribe.transcribe import transcribe_words
+    return transcribe_words(wav, model)
+
+
+def contact_sheets(video: Path, out_dir: Path, window_s: float = 30.0, every_s: float = 2.0, tile_long: int = 640) -> list[str]:
+    """UMA sheet por janela de `window_s` s (1 quadro a cada `every_s` s, com o tempo escrito em cada quadro). A grade segue a proporção do vídeo
+    (vertical 5x3, horizontal 3x5), então quase não sobra área preta e um vídeo de 60 s gasta 2 imagens."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("sheet_*.jpg"):
+        old.unlink()
+    pr = probe(video)
+    n = max(int(window_s / every_s), 1)
+    portrait = pr["h"] > pr["w"]
+    cols, rows = (5, 3) if portrait else (3, 5)
+    if n != cols * rows:
+        cols = 5 if portrait else 3
+        rows = -(-n // cols)
+    tw, th = (round(tile_long * pr["w"] / pr["h"]) // 2 * 2, tile_long) if portrait else (tile_long, round(tile_long * pr["h"] / pr["w"]) // 2 * 2)
+    font = r"C\:/Windows/Fonts/arial.ttf"
+    made = []
+    for k in range(int(pr["dur"] / window_s - 1e-6) + 1):
+        t0 = k * window_s
+        if t0 + 1.0 > pr["dur"]:                      # sobra de menos de 1 s não vira sheet
+            break
+        fp = out_dir / f"sheet_{k + 1:02d}.jpg"
+        vf = (rf"fps=1/{every_s},scale={tw}:{th},drawtext=fontfile='{font}':text='%{{pts\:hms}}':x=6:y=6:fontsize=26:fontcolor=yellow:box=1:boxcolor=black@0.6,"
+              f"tile={cols}x{rows}")
+        _run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t0:.2f}", "-t", f"{window_s:.2f}", "-i", str(video), "-vf", vf, "-frames:v", "1", str(fp)])
+        made.append(fp.name)
+    return made
+
+
+def analyze(d: Path, model: str = "small") -> dict:
+    vid = next(p for p in d.glob("video.*") if p.suffix.lower() in (".mp4", ".webm", ".mkv"))
+    pr = probe(vid)
+    cuts = scene_cuts(vid)
+    changes = scene_cuts(vid, SOFT_THR)
+    edges = [0.0] + changes + [pr["dur"]]
+    shots = [round(b - a, 2) for a, b in zip(edges, edges[1:]) if b - a > 0.05]
+    tr = transcribe(d / "audio.wav", model)
+    ws = tr["words"]
+    span = (ws[-1]["e"] - ws[0]["s"]) if len(ws) > 1 else 0
+    pauses = [round(b["s"] - a["e"], 2) for a, b in zip(ws, ws[1:]) if b["s"] - a["e"] >= PAUSE_S]
+    first3 = " ".join(w["w"] for w in ws if w["s"] < 3.0)
+    res = {
+        "schema": "refstudy/1", "slug": d.name, **pr, "cuts": cuts, "n_cuts": len(cuts),
+        "cuts_per_min": round(len(cuts) / pr["dur"] * 60, 1), "changes": changes, "n_changes": len(changes), "changes_per_min": round(len(changes) / pr["dur"] * 60, 1), "shot_mean_s": round(st.mean(shots), 2), "shot_median_s": round(st.median(shots), 2),
+        "words": len(ws), "wpm": round(len(ws) / span * 60) if span else None, "speech_start_s": ws[0]["s"] if ws else None,
+        "pauses_ge_350ms": len(pauses), "language": tr["language"], "lufs": loudness(vid), "hook_first_3s": first3,
+        "sheets": contact_sheets(vid, d / "frames"), "scene_threshold": SCENE_THR, "soft_threshold": SOFT_THR,
+    }
+    write_json(d / "transcricao.json", tr, indent=1)
+    write_text(d / "transcricao.txt", "\n".join(f"[{s['s']:5.1f}-{s['e']:5.1f}] {s['text']}" for s in tr["segments"]))
+    write_json(d / "analise.json", res, indent=1)
+    write_text(d / "analise.md", to_md(res, d))
+    return res
+
+
+def to_md(r: dict, d: Path) -> str:
+    return f"""# {r['slug']}
+
+- {r['w']}x{r['h']} · {r['fps']} fps · {r['dur']} s · idioma {r['language']} · {r['lufs']} LUFS
+- **Cortes duros** (cena > {r['scene_threshold']}): {r['n_cuts']} ({r['cuts_per_min']}/min)
+- **Mudanças visuais** (cena > {r['soft_threshold']}: cortes + troca de gráfico/fade): {r['n_changes']} ({r['changes_per_min']}/min) · intervalo médio {r['shot_mean_s']} s · mediana {r['shot_median_s']} s
+- **Fala:** {r['words']} palavras · {r['wpm']} palavras/min · começa em {r['speech_start_s']} s · {r['pauses_ge_350ms']} pausas >= 350 ms
+- **Gancho (3 s):** «{r['hook_first_3s']}»
+- Contact sheets (1 sheet por 30 s, 1 quadro a cada 2 s; o tempo está escrito em cada quadro, relativo ao início da sheet): {', '.join(f'`frames/{s}`' for s in r['sheets'])}
+
+> Limiar suave pode contar movimento dentro de um gráfico. Ler as sheets antes de concluir qualquer coisa sobre estilo.
+"""
+
+
+def style_guide(slugs: list[str] | None = None) -> Path:
+    dirs = [REF_ROOT / s for s in slugs] if slugs else sorted(p for p in REF_ROOT.iterdir() if (p / "analise.json").exists())
+    rs = [read_json(d / "analise.json") for d in dirs if (d / "analise.json").exists()]
+    if not rs:
+        raise SystemExit("nenhuma referência analisada (rode ref-analyze)")
+    med = lambda k: round(st.median([r[k] for r in rs if r.get(k) is not None]), 1)           # noqa: E731
+    rows = "\n".join(f"| {r['slug']} | {r['dur']:.0f} | {r['cuts_per_min']} | {r['changes_per_min']} | {r['shot_median_s']} | {r['wpm']} | {r['pauses_ge_350ms']} | {r['lufs']} | {r['hook_first_3s'][:60]} |" for r in rs)
+    old = STYLE_DOC.read_text(encoding="utf-8") if STYLE_DOC.exists() else ""
+    qual = old.split("<!-- QUALITATIVO -->", 1)[1] if "<!-- QUALITATIVO -->" in old else """
+## Observações qualitativas (preenchidas pela skill `/estudo-de-referencia`, lendo as contact sheets)
+- **Legenda:** posição, tamanho, fonte, animação (palavra a palavra? destaque?), cor
+- **Motion/gráficos:** tipo (cartões, pastas, contadores...), paleta, duração de cada gráfico, como entram/saem
+- **Ritmo:** quando corta, quando muda de gráfico, o que acontece nos primeiros 3 s
+- **Áudio:** música/sfx, volume relativo
+- **O que copiar / o que NÃO copiar**
+"""
+    md = f"""# Guia de estilo (gerado de {len(rs)} referência(s) em `content/referencias/`)
+
+Medianas: **{med('cuts_per_min')} cortes duros/min** · **{med('changes_per_min')} mudanças visuais/min** · plano mediano **{med('shot_median_s')} s** · **{med('wpm')} palavras/min** · **{med('lufs')} LUFS**.
+
+| referência | s | cortes duros/min | mudanças/min | intervalo med. (s) | palavras/min | pausas >= 350 ms | LUFS | gancho (3 s) |
+|---|---|---|---|---|---|---|---|---|
+{rows}
+
+Números vêm de `app/run.py ref-analyze` (determinístico). A seção abaixo NÃO é regerada: é onde a leitura visual fica.
+<!-- QUALITATIVO -->{qual}"""
+    write_text(STYLE_DOC, md)
+    return STYLE_DOC

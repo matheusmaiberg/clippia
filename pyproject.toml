@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clippia"
+version = "0.1.0"
+description = "Clippia Open Source CLI clipping tool — extrai, transcreve e monta clipes verticais de podcasts/entrevistas"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Matheus Maiberg" }]
+keywords = ["clipping", "podcast", "ffmpeg", "whisper", "shorts", "video"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Multimedia :: Video :: Non-Linear Editor",
+]
+
+[project.urls]
+Homepage = "https://github.com/matheusmaiberg/clippia"
+Repository = "https://github.com/matheusmaiberg/clippia"
+
+[project.optional-dependencies]
+transcribe = ["faster-whisper>=1.2", "ctranslate2", "av", "onnxruntime", "numpy"]
+cutout = ["rembg", "Pillow"]
+llm = ["requests"]
+
+[project.scripts]
+clippia = "clippia:main"
+
+[tool.setuptools]
+py-modules = ["clippia"]

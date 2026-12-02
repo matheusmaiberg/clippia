@@ -1,0 +1,5 @@
+{
+  "schema": "blocked-brands/1",
+  "nota": "Marcas que NÃO podem ser ESCRITAS na tela (texto de tela, cartões, overlay): regra 12 da campanha, só o logo do Double Coverage. O nome pode ser FALADO.",
+  "marcas": ["FanDuel", "BetMGM", "HBO", "Budweiser", "UFC", "WWE", "Fathead", "Nike", "Adidas", "Reebok", "Spartan", "Team'our", "Showtime", "ESPN", "DAZN", "Top Rank", "K-1"]
+}

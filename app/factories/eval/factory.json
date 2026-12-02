@@ -1,0 +1,22 @@
+{
+  "schema": "factory/1",
+  "nome": "eval",
+  "camada": "avaliacao",
+  "descricao": "Avaliação dos métodos: gabarito prata (hit@k, erro de borda), julgamento cego e notas do usuário",
+  "entradas": [
+    "runs/<id>/moments.json",
+    "avaliacao/prata.json",
+    "avaliacao/rotulos.jsonl"
+  ],
+  "saidas": [
+    "runs/blind_<data>/julgamento_cego.md/.csv",
+    "avaliacao/rotulos.jsonl",
+    "texto no terminal"
+  ],
+  "versao": "1",
+  "comandos": [
+    "eval",
+    "blind",
+    "score"
+  ]
+}

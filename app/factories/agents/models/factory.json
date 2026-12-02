@@ -1,0 +1,24 @@
+{
+  "schema": "factory/1",
+  "nome": "models",
+  "camada": "infra",
+  "descricao": "Infra de IA (OpenRouter, só modelos gratuitos): catálogo, roteador routing/1, ping, orçamento, checagem de prompts e tarefa de fumaça com cache",
+  "entradas": [
+    "https://openrouter.ai/api/v1/models (público)",
+    "transcricao/<episodio>.aligned.json",
+    "app/prompts/*.md",
+    "OPENROUTER_API_KEY (ambiente ou .env; nunca impressa)"
+  ],
+  "saidas": [
+    "<campanha>/.cache/llm/models.json, budget.json, <sha1>.json",
+    "docs/planejamento/openrouter-modelos-free.md"
+  ],
+  "versao": "1",
+  "comandos": [
+    "llm-models-refresh",
+    "llm-ping",
+    "prompts-check",
+    "llm-budget",
+    "llm-task-smoke"
+  ]
+}

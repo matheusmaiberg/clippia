@@ -1,0 +1,125 @@
+{
+ "schema": "swarm/1",
+ "nota": "Grafo de fases do swarm. fase -> agente (modulo em agentes/) -> capacidade do roteador -> entradas (fases anteriores; 'units' e implicita) -> portao humano opcional. Uma fase so roda se as entradas existem e, apos fase com gate=true, so depois de `swarm-approve <fase>`. Fase com `soft_gate: [portao]` roda sem aprovacao em modo PROVISORIO (refaz quando o portao for aprovado); `optional: true` so roda com `swarm-run --with <fase>`. `moments` (assemble) continua exigindo a aprovacao.",
+ "params": {
+  "t_min": 0.0,
+  "top_candidates": 28,
+  "critic_batch": 10,
+  "min_votes_listed": 1,
+  "check_speakers": true,
+  "speaker_aliases": {},
+  "retention": {
+   "min_score": 0.55,
+   "dur_weight": 0.0,
+   "weights": {
+    "pace": 0.15,
+    "pauses": 0.2,
+    "fillers": 0.15,
+    "hook_density": 0.15,
+    "hook_size": 0.15,
+    "payoff": 0.2
+   }
+  },
+  "fit": {
+   "target_max": 59.5,
+   "target_min": 26.0,
+   "max_drops": 6,
+   "stretch_to": 58.0,
+   "gap_max_s": 1.5,
+   "stretch": true
+  },
+  "drafts": 3
+ },
+ "phases": [
+  {
+   "id": "episode_map",
+   "agent": "episode_map",
+   "capability": "episode_map",
+   "inputs": []
+  },
+  {
+   "id": "moment_finder",
+   "agent": "moment_finder",
+   "capability": "moments_discover",
+   "inputs": [
+    "episode_map"
+   ],
+   "params": {
+    "voters": 3,
+    "per_voter_top": 12
+   }
+  },
+  {
+   "id": "critic",
+   "agent": "critic",
+   "capability": "swarm_arbiter",
+   "inputs": [
+    "episode_map",
+    "moment_finder"
+   ],
+   "gate": true
+  },
+  {
+   "id": "moments",
+   "agent": "assemble",
+   "capability": null,
+   "inputs": [
+    "critic"
+   ]
+  },
+  {
+   "id": "fit",
+   "agent": "fit",
+   "capability": null,
+   "inputs": [
+    "episode_map",
+    "critic"
+   ],
+   "soft_gate": [
+    "critic"
+   ]
+  },
+  {
+   "id": "creator",
+   "agent": "creator",
+   "capability": "creator",
+   "inputs": [
+    "episode_map",
+    "fit"
+   ]
+  },
+  {
+   "id": "rules_reviewer",
+   "agent": "rules_reviewer",
+   "capability": "rules_review",
+   "inputs": [
+    "episode_map",
+    "fit",
+    "creator"
+   ]
+  },
+  {
+   "id": "visual_check",
+   "agent": "visual_check",
+   "capability": "vision_check",
+   "inputs": [
+    "creator"
+   ],
+   "optional": true
+  },
+  {
+   "id": "interludes",
+   "agent": "interlude_designer",
+   "capability": "interlude_plan",
+   "inputs": [
+    "creator"
+   ],
+   "optional": true,
+   "params": {
+    "candidates": 3,
+    "new_types": 3,
+    "max_clips": 1
+   }
+  }
+ ]
+}

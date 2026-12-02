@@ -1,0 +1,516 @@
+"""clip.json + receita -> <receita>.mp4 e <receita>.md na pasta do clipe; intermediários em _fontes/.
+
+Layout da pasta do clipe (raiz só com o que vai para fora):
+    <clipe>/standard.mp4  standard.md     (um par por receita: dá para renderizar várias receitas do mesmo clipe)
+    <clipe>/_fontes/clip.json             conteúdo (compartilhado entre receitas)
+    <clipe>/_fontes/standard.recipe.json  cópia da receita usada (reprodutível mesmo se a receita mudar depois)
+    <clipe>/_fontes/standard.ass  standard.filter.txt
+Nunca escreve na pasta raw.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from core.atomicio import read_json, write_json, write_text
+from core.paths import Campaign
+
+from . import advanced, captions, cards as cards_mod, compliance, graph, post, recipe as recipe_mod, resolve, scorecard, sfx_bus
+from .timeline import Timeline
+
+
+def next_clip_id(c: Campaign) -> str:
+    """Próximo id livre: C01, C02, ... O id é do SEGMENTO (o mesmo do julgamento cego) e vira a pasta cuts/C##; o nome descritivo fica no
+    clip.json. Considera pastas em cuts/ e ids já usados em runs/blind_*/chave.json, para nunca colidir."""
+    import json, re
+    nums = [int(m.group(1)) for d in (c.root / "cuts").glob("C*") if d.is_dir() and (m := re.fullmatch(r"C(\d+)", d.name))]
+    for k in (c.runs).glob("blind_*/chave.json"):
+        nums += [int(i[1:]) for i in json.loads(k.read_text(encoding="utf-8"))["itens"] if re.fullmatch(r"C\d+", i)]
+    return f"C{max(nums, default=0) + 1:02d}"
+
+
+def short_name(recipe_name: str) -> str:
+    """Compat: nome curto da receita. Use `core.naming.output_stem` para nome de saída."""
+    from core.naming import short_name as _short_name
+
+    return _short_name(recipe_name)
+
+
+def find_source(c: Campaign, spec: dict) -> Path:
+    if spec.get("source"):
+        return Path(spec["source"])
+    vids = sorted(p for p in c.raw.glob("*.mp4"))
+    if len(vids) != 1:
+        raise SystemExit(f"{len(vids)} vídeos em {c.raw}; informe 'source' no clip.json")
+    return vids[0]
+
+
+def resolve_pops(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c: Campaign) -> tuple[list[dict], list[str]]:
+    base, warns, pops = recipe["pop"], [], []
+    for p in spec.get("pops", []):
+        w_ = check_asset(recipe_mod.resolve_path(p["file"], c))
+        warns += [w_] if w_ else []
+        pops.append({"file": str(recipe_mod.resolve_path(p["file"], c)), "at": p["at"], "duration": p.get("duration", base["duration_s"]),
+                     "side": p.get("side", base["side"]), "height": p.get("height", base["height"]), "y": p.get("y", base["y"])})
+    lo, hi = min(a for a, _ in tl.segments), max(b for _, b in tl.segments)
+    for t in spec.get("triggers", []):
+        src_t = resolve.find_phrase_played(words, t["say"], tl.segments)
+        w_ = check_asset(recipe_mod.resolve_path(t["file"], c))
+        warns += [w_] if w_ else []
+        fin = None if src_t is None else tl.to_final(src_t)
+        if fin is None:
+            warns.append(f"trigger '{t['say']}' não encontrado nos trechos; pop ignorado")
+            continue
+        pops.append({"file": str(recipe_mod.resolve_path(t["file"], c)), "at": max(0.0, fin - t.get("lead_s", base["lead_s"])),
+                     "duration": t.get("duration", base["duration_s"]), "side": t.get("side", base["side"]),
+                     "height": t.get("height", base["height"]), "y": t.get("y", base["y"])})
+    return pops, warns
+
+
+def check_asset(path: Path) -> str | None:
+    """Se o arquivo está na biblioteca, exige que o manifesto o libere (licença, IA, logo). Devolve aviso se estiver fora dela."""
+    from factories.assets import manifest as M
+    from core.paths import ASSETS_ROOT
+    try:
+        rel = path.resolve().relative_to(ASSETS_ROOT.resolve()).as_posix()
+    except ValueError:
+        return f"{path.name} fora de content/assets/: sem checagem de licença/logo"
+    item = next((it for it in M.load(ASSETS_ROOT).values() if it.get("path") == rel), None)
+    if item is None:
+        raise SystemExit(f"{rel} não está no manifesto (rode assets-scan e classifique)")
+    why = M.usable(item)
+    if why:
+        raise SystemExit(f"asset bloqueado {rel}: {'; '.join(why)}")
+    return None
+
+
+def resolve_photos(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c: Campaign) -> tuple[list[dict], list[str]]:
+    """split_images -> janelas [start,end) em segundos do vídeo FINAL. 1ª foto começa em 0; as demais, na frase dita (corte seco).
+    Foto com menos de min_hold_s é descartada com aviso; gatilho não encontrado idem."""
+    imgs, warns = spec.get("split_images", []), []
+    if recipe.get("layout", {}).get("type") != "split":
+        return [], warns
+    if not imgs and recipe["layout"].get("auto_photos"):
+        from factories.assets import manifest as AM
+        from core.paths import ASSETS_ROOT
+        from . import people
+        if "split_auto" not in spec:                              # congela: biblioteca nova não muda clipe já feito
+            spec["split_auto"], spec["split_auto_warnings"] = people.plan_photos(
+                words, tl, people.load_registry(), AM.load(ASSETS_ROOT), recipe["layout"], spec.get("hook", []))
+        warns += spec.get("split_auto_warnings", [])
+        out_auto = []
+        for p in spec["split_auto"]:
+            f = recipe_mod.resolve_path(p["file"], c)
+            w_ = check_asset(f)
+            warns += [w_] if w_ else []
+            out_auto.append({**p, "file": str(f)})
+        return out_auto, warns
+    min_hold = recipe["layout"]["min_hold_s"]
+    lo, hi = min(a for a, _ in tl.segments), max(b for _, b in tl.segments)      # trechos podem estar fora de ordem (cold open)
+    starts = []
+    from factories.assets import manifest as AM, meta as AMeta
+    from core.paths import ASSETS_ROOT
+    used: set[str] = set()
+    for k, im in enumerate(imgs):
+        if "pick" in im:                              # escolha determinística pelos manifestos visuais (sem LLM)
+            pk = im["pick"]
+            res = AMeta.find(ASSETS_ROOT, AM.load(ASSETS_ROOT), AMeta.terms(" ".join(pk["q"])), folder=pk.get("folder", ""),
+                             exclude=used, limit=1)
+            if not res or res[0][0] <= 0:
+                warns.append(f"split_images[{k}] pick {pk['q']}: nenhuma imagem liberada combina; ignorada")
+                continue
+            _, rel, m = res[0]
+            foco = m["visual"]["foco"]
+            im = {**im, "file": str(ASSETS_ROOT / rel), "fit": "cover", "focus_x": foco["x"], "focus_y": foco["y"]}
+            used.add(rel)
+        f = recipe_mod.resolve_path(im["file"], c)
+        w = check_asset(f)
+        warns += [w] if w else []
+        if k == 0 or not im.get("say"):
+            at = 0.0
+        else:
+            src_t = resolve.find_phrase_played(words, im["say"], tl.segments, im.get("occurrence", 1))
+            at = None if src_t is None else tl.to_final(src_t)
+            if at is None:
+                warns.append(f"split_images[{k}] '{im['say']}' não encontrado: foto ignorada")
+                continue
+        starts.append((at, {"file": str(f), "fit": im.get("fit", "cover"), "focus_x": im.get("focus_x", 0.5), "focus_y": im.get("focus_y", 0.5)}))
+    starts.sort(key=lambda x: x[0])
+    out: list[dict] = []
+    for k, (at, d) in enumerate(starts):
+        end = starts[k + 1][0] if k + 1 < len(starts) else tl.final_dur
+        if end - at < min_hold and out:
+            warns.append(f"foto {Path(d['file']).name} em {at:.1f}s dura {end - at:.1f}s (< {min_hold}s): descartada")
+            out[-1]["end"] = end
+            continue
+        out.append({**d, "start": at, "end": end})
+    return out, warns
+
+
+def probe_video(path: Path) -> dict:
+    """Largura, altura e duração do vídeo externo (ffprobe)."""
+    import json
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", str(path)],
+                         capture_output=True, text=True, check=True).stdout
+    d = json.loads(out)
+    return {"w": int(d["streams"][0]["width"]), "h": int(d["streams"][0]["height"]), "dur": float(d["format"]["duration"])}
+
+
+def resolve_video_clips(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c: Campaign) -> tuple[list[dict], dict, list[str]]:
+    """split_videos -> trechos [start,end) em segundos do vídeo FINAL. O 1º começa em 0 (a metade de baixo nunca começa parada em imagem);
+    os demais entram `lead_s` antes da 1ª palavra de `say` (corte seco). -> (trechos, info da fonte, avisos). Erro duro (SystemExit): fonte
+    ausente, recorte fora da fonte ou fora da proporção da vaga, trecho além do fim da fonte, `say` não encontrado, nenhum trecho."""
+    sv, ly, warns = spec.get("split_videos"), recipe["layout"], []
+    if not sv or not sv.get("items"):
+        raise SystemExit("receita split-video exige split_videos.items no clip.json (ver app/ARCHITECTURE.md, contrato split_videos/1)")
+    src = sv["source"]
+    f = Path(src["file"])
+    f = f if f.is_absolute() else c.root / f
+    if not f.exists():
+        raise SystemExit(f"split_videos.source.file ausente: {f}")
+    pr = probe_video(f)
+    if len(sv["items"]) > ly["max_clips"]:
+        raise SystemExit(f"{len(sv['items'])} trechos (máx. {ly['max_clips']}): vira colagem")
+    W, PH = recipe["canvas"]["w"], recipe["canvas"]["h"] - ly["video_h"]
+    starts = []
+    for k, it in enumerate(sv["items"]):
+        cw, ch, x0, y0 = it["crop"]
+        if x0 < 0 or y0 < 0 or x0 + cw > pr["w"] or y0 + ch > pr["h"]:
+            raise SystemExit(f"split_videos.items[{k}].crop {it['crop']} sai da fonte {pr['w']}x{pr['h']}")
+        if abs(cw / ch - W / PH) > ly["aspect_tol"] * (W / PH):
+            raise SystemExit(f"split_videos.items[{k}].crop {cw}x{ch} não tem a proporção da vaga {W}x{PH} (±{ly['aspect_tol']:.0%}): ficaria esticado")
+        if k == 0:
+            at = 0.0
+        elif not it.get("say"):
+            raise SystemExit(f"split_videos.items[{k}] sem 'say': só o 1º trecho começa em 0")
+        else:
+            src_t = resolve.find_phrase_played(words, it["say"], tl.segments, it.get("occurrence", 1))
+            fin = None if src_t is None else tl.to_final(src_t)
+            if fin is None:
+                raise SystemExit(f"split_videos.items[{k}] say '{it['say']}' não encontrado nos trechos tocados")
+            at = max(0.0, fin - ly["lead_s"])
+        starts.append((at, it))
+    if any(b[0] <= a[0] for a, b in zip(starts, starts[1:])):
+        raise SystemExit("split_videos.items fora de ordem de reprodução (os 'say' precisam crescer no tempo)")
+    out = []
+    for k, (at, it) in enumerate(starts):
+        end = starts[k + 1][0] if k + 1 < len(starts) else tl.final_dur
+        need = (end - at) * tl.speed
+        if it["src_start"] < 0 or it["src_start"] + need > pr["dur"] + 0.05:
+            raise SystemExit(f"split_videos.items[{k}]: {it['src_start']:.2f}+{need:.2f}s passa do fim da fonte ({pr['dur']:.1f}s)")
+        out.append({"start": at, "end": end, "file": str(f), "src_start": float(it["src_start"]), "crop": [int(v) for v in it["crop"]],
+                    "subject": it.get("subject", ""), "evidence": it.get("evidence", ""), "r9": it.get("r9", ""), "say": it.get("say", ""),
+                    "src_end": round(it["src_start"] + need, 3), "upscale": round(W / it["crop"][0], 2)})
+    info = {"file": str(f), "w": pr["w"], "h": pr["h"], "dur": pr["dur"], "rights": src.get("rights", ""), "credit": src.get("credit", ""),
+            "logo_boxes": src.get("logo_boxes", [])}
+    return out, info, warns
+
+
+def cards_cfg(recipe: dict) -> tuple[dict | None, bool]:
+    """Config dos cartões da receita -> (cfg, overlay?). split-cards: cartão cheio na metade de baixo; `overlay_cards` (standard-cards): cartão por cima do vídeo cheio."""
+    ly = recipe.get("layout", {})
+    if ly.get("type") == "split-cards":
+        return ly, False
+    oc = recipe.get("overlay_cards")
+    return (oc, True) if oc and oc.get("enabled") else (None, False)
+
+
+def resolve_cards(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c: Campaign | None = None) -> tuple[list[dict], list[str]]:
+    """split_cards -> cartões [start,end) em segundos do vídeo FINAL. Erro duro: contrato inválido, `say` não encontrado, citação que não é fala literal do clipe.
+    Avisos: cartão curto (< min_card_s) ou longo (> max_card_s)."""
+    sc, (ly, _ov), warns = spec.get("split_cards"), cards_cfg(recipe), []
+    if ly is None:
+        raise SystemExit("esta receita não desenha cartões (split-cards ou overlay_cards)")
+    items = (sc or {}).get("items", [])
+    errs = cards_mod.validate_items(items, compliance.load_brands(campaign=c))
+    if len(items) > ly["max_cards"]:
+        errs.append(f"{len(items)} cartões (máx. {ly['max_cards']})")
+    if errs:
+        raise SystemExit("split_cards inválido: " + "; ".join(errs))
+    cs, errs = cards_mod.resolve(items, words, tl, resolve.find_phrase_played, ly["lead_s"])
+    if errs:
+        raise SystemExit("split_cards: " + "; ".join(errs))
+    played = " ".join(w["w"] for w in scorecard.played_words(words, tl))
+    for k, c in enumerate(cs):
+        if c["kind"] == "quote" and not cards_mod.quote_ok(c["title"], played):
+            raise SystemExit(f"split_cards.items[{k}] citação «{c['title']}» não é fala literal do clipe (card_citacao_inexistente)")
+        d = c["end"] - c["start"]
+        if d < ly["min_card_s"]:
+            warns.append(f"cartão {k} dura {d:.1f}s (< {ly['min_card_s']}s)")
+        if d > ly["max_card_s"]:
+            warns.append(f"cartão {k} dura {d:.1f}s (> {ly['max_card_s']}s)")
+    return cs, warns
+
+
+def make_overlay(c: Campaign, spec: dict, recipe: dict, words: list[dict], tl: Timeline, fonts: Path, rn: str, src: Path) -> tuple[Path | None, list[dict], dict]:
+    """Nível avançado: visual_plan -> tempos -> sprites -> sons -> projeto HyperFrames -> overlay.webm. -> (overlay|None, sfx extra para o grafo, info). Falha do motor = None (palco liso)."""
+    ocfg, plan = recipe["overlay"], spec.get("visual_plan")
+    if not plan:
+        raise SystemExit("receita avançada exige visual_plan no clip.json")
+    resolved = advanced.resolve(plan, words, tl)
+    errs = [f for f in advanced.validate(plan, resolved) if f["nivel"] == "ERRO"]
+    if errs:
+        raise SystemExit("visual_plan inválido: " + "; ".join(f["msg"] for f in errs))
+    proj = c.cache_dir / "hf" / f"{spec['id']}-{rn}"
+    sprites, sp_src = {}, {}
+    for name, sp in ocfg.get("sprites", {}).items():
+        f = advanced.bake_sprite(src, sp["t_src"], tuple(sp["crop"]), proj / "_bake" / f"{name}.png")
+        sp_src[name], sprites[name] = f, f"assets/sprites/{name}.png"
+    html = advanced.build_html(resolved, sprites)
+    advanced.write_project(proj, html, sp_src)
+    from core.paths import ASSETS_ROOT
+    lib = sfx_bus.synth_library(ASSETS_ROOT / "sons" / "sintetizados")
+    bus = sfx_bus.build_bus(resolved["sfx"], tl.final_dur, lib, fonts / f"{rn}.sfxbus.wav")
+    info = {"schema": "overlay/1", "engine": f"hyperframes@{advanced.HF_VERSION}", "pack": ocfg["pack"], "frames": resolved["frames"], "itens": len(resolved["items"]),
+            "cenas": [s["id"] for s in resolved["scenes"]], "sfx": bus, "avisos": resolved["warnings"]}
+    write_json(fonts / f"{rn}.motion.json", {"schema": "motion/1", "fps": advanced.FPS, "frames": resolved["frames"], "items": [
+        {"id": i["id"], "el": i["el"], "layer": i["layer"], "t_in": i["t_in"], "t_out": i["t_out"], "t_land": i["t_land"], "box": i.get("box"), "text": i.get("text", "")} for i in resolved["items"]],
+        "moves": [{"id": m["id"], "t": m["t"]} for m in resolved["moves"]], "sfx": resolved["sfx"]}, indent=1)
+    try:
+        info.update(advanced.run(proj, do_check=True, workers=ocfg.get("workers", 2), timeout=ocfg.get("timeout_s", 1500)))
+        ovl = Path(info["overlay"])
+        info["nivel_entregue"] = "N3"
+    except Exception as e:                                  # motor falhou: sai com palco liso (um nível abaixo), nunca sem MP4
+        info.update({"nivel_entregue": "N2-palco-liso", "erro": str(e)[-300:]})
+        ovl = None
+    write_json(fonts / f"{rn}.overlay.json", info, indent=1)
+    return ovl, [{"role": "bus", "file": bus["file"], "at_s": 0.0, "volume": 1.0, "skip_s": 0.0}], info
+
+
+def trim_cards(cs: list[dict], wins: list[dict], min_s: float = 1.0) -> tuple[list[dict], list[str]]:
+    """Cartão ASS nunca fica por cima de interlúdio (o ASS vem depois do overlay): começo dentro da janela -> começa quando ela acaba; fim dentro -> termina onde ela começa; < min_s -> cai."""
+    out, warns = [], []
+    for c_ in cs:
+        s0, e0 = c_["start"], c_["end"]
+        for w in wins:
+            if w["t0"] <= s0 < w["t1"]:
+                s0 = w["t1"]
+            elif s0 < w["t0"] < e0:
+                e0 = w["t0"]
+        if (s0, e0) != (c_["start"], c_["end"]):
+            warns.append(f"[card_em_interludio] cartão «{c_['title'] or c_['eyebrow']}» ajustado {c_['start']:.1f}-{c_['end']:.1f}s -> {s0:.1f}-{e0:.1f}s" if e0 - s0 >= min_s else f"[card_em_interludio] cartão «{c_['title'] or c_['eyebrow']}» descartado (cairia sob interlúdio)")
+        if e0 - s0 >= min_s:
+            out.append({**c_, "start": s0, "end": e0})
+    return out, warns
+
+
+def interlude_windows(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c: Campaign | None = None) -> tuple[list[dict], list[dict], dict]:
+    """interludes/1 -> (janelas em segundos do FINAL, achados do pré-voo, plano com limites da receita). Vazio quando a receita ou o clip não usam interlúdios."""
+    plan = spec.get("interludes")
+    if not plan or not recipe.get("interludes"):
+        return [], [], {}
+    from factories.motion import interludes as MI
+    plan = {**plan, "limits": {**recipe["interludes"], **plan.get("limits", {})}}
+    wins, fs = MI.resolve(plan, words, tl, resolve.find_phrase_played)
+    played = " ".join(w["w"] for w in scorecard.played_words(words, tl))
+    from . import people
+    fs += MI.validate(wins, plan, tl, played, compliance.load_brands(campaign=c), lambda t: " ".join(people.tok(t)), compliance.text_findings)
+    return wins, fs, plan
+
+
+def validate_interludes(c: Campaign | None, spec: dict, recipe: dict | None = None, recipe_name: str | None = None,
+                        words: list[dict] | None = None, tl: Timeline | None = None) -> tuple[list[dict], list[dict], dict]:
+    """Porta ÚNICA da validação de interlúdios: pré-voo (helpers._preflight) e render chamam isto.
+    Sem `recipe`, carrega `recipe_name` (ou spec['recipe']) com os overrides do spec — a mesma resolução do render."""
+    if recipe is None:
+        from . import recipe as recipe_mod
+        recipe = recipe_mod.load(recipe_name or spec["recipe"], spec.get("overrides"))
+    if words is None:
+        words = resolve.load_words(c, spec.get("episode", "episodio"))
+    if tl is None:
+        tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
+    return interlude_windows(spec, recipe, words, tl, c)
+
+
+def camera_face_boxes(c: Campaign) -> dict:
+    """{ref: face_box} de cameras/cameras.json (recorte automático do rosto no photo-collage)."""
+    f = c.root / "cameras" / "cameras.json"
+    return {k.lower(): v["face_box"] for k, v in read_json(f).items() if isinstance(v, dict) and v.get("face_box")} if f.exists() else {}
+
+
+def make_interludes(c: Campaign, spec: dict, recipe: dict, wins: list[dict], tl: Timeline, fonts: Path, rn: str, src: Path | None = None) -> tuple[Path | None, list[dict], dict]:
+    """Janelas -> projeto HyperFrames -> overlay.webm + barramento de sons. Falha do motor = None (o clipe sai como standard puro; nunca sem MP4).
+    photo-collage: o recorte em meio-tom sai do vídeo de origem `src` (só lido)."""
+    from factories.motion import interludes as MI
+    from core.paths import ASSETS_ROOT
+    proj = c.cache_dir / "hf" / f"{spec['id']}-{rn}"
+    wins, assets, awarns = MI.prepare_assets(wins, src, proj, camera_face_boxes(c))
+    html, cues = MI.build_html(wins, tl.final_dur)
+    MI.write_project(proj, html, assets)
+    key = MI.cache_key(html, assets)
+    cached = c.cache_dir / "interludes" / f"{key}.webm"
+    lib = sfx_bus.synth_library(ASSETS_ROOT / "sons" / "sintetizados")
+    bus = sfx_bus.build_bus(cues, tl.final_dur, lib, fonts / f"{rn}.sfxbus.wav")
+    info = {"schema": "interludes-run/1", "engine": f"hyperframes@{MI.HF_VERSION}", "janelas": [{"id": w["id"], "type": w["type"], "t0": w["t0"], "t1": w["t1"]} for w in wins], "sfx": bus}
+    if assets or awarns:
+        info.update({"sprites": sorted(assets), "avisos": awarns})
+    try:
+        if cached.exists():                                   # mesmo HTML/HF/GSAP/fonte = mesmo overlay: render pulado
+            info.update({"overlay": str(cached), "cache": "hit", "wall_s": 0.0})
+        else:
+            info.update(MI.run(proj, do_check=True, workers=recipe["interludes"].get("workers", 2), timeout=recipe["interludes"].get("timeout_s", 1500)))
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(info["overlay"], cached)
+            info.update({"overlay": str(cached), "cache": "miss"})
+        ovl, info["nivel_entregue"] = Path(info["overlay"]), "N2"
+    except Exception as e:
+        info.update({"nivel_entregue": "N1-sem-interludios", "erro": str(e)[-300:]})
+        ovl = None
+    write_json(fonts / f"{rn}.interludes.json", {k: v for k, v in info.items() if k != "check_tail"}, indent=1)
+    return ovl, [{"role": "bus", "file": bus["file"], "at_s": 0.0, "volume": 1.0, "skip_s": 0.0}], info
+
+
+def credits_for(files: list[Path]) -> list[str]:
+    """Linhas de crédito dos assets cuja licença exige atribuição (CC BY etc.); domínio público/CC0 não geram linha."""
+    from factories.assets import meta as AMeta
+    out, seen = [], set()
+    for f in files:
+        m = AMeta.load(f)
+        if m is None and f.parent.name == "recortes":                 # recorte herda a fonte da foto original
+            m = next((AMeta.load(o) for o in f.parent.parent.glob(f.stem + ".*") if o.suffix.lower() in (".jpg", ".png") and AMeta.load(o)), None)
+        src = (m or {}).get("fonte") or {}
+        lic = src.get("licenca", "")
+        if not lic or re.match(r"^(public domain|pd\b|pd-|cc0)", lic, re.I):
+            continue
+        line = f"Photo: {src.get('autor') or 'unknown'} / {src.get('site', 'Wikimedia Commons')} / {lic} ({src.get('pagina', '')})"
+        if line not in seen:
+            seen.add(line); out.append(line)
+    return out
+
+
+def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = None, dry: bool = False, version: str = "") -> dict:
+    rname_full = recipe_name or spec["recipe"]
+    recipe = recipe_mod.load(rname_full, spec.get("overrides"))
+    from core.naming import output_stem                                    # porta: um único lugar decide nomes de saída
+
+    rn = output_stem(rname_full, version)                                  # simple, simple-v1, interlude-v1...
+    segs = [tuple(s) for s in spec["segments"]]
+    for x, (a0, a1) in enumerate(segs):                      # mesmo tempo de origem tocado duas vezes tornaria triggers/fotos ambíguos
+        for b0, b1 in segs[x + 1:]:
+            if a0 < b1 and b0 < a1:
+                raise SystemExit(f"trechos {a0:.2f}-{a1:.2f} e {b0:.2f}-{b1:.2f} se sobrepõem na origem (unidade repetida?)")
+    tl = Timeline(segs, recipe["speed"])
+    words = resolve.load_words(c, spec.get("episode", "episodio"))
+    src = find_source(c, spec)
+    fonts = out_dir / "_fontes"
+    fonts.mkdir(parents=True, exist_ok=True)
+
+    cr = recipe["cut_rules"]
+    warns = []
+    if not (cr["min_total_s"] <= tl.final_dur <= cr["max_total_s"]):
+        warns.append(f"duração final {tl.final_dur:.1f}s fora de [{cr['min_total_s']}, {cr['max_total_s']}]")
+    wm = recipe_mod.resolve_path(recipe["watermark"]["file"], c) if recipe["watermark"].get("file") else None
+    if wm is None or not wm.exists():
+        raise SystemExit(f"marca d'água ausente ({wm}): a campanha reprova clipe sem ela")
+    sfx = [{**s, "file": str(recipe_mod.resolve_path(s["file"], c))} for s in spec.get("sfx", recipe["sfx"])]
+    for s in sfx:
+        if not Path(s["file"]).exists():
+            raise SystemExit(f"sfx ausente: {s['file']}")
+    pops, w2 = resolve_pops(spec, recipe, words, tl, c)
+    warns += w2
+    if recipe["pop"].get("enabled", True) and spec.get("auto_people", recipe["pop"].get("auto_people", False)):
+        from factories.assets import manifest as AM
+        from core.paths import ASSETS_ROOT
+        from . import people
+        if "people_pops" not in spec:                              # congela: biblioteca nova não muda clipe já feito
+            skip = set()
+            for x in list(spec.get("pops", [])) + list(spec.get("triggers", [])):
+                try:
+                    skip.add(recipe_mod.resolve_path(x["file"], c).resolve().relative_to(ASSETS_ROOT.resolve()).as_posix())
+                except ValueError:
+                    pass
+            spec["people_pops"], spec["people_warnings"] = people.plan_pops(
+                words, tl, people.load_registry(), AM.load(ASSETS_ROOT), recipe["pop"], skip, [(p["at"], p["at"] + p["duration"]) for p in pops],
+                overlay=spec.get("hook", []))
+        warns += spec.get("people_warnings", [])
+        for p in spec["people_pops"]:
+            w_ = check_asset(recipe_mod.resolve_path(p["file"], c))
+            warns += [w_] if w_ else []
+            pops.append({**p, "file": str(recipe_mod.resolve_path(p["file"], c))})
+    if pops and not recipe["pop"].get("enabled", True):
+        warns.append(f"receita {rn} desliga o pop: {len(pops)} pop(s) do clip.json ignorados")
+        pops = []
+    for p in pops:
+        if not Path(p["file"]).exists():
+            raise SystemExit(f"pop ausente: {p['file']}")
+
+    photos, w3 = resolve_photos(spec, recipe, words, tl, c)
+    warns += w3
+    vclips, vsrc = [], {}
+    if recipe.get("layout", {}).get("type") == "split-video":
+        vclips, vsrc, w4 = resolve_video_clips(spec, recipe, words, tl, c)
+        warns += w4
+    cs = []
+    iwins, ifs, _ = validate_interludes(c, spec, recipe=recipe, words=words, tl=tl)
+    cwins: list[dict] = []
+    if any(f["nivel"] == "ERRO" for f in ifs):
+        raise SystemExit("interlúdios inválidos: " + "; ".join(f"[{f['codigo']}] {f['msg']}" for f in ifs if f["nivel"] == "ERRO"))
+    warns += [f"[{f['codigo']}] {f['msg']}" for f in ifs]
+    ccfg, cov = cards_cfg(recipe)
+    if ccfg and spec.get("split_cards"):
+        cs, w5 = resolve_cards(spec, recipe, words, tl, c)
+        warns += w5
+        cs, wtrim = trim_cards(cs, iwins)
+        warns += wtrim
+        if recipe.get("interludes", {}).get("cards_motion"):          # cartão de motion nunca fica na tela mais que max_card_s (um card de 20 s vira papel de parede)
+            mx = float(ccfg.get("max_card_s", 5.0))
+            for c_ in cs:
+                if c_["end"] - c_["start"] > mx + 1e-6:
+                    warns.append(f"[card_longo] cartão «{c_['title'] or c_['eyebrow']}» encurtado {c_['end'] - c_['start']:.1f}s -> {mx:.1f}s")
+                    c_["end"] = c_["start"] + mx
+        if recipe.get("interludes", {}).get("cards_motion"):         # cartão vira overlay de motion (mesmo idioma visual dos interlúdios) em vez de ASS
+            for k, c_ in enumerate(cs):
+                cwins.append({"id": f"c{k}", "type": "lower-card@1", "t0": c_["start"], "t1": c_["end"], "dur": c_["end"] - c_["start"],
+                              "params": {k2: c_[k2] for k2 in ("kind", "eyebrow", "title", "from", "to") if k2 in c_}})
+            cs = []
+    ass_name = f"{rn}.ass"
+    fixes = (spec.get("visual_plan") or {}).get("caption_fixes", {}) if recipe.get("overlay") else {}
+    words_cap = advanced.apply_caption_fixes(words, fixes)
+    write_text(fonts / ass_name, captions.build_ass(words_cap, tl, recipe, spec.get("hook", []),
+                                                   cards_mod.style_lines(recipe["captions"]["font"]) if cs else None,
+                                                   cards_mod.ass_events(cs, tl.speed, recipe["canvas"]["w"], ccfg["card_top"], ccfg["card_h"], cov) if cs else None))
+    ovl, ometa = None, {}
+    if recipe.get("overlay", {}).get("engine") == "hyperframes":
+        ovl, bus_sfx, ometa = make_overlay(c, spec, recipe, words, tl, fonts, rn, src)
+        sfx = sfx + bus_sfx
+        warns += [f"overlay: {a}" for a in ometa.get("avisos", [])] + ([f"overlay caiu para {ometa['nivel_entregue']}: {ometa.get('erro', '')[:120]}"] if ometa.get("nivel_entregue") != "N3" else [])
+    if iwins or cwins:
+        ovl, bus_sfx, ometa = make_interludes(c, spec, recipe, sorted(iwins + cwins, key=lambda w: w["t0"]), tl, fonts, rn, src)
+        sfx = sfx + bus_sfx
+        if ometa.get("nivel_entregue") != "N2":
+            warns.append(f"interlúdios caíram para {ometa['nivel_entregue']}: {ometa.get('erro', '')[:120]}")
+    plan = graph.build(recipe, spec, tl, src, ass_name, wm, pops, sfx, spec.get("cameras", []), photos, vclips, ovl)
+    write_text(fonts / f"{rn}.filter.txt", plan.filter)
+    write_json(fonts / ("clip.json" if not version else f"clip-{version}.json"), spec, indent=1)
+    write_json(fonts / f"{rn}.clip.json", spec, indent=1)                      # o conteúdo EXATO desta saída (versões de receitas diferentes não se sobrescrevem)
+    write_json(fonts / f"{rn}.recipe.json", recipe, indent=1)
+
+    enc, mp4 = recipe["encode"], (out_dir / f"{rn}.mp4").resolve()
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y"]
+    for a in plan.inputs:
+        cmd += a
+    cmd += ["-/filter_complex", f"{rn}.filter.txt", "-map", "[v]", "-map", plan.audio_label, "-c:v", "libx264",
+            "-preset", enc["preset"], "-crf", str(enc["crf"]), "-pix_fmt", "yuv420p", "-r", str(recipe["canvas"]["fps"]),
+            "-c:a", "aac", "-b:a", enc["audio_bitrate"], "-movflags", "+faststart", str(mp4)]
+    info = {"photos": [(round(p["start"], 2), round(p["end"], 2), Path(p["file"]).name) for p in photos], "recipe": rname_full, "mp4": str(mp4), "final_dur": tl.final_dur, "warnings": warns, "pops": len(pops),
+            "videos": [(round(v["start"], 2), round(v["end"], 2), v["src_start"], v["src_end"]) for v in vclips],
+            "cards": [(round(c["start"], 2), round(c["end"], 2), c["kind"], c["title"] or c["eyebrow"]) for c in cs], "overlay": ometa}
+    if dry:
+        return info
+    t0 = time.perf_counter()
+    rc = subprocess.call(cmd, cwd=fonts)
+    if rc != 0:
+        raise SystemExit(f"ffmpeg saiu com código {rc}")
+    cred = credits_for([Path(p["file"]) for p in pops] + [Path(p["file"]) for p in photos])
+    if vsrc.get("credit"):
+        cred.append(f"Video: {vsrc['credit']}")
+    post_md = out_dir / "post.md"                                   # texto de postagem: UM por clipe (não por versão de vídeo); o render só cria se ainda não existir
+    if not post_md.exists():
+        write_text(post_md, post.make_md(spec, recipe, rn, tl.final_dur, segs, cred))
+    if cred:                                                        # créditos de imagem variam por vídeo: ficam ao lado do spec dele
+        write_text(fonts / f"{rn}.creditos.txt", "\n".join(cred))
+    info["wall_s"] = round(time.perf_counter() - t0, 1)
+    return info

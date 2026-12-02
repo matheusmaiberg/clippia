@@ -1,0 +1,449 @@
+"""Pré-voo do clipe: lê o roteiro como um espectador FRIO (sem contexto) antes de renderizar, e acusa o que confunde.
+
+Nasceu do caso C22 (Foreman x Ali): o corte mantinha "I was always an Ali fan" e cortava "he was the bad guy / Ali was the good guy";
+o "him" de "by the time I had fought him" passava a apontar para o Ali, e o texto da tela dizia Foreman. Ninguém checou os pronomes.
+
+Parte determinística (aqui, zero tokens): monta o ROTEIRO tocado (tempo final, quem fala, frase) e roda checagens:
+  - pronome (he/him/she/they...) sem pessoa nomeada antes;
+  - referente AMBÍGUO: duas ou mais pessoas nomeadas antes do pronome (a regra Ali x Foreman);
+  - começa no meio da conversa (1ª fala conjunção/resposta sem pergunta do host);
+  - o hook de tela cita pessoa que o roteiro nunca confirma;
+  - palavrão, patrocínio, referência interna (lista curada em REFERENCIAS_INTERNAS).
+A parte que exige leitura (o espectador frio entende SOBRE QUEM/O QUÊ é? falta contexto? o gancho se cumpre?) fica na skill
+`clip-preflight`, que consome o preflight.md gerado aqui.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from . import people
+from .timeline import Timeline
+
+PRONOUNS = {"he", "him", "his", "she", "her", "hers"}      # só singular: "they/them" referem grupos
+PROFANITY = re.compile(r"\b(?:fuck\w*|shit\w*|bitch\w*|asshole|dick|pussy|nigg\w+)\b|\bBS\b", re.I)
+SPONSOR = re.compile(r"promo code|fathead|doublecoverage\d+|use (?:our |the )?code|\bodds\b|sportsbook", re.I)
+REFERENCIAS_INTERNAS = {          # trecho -> o que o espectador precisa saber para entender
+    "rumble in the jungle": "luta Ali x Foreman (1974)", "thrilla": "luta Ali x Frazier", "the greatest": "apelido do Muhammad Ali",
+}
+OPENERS = re.compile(r"^(?:and|but|so|because|which|then|yeah|well|like|or)\b", re.I)
+DEFAULT_SPEAKERS = {960.0: "BRIGGS", 750.0: "ZACH"}
+
+
+def speaker_at(cameras: list[list[float]], t: float, names: dict[float, str]) -> str:
+    for a, b, cx in cameras:
+        if a - 1e-6 <= t <= b + 1e-6:
+            return names.get(float(cx), "?")
+    return "?"
+
+
+def build_script(spec: dict, words: list[dict], tl: Timeline, names: dict[float, str] = DEFAULT_SPEAKERS) -> list[dict]:
+    """Frases tocadas, na ordem de reprodução: [{t (s finais), speaker, text, words}]."""
+    lines: list[dict] = []
+    for a, b in tl.segments:
+        ws = [w for w in words if w["s"] >= a - 0.02 and w["s"] < b - 0.01 and w["e"] <= b + 0.1]
+        cur: list[dict] = []
+        for w in ws:
+            cur.append(w)
+            if w["w"].strip()[-1:] in ".?!":
+                lines.append(_line(cur, spec, tl, names)); cur = []
+        if cur:
+            lines.append(_line(cur, spec, tl, names))
+    return lines
+
+
+def _line(ws: list[dict], spec: dict, tl: Timeline, names: dict[float, str]) -> dict:
+    t = tl.to_final(ws[0]["s"]) or 0.0
+    return {"t": round(t, 1), "speaker": speaker_at(spec.get("cameras", []), ws[0]["s"], names),
+            "text": " ".join(w["w"].strip() for w in ws), "words": ws}
+
+
+def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], window_s: float = 12.0) -> list[dict]:
+    """Achados: [{nivel: 'ERRO'|'AVISO', codigo, t, msg}]. ERRO = não renderizar sem decisão humana."""
+    out: list[dict] = []
+    named: list[tuple[float, str]] = [(0.0, pid) for pid, _ in people.overlay_mentions(overlay, registry)]
+    from .scorecard import GUEST_NAMES                         # o convidado também é pessoa nomeada (fala ou tela), mesmo fora do registro de fotos
+    if any(g in " ".join(people.tok(" ".join(overlay))) for g in GUEST_NAMES):
+        named.append((0.0, "convidado"))
+    pron_seen = False
+    for ln in script:
+        toks = people.tok(ln["text"])
+        # nomeações dentro da própria frase valem a partir do ponto em que aparecem
+        line_named: list[tuple[int, int, str]] = []
+        for pid, p in registry.items():
+            for n in p["nomes"]:
+                nt = people.tok(n)
+                for k in range(len(toks) - len(nt) + 1):
+                    if nt and toks[k:k + len(nt)] == nt:
+                        line_named.append((k, k + len(nt), pid))
+                        if pid not in {x for _, x in named}:
+                            named.append((ln["t"], pid))
+        if any(g in " ".join(toks) for g in GUEST_NAMES) and "convidado" not in {x for _, x in named}:
+            named.append((ln["t"], "convidado"))
+        distinct = {pid for t, pid in named if t <= ln["t"] + 0.01}
+        # "I haven't spoken to Joshua, but he..." tem o antecedente na própria frase: não é ambíguo.
+        pron_idx = next((k for k, t in enumerate(toks) if t in PRONOUNS), None)
+        explicit = {pid for _, end, pid in line_named if pron_idx is not None and end <= pron_idx}
+        if len({pid for _, _, pid in line_named}) == 1 and explicit:
+            distinct = explicit
+        has_pron = [t for t in toks if t in PRONOUNS]
+        if has_pron and (ln["t"] <= window_s or len(distinct) >= 2):
+            if not distinct and not pron_seen:
+                out.append({"nivel": "ERRO", "codigo": "pronome_sem_referente", "t": ln["t"],
+                            "msg": f"«{ln['text'][:70]}»: '{has_pron[0]}' sem nenhuma pessoa nomeada antes (fala nem texto de tela)"})
+            elif len(distinct) >= 2:
+                out.append({"nivel": "ERRO", "codigo": "referente_ambiguo", "t": ln["t"],
+                            "msg": f"«{ln['text'][:70]}»: '{has_pron[0]}' pode ser {' ou '.join(sorted(distinct))}"})
+        pron_seen = pron_seen or bool(has_pron)
+        if PROFANITY.search(ln["text"]):
+            out.append({"nivel": "AVISO", "codigo": "palavrao", "t": ln["t"], "msg": f"palavrão na legenda: «{ln['text'][:60]}»"})
+        if SPONSOR.search(ln["text"]):
+            out.append({"nivel": "ERRO", "codigo": "patrocinio", "t": ln["t"], "msg": f"leitura de patrocinador: «{ln['text'][:60]}»"})
+        for k, why in REFERENCIAS_INTERNAS.items():
+            if k in ln["text"].lower():
+                out.append({"nivel": "AVISO", "codigo": "referencia_interna", "t": ln["t"], "msg": f"exige conhecer: {why}"})
+    spoken = [ln for ln in script if ln["speaker"] != "?"]
+    first_non_hook = script[1] if len(script) > 1 else None
+    if first_non_hook and OPENERS.match(first_non_hook["text"]):
+        out.append({"nivel": "AVISO", "codigo": "comeca_no_meio", "t": first_non_hook["t"],
+                    "msg": f"a fala depois do gancho começa no meio da conversa: «{first_non_hook['text'][:60]}»"})
+    said = {pid for _, pid in named}
+    for pid, _ in people.overlay_mentions(overlay, registry):
+        txt = " ".join(ln["text"] for ln in script).lower()
+        if not any(n in txt for n in registry[pid]["nomes"]):
+            out.append({"nivel": "AVISO", "codigo": "tela_cita_quem_ninguem_fala", "t": 0.0,
+                        "msg": f"o texto de tela cita {pid}, mas o roteiro falado nunca diz o nome"})
+    return out
+
+
+def crop_window(recipe: dict, cx: float) -> tuple[float, float, float, float]:
+    """Janela da ORIGEM que aparece no vídeo, normalizada 0..1 (x0, y0, x1, y1), no maior zoom-out possível (conservador).
+    standard: recorte 9:16 de altura cheia. split: janela 900 x 800 da origem acima da cintura (escala 1,2, âncora y)."""
+    cv, ly = recipe["canvas"], recipe.get("layout", {"type": "standard"})
+    sw, sh = cv["source_w"], ly.get("src_h", 1080)
+    if ly["type"] in ("split", "split-video", "split-cards", "split-stage"):
+        w, h = cv["w"] / ly["scale"], ly["video_h"] / ly["scale"]
+        y0 = min(max(ly["anchor_y_src"] - h / 2, 0), sh - h)
+    else:
+        w, h, y0 = sh * cv["w"] / cv["h"], sh, 0.0
+    x0 = min(max(cx - w / 2, 0), sw - w)
+    return x0 / sw, y0 / sh, (x0 + w) / sw, (y0 + h) / sh
+
+
+def logo_findings(spec: dict, tl: Timeline, recipe: dict, cam_cfg: dict) -> list[dict]:
+    """Regra 12 (só o logo do Double Coverage): cruza a janela visível de cada tomada com as caixas de logo da câmera (cameras.json)."""
+    out: list[dict] = []
+    by_cx = {float(v["cx"]): (k, v) for k, v in cam_cfg.items() if v.get("kind") != "ad"}
+    for a, b, cx in spec.get("cameras", []):
+        cid, cfg = by_cx.get(float(cx), (None, None))
+        if not cfg:
+            continue
+        x0, y0, x1, y1 = crop_window(recipe, float(cx))
+        for lg in cfg.get("logo_boxes", []):
+            bx0, by0, bx1, by1 = lg["box"]
+            if x0 < bx1 and bx0 < x1 and y0 < by1 and by0 < y1:
+                ta, tb = tl.to_final(a), tl.to_final(b)
+                if ta is None or tb is None:
+                    continue
+                out.append({"nivel": "ERRO", "codigo": "logo_no_quadro", "t": ta,
+                            "msg": f"{lg['nome']} aparece no quadro ({cid}, {ta:.1f}-{tb:.1f}s) com a receita {recipe['name']}: regra 12"})
+    return out
+
+
+def photo_findings(photos: list[dict], plan_warnings: list[str]) -> list[dict]:
+    out = [{"nivel": "AVISO", "codigo": "foto_split", "t": 0.0, "msg": w} for w in plan_warnings]
+    if not photos:
+        out.append({"nivel": "ERRO", "codigo": "split_sem_foto", "t": 0.0, "msg": "o split precisa de foto: nenhuma foto liberada para este clipe"})
+    for p in photos:
+        if p.get("person") == "generica":
+            out.append({"nivel": "AVISO", "codigo": "foto_generica", "t": p["start"], "msg": "foto genérica de boxe, sem relação direta com o trecho"})
+        if p.get("end", 0) - p.get("start", 0) > 12:
+            out.append({"nivel": "AVISO", "codigo": "foto_parada_demais", "t": p["start"], "msg": f"a mesma foto fica {p['end'] - p['start']:.0f}s na tela"})
+    return out
+
+
+def video_findings(vclips: list[dict], vsrc: dict, ly: dict) -> list[dict]:
+    """Metade de baixo em VÍDEO de terceiros (split-video). ERRO: nenhum trecho; começa sem vídeo; recorte encosta numa caixa de logo da fonte
+    (regra 12); trecho marcado como imagem negativa (regra 9). AVISO: direitos de terceiros, trecho curto/longo, sem evidência, regra 9 não
+    revisada, ampliação grande."""
+    out: list[dict] = []
+    if not vclips:
+        return [{"nivel": "ERRO", "codigo": "split_sem_video", "t": 0.0, "msg": "o split-video precisa de ao menos um trecho de vídeo (split_videos)"}]
+    if vsrc.get("rights", "") not in ("own", "licensed"):
+        out.append({"nivel": "AVISO", "codigo": "video_terceiros", "t": 0.0,
+                    "msg": f"vídeo de terceiros ({vsrc.get('credit') or 'sem crédito'}): sem licença; risco de Content ID/bloqueio. Testar em uma plataforma antes de levar às outras"})
+    if vclips[0]["start"] > 0.01:
+        out.append({"nivel": "ERRO", "codigo": "split_comeca_sem_video", "t": 0.0, "msg": "a metade de baixo precisa ter vídeo desde 0 s"})
+    for v in vclips:
+        t0, dur = v["start"], v["end"] - v["start"]
+        cw, ch, x0, y0 = v["crop"]
+        for lg in vsrc.get("logo_boxes", []):
+            bx0, by0, bx1, by1 = lg["box"]
+            if x0 < bx1 and bx0 < x0 + cw and y0 < by1 and by0 < y0 + ch:
+                out.append({"nivel": "ERRO", "codigo": "video_logo_no_crop", "t": t0,
+                            "msg": f"o recorte {v['crop']} (fonte {v['src_start']:.1f}s) inclui {lg['nome']}: regra 12 (só o logo do Double Coverage)"})
+        if dur < ly["min_clip_s"]:
+            out.append({"nivel": "AVISO", "codigo": "video_curto", "t": t0, "msg": f"trecho de {dur:.1f}s (< {ly['min_clip_s']}s): troca rápida demais"})
+        if dur > ly["max_clip_s"]:
+            out.append({"nivel": "AVISO", "codigo": "video_longo", "t": t0, "msg": f"trecho de {dur:.1f}s (> {ly['max_clip_s']}s): imagem parada demais"})
+        if not v.get("evidence"):
+            out.append({"nivel": "AVISO", "codigo": "video_sem_evidencia", "t": t0, "msg": f"trecho {v['src_start']:.1f}s sem 'evidence': por que ele prova a fala?"})
+        if v.get("r9") == "negativo":
+            out.append({"nivel": "ERRO", "codigo": "imagem_negativa", "t": t0, "msg": f"trecho {v['src_start']:.1f}s marcado como imagem negativa do convidado (regra 9)"})
+        elif v.get("r9") != "ok":
+            out.append({"nivel": "AVISO", "codigo": "video_r9_nao_revisado", "t": t0, "msg": f"trecho {v['src_start']:.1f}s sem r9='ok': revise os quadros (convidado apanhando/caído?)"})
+        if v.get("upscale", 1) > ly["max_upscale"]:
+            out.append({"nivel": "AVISO", "codigo": "video_ampliado", "t": t0, "msg": f"recorte ampliado {v['upscale']:.1f}x (> {ly['max_upscale']}x): imagem macia"})
+    return out
+
+
+def hook_findings(ws_final: list[dict], screen_text: list[str], registry: dict[str, dict]) -> list[dict]:
+    """Gancho dos 3 s iniciais (fala + texto de tela/cartão 1). Só AVISO: não há dado de views que justifique bloquear.
+    gancho_fraco: nenhum traço (número, extremo, conflito, citação, pergunta, sujeito) ou abre com marcador de setup.
+    gancho_sem_sujeito: nem a fala nem a tela nomeiam de quem/do quê é o vídeo."""
+    from . import scorecard
+    text = scorecard.hook_text(ws_final)
+    feats = scorecard.hook_features(text + " " + " ".join(screen_text[:2]), screen_text, registry)
+    out = []
+    core = [f for f in feats if not f.startswith("sujeito")]
+    if not core or scorecard.SETUP_OPENERS.match(text.strip()):
+        out.append({"nivel": "AVISO", "codigo": "gancho_fraco", "t": 0.0,
+                    "msg": f"os 3 s iniciais «{text[:70]}» têm traços {feats or 'nenhum'}" + (" e abrem com marcador de setup" if scorecard.SETUP_OPENERS.match(text.strip()) else "")})
+    if "sujeito_falado" not in feats and "sujeito_tela" not in feats:
+        out.append({"nivel": "AVISO", "codigo": "gancho_sem_sujeito", "t": 0.0, "msg": "nem a fala nem o texto de tela dos 3 s iniciais dizem de QUEM é o vídeo"})
+    return out
+
+
+def cards_markdown(cards: list[dict]) -> str:
+    rows = "\n".join(f"- {c['start']:.1f}-{c['end']:.1f}s · {c['kind']} · {c.get('eyebrow', '')} | {c.get('title') or (str(c.get('from')) + '→' + str(c.get('to')))}" for c in cards)
+    return "\n## Cartões da metade de baixo (split-cards)\n" + (rows or "- nenhum") + "\n"
+
+
+def to_markdown(spec: dict, script: list[dict], fs: list[dict], pops: list[dict], final_dur: float, photos: list[dict] | None = None,
+                changes: list[dict] | None = None, vclips: list[dict] | None = None, cards: list[dict] | None = None) -> str:
+    rows = "\n".join(f"| {l['t']:>5.1f} | {l['speaker']} | {l['text']} |" for l in script)
+    fl = "\n".join(f"- **{f['nivel']}** `{f['codigo']}` ({f['t']:.1f}s): {f['msg']}" for f in fs) or "- nenhum achado determinístico"
+    pp = "\n".join(f"- {p.get('said', '?')} -> {Path(p['file']).name} em {p['at']:.1f}s" for p in pops) or "- nenhum"
+    ch = ""
+    if changes:
+        ch = "\n## Frases alteradas pelo corte (origem -> tocado): ler antes de aprovar\n" + "\n".join(
+            f"- `{c['uid']}` «{c['origem'][:110]}» -> «{c['tocado'][:110]}»" + (f"  **perdeu {c['perdeu_protegida']}**" if c["perdeu_protegida"] else "") for c in changes) + "\n"
+    ph = ""
+    if photos is not None:
+        ph = "\n## Fotos da metade de baixo (split)\n" + ("\n".join(
+            f"- {p['start']:.1f}-{p['end']:.1f}s · {p.get('person', '?')} ({p.get('why', 'manual')}) · {Path(p['file']).name}" for p in photos) or "- nenhuma") + "\n"
+    if vclips is not None:
+        ph += "\n## Vídeos da metade de baixo (split-video)\n" + ("\n".join(
+            f"- {v['start']:.1f}-{v['end']:.1f}s · fonte {v['src_start']:.1f}-{v['src_end']:.1f}s · {v.get('subject', '?')} · r9={v.get('r9') or '?'} · {v.get('evidence', '')[:100]}"
+            for v in vclips) or "- nenhum") + "\n"
+    if cards is not None:
+        ph += cards_markdown(cards)
+    return f"""# Pré-voo · {spec.get('id', '')} {spec.get('nome', '')}
+
+Duração final {final_dur:.1f} s · texto na tela: {' / '.join(spec.get('hook', [])) or '(nenhum)'} · título: {spec.get('title', '')}
+
+## Roteiro como o espectador vê (ordem de reprodução)
+| t (s) | quem | fala |
+|---|---|---|
+{rows}
+
+## Fotos que deslizam
+{pp}
+{ph}{ch}
+## Achados determinísticos
+{fl}
+
+## Para a revisão com a skill `clip-preflight`
+Responda, lendo SÓ o roteiro acima (como alguém que nunca viu o podcast): 1) Sobre quem/o quê é o vídeo, em uma frase? 2) Cada
+"he/him/they" aponta para quem? 3) O que o espectador precisa saber de fora? 4) O gancho se cumpre no final? 5) Algum trecho faz o
+convidado ou o podcast parecer mal? Se qualquer resposta for incerta, o corte precisa mudar (cortar, trazer o contexto ou nomear).
+"""
+
+
+# ---------------------------------------------------------------- guardas de sentido e de emenda (corte dentro da frase)
+from collections import Counter  # noqa: E402
+
+PROTECTED = {"not", "never", "no", "nah", "but", "although", "though", "if", "unless", "thought", "think", "guess", "felt",
+             "said", "only", "except", "nobody", "nothing", "without", "maybe", "probably"}
+ORPHAN = re.compile(r"^(?:excuse me|i mean|sorry|anyway|like i said|as i said)\b", re.I)
+
+
+def is_protected(tok: str) -> bool:
+    return tok in PROTECTED or tok.endswith("n't") or any(ch.isdigit() for ch in tok)
+
+
+def played_words(words: list[dict], segs: list[tuple[float, float]]) -> set[int]:
+    got = set()
+    for a, b in segs:
+        for k, w in enumerate(words):
+            if w["s"] >= a - 0.02 and w["s"] < b - 0.01 and w["e"] <= b + 0.1:
+                got.add(k)
+    return got
+
+
+def sentence_changes(words: list[dict], idx, segs: list[tuple[float, float]]) -> tuple[list[dict], list[dict]]:
+    """Frases (unidades) tocadas só em parte: -> (achados, tabela origem -> tocado). Ressalva/negação/número/condição que SAI é ERRO."""
+    played = played_words(words, segs)
+    fs, rows = [], []
+    for u in idx.units:
+        ids = range(u.w0, u.w1 + 1)
+        got = [k for k in ids if k in played]
+        if not got or len(got) == len(ids):
+            continue
+        if sum(words[k]["e"] - words[k]["s"] for k in got) < 0.15:        # sobra de palavra na borda (tempo do Whisper), não é frase tocada
+            continue
+        orig_p = Counter(t for k in ids for t in people.tok(words[k]["w"]) if is_protected(t))
+        play_p = Counter(t for k in got for t in people.tok(words[k]["w"]) if is_protected(t))
+        lost = orig_p - play_p
+        orig_txt = " ".join(words[k]["w"].strip() for k in ids)
+        play_txt = " ".join(words[k]["w"].strip() for k in got)
+        rows.append({"uid": u.uid, "origem": orig_txt, "tocado": play_txt, "perdeu_protegida": sorted(lost.elements())})
+        if lost:
+            fs.append({"nivel": "ERRO", "codigo": "ressalva_cortada", "t": 0.0,
+                       "msg": f"{u.uid}: o corte tira {sorted(lost.elements())} de «{orig_txt[:80]}» (fica «{play_txt[:60]}»): pode mudar o sentido"})
+    return fs, rows
+
+
+def seam_findings(levels: list[dict], thr_db: float, segs: list[tuple[float, float]] | None = None, words: list[dict] | None = None,
+                  aligned: bool = False) -> list[dict]:
+    """Emenda em fala. Com palavras alinhadas (±20 ms), corte EXATAMENTE em fronteira de palavra sem pausa é só AVISO ('emenda_sem_pausa': fala
+    contínua emendada; confira de ouvido); corte no meio de palavra continua sendo ERRO."""
+    out = []
+    seams = [(a[1], b[0]) for a, b in zip(segs or [], (segs or [])[1:]) if abs(a[1] - b[0]) >= 0.03]
+    for lv in levels:
+        worst = min(lv["fim_db"], lv["inicio_db"])          # emenda ruim = fala DOS DOIS lados; um lado em silêncio já é junção limpa
+        if worst <= thr_db:
+            continue
+        at_boundary = False
+        if aligned and words and lv["emenda"] < len(seams):
+            end_t, start_t = seams[lv["emenda"]]
+            at_boundary = any(abs(w["e"] - end_t) <= 0.03 for w in words) and any(abs(w["s"] - start_t) <= 0.03 for w in words)
+        if at_boundary:
+            out.append({"nivel": "AVISO", "codigo": "emenda_sem_pausa", "t": 0.0,
+                        "msg": f"emenda {lv['emenda'] + 1}: fala contínua emendada em fronteira de palavra ({lv['fim_db']:.0f}/{lv['inicio_db']:.0f} dB): confira de ouvido"})
+        else:
+            out.append({"nivel": "ERRO" if worst > thr_db + 15 else "AVISO", "codigo": "emenda_em_fala", "t": 0.0,
+                        "msg": f"emenda {lv['emenda'] + 1}: energia {lv['fim_db']:.0f}/{lv['inicio_db']:.0f} dB (limite {thr_db:.0f}): corte em cima de fala"})
+    return out
+
+
+def structural_findings(script: list[dict], segs: list[tuple[float, float]], words: list[dict], final_dur: float) -> list[dict]:
+    out = []
+    seg_starts = [a for a, _ in segs[1:]]
+    for ln in script:
+        if ln["words"] and any(abs(ln["words"][0]["s"] - a) < 0.3 for a in seg_starts) and ORPHAN.match(ln["text"]):
+            out.append({"nivel": "AVISO", "codigo": "marcador_orfao", "t": ln["t"], "msg": f"«{ln['text'][:50]}» abre um trecho emendado: o que ele corrige foi cortado"})
+    seams = [(a, b) for (_, a), (b, _) in zip(segs, segs[1:]) if abs(a - b) >= 0.03]
+    for (a_end, b_start) in seams:
+        near = [w for w in words if abs(w["e"] - a_end) < 0.25 or abs(w["s"] - b_start) < 0.25]
+        weak = [w["w"].strip() for w in near if w.get("p", 1) < 0.6 or w["e"] - w["s"] < 0.06]
+        if weak:
+            out.append({"nivel": "AVISO", "codigo": "corte_em_palavra_incerta", "t": 0.0, "msg": f"emenda perto de palavra duvidosa do Whisper: {weak[:3]}"})
+    if len(seams) > 6 or (final_dur > 0 and len(seams) > final_dur / 4):
+        out.append({"nivel": "AVISO", "codigo": "emendas_demais", "t": 0.0, "msg": f"{len(seams)} emendas em {final_dur:.0f}s (máx. 6 e 1 a cada 4 s): pode soar picotado"})
+    return out
+
+
+def camera_findings(segments: list[tuple[float, float]], cameras: list, tem_referencias: bool) -> list[dict]:
+    """Avisa quando um trecho tocado não tem janela de câmera (camera.plan não foi aplicado ao clip.json).
+    `cameras` e `segments` estão em segundos da ORIGEM (contrato de camera.plan)."""
+    if not tem_referencias:
+        return []
+    if not cameras:
+        return [{"nivel": "AVISO", "codigo": "sem_janela_camera", "t": 0.0,
+                 "msg": "cameras.json existe mas o clip.json não tem janelas de câmera: camera.plan não foi aplicado"}]
+    out = []
+    for i, (s0, s1) in enumerate(segments):
+        if s1 <= s0:
+            continue
+        coberto = sum(max(0.0, min(s1, b) - max(s0, a)) for a, b, *_ in cameras)
+        if coberto < (s1 - s0) * 0.9:
+            out.append({"nivel": "AVISO", "codigo": "sem_janela_camera", "t": 0.0,
+                        "msg": f"trecho {i + 1} ({s0:.1f}-{s1:.1f}s) tem janela de câmera em só {100 * coberto / (s1 - s0):.0f}%: camera.plan não foi aplicado a esse trecho"})
+    return out
+
+
+_TERMINAL = re.compile(r"[.?!…][\"'”’)]*$")
+_DANGLING = {"so", "and", "but", "because", "or", "then", "like", "which", "that", "to", "the", "a"}
+
+
+def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, float]], words: list[dict], final_dur: float) -> list[dict]:
+    """Estrutura hook/setup/tension/[twist]/payoff (core/phases.py). ERRO só onde o dado é determinístico:
+    final_incompleto (pontuação do Whisper + a fala continua na origem) e `phases` declarado inválido.
+    Sem `phases` no clip.json: AVISO sem_fases e a heurística sem_cold_open (trechos todos em ordem crescente da origem)."""
+    from core import phases as PH
+    from core.contracts import HOOK_MAX_S, HOOK_TOL_S
+    out: list[dict] = []
+    if script and script[-1]["words"]:
+        last = script[-1]["words"][-1]
+        tok = last["w"].strip()
+        nxt = next((w for w in words if w["s"] >= last["e"] - 0.01 and w is not last and w["s"] != last["s"]), None)
+        continues = nxt is not None and nxt["s"] - last["e"] < 0.6
+        if tok.endswith(",") or (not _TERMINAL.search(tok) and (continues or tok.lower().strip(".,!?") in _DANGLING)):
+            out.append({"nivel": "ERRO", "codigo": "final_incompleto", "t": script[-1]["t"],
+                        "msg": f"o clipe termina em frase incompleta: «…{script[-1]['text'][-40:]}»"})
+    ph = spec.get("phases")
+    if ph:
+        errs = PH.validate_phases(ph, final_dur)
+        out += [{"nivel": "ERRO", "codigo": "fases_invalidas", "t": 0.0, "msg": e} for e in errs]
+        if not errs and ph[0]["end"] > HOOK_MAX_S + HOOK_TOL_S:
+            out.append({"nivel": "ERRO", "codigo": "contexto_antes_do_gancho", "t": 0.0,
+                        "msg": f"o gancho dura {ph[0]['end']:.1f}s (> {HOOK_MAX_S + HOOK_TOL_S:.1f}s): o espectador sai antes do momento forte"})
+    else:
+        estendido = len(segs) >= 4 and final_dur >= 40.0
+        out.append({"nivel": "ERRO" if estendido else "AVISO",
+                    "codigo": "fases_obrigatorias" if estendido else "sem_fases", "t": 0.0,
+                    "msg": ("corte estendido sem `phases` no clip.json: declare hook/setup/tension/[twist]/payoff em segundos do clipe final "
+                            "(o pré-voo não consegue provar que o gancho se cumpre)" if estendido else
+                            "clip.json sem `phases` (hook/setup/tension/[twist]/payoff): checagem narrativa só heurística")})
+        if len(segs) >= 2 and all(b[0] >= a[0] for a, b in zip(segs, segs[1:])):
+            out.append({"nivel": "AVISO", "codigo": "sem_cold_open", "t": 0.0,
+                        "msg": "os trechos seguem a ordem do podcast: nada foi puxado para abrir (cold open). A abertura é o setup, não o momento forte?"})
+    return out
+
+
+# ---------------------------------------------------------------- nível avançado (receita com overlay HyperFrames)
+def project_face(fb: list[float], cx: float, recipe: dict) -> list[float]:
+    """face_box normalizado (na origem) -> px do canvas no modo split (janela 900x800 da origem, escala 1,2, âncora y)."""
+    cv, ly = recipe["canvas"], recipe["layout"]
+    sc = ly["scale"]
+    x0 = min(max(cx * sc - cv["w"] / 2, 0), cv["source_w"] * sc - cv["w"])
+    y0 = min(max(ly["anchor_y_src"] * sc - ly["video_h"] / 2, 0), ly.get("src_h", 1080) * sc - ly["video_h"])
+    return [fb[0] * cv["source_w"] * sc - x0, fb[1] * ly.get("src_h", 1080) * sc - y0, fb[2] * cv["source_w"] * sc - x0, fb[3] * ly.get("src_h", 1080) * sc - y0]
+
+
+def advanced_findings(resolved: dict, spec: dict, tl: Timeline, cam_cfg: dict, recipe: dict, zones: dict) -> list[dict]:
+    """Nível avançado: ERRO `elemento_cobre_rosto` (item `over` sobre a caixa de rosto da câmera vigente por > 0,5 s acumulado), `cobre_marca_dagua`,
+    `podcast_visivel_min` (< 60% do tempo com podcast visível: rasgos de tela cheia e flashes não contam). Rasgo/flash/seta são transições curtas (contam no tempo, não no rosto)."""
+    out: list[dict] = []
+    cams = [(tl.to_final(a), tl.to_final(b), cx) for a, b, cx in spec.get("cameras", [])]
+    by_cx = {float(v["cx"]): v for v in cam_cfg.values() if v.get("face_box")}
+    covered = 0.0
+    for it in resolved["items"]:
+        from factories.motion import elements as hf_elements
+        if it["el"] not in hf_elements.REGISTRY:                        # elemento pulado pelo motor não aparece: não conta
+            continue
+        if it["layer"] != "over" or not it.get("box"):
+            if it["el"] == "rasgo_transicao" and it.get("params", {}).get("area", "full") == "full":
+                covered += it["t_out"] - it["t_in"] if False else it.get("params", {}).get("dur_s", 0.2)
+            continue
+        x0, y0, x1, y1 = it["box"]
+        zx0, zy0, zx1, zy1 = zones.get("marca_dagua", [0, 0, 0, 0])
+        if x0 < zx1 and zx0 < x1 and y0 < zy1 and zy0 < y1:
+            out.append({"nivel": "ERRO", "codigo": "cobre_marca_dagua", "t": it["t_in"], "msg": f"{it['id']} cobre a marca d'água do podcast (regra 12)"})
+        acc = 0.0
+        for a, b, cx in cams:
+            if a is None or b is None or cx not in by_cx:
+                continue
+            ov = min(b, it["t_out"]) - max(a, it["t_in"])
+            if ov <= 0:
+                continue
+            fx0, fy0, fx1, fy1 = project_face(by_cx[cx]["face_box"], cx, recipe)
+            if x0 < fx1 and fx0 < x1 and y0 < fy1 and fy0 < y1:
+                acc += ov
+        if acc > 0.5:
+            out.append({"nivel": "ERRO", "codigo": "elemento_cobre_rosto", "t": it["t_in"], "msg": f"{it['id']} cobre o rosto por {acc:.1f}s (> 0,5 s)"})
+    visible = 1.0 - covered / max(resolved["dur"], 1e-6)
+    out.append({"nivel": "ERRO" if visible < 0.60 else "AVISO", "codigo": "podcast_visivel_min" if visible < 0.60 else "podcast_visivel",
+                "t": 0.0, "msg": f"podcast visível em {visible:.0%} do tempo (mín. 60%)"})
+    return out

@@ -1,0 +1,205 @@
+"""Runner de FASES do swarm: executa o grafo declarado em swarm.json (swarm/1), fase a fase, em <campanha>/runs/<data>_swarm/.
+
+- Cada fase grava <fase>.json (`swarm_phase/1`, escrita atômica): modelo usado, trilha de fallback, requisições gastas, sha1 dos prompts, sha1 da entrada.
+- RETOMÁVEL: fase com `input_sha1` igual ao de agora é pulada (0 requisição, nem cache é consultado). Entrada mudou = a fase e as seguintes rodam de novo
+  (o cache por sha1 do cliente LLM ainda evita requisição repetida).
+- Portão humano (`gate: true`): ao terminar a fase grava <fase>.gate.md e PARA; as fases que dependem dela só rodam depois de `swarm-approve <fase>`
+  (<fase>.approved.json, preso ao sha1 da saída: refazer a fase invalida a aprovação).
+- `soft_gate: ["critic"]` numa fase: roda MESMO sem aprovação, em modo PROVISÓRIO (lista de trabalho = vereditos aprovado/ajustar do portão aberto; a saída
+  leva `provisional: true`); aprovado o portão, a fase refaz (as chamadas LLM iguais saem do cache). Fase sem soft_gate continua bloqueada até a aprovação.
+- `optional: true`: a fase só roda com `--with` (ex.: visual_check precisa de MP4 renderizado e usa um modelo com visão).
+Agente = módulo em agentes/ com VERSION, PROMPTS (ids em app/prompts/), run(ctx) -> dict e, se tiver portão, gate_md/gate_ids.
+"""
+from __future__ import annotations
+
+import importlib
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+
+from core.atomicio import read_json, write_json, write_text
+from core.hashing import sha1_json
+from core.paths import Campaign
+
+GRAPH_PATH = Path(__file__).with_name("swarm.json")
+SCHEMA = "swarm/1"
+PHASE_SCHEMA = "swarm_phase/1"
+
+
+def load_graph(path: Path = GRAPH_PATH) -> dict:
+    g = json.loads(Path(path).read_text(encoding="utf-8"))
+    if g.get("schema") != SCHEMA:
+        raise ValueError(f"{path}: schema deve ser {SCHEMA}")
+    seen: set[str] = set()
+    for p in g["phases"]:
+        bad = [i for i in p.get("inputs", []) if i not in seen]
+        if bad:
+            raise ValueError(f"fase {p['id']}: entradas {bad} não vêm antes dela no grafo")
+        seen.add(p["id"])
+    return g
+
+
+def agent_module(name: str):
+    return importlib.import_module(f"factories.agents.swarm.agentes.{name}")
+
+
+def find_run(c: Campaign, name: str | None = None, new: bool = False) -> Path:
+    if name:
+        d = c.runs / name
+        if not d.is_dir():
+            raise SystemExit(f"run {name!r} não existe em {c.runs}")
+        return d
+    existing = sorted(c.runs.glob("*_swarm")) if c.runs.exists() else []
+    return c.new_run_dir("swarm") if new or not existing else existing[-1]
+
+
+def _out(run: Path, pid: str) -> Path:
+    return run / f"{pid}.json"
+
+
+def _gate_md(run: Path, pid: str) -> Path:
+    return run / f"{pid}.gate.md"
+
+
+def _appr(run: Path, pid: str) -> Path:
+    return run / f"{pid}.approved.json"
+
+
+def read_phase(run: Path, pid: str) -> dict | None:
+    p = _out(run, pid)
+    return read_json(p) if p.exists() else None
+
+
+def approval(run: Path, pid: str) -> dict | None:
+    """Aprovação válida (presa ao sha1 da saída atual da fase) ou None."""
+    p, ph = _appr(run, pid), read_phase(run, pid)
+    if not p.exists() or ph is None:
+        return None
+    a = read_json(p)
+    return a if a.get("data_sha1") == ph["data_sha1"] else None
+
+
+def write_approval(run: Path, pid: str, ids: list[str] | None) -> dict:
+    ph = read_phase(run, pid)
+    if ph is None:
+        raise SystemExit(f"fase {pid!r} ainda não rodou em {run.name}")
+    a = {"schema": "swarm_approval/1", "phase": pid, "data_sha1": ph["data_sha1"], "ids": ids or None, "at": datetime.now().isoformat(timespec="seconds")}
+    write_json(_appr(run, pid), a, indent=1)
+    return a
+
+
+def fingerprint(phase: dict, mod, params: dict, units_key: str, ups: dict, apps: dict) -> tuple[str, dict]:
+    from core import prompt_store
+    prompts = {pid: prompt_store.load(pid).sha1 for pid in mod.PROMPTS}
+    fp = sha1_json({"phase": phase["id"], "agent": phase["agent"], "version": mod.VERSION, "prompts": prompts, "prompt_globals": prompt_store.globals_fingerprint(), "params": params, "units": units_key,
+                    "ups": {k: v["data_sha1"] for k, v in ups.items()}, "approvals": {k: [(v or {}).get("ids"), bool((v or {}).get("provisional"))] for k, v in apps.items()}})
+    return fp, prompts
+
+
+def _params(graph: dict, phase: dict, c: Campaign | None = None) -> dict:
+    """params globais do swarm.json (+ sobrescritas da CAMPANHA: t_min, aliases, peso_60s, bloco `swarm`) + os da fase."""
+    base = graph.get("params", {})
+    if c is not None:
+        from core import campaign_cfg
+        base = campaign_cfg.swarm_params(c, base)
+    return {**base, **phase.get("params", {})}
+
+
+def _deps(run: Path, graph: dict, phase: dict):
+    """-> (ups, apps, bloqueio): saídas das entradas, aprovações dos portões, e motivo de bloqueio (None = pode rodar)."""
+    gated = {p["id"] for p in graph["phases"] if p.get("gate")}
+    ups, apps = {}, {}
+    for dep in phase.get("inputs", []):
+        ph = read_phase(run, dep)
+        if ph is None:
+            return ups, apps, f"falta a fase {dep!r}"
+        ups[dep] = ph
+        if dep in gated:
+            a = approval(run, dep)
+            if a is None and dep in phase.get("soft_gate", []):
+                a = {"ids": None, "provisional": True}
+            if a is None:
+                return ups, apps, f"portão {dep!r} sem aprovação (leia {_gate_md(run, dep).name} e rode `swarm-approve {dep}`)"
+            apps[dep] = a
+    return ups, apps, None
+
+
+def status(c: Campaign, episode: str, run: Path, graph: dict) -> list[dict]:
+    from core.units_index import units_for
+    ures, _ = units_for(c, episode)
+    rows = []
+    for p in graph["phases"]:
+        mod = agent_module(p["agent"])
+        ups, apps, block = _deps(run, graph, p)
+        ph = read_phase(run, p["id"])
+        row = {"id": p["id"], "agent": p["agent"], "gate": bool(p.get("gate")), "capability": p.get("capability")}
+        row["opcional"] = bool(p.get("optional"))
+        if ph is None:
+            row["estado"] = "bloqueada" if block else ("opcional (--with)" if p.get("optional") else "pendente")
+            row["motivo"] = block
+        else:
+            fp = fingerprint(p, mod, _params(graph, p, c), ures.key, ups, apps)[0] if block is None else None
+            row["estado"] = "feita" if fp == ph["input_sha1"] else ("desatualizada" if block is None else "feita (entrada bloqueada)")
+            row["requisicoes"], row["modelos"] = ph.get("requests"), ph.get("models")
+            if p.get("gate"):
+                row["portao"] = "aprovado" if approval(run, p["id"]) else "aguardando aprovação"
+        rows.append(row)
+    return rows
+
+
+def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog: dict, routing: dict, until: str | None = None, log=print, with_optional: tuple = ()) -> dict:
+    from core.units_index import units_for
+    from factories import stages  # noqa: F401  (registra o estágio units)
+    from .agentes.common import Ctx
+    ures, idx = units_for(c, episode)
+    names = [p["id"] for p in graph["phases"]]
+    if until and until not in names:
+        raise SystemExit(f"--until {until!r} desconhecida; fases: {names}")
+    spent_total, stopped = 0, None
+    for p in graph["phases"]:
+        pid, mod, params = p["id"], agent_module(p["agent"]), _params(graph, p, c)
+        if p.get("optional") and pid not in with_optional:
+            log(f"[{pid}] opcional: pulada (use --with {pid})")
+            continue
+        ups, apps, block = _deps(run, graph, p)
+        if block:
+            stopped = stopped or f"{pid}: {block}"
+            log(f"[{pid}] BLOQUEADA: {block}")
+            continue
+        fp, prompts = fingerprint(p, mod, params, ures.key, ups, apps)
+        ph = read_phase(run, pid)
+        if ph is not None and ph["input_sha1"] == fp:
+            log(f"[{pid}] pulada (entrada igual; 0 requisições)")
+        else:
+            log(f"[{pid}] rodando ({p['agent']}; capacidade {p.get('capability') or '-'}) ...")
+            ctx = Ctx(c, idx, ures.key, episode, client, catalog, routing, dict(params),
+                      inputs={k: v["data"] for k, v in ups.items()}, approvals=apps, run_dir=run)
+            s0, t0 = client.budget.session, time.perf_counter()
+            data = mod.run(ctx)
+            spent = client.budget.session - s0
+            files = data.pop("_files", {})
+            ph = {"schema": PHASE_SCHEMA, "phase": pid, "agent": p["agent"], "agent_version": mod.VERSION, "input_sha1": fp,
+                  "data_sha1": sha1_json(data), "created": datetime.now().isoformat(timespec="seconds"), "units_sha1": ures.key,
+                  "models": ctx.models, "calls": ctx.calls, "requests": spent, "wall_s": round(time.perf_counter() - t0, 1),
+                  "prompt_sha1": prompts, "gate": bool(p.get("gate")), "data": data}
+            for fn, doc in files.items():
+                write_json(run / fn, doc, indent=1)
+            write_json(_out(run, pid), ph, indent=1)
+            spent_total += spent
+            log(f"[{pid}] feita: {spent} requisições, {time.perf_counter() - t0:.0f}s, modelos {ctx.models}")
+            if p.get("gate"):
+                write_text(_gate_md(run, pid), mod.gate_md(ctx, data))
+        if p.get("gate") and approval(run, pid) is None:
+            if not _gate_md(run, pid).exists():
+                ctx = Ctx(c, idx, ures.key, episode, client, catalog, routing, dict(params), inputs={k: v["data"] for k, v in ups.items()}, run_dir=run)
+                write_text(_gate_md(run, pid), mod.gate_md(ctx, ph["data"]))
+            stopped = stopped or f"portão {pid!r}"
+            log(f"PORTÃO {pid}: leia {_gate_md(run, pid)} e rode `app/run.py swarm-approve {pid}` (depois `swarm-run` de novo); fases com soft_gate seguem em modo provisório")
+            if until == pid:
+                break
+            continue
+        if until == pid:
+            stopped = f"--until {pid}"
+            break
+    return {"requests": spent_total, "stopped": stopped, "run": run.name}

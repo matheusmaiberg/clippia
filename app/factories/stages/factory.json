@@ -1,0 +1,19 @@
+{
+  "schema": "factory/1",
+  "nome": "stages",
+  "camada": "dados",
+  "descricao": "Estágios cacheados sobre a transcrição: units (frases com ID) e alinhamento forçado das palavras (wav2vec2)",
+  "entradas": [
+    "transcricao/<episodio>.json",
+    "transcricao/audio/<episodio>.wav"
+  ],
+  "saidas": [
+    ".cache/stages/units",
+    "transcricao/<episodio>.aligned.json"
+  ],
+  "versao": "1",
+  "comandos": [
+    "units",
+    "align"
+  ]
+}

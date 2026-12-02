@@ -1,0 +1,20 @@
+{
+  "schema": "factory/1",
+  "nome": "reference",
+  "camada": "estilo",
+  "descricao": "Referências de estilo: baixa vídeos de criadores, mede cortes/ritmo/loudness e agrega o guia de estilo",
+  "entradas": [
+    "URL de vídeo (yt-dlp)"
+  ],
+  "saidas": [
+    "referencias/<slug>/",
+    "referencias/<slug>/analise.md",
+    "docs/estilo/guia-de-estilo.md"
+  ],
+  "versao": "1",
+  "comandos": [
+    "ref-add",
+    "ref-analyze",
+    "ref-style"
+  ]
+}

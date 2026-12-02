@@ -1,0 +1,461 @@
+{
+ "schema": "routing/1",
+ "nota": "Base: openrouter-routing.draft.json (2026-11-30). Capacidade -> lista ORDENADA de modelos free; pick() confere cada um contra o catalogo em cache (sumiu/ficou pago/gera midia = pulado) e completa com os demais free. Preferencia do usuario: Nemotron (NVIDIA) primeiro (bom em tool calling): super-vl declara tools+structured_outputs+response_format (JSON estruturado); ultra-550b e o mais capaz (raciocinio+tools, sem JSON nativo: instruido no prompt). Ordem e hipotese ate haver benchmark.",
+ "catalog_date": "2026-11-30",
+ "policy": {
+  "only_free": true,
+  "banned_output_modalities": [
+   "audio",
+   "image",
+   "video"
+  ],
+  "banned_models": [
+   "google/lyria-3-clip-preview",
+   "google/lyria-3-pro-preview"
+  ],
+  "preferred_vendor_prefixes": [
+   "nvidia/nemotron"
+  ],
+  "rpm_global": 20,
+  "daily_requests_default": 1000,
+  "session_default": 150,
+  "data_collection": "deny",
+  "retry": {
+   "max": 3,
+   "backoff_base_s": 2,
+   "backoff_cap_s": 30
+  }
+ },
+ "capabilities": {
+  "tool_calling": {
+   "req": {
+    "min_ctx": 8000,
+    "requires": [
+     "tools"
+    ]
+   },
+   "models": [
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "particle-ai/particle-1:free",
+    "google/gemma-4-31b-it:free"
+   ]
+  },
+  "json_structured": {
+   "req": {
+    "min_ctx": 8000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "particle-ai/particle-1:free",
+    "google/gemma-4-31b-it:free"
+   ]
+  },
+  "smoke": {
+   "req": {
+    "min_ctx": 8000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "particle-ai/particle-1:free",
+    "google/gemma-4-31b-it:free"
+   ]
+  },
+  "ping": {
+   "req": {
+    "min_ctx": 1000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "google/gemma-4-26b-a4b-it:free"
+   ]
+  },
+  "episode_map": {
+   "req": {
+    "min_ctx": 60000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "particle-ai/particle-1:free",
+    "google/gemma-4-31b-it:free"
+   ],
+   "temperature": 0.2,
+   "max_tokens": 16000,
+   "ensemble": 1
+  },
+  "moments_discover": {
+   "req": {
+    "min_ctx": 60000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "google/gemma-4-31b-it:free",
+    "particle-ai/particle-1:free"
+   ],
+   "temperature": 0.4,
+   "max_tokens": 24000,
+   "ensemble": 3,
+   "diverse_vendors": true
+  },
+  "taste_judge": {
+   "req": {
+    "min_ctx": 32000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "google/gemma-4-31b-it:free"
+   ],
+   "temperature": 0.1,
+   "max_tokens": 6000,
+   "ensemble": 1
+  },
+  "critic_cold_viewer": {
+   "req": {
+    "min_ctx": 16000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "google/gemma-4-31b-it:free",
+    "baidu/ernie-5.5-flash-preview:free"
+   ],
+   "temperature": 0.2,
+   "max_tokens": 12000,
+   "ensemble": 2,
+   "diverse_vendors": true,
+   "exclude_scout_winner": true
+  },
+  "swarm_arbiter": {
+   "req": {
+    "min_ctx": 32000
+   },
+   "models": [
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "google/gemma-4-31b-it:free",
+    "baidu/ernie-5.5-flash-preview:free"
+   ],
+   "temperature": 0.1,
+   "max_tokens": 16000,
+   "ensemble": 1,
+   "nota": "Árbitro do swarm = o modelo de maior capacidade do roteador (ultra-550b, raciocínio); decide por último e não pode derrubar risco detectado pelo código."
+  },
+  "moment_fixer": {
+   "req": {
+    "min_ctx": 32000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "particle-ai/particle-1:free"
+   ],
+   "temperature": 0.3,
+   "max_tokens": 10000,
+   "ensemble": 1
+  },
+  "hook_writer": {
+   "req": {
+    "min_ctx": 8000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "google/gemma-4-31b-it:free",
+    "baidu/ernie-5.5-flash-preview:free"
+   ],
+   "temperature": 0.8,
+   "max_tokens": 3000,
+   "ensemble": 1
+  },
+  "title_writer": {
+   "req": {
+    "min_ctx": 8000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "google/gemma-4-31b-it:free",
+    "baidu/ernie-5.5-flash-preview:free"
+   ],
+   "temperature": 0.8,
+   "max_tokens": 4000,
+   "ensemble": 1
+  },
+  "title_judge": {
+   "req": {
+    "min_ctx": 8000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "google/gemma-4-26b-a4b-it:free"
+   ],
+   "temperature": 0.1,
+   "max_tokens": 3000,
+   "ensemble": 1,
+   "exclude_same_as": "title_writer"
+  },
+  "cards_planner": {
+   "req": {
+    "min_ctx": 8000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "google/gemma-4-31b-it:free",
+    "particle-ai/particle-1:free"
+   ],
+   "temperature": 0.5,
+   "max_tokens": 6000,
+   "ensemble": 1
+  },
+  "broll_scout": {
+   "req": {
+    "min_ctx": 8000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "baidu/ernie-5.5-flash-preview:free"
+   ],
+   "temperature": 0.3,
+   "max_tokens": 2000,
+   "ensemble": 1
+  },
+  "visual_planner": {
+   "req": {
+    "min_ctx": 16000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "particle-ai/particle-1:free"
+   ],
+   "temperature": 0.6,
+   "max_tokens": 24000,
+   "ensemble": 1,
+   "lab_only": true
+  },
+  "storyboard_review": {
+   "req": {
+    "min_ctx": 8000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "google/gemma-4-31b-it:free"
+   ],
+   "temperature": 0.2,
+   "max_tokens": 4000,
+   "ensemble": 1
+  },
+  "compliance_second_pass": {
+   "req": {
+    "min_ctx": 8000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "google/gemma-4-31b-it:free",
+    "baidu/ernie-5.5-flash-preview:free"
+   ],
+   "temperature": 0.0,
+   "max_tokens": 6000,
+   "ensemble": 1
+  },
+  "vision_check": {
+   "req": {
+    "min_ctx": 16000,
+    "input_modalities": [
+     "image"
+    ]
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free"
+   ],
+   "temperature": 0.0,
+   "max_tokens": 4000,
+   "ensemble": 1,
+   "flag": "--allow-vision",
+   "evidencia": "2026-11-30: swarm-visual no C14 b: gemma-4-31b respondeu HTTP 429 (provedor) apos 4 tentativas (4 requisicoes gastas) e nemotron-3.5-super-vl respondeu a 1a (1 requisicao). 1 amostra; ordem trocada para nemotron-vl primeiro, a revisar com mais dados."
+  },
+  "json_repair": {
+   "req": {
+    "min_ctx": 16000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "particle-ai/particle-1:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "recursive/flint-v1.0:free",
+    "liquid/lfm-3-1.7b:free"
+   ],
+   "temperature": 0.0,
+   "max_tokens": 16000,
+   "ensemble": 1
+  },
+  "creator": {
+   "req": {
+    "min_ctx": 32000
+   },
+   "models": [
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "google/gemma-4-31b-it:free",
+    "baidu/ernie-5.5-flash-preview:free"
+   ],
+   "temperature": 0.6,
+   "max_tokens": 16000,
+   "ensemble": 1
+  },
+  "rules_review": {
+   "req": {
+    "min_ctx": 32000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "google/gemma-4-31b-it:free",
+    "baidu/ernie-5.5-flash-preview:free"
+   ],
+   "temperature": 0.1,
+   "max_tokens": 8000,
+   "ensemble": 1
+  },
+  "visual_plan": {
+   "req": {
+    "min_ctx": 60000
+   },
+   "models": [
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "particle-ai/particle-1:free",
+    "google/gemma-4-31b-it:free"
+   ],
+   "temperature": 0.5,
+   "max_tokens": 24000,
+   "ensemble": 1,
+   "diverse_vendors": true,
+   "nota": "Plano visual do nivel avancado (visual_planner): saida longa (JSON ~6-12k tokens); ultra-550b primeiro (raciocinio), depois super-vl, lightning e os demais free; o codigo valida e devolve erros (ate 3 voltas por modelo) antes de trocar de modelo."
+  },
+  "interlude_plan": {
+   "req": {
+    "min_ctx": 32000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "google/gemma-4-31b-it:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "particle-ai/particle-1:free"
+   ],
+   "temperature": 0.7,
+   "max_tokens": 16000,
+   "ensemble": 1,
+   "diverse_vendors": true,
+   "nota": "Planejador de interludios (interlude_designer fase A): 3 candidatos com modelos diferentes; escolha por nota de codigo."
+  },
+  "interlude_design": {
+   "req": {
+    "min_ctx": 32000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "google/gemma-4-31b-it:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "particle-ai/particle-1:free"
+   ],
+   "temperature": 0.6,
+   "max_tokens": 16000,
+   "ensemble": 1,
+   "diverse_vendors": true,
+   "nota": "Designer de templates interlude-template/1 (best-of-3: 3 modelos de vendors diferentes escrevem o mesmo tipo; reparo guiado por erros do codigo + critica visual)."
+  },
+  "interlude_critic": {
+   "req": {
+    "min_ctx": 16000,
+    "input_modalities": [
+     "image"
+    ]
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free"
+   ],
+   "temperature": 0.0,
+   "max_tokens": 4000,
+   "ensemble": 1,
+   "flag": "--allow-vision",
+   "nota": "Critico visual de stills dos templates (JPEG, nunca video). O agente poe primeiro um modelo diferente do designer do template. Ordem como vision_check (gemma-4-31b deu 429 numa amostra)."
+  }
+ }
+}

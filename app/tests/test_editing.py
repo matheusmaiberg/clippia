@@ -1,0 +1,187 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from factories.edit import captions, graph, recipe as R, resolve  # noqa: E402
+from factories.edit.render import short_name  # noqa: E402
+from factories.edit.timeline import Timeline  # noqa: E402
+from core.contracts import UnitIndex  # noqa: E402
+from factories.stages.units import build_units  # noqa: E402
+
+
+def words(spec):
+    return [{"w": " " + t, "s": s, "e": e, "p": 1.0} for t, s, e in spec]
+
+
+class TimelineTests(unittest.TestCase):
+    def test_offsets_and_mapping(self):
+        tl = Timeline([(10, 14), (20, 26)], 2.0)
+        self.assertEqual(tl.offsets, [0.0, 4.0])
+        self.assertEqual(tl.pre_dur, 10.0)
+        self.assertEqual(tl.final_dur, 5.0)
+        self.assertEqual(tl.to_pre(22), 6.0)
+        self.assertEqual(tl.to_final(22), 3.0)
+        self.assertIsNone(tl.to_pre(17))          # trecho cortado
+
+
+class RecipeTests(unittest.TestCase):
+    def test_standard_loads_and_override_merges(self):
+        r = R.load("podcasts/standard")
+        self.assertEqual((r["speed"], r["zoom"]["amount"], r["zoom"]["duration"]), (1.15, 0.30, 2.5))
+        r2 = R.load("podcasts/standard", {"zoom": {"amount": 0.2}})
+        self.assertEqual((r2["zoom"]["amount"], r2["zoom"]["duration"]), (0.2, 2.5))   # merge profundo
+        self.assertEqual(short_name("podcasts/standard"), "standard")
+
+
+class CaptionTests(unittest.TestCase):
+    def setUp(self):
+        self.r = R.load("podcasts/standard")
+
+    def test_events_never_overlap_and_groups_fit_width(self):
+        ws = words([(w, i * 0.12, i * 0.12 + 0.05) for i, w in enumerate("a bb ccc dddd UNIVERSITY boys of the hood.".split())])
+        tl = Timeline([(0, 1.5)], 1.15)
+        ev = captions.events(ws, tl, self.r["captions"])
+        self.assertTrue(all(b[0] >= a[1] - 1e-9 for a, b in zip(ev, ev[1:])))
+        import re
+        plain = [re.sub(r"\{[^}]*\}", "", e[2]) for e in ev]
+        self.assertTrue(all(len(p) <= self.r["captions"]["max_chars"] for p in plain))
+
+    def test_hook_duration_is_in_final_seconds(self):
+        ass = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], 1.15), self.r, ["A", "B"])
+        hook = next(l for l in ass.splitlines() if ",Hook,," in l)
+        self.assertIn("0:00:00.10,0:00:03.22", hook)           # 2.8 s finais x 1.15 na linha pré-aceleração
+
+
+class ResolveTests(unittest.TestCase):
+    def setUp(self):
+        self.cr = R.load("podcasts/standard")["cut_rules"]
+        ws = [("one.", 1.0, 1.3), ("you", 1.5, 1.6), ("know", 1.6, 1.8), ("what", 1.8, 1.9), ("I'm", 1.9, 2.0), ("saying?", 2.0, 2.3),
+              ("two", 2.6, 2.9), ("three", 2.9, 3.2), ("four", 3.2, 3.5), ("five", 3.5, 3.8), ("six.", 3.8, 4.1), ("after", 4.2, 4.5)]
+        self.words = words(ws)
+        tr = {"duration": 5, "segments": [{"words": self.words}]}
+        self.idx = UnitIndex.from_doc({"schema": "units/1", "units": build_units(tr, 12.0, 0.2, 1)})
+
+    def test_filler_unit_is_jump_cut_and_pad_does_not_cross_neighbors(self):
+        segs = resolve.segments_from_units(self.idx, self.words, 0, len(self.idx) - 2, self.cr)
+        self.assertGreaterEqual(len(segs), 2)                  # "you know what I'm saying?" saiu
+        for a, b in segs:
+            for w in self.words:                               # nenhuma palavra cortada ao meio
+                self.assertFalse(a < w["s"] < b < w["e"] or w["s"] < a < w["e"] < b)
+        text_in = [w["w"].strip() for w in self.words if any(a <= w["s"] and w["e"] <= b for a, b in segs)]
+        self.assertNotIn("saying?", text_in)
+
+    def test_find_phrase(self):
+        self.assertEqual(resolve.find_phrase(self.words, "Three FOUR", 0, 10), 2.9)
+        self.assertIsNone(resolve.find_phrase(self.words, "nao existe", 0, 10))
+
+
+class GraphTests(unittest.TestCase):
+    def test_graph_order_and_speed_at_the_end(self):
+        r = R.load("podcasts/standard")
+        tl = Timeline([(10, 14), (20, 26)], r["speed"])
+        sfx = [{**r["sfx"][0], "file": "x.mp3"}]
+        pops = [{"file": "p.png", "at": 2.0, "duration": 2.2, "side": "right", "height": 700, "y": 860}]
+        plan = graph.build(r, {}, tl, Path("src.mp4"), "standard.ass", Path("wm.png"), pops, sfx, [[10, 12, 750]])
+        f = plan.filter
+        order = ["concat=n=2", "overlay=0:0", "overlay=x='W-", "color=c=white", "ass=standard.ass", "setpts=PTS/1.15", "amix"]
+        pos = [f.index(o) for o in order]
+        self.assertEqual(pos, sorted(pos))
+        self.assertIn("if(between(t,0.000,2.000),750,960)", f)
+        self.assertEqual(plan.audio_label, "[aln]")            # loudnorm de entrega fecha a cadeia de áudio
+        self.assertIn("loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aln]", f)
+        self.assertEqual(len(plan.inputs), 2 + 1 + 1 + 1)       # 2 trechos + marca + pop + sfx
+
+
+class ClipIds(unittest.TestCase):
+    def test_next_id_considers_cut_folders_and_blind_ids(self):
+        import json, tempfile
+        from core.paths import Campaign
+        from factories.edit.render import next_clip_id
+        with tempfile.TemporaryDirectory() as d:
+            c = Campaign(Path(d))
+            (c.root / "cuts" / "C03").mkdir(parents=True)
+            (c.root / "cuts" / "outra-coisa").mkdir()
+            self.assertEqual(next_clip_id(c), "C04")
+            (c.runs / "blind_x").mkdir(parents=True)
+            (c.runs / "blind_x" / "chave.json").write_text(json.dumps({"itens": {"C01": {}, "C21": {}}}), encoding="utf-8")
+            self.assertEqual(next_clip_id(c), "C22")
+
+
+class GoldenAndSplit(unittest.TestCase):
+    GOLD = Path(__file__).parent / "golden"
+
+    def test_standard_filter_is_byte_identical_to_approved_render(self):
+        """O filtro da receita standard (aprovada) não pode mudar sem decisão explícita: golden do clipe do Tyson."""
+        import json, tempfile
+        from core.paths import Campaign
+        from factories.edit import render as RD
+        try:
+            c = Campaign.find("shannon-briggs")
+            c.transcript().stat()
+        except (SystemExit, OSError):
+            self.skipTest("campanha shannon-briggs indisponível")
+        spec = json.loads((self.GOLD / "tyson_clip.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as d:
+            RD.render(c, spec, Path(d), dry=True)
+            got = (Path(d) / "_fontes" / "standard.filter.txt").read_text(encoding="utf-8")
+        self.assertEqual(got, (self.GOLD / "tyson_standard.filter.txt").read_text(encoding="utf-8"))
+
+    def test_split_graph_layout_and_photo_windows(self):
+        r = R.load("podcasts/split")
+        tl = Timeline([(10, 14), (20, 26)], r["speed"])
+        photos = [{"file": "a.jpg", "fit": "cover", "focus_x": 0.3, "start": 0.0, "end": 4.0},
+                  {"file": "b.png", "fit": "cutout", "start": 4.0, "end": tl.final_dur}]
+        plan = graph.build(r, {}, tl, Path("s.mp4"), "split.ass", Path("wm.png"), [], [], [], photos)
+        f = plan.filter
+        self.assertIn("vstack=inputs=2[bg]", f)
+        self.assertIn("crop=1080:960:x='clip((960)", f)
+        self.assertIn("enable='between(t,0.000,4.600)'", f)       # 4.0 s finais x 1.15
+        self.assertEqual(len(plan.inputs), 2 + 1 + 2)             # trechos + marca + 2 fotos (sem pop/sfx aqui)
+        with self.assertRaises(SystemExit):
+            graph.build(r, {}, tl, Path("s.mp4"), "split.ass", Path("wm.png"), [], [], [], [])   # split sem foto
+
+    def test_split_recipe_flags(self):
+        r = R.load("podcasts/split")
+        self.assertEqual((r["layout"]["type"], r["hook"]["enabled"], r["pop"]["enabled"], r["captions"]["align"]), ("split", False, False, 5))
+        ass = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], 1.15), r, ["A", "B"])
+        self.assertNotIn(",Hook,,", ass)                          # sem hook
+        self.assertIn(",8,2,5,40,120,", ass)                      # outline 8, alinhamento 5, margem direita 120
+
+
+class SplitVideo(unittest.TestCase):
+    def clips(self):
+        return [{"start": 0.0, "end": 4.0, "file": "luta.mp4", "src_start": 132.0, "crop": [480, 427, 580, 0], "evidence": "e", "r9": "ok", "upscale": 2.25},
+                {"start": 4.0, "end": 9.0, "file": "luta.mp4", "src_start": 298.6, "crop": [585, 520, 405, 0], "evidence": "e", "r9": "ok", "upscale": 1.85}]
+
+    def test_recipe_is_standalone_and_graph(self):
+        r = R.load("podcasts/split-video")
+        self.assertEqual((r["layout"]["type"], r["name"]), ("split-video", "podcasts/split-video"))
+        self.assertNotIn("photo_bg", r["layout"])                  # autônoma: não herda nada do split de fotos
+        tl = Timeline([(10, 14), (20, 26)], r["speed"])
+        plan = graph.build(r, {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [], None, self.clips())
+        f = plan.filter
+        self.assertIn("vstack=inputs=2[bg]", f)
+        self.assertIn("crop=480:427:580:0", f)
+        self.assertIn("enable='between(t,4.6000,10.3500)'", f)    # 4.0 e 9.0 s finais x 1.15
+        self.assertEqual(len(plan.inputs), 2 + 1 + 2)              # trechos + marca + 2 vídeos
+        self.assertEqual(plan.inputs[3][:2], ["-ss", "132.000"])
+        with self.assertRaises(SystemExit):
+            graph.build(r, {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [], None, [])
+
+    def test_video_findings(self):
+        from factories.edit import preflight as P
+        ly = R.load("podcasts/split-video")["layout"]
+        ok = P.video_findings(self.clips(), {"rights": "licensed", "logo_boxes": []}, ly)
+        self.assertEqual([f["codigo"] for f in ok if f["nivel"] == "ERRO"], [])
+        src = {"rights": "third-party", "logo_boxes": [{"nome": "HBO", "box": [600, 0, 700, 100]}]}
+        cl = self.clips(); cl[1]["r9"] = "negativo"; cl[0]["start"] = 0.5
+        codes = {f["codigo"] for f in P.video_findings(cl, src, ly) if f["nivel"] == "ERRO"}
+        self.assertEqual(codes, {"video_logo_no_crop", "imagem_negativa", "split_comeca_sem_video"})
+        self.assertIn("video_terceiros", {f["codigo"] for f in P.video_findings(self.clips(), src, ly)})
+        self.assertEqual(P.video_findings([], src, ly)[0]["codigo"], "split_sem_video")
+
+
+if __name__ == "__main__":
+    unittest.main()

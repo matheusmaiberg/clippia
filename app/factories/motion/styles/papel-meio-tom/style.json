@@ -1,0 +1,20 @@
+{
+  "schema": "stylepack/1",
+  "slug": "papel-meio-tom",
+  "version": 1,
+  "nivel": "N3",
+  "nome": "Papel meio-tom editorial",
+  "linhagem": [
+    {"fonte": "lemo-opuscar vintage-collage / halftone-dossier", "licenca": "CC-BY-NC-4.0", "uso": "gramática (ideia); nenhum texto copiado"},
+    {"fonte": "take-one paper-cutout", "licenca": "MIT", "uso": "regra: peça rígida, nunca deforma"},
+    {"fonte": "gbro-collage-broll fase 1", "licenca": "MIT", "uso": "uma metáfora por frase, 3-6 objetos"}
+  ],
+  "motores": ["hyperframes"],
+  "hyperframes": {"versao": "0.10.2", "fps": 30, "workers": 2},
+  "paleta": {"tinta": "#16130f", "papel": "#E9E0C9", "acento": "#FFE600", "kraft": "#C9A678", "branco": "#FBF7EC"},
+  "tipografia": {"arquivos": ["ariblk.ttf", "impact.ttf", "georgiab.ttf", "courbd.ttf"], "origem": "fontes do Windows, uso local (decisão do usuário pendente para publicação)"},
+  "movimento": {"desenhos_por_segundo": 15, "regra": "peça rígida: gira no pino, nunca deforma; entradas 'em dois' com overshoot"},
+  "proibicoes": ["imagem/vídeo/voz gerados por IA", "marca escrita na tela", "pessoa real como boneco animado", "japonês", "rede no render"],
+  "zonas": {"marca_dagua": [20, 100, 350, 275], "legenda_split": [0, 870, 1080, 1050]},
+  "custo": {"render_x_tempo_real": null}
+}

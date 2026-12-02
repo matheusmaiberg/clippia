@@ -1,0 +1,49 @@
+# ---------------------------------------------------------------- segredos (nunca versionar)
+.env
+.env.*
+!.env.example
+
+# ---------------------------------------------------------------- Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# ---------------------------------------------------------------- Node / HyperFrames (projetos de render e artefatos regeneráveis)
+node_modules/
+.hyperframes/
+renders/
+package-lock.json
+
+# ---------------------------------------------------------------- graphify (todo o grafo/cache é regenerável: `graphify extract . --code-only`)
+graphify-out/
+
+# ---------------------------------------------------------------- content (TODO o dado local: campanhas, assets, referencias)
+# fica só no disco; nunca vai para o github (cada campanha tem regras de marca/reach próprias)
+/content/
+
+# ---------------------------------------------------------------- laboratório (testes descartáveis)
+labs/
+
+# ---------------------------------------------------------------- logs e temporários
+/.cache/
+*.log
+*.tmp
+*.bak
+*.swp
+tmp/
+
+# ---------------------------------------------------------------- sistema e editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+
+# ---------------------------------------------------------------- Claude Code (skills do projeto ficam versionadas; config local não)
+.claude/settings.local.json
+.claude/**/*.local.*

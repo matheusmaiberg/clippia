@@ -1,0 +1,24 @@
+{
+  "schema": "factory/1",
+  "nome": "edit",
+  "camada": "edicao",
+  "descricao": "Monta, renderiza e mede clipes: momento/unidades/trechos -> clip.json -> <receita>.mp4 + .md, pré-voo, emendas e scorecard (motor de edição na mesma pasta: recipes/, styles/)",
+  "entradas": [
+    "runs/<id>/moments.json",
+    "cuts/C##/_fontes/clip*.json",
+    "transcricao/<episodio>.aligned.json",
+    "docs/estilo/metas.json"
+  ],
+  "saidas": [
+    "cuts/C##/<receita>[-<v>].mp4/.md",
+    "cuts/C##/_fontes/*",
+    "_fontes/<receita>.score.json"
+  ],
+  "versao": "1",
+  "comandos": [
+    "clip",
+    "render",
+    "seams",
+    "clip-score"
+  ]
+}

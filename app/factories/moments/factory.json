@@ -1,0 +1,23 @@
+{
+  "schema": "factory/1",
+  "nome": "moments",
+  "camada": "dados",
+  "descricao": "Descoberta de momentos por texto (heurística, legado, LLM); devolve IDs de unidade e valida moments/1",
+  "entradas": [
+    "units/1 (cache)",
+    "runs/candidatos_pre.json (legado)",
+    "runs/<id>/llm_raw.json (LLM)"
+  ],
+  "saidas": [
+    "runs/<id>/moments.json",
+    "runs/<id>/prompt.md",
+    "runs/<id>/llm_input.md",
+    "runs/registro.jsonl"
+  ],
+  "versao": "1",
+  "comandos": [
+    "find",
+    "llm-prepare",
+    "llm-ingest"
+  ]
+}
