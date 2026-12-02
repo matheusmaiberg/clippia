@@ -1,4 +1,4 @@
-"""Ponto de entrada: py -3.12 -I -X utf8 app/run.py <comando> [...]
+"""Ponto de entrada interno (no dia a dia use `clippia <comando>`, já no PATH): app/run.py <comando> [...]
 
 O flag -I remove o diretório do script do sys.path, então o pacote é adicionado aqui. Toda a lógica está em `cli/main.py`.
 """

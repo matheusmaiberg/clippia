@@ -122,7 +122,7 @@ Grafo (`swarm.json`): `episode_map -> moment_finder (+fit embutido) -> critic ->
 ## Árvore do app (FINAL)
 ```
 app/
-  run.py                  entrada fina: py -3.12 -I -X utf8 app/run.py <comando> -> cli.main.main
+  run.py                  entrada fina: clippia <comando> (ou app/run.py) -> cli.main.main
   ARCHITECTURE.md  README.md
   cli/                    núcleo da CLI: main.py (argparse, comando test), registry.py (descobre factories/*/cli.py), factory_contract.py (factory/1)
   core/                   paths, atomicio, hashing, contracts (units/1, moments/1), stage (cache), experiment (registro), cliargs, units_index. Não importa factories nem cli

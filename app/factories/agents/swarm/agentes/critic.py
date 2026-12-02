@@ -239,6 +239,6 @@ def gate_md(ctx: Ctx, data: dict) -> str:
             L.append(f"- FALHA OBJETIVA: {c['falha_objetiva']}")
         L += [f"- risco `{x['code']}` ({x.get('source', '?')}): {x['detail']}" for x in c["risks"]]
         L += ["", "```"] + script_lines(idx, m, with_time=True, tags=evidence.tags(idx, ctx.c)) + ["```"]
-    L += ["", "## Como aprovar", "`py -3.12 -I -X utf8 app/run.py swarm-approve critic` aprova todos com veredito aprovado/ajustar;",
+    L += ["", "## Como aprovar", "`clippia swarm-approve critic` aprova todos com veredito aprovado/ajustar;",
           "`... swarm-approve critic --ids k001,k004` aprova exatamente esses (inclusive um rejeitado, se você discordar). Depois: `swarm-run`."]
     return "\n".join(L) + "\n"

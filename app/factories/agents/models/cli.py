@@ -1,8 +1,8 @@
 """Comandos da factory models (infra de IA, OpenRouter, SÓ modelos gratuitos): llm-models-refresh, llm-ping, prompts-check, llm-budget, llm-task-smoke.
 
-  py -3.12 -I -X utf8 app/run.py llm-models-refresh      # baixa o catálogo público, grava cache + docs/planejamento/openrouter-modelos-free.md
-  py -3.12 -I -X utf8 app/run.py llm-ping [--model ID]   # UMA chamada mínima ao vivo
-  py -3.12 -I -X utf8 app/run.py llm-task-smoke          # trecho real de 60 s -> JSON (tópico + 3 palavras-chave), com cache
+  clippia llm-models-refresh      # baixa o catálogo público, grava cache + docs/planejamento/openrouter-modelos-free.md
+  clippia llm-ping [--model ID]   # UMA chamada mínima ao vivo
+  clippia llm-task-smoke          # trecho real de 60 s -> JSON (tópico + 3 palavras-chave), com cache
 A chave (OPENROUTER_API_KEY) vem do ambiente ou do .env; NUNCA é impressa (toda saída passa por mask).
 """
 from __future__ import annotations

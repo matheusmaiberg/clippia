@@ -49,6 +49,7 @@ Campanhas ativas (2026-12): **Caleb Hammer / Financial Audit** (vídeo em trabal
 - Reportar fielmente: o que foi feito, o que falhou, o que foi pulado, e o que ficou de risco/pendente.
 
 ## Skills do projeto (usar, não pular)
+- **`/clippia` (`.claude/skills/clippia/SKILL.md`): OBRIGATÓRIA antes de qualquer comando desta ferramenta.** Converte a forma longa `py -3.12 -I -X utf8 app/run.py ...` em `clippia <comando>` (já no PATH) e ensina `--compact`/`--json`. Se você escreveu `py -3.12` numa chamada, pare e reescreva.
 - **`/clip-preflight` (`.claude/skills/clip-preflight/SKILL.md`): OBRIGATÓRIA antes de renderizar ou entregar qualquer clipe novo ou alterado**
   (cold open, `parts`, `--units`, trecho acrescentado/removido) e antes de entregar de novo um clipe que o usuário criticou. Passo 1: `app/run.py clip ... --preflight-only`
   (ou `render --spec ... --recipe ... --preflight-only`) gera `cuts/C##/_fontes/preflight.md`. Passo 2: ler o roteiro como espectador frio e responder as 7 perguntas da skill
@@ -79,7 +80,7 @@ Campanhas ativas (2026-12): **Caleb Hammer / Financial Audit** (vídeo em trabal
 3. **Executar o plano 01**, em ordem:
    1. Benchmark de 120 s (medium.en vs small.en; `cpu_threads` 4 vs 8; batched).
    2. Extrair áudio (wav 16 kHz mono) para `transcricao/audio/`.
-   3. Transcrever a 1,0x com faster-whisper, `word_timestamps=True`, `hotwords`/`initial_prompt` com nomes do episódio, em blocos de ~5 min retomáveis. Saídas: `.json` (fonte da verdade), `.srt`, `.txt`. Comando: `py -3.12 -I -X utf8 app/run.py transcribe --campaign <c>` (factory `app/factories/transcribe`).
+   3. Transcrever a 1,0x com faster-whisper, `word_timestamps=True`, `hotwords`/`initial_prompt` com nomes do episódio, em blocos de ~5 min retomáveis. Saídas: `.json` (fonte da verdade), `.srt`, `.txt`. Comando: `clippia transcribe --campaign <c>` (factory `app/factories/transcribe`).
    4. Coletar sinais: heatmap do YouTube via `yt-dlp` (campo `heatmap`), loudness (`ffmpeg ebur128`), densidade de fala e pausas.
    5. Pré-ranquear janelas; o LLM avalia só o top ~30, **devolvendo IDs de segmento, nunca segundos**.
    6. Snap/padding no código (início −0,15–0,3 s; fim +0,3–0,6 s; ajuste ao silêncio ±1 s); validar 20–60 s e não sobrepor cortes manuais.

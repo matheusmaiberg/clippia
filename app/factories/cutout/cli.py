@@ -1,4 +1,4 @@
-"""Comando `cutout`: py -3.12 -I -X utf8 app/run.py cutout IMG [IMG ...] --out PASTA [--model u2net] [--soft]"""
+"""Comando `cutout`: clippia cutout IMG [IMG ...] --out PASTA [--model u2net] [--soft]"""
 from __future__ import annotations
 
 

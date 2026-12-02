@@ -1,4 +1,4 @@
-"""Comando `words`: py -3.12 -I -X utf8 app/run.py words INI FIM [--campaign shannon-briggs] [--file caminho.json]
+"""Comando `words`: clippia words INI FIM [--campaign shannon-briggs] [--file caminho.json]
 
 Usa o transcript ALINHADO da campanha (<episodio>.aligned.json) quando existe; senão o do Whisper (<episodio>.json).
 """

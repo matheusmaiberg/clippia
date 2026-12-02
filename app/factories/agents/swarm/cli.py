@@ -1,13 +1,13 @@
 """Comandos da factory swarm: swarm-run, swarm-status, swarm-approve (orquestrador de fases do swarm de IA, só modelos free).
 
-  py -3.12 -I -X utf8 app/run.py swarm-run [--until FASE] [--new] [--session-limit N]   # roda o grafo de swarm.json até o portão humano
-  py -3.12 -I -X utf8 app/run.py swarm-status
-  py -3.12 -I -X utf8 app/run.py swarm-approve critic [--ids k001,k004]
-  py -3.12 -I -X utf8 app/run.py swarm-visual --video <mp4> [--frames 10]     # conferência VISUAL (quadros JPEG, modelo free com visão); 1 requisição
-  py -3.12 -I -X utf8 app/run.py swarm-benchmark                                # mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs
-  py -3.12 -I -X utf8 app/run.py swarm-visual-plan --campaign C --clip C24 [--candidates 3] [--out nome]   # plano visual do nível avançado (visual_planner) -> cuts/C24/_fontes/clip-adv-swarm.json + .md
-  py -3.12 -I -X utf8 app/run.py swarm-interludes --campaign C --clip C24 [--candidates 3] [--new-types 3] [--render]   # interlúdios com tipos NOVOS criados por IA (interlude-template/1) -> clip-i-swarm.json + interludes_swarm.json
-  py -3.12 -I -X utf8 app/run.py swarm-make --campaign C [--ids k001,k003 | --clips C24,C25] [--recipe R] [--render] [--visual]   # fit -> creator -> visual_planner -> pré-voo -> render -> score -> visão; resumo em runs/<run>/RESULTADO.md
+  clippia swarm-run [--until FASE] [--new] [--session-limit N]   # roda o grafo de swarm.json até o portão humano
+  clippia swarm-status
+  clippia swarm-approve critic [--ids k001,k004]
+  clippia swarm-visual --video <mp4> [--frames 10]     # conferência VISUAL (quadros JPEG, modelo free com visão); 1 requisição
+  clippia swarm-benchmark                                # mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs
+  clippia swarm-visual-plan --campaign C --clip C24 [--candidates 3] [--out nome]   # plano visual do nível avançado (visual_planner) -> cuts/C24/_fontes/clip-adv-swarm.json + .md
+  clippia swarm-interludes --campaign C --clip C24 [--candidates 3] [--new-types 3] [--render]   # interlúdios com tipos NOVOS criados por IA (interlude-template/1) -> clip-i-swarm.json + interludes_swarm.json
+  clippia swarm-make --campaign C [--ids k001,k003 | --clips C24,C25] [--recipe R] [--render] [--visual]   # fit -> creator -> visual_planner -> pré-voo -> render -> score -> visão; resumo em runs/<run>/RESULTADO.md
 Fases após o portão (fit -> creator -> rules_reviewer) rodam em modo PROVISÓRIO sem aprovação; `swarm-run --with visual_check` inclui a visão (opcional).
 Saída final: <campanha>/runs/<data>_swarm/moments.json (moments/1), consumível por `clip --run <data>_swarm --moment m001`.
 """
@@ -73,7 +73,7 @@ def cmd_approve(a) -> None:
         if bad:
             raise SystemExit(f"ids inexistentes {bad}; válidos: {valid}")
     ap = runner.write_approval(run, a.phase, ids)
-    print(f"portão {a.phase} aprovado em {run.name}: {ap['ids'] or 'todos com veredito aprovado/ajustar'}\nagora: py -3.12 -I -X utf8 app/run.py swarm-run")
+    print(f"portão {a.phase} aprovado em {run.name}: {ap['ids'] or 'todos com veredito aprovado/ajustar'}\nagora: clippia swarm-run")
 
 
 def cmd_visual(a) -> None:

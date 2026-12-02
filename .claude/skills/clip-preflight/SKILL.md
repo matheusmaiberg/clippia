@@ -14,7 +14,7 @@ O render só prova que o vídeo **sai**. Esta skill prova que ele **faz sentido*
 
 ## Passo 1 — gerar o roteiro (código, zero tokens)
 ```
-py -3.12 -I -X utf8 app/run.py clip --id C## --name "..." (--moment ... --run ... | --units ...) --hook "L1|L2" --title "..." --preflight-only
+clippia clip --id C## --name "..." (--moment ... --run ... | --units ...) --hook "L1|L2" --title "..." --preflight-only
 ```
 Gera `cuts/C##/_fontes/preflight.md`: roteiro na ordem de reprodução (tempo final, quem fala, frase), fotos que deslizam e achados determinísticos:
 `pronome_sem_referente`, `referente_ambiguo`, `comeca_no_meio`, `tela_cita_quem_ninguem_fala`, `palavrao`, `patrocinio`, `referencia_interna`.
