@@ -17,6 +17,7 @@ from pathlib import Path
 
 from core.atomicio import read_json, write_json, write_text
 from core.paths import Campaign
+from core.policy import FilePolicy
 
 from . import advanced, captions, cards as cards_mod, compliance, graph, post, recipe as recipe_mod, resolve, scorecard, sfx_bus
 from .timeline import Timeline
@@ -41,7 +42,8 @@ def short_name(recipe_name: str) -> str:
 
 def find_source(c: Campaign, spec: dict) -> Path:
     if spec.get("source"):
-        return Path(spec["source"])
+        p = Path(spec["source"])
+        return p if p.is_absolute() else c.root / p
     vids = sorted(p for p in c.raw.glob("*.mp4"))
     if len(vids) != 1:
         raise SystemExit(f"{len(vids)} vídeos em {c.raw}; informe 'source' no clip.json")
@@ -402,9 +404,14 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     warns = []
     if not (cr["min_total_s"] <= tl.final_dur <= cr["max_total_s"]):
         warns.append(f"duração final {tl.final_dur:.1f}s fora de [{cr['min_total_s']}, {cr['max_total_s']}]")
-    wm = recipe_mod.resolve_path(recipe["watermark"]["file"], c) if recipe["watermark"].get("file") else None
-    if wm is None or not wm.exists():
-        raise SystemExit(f"marca d'água ausente ({wm}): a campanha reprova clipe sem ela")
+    policy = FilePolicy().load(c)
+    wm_path = recipe_mod.resolve_path(recipe["watermark"]["file"], c) if recipe["watermark"].get("file") else None
+    if policy.marca_dagua == "nenhuma":
+        wm = None  # campanha sem logo: não exige marca d'água
+    elif wm_path is None or not wm_path.exists():
+        raise SystemExit(f"marca d'água ausente ({wm_path}): a campanha reprova clipe sem ela")
+    else:
+        wm = wm_path
     sfx = [{**s, "file": str(recipe_mod.resolve_path(s["file"], c))} for s in spec.get("sfx", recipe["sfx"])]
     for s in sfx:
         if not Path(s["file"]).exists():
@@ -492,7 +499,8 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y"]
     for a in plan.inputs:
         cmd += a
-    cmd += ["-/filter_complex", f"{rn}.filter.txt", "-map", "[v]", "-map", plan.audio_label, "-c:v", "libx264",
+    filter_text = (fonts / f"{rn}.filter.txt").read_text(encoding="utf-8")
+    cmd += ["-filter_complex", filter_text, "-map", "[v]", "-map", plan.audio_label, "-c:v", "libx264",
             "-preset", enc["preset"], "-crf", str(enc["crf"]), "-pix_fmt", "yuv420p", "-r", str(recipe["canvas"]["fps"]),
             "-c:a", "aac", "-b:a", enc["audio_bitrate"], "-movflags", "+faststart", str(mp4)]
     info = {"photos": [(round(p["start"], 2), round(p["end"], 2), Path(p["file"]).name) for p in photos], "recipe": rname_full, "mp4": str(mp4), "final_dur": tl.final_dur, "warnings": warns, "pops": len(pops),
@@ -501,7 +509,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     if dry:
         return info
     t0 = time.perf_counter()
-    rc = subprocess.call(cmd, cwd=fonts)
+    rc = subprocess.call(cmd, cwd=str(fonts))
     if rc != 0:
         raise SystemExit(f"ffmpeg saiu com código {rc}")
     cred = credits_for([Path(p["file"]) for p in pops] + [Path(p["file"]) for p in photos])
@@ -509,7 +517,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
         cred.append(f"Video: {vsrc['credit']}")
     post_md = out_dir / "post.md"                                   # texto de postagem: UM por clipe (não por versão de vídeo); o render só cria se ainda não existir
     if not post_md.exists():
-        write_text(post_md, post.make_md(spec, recipe, rn, tl.final_dur, segs, cred))
+        write_text(post_md, post.make_md(spec, recipe, rn, tl.final_dur, segs, cred, policy=FilePolicy().load(c)))
     if cred:                                                        # créditos de imagem variam por vídeo: ficam ao lado do spec dele
         write_text(fonts / f"{rn}.creditos.txt", "\n".join(cred))
     info["wall_s"] = round(time.perf_counter() - t0, 1)

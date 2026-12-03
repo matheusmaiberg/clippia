@@ -81,5 +81,18 @@ class FindTMinTests(unittest.TestCase):
         self.assertEqual(resolve_t_min(434.0, p), 434.0)
 
 
+class PostPolicyTests(unittest.TestCase):
+    def test_hashtags_vem_da_policy(self):
+        p = SimpleNamespace(hashtags_base=("fortnitecreative", "uefn"))
+        self.assertEqual(post.hashtags(SPEC, RECIPE, policy=p), "#fortnitecreative #uefn")
+
+    def test_checklist_vem_da_policy_sem_vazar_double_coverage(self):
+        p = SimpleNamespace(hashtags_base=("fortnitecreative", "uefn"), checklist=("- [ ] English only",))
+        md = post.make_md(SPEC, RECIPE, "split", 10.0, [(0.0, 10.0)], policy=p)
+        self.assertIn("#fortnitecreative", md)
+        self.assertIn("- [ ] English only", md)
+        self.assertNotIn("#DoubleCoverage", md)
+
+
 if __name__ == "__main__":
     unittest.main()
