@@ -18,7 +18,7 @@ sys.path.insert(0, str(APP))
 
 from core.policy import FilePolicy  # noqa: E402
 from core.paths import Campaign  # noqa: E402
-from factories.edit import post  # noqa: E402
+from factories.edit import post, render as edit_render  # noqa: E402
 from factories.moments.cli import resolve_t_min  # noqa: E402
 
 
@@ -92,6 +92,15 @@ class PostPolicyTests(unittest.TestCase):
         self.assertIn("#fortnitecreative", md)
         self.assertIn("- [ ] English only", md)
         self.assertNotIn("#DoubleCoverage", md)
+
+
+class SourceTests(unittest.TestCase):
+    def test_source_relativo_e_absoluto(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            c = Campaign(root=root)
+            self.assertEqual(edit_render.find_source(c, {"source": "raw/emiru_2944650569_20042-27560.mp4"}), root / "raw" / "emiru_2944650569_20042-27560.mp4")
+            self.assertEqual(edit_render.find_source(c, {"source": str(root / "raw" / "emiru_2944650569_20042-27560.mp4")}), root / "raw" / "emiru_2944650569_20042-27560.mp4")
 
 
 if __name__ == "__main__":
