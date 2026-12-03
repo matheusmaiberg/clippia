@@ -120,12 +120,14 @@ def _progress(out: Path, name: str, total: float, done: float, t0: float, bi: in
 
 def run(wav: Path, out: Path, *, blocks_dir: Path | None = None, name: str = "episodio", model: str = "medium.en", threads: int = 4,
         batched: bool = False, limit: float = 0.0, hotwords: str = "", block: float = 300.0, tag: str = "",
-        beam_size: int = 1, language: str = "en", vad: bool = True) -> dict:
+        beam_size: int = 1, language: str = "en", vad: bool = True, fp: str = "") -> dict:
     """Transcreve `wav` em blocos. `tag` grava só os blocos (experimento: sem merge). Devolve um resumo."""
     audio = load_wav(wav, limit)
     total = len(audio) / SR
     cuts = block_cuts(audio, block)
     bdir = Path(blocks_dir) if blocks_dir else Path(out) / ("blocks" + ("_" + tag if tag else ""))
+    if fp:
+        bdir = bdir.with_name(bdir.name + "_" + fp[:16])
     bdir.mkdir(parents=True, exist_ok=True)
 
     from faster_whisper import BatchedInferencePipeline, WhisperModel

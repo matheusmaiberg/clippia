@@ -20,7 +20,7 @@ def resolve_paths(a) -> tuple[Path, Path, Path | None, str]:
         wav, out, bdir = Path(a.wav), Path(a.out), None
     else:
         c = Campaign.find(a.campaign)
-        wav, out, bdir = c.transcricao / "audio" / f"{a.episode}.wav", c.transcricao, c.cache_dir / "whisper_blocks"
+        wav, out, bdir = c.transcricao / "audio" / f"{a.episode}.wav", c.transcricao, c.cache_dir / "whisper_blocks" / a.episode
     if a.limit:
         base = bdir or out / "blocks"
         bdir = base.with_name(f"{base.name}_limit{a.limit:g}")
@@ -34,8 +34,9 @@ def cmd_transcribe(a) -> None:
     wav, out, bdir, name = resolve_paths(a)
     if not wav.exists():
         raise SystemExit(f"wav não encontrado: {wav}")
+    from core.hashing import sha1_file
     r = T.run(wav, out, blocks_dir=bdir, name=name, model=a.model, threads=a.threads, batched=a.batched, limit=a.limit,
-              hotwords=a.hotwords, block=a.block, tag=a.tag)
+              hotwords=a.hotwords, block=a.block, tag=a.tag, fp=sha1_file(wav) if wav.exists() else "")
     return {"entrada": str(wav), "saida": str(out), "nome": name,
             "segmentos": r["segments"], "duracao_s": round(r["duration"], 2)}
 
