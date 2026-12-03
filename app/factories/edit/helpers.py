@@ -15,12 +15,15 @@ def _slugify(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
 
 
-def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir: Path, a) -> None:
+def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir: Path, a, *, policy=None) -> None:
     """Pré-voo: roteiro como espectador frio + achados determinísticos. ERRO bloqueia, a menos que --ignore-preflight."""
     from factories.edit import people, preflight
     from factories.edit.timeline import Timeline
+    from core.policy import FilePolicy
+
+    policy = policy or FilePolicy().load(c)
     cams = c.root / "cameras" / "cameras.json"
-    names = {float(v["cx"]): v.get("speaker", k).upper() for k, v in read_json(cams).items() if v.get("kind") != "ad"} if cams.exists() else preflight.DEFAULT_SPEAKERS
+    names = {float(v["cx"]): v.get("speaker", k).upper() for k, v in read_json(cams).items() if v.get("kind") != "ad"} if cams.exists() else {float(recipe.get("framing", {}).get("default_cx", 960.0)): (list(policy.falantes)[0] if policy.falantes else preflight.DEFAULT_SPEAKERS.get(960.0, "BRIGGS"))}
     tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
     script = preflight.build_script(spec, words, tl, names)
     from factories.edit import compliance, scorecard
@@ -36,6 +39,11 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     fs += preflight.logo_findings(spec, tl, recipe, read_json(cams) if cams.exists() else {})
     _, idx = units_for(c, spec.get("episode", "episodio"))
     segs_t = [tuple(s) for s in spec["segments"]]
+    for (s0, e0) in segs_t:
+        for (s1, e1) in policy.exclusoes:
+            if s0 < e1 and s1 < e0:
+                fs.append({"nivel": "ERRO", "codigo": "faixa_excluida", "t": round(s0, 1),
+                           "msg": f"trecho {s0:.1f}-{e0:.1f}s cai em faixa proibida da campanha (exclusoes.json)"})
     chg_f, changes = preflight.sentence_changes(words, idx, segs_t)
     fs += chg_f + preflight.structural_findings(script, segs_t, words, tl.final_dur)
     fs += preflight.camera_findings(segs_t, spec.get("cameras", []), cams.exists())
@@ -82,7 +90,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         from factories.edit import render as RD0
         vclips, vsrc, _ = RD0.resolve_video_clips(spec, recipe, words, tl, c)
         fs += preflight.video_findings(vclips, vsrc, recipe["layout"])
-    write_text(out_dir / "_fontes" / "preflight.md", preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs))
+    write_text(out_dir / "_fontes" / "preflight.md", preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs, regras=policy.regras_text))
     for f in fs:
         print(f"  pré-voo {f['nivel']} [{f['codigo']}] {f['t']:.1f}s: {f['msg']}")
     print(f"  roteiro e perguntas para a revisão: {out_dir / '_fontes' / 'preflight.md'}")

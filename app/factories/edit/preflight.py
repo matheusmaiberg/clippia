@@ -220,7 +220,7 @@ def cards_markdown(cards: list[dict]) -> str:
 
 
 def to_markdown(spec: dict, script: list[dict], fs: list[dict], pops: list[dict], final_dur: float, photos: list[dict] | None = None,
-                changes: list[dict] | None = None, vclips: list[dict] | None = None, cards: list[dict] | None = None) -> str:
+                changes: list[dict] | None = None, vclips: list[dict] | None = None, cards: list[dict] | None = None, regras: str = "") -> str:
     rows = "\n".join(f"| {l['t']:>5.1f} | {l['speaker']} | {l['text']} |" for l in script)
     fl = "\n".join(f"- **{f['nivel']}** `{f['codigo']}` ({f['t']:.1f}s): {f['msg']}" for f in fs) or "- nenhum achado determinístico"
     pp = "\n".join(f"- {p.get('said', '?')} -> {Path(p['file']).name} em {p['at']:.1f}s" for p in pops) or "- nenhum"
@@ -238,10 +238,12 @@ def to_markdown(spec: dict, script: list[dict], fs: list[dict], pops: list[dict]
             for v in vclips) or "- nenhum") + "\n"
     if cards is not None:
         ph += cards_markdown(cards)
+    reg = ("\n## Regras da campanha\n\n" + regras.strip() + "\n") if regras and regras.strip() else ""
     return f"""# Pré-voo · {spec.get('id', '')} {spec.get('nome', '')}
 
 Duração final {final_dur:.1f} s · texto na tela: {' / '.join(spec.get('hook', [])) or '(nenhum)'} · título: {spec.get('title', '')}
 
+{reg}
 ## Roteiro como o espectador vê (ordem de reprodução)
 | t (s) | quem | fala |
 |---|---|---|

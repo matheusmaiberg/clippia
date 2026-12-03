@@ -18,7 +18,7 @@ sys.path.insert(0, str(APP))
 
 from core.policy import FilePolicy  # noqa: E402
 from core.paths import Campaign  # noqa: E402
-from factories.edit import post, render as edit_render  # noqa: E402
+from factories.edit import post, preflight as edit_preflight, render as edit_render  # noqa: E402
 from factories.moments.cli import resolve_t_min  # noqa: E402
 
 
@@ -101,6 +101,15 @@ class SourceTests(unittest.TestCase):
             c = Campaign(root=root)
             self.assertEqual(edit_render.find_source(c, {"source": "raw/emiru_2944650569_20042-27560.mp4"}), root / "raw" / "emiru_2944650569_20042-27560.mp4")
             self.assertEqual(edit_render.find_source(c, {"source": str(root / "raw" / "emiru_2944650569_20042-27560.mp4")}), root / "raw" / "emiru_2944650569_20042-27560.mp4")
+
+
+
+class PreflightPolicyTests(unittest.TestCase):
+    def test_to_markdown_inclui_regras_da_policy(self):
+        md = edit_preflight.to_markdown(SPEC, [], [], [], 10.0, regras="# Regras do jogo")
+        self.assertIn("# Regras do jogo", md)
+        md2 = edit_preflight.to_markdown(SPEC, [], [], [], 10.0)
+        self.assertNotIn("## Regras da campanha", md2)
 
 
 if __name__ == "__main__":
