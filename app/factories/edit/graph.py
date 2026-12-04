@@ -20,36 +20,57 @@ class Plan:
     audio_label: str = "[ca]"
 
 
-def cx_expr(default_cx: float, cameras: list[list[float]], tl: Timeline) -> str:
-    """Centro x por plano: if() aninhado, tempos convertidos de origem para a linha concatenada."""
+def camera_exprs(default_cx: float, default_cy: float, cameras: list[list[float]], tl: Timeline) -> tuple[str, str]:
+    """Centro x/y por plano: if() aninhado, tempos convertidos de origem para a linha concatenada.
+    Aceita janelas `[de, ate, cx]` (y fica no padrão) e `[de, ate, cx, cy]` (y segue o rosto, motor de áudio/câmera)."""
     cx = f"{default_cx}"
-    for i0, i1, c in cameras:
+    cy = f"{default_cy}"
+    for row in cameras:
+        i0, i1, c = row[0], row[1], row[2]
+        y = row[3] if len(row) > 3 else None
         for (s0, s1), off in zip(tl.segments, tl.offsets):
             lo, hi = max(i0, s0), min(i1, s1)
             if lo < hi:
                 cx = f"if(between(t,{lo - s0 + off:.3f},{hi - s0 + off:.3f}),{c:g},{cx})"
-    return cx
+                if y is not None:
+                    cy = f"if(between(t,{lo - s0 + off:.3f},{hi - s0 + off:.3f}),{y:g},{cy})"
+    return cx, cy
 
 
-def _split_top(recipe: dict, tl: Timeline, cx: str) -> list[str]:
-    """Metade de CIMA dos layouts split e split-video: o podcast (1080 x video_h) com zoom-out inicial; sai em [vtop]."""
+def cx_expr(default_cx: float, cameras: list[list[float]], tl: Timeline) -> str:
+    """Só o x (compat). Ver `camera_exprs`."""
+    return camera_exprs(default_cx, 0.0, cameras, tl)[0]
+
+
+def _split_top(recipe: dict, tl: Timeline, cx: str, cy: str) -> list[str]:
+    """Metade de CIMA dos layouts split e split-video: o podcast (1080 x video_h) com zoom-out inicial; sai em [vtop].
+
+    Sem zoom, o caminho antigo escalava o frame INTEIRO por `layout.scale` (4x -> 7680x4320, ~33 MP/frame)
+    e só depois recortava 1080x858: ~97% do trabalho era descartado. Aqui o recorte acontece na fonte
+    (W/scale x video_h/scale) e só a janela é escalada. As expressões cx/cy continuam em pixels da origem,
+    avaliadas por frame, então o seguimento de câmera por janela segue idêntico."""
     cv, ly, speed = recipe["canvas"], recipe["layout"], tl.speed
     W, vh = cv["w"], ly["video_h"]
     zm = recipe["zoom"]
-    Z = "1" if zm["amount"] == 0 else f"(1+{zm['amount']}*pow(1-min(t/{zm['duration'] * speed},1),2))"
-    sc, ay, sh = ly["scale"], ly["anchor_y_src"], ly["src_h"]
-    return [f"[cv]scale=w='trunc({cv['source_w']}*{sc}*{Z}/2)*2':h='trunc({sh}*{sc}*{Z}/2)*2':eval=frame,"
-            f"crop={W}:{vh}:x='clip(({cx})*iw/{cv['source_w']}-{W // 2},0,iw-{W})':y='clip({ay}*ih/{sh}-{vh // 2},0,ih-{vh})',setsar=1[vtop]"]
+    sc, sh, sw = ly["scale"], ly["src_h"], cv["source_w"]
+    if zm["amount"] == 0:
+        cw = max(2, min(int(sw), int(W / sc / 2) * 2))
+        ch = max(2, min(int(sh), int(vh / sc / 2) * 2))
+        return [f"[cv]crop={cw}:{ch}:x='clip(({cx})-{cw // 2},0,{sw - cw})':"
+                f"y='clip(({cy})-{ch // 2},0,{sh - ch})',scale={W}:{vh},setsar=1[vtop]"]
+    Z = f"(1+{zm['amount']}*pow(1-min(t/{zm['duration'] * speed},1),2))"
+    return [f"[cv]scale=w='trunc({sw}*{sc}*{Z}/2)*2':h='trunc({sh}*{sc}*{Z}/2)*2':eval=frame,"
+            f"crop={W}:{vh}:x='clip(({cx})*iw/{sw}-{W // 2},0,iw-{W})':y='clip(({cy})*ih/{sh}-{vh // 2},0,ih-{vh})',setsar=1[vtop]"]
 
 
-def _split_video_layout(recipe: dict, tl: Timeline, cx: str, vclips: list[dict], pidx0: int) -> tuple[list[str], list[list[str]]]:
+def _split_video_layout(recipe: dict, tl: Timeline, cx: str, cy: str, vclips: list[dict], pidx0: int) -> tuple[list[str], list[list[str]]]:
     """Layout split-video: podcast em cima, TRECHOS DE VÍDEO externo embaixo (corte seco entre eles, sem áudio da fonte).
     Cada trecho: `-ss src_start` (corte exato, recodifica) -> crop (w,h,x,y da FONTE) -> 1080 x (1920-video_h). Roda em `work_fps` (a luta a 60 fps não picota)
     e o setpts=PTS/speed do fim do grafo acelera tudo junto com o podcast: a duração na fonte é a da vaga na linha concatenada (pre_dur)."""
     cv, ly, speed = recipe["canvas"], recipe["layout"], tl.speed
     W, H, vh = cv["w"], cv["h"], ly["video_h"]
     ph_h, wf = H - vh, ly["work_fps"]
-    fg = _split_top(recipe, tl, cx) + [f"color=c={ly['bg']}:s={W}x{ph_h}:d={tl.pre_dur:.3f}:r={wf}[pb0]"]
+    fg = _split_top(recipe, tl, cx, cy) + [f"color=c={ly['bg']}:s={W}x{ph_h}:d={tl.pre_dur:.3f}:r={wf}[pb0]"]
     inputs: list[list[str]] = []
     for k, v in enumerate(vclips):
         s, e = v["start"] * speed, v["end"] * speed
@@ -63,18 +84,18 @@ def _split_video_layout(recipe: dict, tl: Timeline, cx: str, vclips: list[dict],
     return fg, inputs
 
 
-def _split_cards_layout(recipe: dict, tl: Timeline, cx: str) -> list[str]:
+def _split_cards_layout(recipe: dict, tl: Timeline, cx: str, cy: str) -> list[str]:
     """Layout split-cards: podcast em cima; embaixo só o fundo liso (os cartões são eventos do ASS, desenhados por cima)."""
     cv, ly = recipe["canvas"], recipe["layout"]
-    return _split_top(recipe, tl, cx) + [f"color=c={ly['bg']}:s={cv['w']}x{cv['h'] - ly['video_h']}:d={tl.pre_dur:.3f}[pb0]", "[vtop][pb0]vstack=inputs=2[bg]"]
+    return _split_top(recipe, tl, cx, cy) + [f"color=c={ly['bg']}:s={cv['w']}x{cv['h'] - ly['video_h']}:d={tl.pre_dur:.3f}[pb0]", "[vtop][pb0]vstack=inputs=2[bg]"]
 
 
-def _split_layout(recipe: dict, tl: Timeline, cx: str, photos: list[dict], pidx0: int) -> tuple[list[str], list[list[str]]]:
+def _split_layout(recipe: dict, tl: Timeline, cx: str, cy: str, photos: list[dict], pidx0: int) -> tuple[list[str], list[list[str]]]:
     """Layout split: vídeo (1080 x video_h) em cima, fotos (1080 x 1920-video_h) embaixo; fotos trocam por corte seco."""
     cv, ly, speed = recipe["canvas"], recipe["layout"], tl.speed
     W, H, vh = cv["w"], cv["h"], ly["video_h"]
     ph_h, zoom = H - vh, ly["photo_zoom"]
-    fg = _split_top(recipe, tl, cx) + [f"color=c={ly['photo_bg']}:s={W}x{ph_h}:d={tl.pre_dur:.3f}[pb0]"]
+    fg = _split_top(recipe, tl, cx, cy) + [f"color=c={ly['photo_bg']}:s={W}x{ph_h}:d={tl.pre_dur:.3f}[pb0]"]
     inputs: list[list[str]] = []
     for k, p in enumerate(photos):
         s, e = p["start"] * speed, p["end"] * speed
@@ -100,7 +121,7 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
     cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]
     W, H = cv["w"], cv["h"]
     Z = "1" if zm["amount"] == 0 else f"(1+{zm['amount']}*pow(1-min(t/{zm['duration'] * speed},1),2))"
-    cx = cx_expr(recipe["framing"]["default_cx"], cameras, tl)
+    cx, cy = camera_exprs(recipe["framing"]["default_cx"], float(recipe.get("layout", {}).get("anchor_y_src", 0.0) or 0.0), cameras, tl)
     n = len(tl.segments)
     fg: list[str] = []
     inputs: list[list[str]] = []
@@ -114,17 +135,17 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
     if layout not in ("standard", "split", "split-video", "split-cards", "split-stage"):
         raise SystemExit(f"layout desconhecido: {layout}")
     if layout in ("split-cards", "split-stage"):
-        fg += _split_cards_layout(recipe, tl, cx)
+        fg += _split_cards_layout(recipe, tl, cx, cy)
         photo_inputs = []
     elif layout == "split-video":
         if not vclips:
             raise SystemExit("layout split-video exige ao menos um trecho de vídeo (split_videos no clip.json)")
-        lay_fg, photo_inputs = _split_video_layout(recipe, tl, cx, vclips, n + (1 if watermark else 0))
+        lay_fg, photo_inputs = _split_video_layout(recipe, tl, cx, cy, vclips, n + (1 if watermark else 0))
         fg += lay_fg
     elif layout == "split":
         if not photos:
             raise SystemExit("layout split exige ao menos uma foto (split_images no clip.json)")
-        lay_fg, photo_inputs = _split_layout(recipe, tl, cx, photos, n + (1 if watermark else 0))
+        lay_fg, photo_inputs = _split_layout(recipe, tl, cx, cy, photos, n + (1 if watermark else 0))
         fg += lay_fg
     else:
         photo_inputs = []

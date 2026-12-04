@@ -1,0 +1,19 @@
+{
+  "schema": "factory/1",
+  "nome": "vision",
+  "camada": "visão",
+  "descricao": "Detecção LOCAL de rostos (MediaPipe BlazeFace) para rastrear a webcam no VOD; sem LLM, sem mídia gerada e sem chamada de rede",
+  "entradas": [
+    "raw/<episodio>.mp4 (somente leitura)",
+    "clip.json (segments, source)",
+    "receita (framing.webcam_roi, canvas.source_w)"
+  ],
+  "saidas": [
+    "cuts/C##/_fontes/faceboxes.json",
+    "clip.json.cameras (opcional, --write)"
+  ],
+  "versao": "1",
+  "comandos": [
+    "faces"
+  ]
+}

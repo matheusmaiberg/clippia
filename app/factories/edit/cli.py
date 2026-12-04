@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from core import log as logevt
 from core.atomicio import read_json, write_json
 from core.cliargs import add_campaign_args
 from core.paths import PROJECT_ROOT, Campaign
@@ -40,8 +41,19 @@ def cmd_clip(a) -> None:
                 segs += RS.segments_from_units(idx, words, i, j, recipe["cut_rules"])
             segs = RS.normalize_segments(segs)
     cams, warns = [], []
+    from core.policy import FilePolicy
+    fontes = dict(FilePolicy().load(c).fontes)
     if not a.no_camera:
-        cams, warns, segs = camera.plan(RD.find_source(c, {}), segs, c.root / "cameras", recipe["framing"]["default_cx"], words)
+        fr = recipe.get("framing", {})
+        detect = None
+        if fr.get("face_detect") == "mediapipe":
+            from factories.vision import face as VF
+            detect = VF.detect_center
+        cams, warns, segs = camera.plan(RD.find_source(c, {"source": fontes.get(a.episode, "")}), segs, c.root / "cameras", recipe["framing"]["default_cx"], words,
+                                        roi=fr.get("webcam_roi"), source_w=recipe.get("canvas", {}).get("source_w"),
+                                        face_offset_x=fr.get("face_offset_x", 0.0), track_y=bool(fr.get("track_y")),
+                                        source_h=fr.get("src_h"), default_y=recipe.get("layout", {}).get("anchor_y_src"),
+                                        face_offset_y=fr.get("face_offset_y", 0.0), face_detect=detect)
     snap_report = []
     wav = c.transcricao / "audio" / f"{a.episode}.wav"
     if wav.exists() and not a.no_snap:
@@ -54,6 +66,7 @@ def cmd_clip(a) -> None:
         phrase, _, fpath = t.partition("=")
         triggers.append({"say": phrase.strip(), "file": fpath.strip()})
     spec = {"schema": "clip/1", "recipe": a.recipe, "campaign": c.name, "episode": a.episode,
+            "source": fontes.get(a.episode, ""),
             "segments": [list(s) for s in segs], "cameras": cams, "hook": [h for h in a.hook.split("|") if h] or (m or {}).get("overlay", []),
             "title": a.title or (m or {}).get("title", ""), "tags": [t for t in a.tags.split(",") if t], "triggers": triggers}
     if m and m.get("parts"):
@@ -65,6 +78,8 @@ def cmd_clip(a) -> None:
         spec["cta_question"] = a.cta
     cid = a.id or RD.next_clip_id(c)
     spec["id"], spec["nome"] = cid, a.name
+    logevt.step("spec montado", episodio=a.episode, clip=cid, receita=a.recipe, trechos=len(segs),
+                source=spec.get("source", "") or None)
     if snap_report:
         spec["segments_origem"], spec["snap_report"] = segs_orig, snap_report
     out_dir = c.root / "cuts" / cid
@@ -72,6 +87,9 @@ def cmd_clip(a) -> None:
     info = RD.render(c, spec, out_dir, dry=a.spec_only, version=getattr(a, "version", ""))
     for w in warns + info["warnings"]:
         print("  aviso:", w)
+        logevt.warn(w)
+    logevt.metric("dur_s", round(info["final_dur"], 3))
+    logevt.artifact(info["mp4"], dry=bool(a.spec_only))
     print(f"{cid} ({a.name}): {info['recipe']} -> {info['mp4']} ({info['final_dur']:.1f}s)" + ("" if a.spec_only else f" em {info.get('wall_s')}s"))
     return {"id": cid, "nome": a.name, "receita": info["recipe"], "mp4": str(info["mp4"]),
             "dur_s": round(info["final_dur"], 3), "avisos": len(warns) + len(info["warnings"]), "spec_only": bool(a.spec_only)}
@@ -83,7 +101,7 @@ def cmd_render(a) -> None:
     spec_path = Path(a.spec).resolve()
     spec = read_json(spec_path)
     c = Campaign.find(a.campaign or spec["campaign"])
-    out_dir = Path(a.out).resolve() if a.out else spec_path.parent.parent
+    out_dir = Path(a.out).resolve() if a.out else RD.output_root(spec_path.parent)
     from factories.edit import recipe as R
     rec = R.load(a.recipe or spec["recipe"], spec.get("overrides"))
     from core.atomicio import read_json as _rj

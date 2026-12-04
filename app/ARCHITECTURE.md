@@ -34,12 +34,13 @@ Primeira rodada (2026-11-30): descoberta de momentos **só por texto**, sem edi�
 ### Comandos por factory
 | factory | comandos | código |
 |---|---|---|
-| `moments` | find, llm-prepare, llm-ingest | `moments/cli.py` |
+| `moments` | find, llm-prepare, llm-ingest, signals | `moments/cli.py` (+ `signals.py`: motor de áudio) |
 | `eval` | eval, blind, score | `eval/cli.py` |
 | `stages` | units, align | `stages/cli.py` |
 | `assets` | assets-scan, assets-check, assets-find, assets-fetch | `assets/cli.py` |
 | `reference` | ref-add, ref-analyze, ref-style | `reference/cli.py` + `reference/reference.py` |
 | `edit` | clip, render, seams, clip-score | `edit/cli.py` (+ `helpers.py`: pré-voo e scorecard; o motor e os dados na mesma pasta) |
+| `audit` | clip-audit | `audit/cli.py` + `audit/audit.py` (agrega pré-voo/score/spec em `errors/1`) |
 | `transcribe` / `cutout` / `inspecao` | transcribe / cutout / words | `<nome>/cli.py` |
 | `agents/models` | llm-models-refresh, llm-ping, prompts-check, llm-budget, llm-task-smoke | `factories/agents/models/` (grupo `agents`: subpasta = factory, módulo `factories.agents.<nome>`) |
 | `agents/swarm` | swarm-run, swarm-status, swarm-approve, swarm-visual, swarm-benchmark | `factories/agents/swarm/` (runner de fases, `swarm.json`, agentes em `agentes/`) |
@@ -106,6 +107,26 @@ Grafo (`swarm.json`): `episode_map -> moment_finder (+fit embutido) -> critic ->
 - **Cards consertados em código** (`creator.clean_cards`/`clean_interludes`, `creator/1` ganha `consertos`): texto acima do limite cortado em palavra (citação -> maior trecho literal que cabe), `say` não achado -> janela aproximada ou âncora por assunto, card/title-slam dentro do gancho -> âncora alternativa depois de 3 s, marca bloqueada da campanha no eyebrow -> só o campo sai; descarte só sem conserto (registro em `descartes`).
 - **Prompts v3** (genéricos; v1/v2 ficam de histórico): `episode_map_v3`, `moment_finder_v3` (checklist com pesos, sem esporte nem exemplo de campanha), `critic_v3`, `arbiter_v3`, `creator_v3`, `dur_rule_v2` (duração neutra).
 
+## Motor de áudio: gritos e reações (`moments/signals.py`, 2026-12-03)
+Detecção **acústica** (não a risada escrita no texto), ligada ao `find` e à evidência do swarm. Lê o wav
+16 kHz mono do episódio (`transcricao/audio/<episodio>.wav`) e mede, por janela de ~25 ms, energia (RMS em
+dBFS) e taxa de cruzamentos por zero (ZCR). Cada unidade ganha `pico_db` (quanto o pico se ergue acima da
+base de fala do PRÓPRIO episódio), `zcr`, `grito`, `reacao` e `excitacao` 0–1. `grito`/`reacao` saem de um
+**ranque entre as unidades** (top ~1% / ~5% do pico, com piso absoluto em dB), então funcionam em stream
+barulhento e em episódio quieto. É caro em CPU mas roda em segundos por hora de áudio (numpy vetorizado por
+soma cumulativa); cache versionado em `<campanha>/.cache/audio_signals/<sha1>.json` (chave = versão + sha1 do
+wav + parâmetros + fronteiras das unidades).
+
+- **Por campanha:** bloco `sinais` em `campanha.json` (`ativado`, `peso_reacao`, `gs_db`, `rc_db`...).
+  `ativado` é **falso por padrão**: só a campanha que opta muda de comportamento — streams ligam,
+  podcast fica só no texto. Emiru liga com `peso_reacao 3.5`.
+- **No ranking** (`heuristic.find_moments(signals=...)`): a janela soma `peso_reacao·excitacao` + bônus por
+  unidade de reação; categoria vira `reacao` quando a excitação passa de `REACAO_CAT`. Sem `signals` o
+  resultado é idêntico ao de antes (goldens seguros).
+- **No swarm** (`evidence.tags`): as unidades ganham `{grito}`, `{reacao}` e `{pico +Nd B}`.
+- **CLI:** `clippia signals --campaign C --episode EP [--top 20] [--force] [--gs-db] [--rc-db]` gera e
+  inspeciona; `clippia find ... [--signals|--no-signals]` (padrão: o que a campanha define).
+
 ## Princípios (valem para tudo que entrar aqui)
 1. **Contratos em arquivo.** Estágios só conversam por JSON versionado (`schema: "x/1"`). Nenhum estágio importa outro estágio.
 2. **IDs, nunca segundos.** Métodos de descoberta devolvem IDs de unidade; o código calcula os segundos (`core/contracts.py`).
@@ -137,6 +158,7 @@ app/
     edit/                 FÁBRICA DE EDIÇÃO (ver seção abaixo): cli.py + helpers.py (clip, render, seams, clip-score) e o motor:
                           recipe timeline captions graph camera resolve post render preflight seams scorecard compliance people cards advanced sfx_bus
       recipes/<tipo>/<nome>/recipe.json    o formato (podcasts/standard, split, split-cards, advanced-papel...)
+    vision/               face.py + cli.py (faces): detecção LOCAL de rosto (MediaPipe, modelo versionado), contrato faceboxes/1
     transcribe/ cutout/ inspecao/   comandos transcribe, cutout, words
     sources/llc.py        leitura do .llc do LosslessCut (só leitura; sem factory.json: biblioteca, não comando)
     (futuro) agents/<nome>/   swarm de IA (OpenRouter), mesmo contrato factory/1
@@ -171,6 +193,26 @@ Antes de renderizar, o roteiro tocado é lido como um espectador FRIO. Nasceu do
   standard e passa no split.
 - **Pré-voo do split:** audita as fotos da metade de baixo (`foto_split`, `foto_generica`, `foto_parada_demais`, `split_sem_foto`) e roda também no comando `render`.
 - **Uso obrigatório:** `AGENTS.md`/`CLAUDE.md` mandam rodar `/clip-preflight` antes de renderizar ou entregar qualquer clipe novo ou alterado.
+
+## Auditoria de erros e feedback da seleção (`factories/audit`, `moments/heuristic.py` v2)
+`clippia clip-audit --campaign C --clip C## [--recipe <esperada>] [--refresh-preflight]`: lê os artefatos já gravados
+(`_fontes/preflight.md` do `render --preflight-only`, `_fontes/<receita>.score.json` do `clip-score`, `_fontes/<receita>.clip.json`
++ `.recipe.json`, `post.md`) e grava `errors/1` em `_fontes/erros.json` / `.md`. Contrato: `achados[]` com `origem`
+(preflight | clipscore | spec), `nivel` (ERRO | AVISO), `codigo`, `t`, `msg`, `acao`; `resumo`; `feedback` com uids/trechos
+bloqueados e códigos penalizados; `sha1` determinístico. Uma linha compacta vai para `<campanha>/runs/erros.jsonl`
+(sem duplicar sha1). `--refresh-preflight` roda o MESMO `_preflight` do render, sem renderizar. A auditoria nunca
+aprova nem renderiza: o portão humano continua soberano, e nenhuma IA é chamada.
+
+`find --method heuristic` (v2) consome esse log **por padrão** (`--no-feedback` desliga, `--feedback <arquivo>` aponta
+outro): ERRO objetivo (`feedback.bloqueio`) remove janelas que tocam os uids/trechos reprovados; AVISO só desconta
+pontos pelos códigos. A qualidade da janela entra no ranking sem modelo: gancho LITERAL que cabe em `HOOK_MAX_S`,
+sujeito da campanha nos 3 s iniciais (`falantes` + `speaker_aliases`), payoff na última unidade, palavrão, pausas
+>= 350 ms e WPM baixo. Pesos em `heuristic.WEIGHTS`, tudo registrado em `method.params`/`registro.jsonl`.
+Erro real corrigido: o C01 (`u0056-u0060`, 441-475 s) veio de um run `llm`, não da heurística, com `hook` string
+("sleigh"), receita `podcasts/split` e fotos de boxe — a auditoria agora acusa `receita_divergente`,
+`hook_tipo_invalido`, `foto_generica_receita` e `hashtags_da_receita`, e o `find` não propõe
+o mesmo trecho de novo. Ver `docs/planejamento/auditoria-erros-selecao.md` e, para o fluxo heurística + subagente,
+`docs/planejamento/selecao-heuristica-ia.md`.
 
 ## Corte dentro da frase: emendas e guardas de sentido (`factories/edit/seams.py`, `factories/edit/preflight.py`)
 Elicitação de 2026-11-30 (Red Team, Pre-mortem, Round Table, Tree of Thoughts): o Whisper cola as palavras (82% das fronteiras com intervalo zero) e erra ±50–100 ms, então
@@ -271,6 +313,51 @@ Comando: `app/run.py render --spec cuts/C##/_fontes/clip-<v>.json --recipe podca
 - Quem escolhe os trechos hoje é humano/subagente olhando contact sheets (legenda automática da fonte + cortes de cena + energia); a seleção automática ainda não existe. Ver `cuts/C22/_fontes/split-c.como-foi-feito.md`.
 - Lições do C22: a abertura NÃO pode ser foto nem plano geral (logos de patrocinador e golpes no convidado); a entrada do convidado no ringue (close) funciona; planos de
   corte da TV com selo HBO e Budweiser só passam recortando acima das cinturas.
+
+## Receita `gaming/split-uefn` v3 (Fortnite Creative/UEFN, 2026-12-03)
+
+`recipes/gaming/split-uefn/recipe.json`: canvas 1080×1920 Full HD vertical, `layout.type = split-video`, `video_h = 858`
+(webcam 44,7% em cima, jogo 55,3% embaixo). Fonte = 1280×720 (`canvas.source_w`, `framing.src_h`), `zoom.amount = 0`,
+`framing.default_cx = 1155`, `anchor_y_src = 320` — crop da webcam medido por template matching do clipe exemplo
+(`content/referencias/extraemily-split-titulo/notas-de-estilo.md`). `layout.bottom_crop = [720, 708, 320, 12]` alimenta
+`render.auto_split_videos()`: quando o `clip.json` não traz `split_videos`, o próprio render preenche o contrato
+`split_videos/1` com o MESMO VOD do clipe (sem vídeo de terceiros, sem direitos, sem áudio da fonte). A colagem manual
+com `say` continua valendo para trechos não contíguos — é o que o C02 usa (3 itens, um por trecho).
+
+`overlay.engine = "hyperframes-title"` → `factories/edit/title_overlay.py`, pacote `uefn-title`: projeto HyperFrames
+mínimo e transparente, título persistente em 2 linhas (#D0FA58, Arial Black ~60 px, junção do split), renderizado como
+WebM com alfa por `advanced.hf()` e-composto em `graph.build`. Cache por `sha1(html + versão do HF)`. Nada de ASS para o
+título — `hook` do clip.json continua sendo a entrada de dados (1–2 linhas, 24 caracteres por linha, com nome da criadora).
+`captions.enabled = false` por padrão; `overrides.captions.enabled = true` liga a legenda ASS para a variante "com legendas".
+Sem logo (`watermark.file = null` + `FilePolicy.marca_dagua == "nenhuma"`) e sem barra de progresso.
+
+## Factory `vision` e rastreamento de webcam (2026-12-04)
+
+`app/factories/vision/` substitui a máscara de pele de `edit/camera.py` por detecção de rosto local:
+MediaPipe BlazeFace **full-range** (`models/blaze_face_full_range.tflite`, ~1,06 MB, CPU, sem rede, sem mídia
+gerada). O modelo só devolve coordenadas — dentro da regra da campanha (item 12 do `REGRAS.md`).
+
+- `clippia faces --campaign <c> --clip C## [--step 0.5] [--write]`: amostra o VOD, filtra rostos pela
+  `framing.webcam_roi`, suaviza o centro com mediana móvel de 3 e grava `cuts/C##/_fontes/faceboxes.json`
+  (contrato `faceboxes/1`: `janelas` `[t0,t1,cx,cy]`, `amostras`, `avisos`). `--write` copia as janelas para
+  `clip.json.cameras`. Janelas < 2 s são fundidas na anterior (transição, não mudança de enquadramento).
+- `edit/camera.plan(..., face_detect=...)`: injeta o detector no lugar de `face_box`/`face_cx`. As receitas
+  `gaming/split-uefn` e `gaming/split-uefn-emiru` ligam com `"face_detect": "mediapipe"`; sem essa chave o
+  caminho da pele continua (compat). Offsets recalibrados nas duas receitas: o centro do rosto real não é o
+  centro do bloco de pele. ROI da Emiru corrigida para `[0, 0.20, 0.25, 0.80]` (a antiga começava em 0,42 e
+  cortava o rosto).
+- **Desempenho do grafo:** com `zoom.amount == 0`, `_split_top` recorta na fonte (`W/scale × video_h/scale`)
+  e escala só a janela. Antes o ffmpeg upscalava o frame inteiro 4× (1920×1080 → 7680×4320 ≈ 33 MP/frame)
+  e jogava 97% fora no crop. Com zoom > 0 o filtro antigo segue byte a byte (goldens intactos). Validação no
+  frame real: MSE 1,6 e sem deslocamento; 2 s de VOD: 1,85 s → 1,05 s (~1,8×). O gargalo restante do render
+  (25 s → 8–53 min) ainda inclui `work_fps=60`, `vstack`, overlay HyperFrames e `loudnorm`.
+
+## Logger centralizado (2026-12-03)
+
+`core/log.py`: `ContextVar` com `Logger` por comando, aberto por `cli.output.executar`. Todo comando grava
+`.cache/clippia/<cmd>-<ts>.jsonl` com `STEP/INFO/WARN/ERROR/ARQUIVO/METRICA/FIM` (tempo decorrido, contexto e caminhos;
+chaves/textos de segredo mascarados). Factories chamam `from core import log as logevt; logevt.step(...)` sem passar logger.
+`--json` devolve `log_jsonl`; `--compact` mostra `-> log: ... · eventos: ...jsonl`. Nenhum contrato de comando mudou.
 
 ## Layout padrão da campanha (padronizado em 2026-11-30)
 ```

@@ -55,7 +55,16 @@ class Env:
             segs = RS.normalize_segments(RS.segments_from_units(self.idx, self.words, i, j, cr))
         self.cams, self.snap, self.warns, self.segs_origem = [], [], [], None
         if full:
-            self.cams, self.warns, segs = camera.plan(RD.find_source(self.c, {}), segs, self.c.root / "cameras", recipe["framing"]["default_cx"], self.words)
+            fr = recipe.get("framing", {})
+            detect = None
+            if fr.get("face_detect") == "mediapipe":
+                from factories.vision import face as VF
+                detect = VF.detect_center
+            self.cams, self.warns, segs = camera.plan(RD.find_source(self.c, {}), segs, self.c.root / "cameras", recipe["framing"]["default_cx"], self.words,
+                                                      roi=fr.get("webcam_roi"), source_w=recipe.get("canvas", {}).get("source_w"),
+                                                      face_offset_x=fr.get("face_offset_x", 0.0), track_y=bool(fr.get("track_y")),
+                                                      source_h=fr.get("src_h"), default_y=recipe.get("layout", {}).get("anchor_y_src"),
+                                                      face_offset_y=fr.get("face_offset_y", 0.0), face_detect=detect)
             wav = self.c.transcricao / "audio" / f"{ctx.episode}.wav"
             if wav.exists():
                 from factories.edit import seams

@@ -79,6 +79,77 @@ def classify(img: np.ndarray, refs: dict[str, tuple[float, np.ndarray]], max_dis
     return best[1], refs[best[1]][0]
 
 
+def frame_rgb(src: Path, t: float, w: int = 320, h: int = 180) -> np.ndarray:
+    """Frame pequeno em RGB (w x h) para detectar pele/rosto. Imagem estática não leva -ss."""
+    pre = [] if Path(src).suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else ["-ss", f"{t:.3f}"]
+    r = subprocess.run(["ffmpeg", "-v", "error", *pre, "-i", str(src), "-frames:v", "1",
+                        "-vf", f"scale={w}:{h}:flags=area,format=rgb24", "-f", "rawvideo", "-"],
+                       capture_output=True, timeout=60)
+    if len(r.stdout) != w * h * 3:
+        raise RuntimeError(f"frame de {Path(src).name} em {t:.2f}s não extraído")
+    return np.frombuffer(r.stdout, dtype=np.uint8).astype(np.float32).reshape(h, w, 3)
+
+
+def skin_mask(rgb: np.ndarray) -> np.ndarray:
+    """Pele em YCbCr (regra clássica). Determinístico e sem modelo; gameplay quente pode dar falso positivo."""
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b
+    cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b
+    return (y > 60) & (cb > 77) & (cb < 135) & (cr > 133) & (cr < 180) & (r > g) & (r > b)
+
+
+def _largest_blob(mask: np.ndarray) -> tuple[list[tuple[int, int]], int]:
+    """Maior componente conexo (8-vizinhos) de `mask`. BFS em numpy puro (sem scipy/OpenCV)."""
+    h, w = mask.shape
+    seen = np.zeros((h, w), dtype=bool)
+    best: list[tuple[int, int]] = []
+    for sy, sx in zip(*np.where(mask)):
+        sy, sx = int(sy), int(sx)
+        if seen[sy, sx]:
+            continue
+        stack = [(sy, sx)]
+        seen[sy, sx] = True
+        pts: list[tuple[int, int]] = []
+        while stack:
+            cy, cx = stack.pop()
+            pts.append((cy, cx))
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    ny, nx = cy + dy, cx + dx
+                    if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        stack.append((ny, nx))
+        if len(pts) > len(best):
+            best = pts
+    return best, len(best)
+
+
+def face_box(src: Path, t: float, roi: tuple[float, float, float, float], source_w: float,
+             source_h: float | None = None, min_frac: float = 0.004) -> tuple[float, float] | None:
+    """Centro (cx, cy) em px da ORIGEM do maior bloco de pele dentro da ROI normalizada (x0, y0, x1, y1).
+    Devolve None quando não há pele suficiente — não arrisca uma posição errada."""
+    w, h = 320, 180
+    rgb = frame_rgb(src, t, w, h)
+    mask = skin_mask(rgb)
+    x0, y0 = max(0, int(roi[0] * w)), max(0, int(roi[1] * h))
+    x1, y1 = min(w, int(roi[2] * w)), min(h, int(roi[3] * h))
+    pts, area = _largest_blob(mask[y0:y1, x0:x1])
+    if not pts or area < min_frac * w * h:
+        return None
+    cx = float(np.mean([p[1] for p in pts]) + x0) * (float(source_w) / w)
+    sy = (float(source_h) / h) if source_h else (float(source_w) / w)   # fonte 16:9: mesma escala nos dois eixos
+    cy = float(np.mean([p[0] for p in pts]) + y0) * sy
+    return cx, cy
+
+
+def face_cx(src: Path, t: float, roi: tuple[float, float, float, float], source_w: float,
+            min_frac: float = 0.004) -> float | None:
+    """Centro x (px da ORIGEM) do maior bloco de pele na ROI; None se não houver pele suficiente."""
+    fb = face_box(src, t, roi, source_w, float(source_w) * 9.0 / 16.0, min_frac)
+    return fb[0] if fb else None
+
+
 def scene_cuts(src: Path, t0: float, t1: float, thr: float = 0.25) -> list[float]:
     r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", str(src),
                         "-vf", f"scale=320:-1,select='gt(scene,{thr})',showinfo", "-an", "-f", "null", "-"],
@@ -120,36 +191,74 @@ def trim_ad_edges(bounds: list[float], kinds: list[str | None], words: list[dict
 
 
 def plan(src: Path, segments: list[tuple[float, float]], cam_dir: Path, default_cx: float,
-         words: list[dict] | None = None) -> tuple[list[list[float]], list[str], list[tuple[float, float]]]:
-    """-> ([[de, ate, cx], ...], avisos, trechos ajustados). Planos iguais e adjacentes são fundidos; sobras de tomada nas pontas são aparadas."""
-    if not (cam_dir / "cameras.json").exists():
+         words: list[dict] | None = None, *, roi: tuple[float, float, float, float] | None = None,
+         source_w: float | None = None, face_offset_x: float = 0.0,
+         track_y: bool = False, source_h: float | None = None, default_y: float | None = None,
+         face_offset_y: float = 0.0, face_detect=None) -> tuple[list[list[float]], list[str], list[tuple[float, float]]]:
+    """-> ([[de, ate, cx] ou [de, ate, cx, cy], ...], avisos, trechos ajustados). Planos iguais e adjacentes são fundidos; sobras de tomada nas pontas são aparadas.
+
+    `roi` (normalizada, x0 y0 x1 y1) liga a detecção de rosto por tomada: o cx vem do maior bloco de pele
+    dentro da ROI + `face_offset_x`. Com `track_y`, o cy do rosto também entra (fallback `default_y`) e a
+    janela vira `[de, ate, cx, cy]`; as que não acham rosto caem no cx/cy padrão com AVISO. Sem `roi`, vale
+    o caminho antigo (refs de `cameras.json` + `scene_cuts`, só cx).
+
+    `face_detect` (opcional) substitui a máscara de pele por um detector local injetado — assinatura
+    `(src, t, roi, source_w, source_h) -> (cx, cy) | None`, igual a `face_box`. A factory `vision`
+    fornece o MediaPipe; sem ele o comportamento permanece o de antes."""
+    has_cfg = (cam_dir / "cameras.json").exists()
+    if not has_cfg and roi is None:
         return [], [f"sem {cam_dir / 'cameras.json'}: usando cx padrão {default_cx:g} em todo o clipe"], list(segments)
-    refs = load_refs(cam_dir)
-    cfg = read_json(cam_dir / "cameras.json")
+    if roi is not None and not source_w:
+        roi = None
+    refs = load_refs(cam_dir) if (roi is None and has_cfg) else None
+    cfg = read_json(cam_dir / "cameras.json") if has_cfg else {}
     out: list[list[float]] = []
     warns: list[str] = []
     new_segs: list[tuple[float, float]] = []
     for s0, s1 in segments:
         bounds = [s0] + [t for t in scene_cuts(src, s0, s1) if s0 + 0.4 < t < s1 - 0.4] + [s1]
         inside = [w for w in (words or []) if s0 - 0.05 <= w["s"] and w["e"] <= s1 + 0.1]
-        kinds = [cfg.get(classify(thumb_for(src, (a + b) / 2, refs), refs)[0] or "", {}).get("kind") for a, b in zip(bounds, bounds[1:])]
-        if "ad" in kinds:
-            a0, a1, aw = trim_ad_edges(bounds, kinds, inside)
-            warns += aw
-            keep = [t for t in bounds[1:-1] if a0 < t < a1]
-            bounds = [a0] + keep + [a1]
+        if refs is not None:
+            kinds = [cfg.get(classify(thumb_for(src, (a + b) / 2, refs), refs)[0] or "", {}).get("kind") for a, b in zip(bounds, bounds[1:])]
+            if "ad" in kinds:
+                a0, a1, aw = trim_ad_edges(bounds, kinds, inside)
+                warns += aw
+                keep = [t for t in bounds[1:-1] if a0 < t < a1]
+                bounds = [a0] + keep + [a1]
         snapped = snap_edges(bounds, inside)
         if snapped != bounds:
             warns.append(f"trecho {s0:.2f}-{s1:.2f}s: sobra de outra tomada nas pontas aparada -> {snapped[0]:.2f}-{snapped[-1]:.2f}s")
         bounds = snapped
         new_segs.append((round(bounds[0], 3), round(bounds[-1], 3)))
         for a, b in zip(bounds, bounds[1:]):
-            cid, cx = classify(thumb_for(src, (a + b) / 2, refs), refs)
-            if cx is None:
-                warns.append(f"plano {a:.1f}-{b:.1f}s não reconhecido: cx padrão")
-                cx = default_cx
-            if out and out[-1][2] == cx and abs(out[-1][1] - a) < 1e-6:
+            cy = None
+            if roi is not None:
+                mid = (a + b) / 2
+                if track_y:
+                    fb = (face_detect(src, mid, roi, float(source_w or 0), source_h) if face_detect else
+                          face_box(src, mid, roi, float(source_w or 0), source_h))
+                    if fb is not None:
+                        cx = round(fb[0] + face_offset_x)
+                        cy = round(fb[1] + face_offset_y)
+                    else:
+                        warns.append(f"plano {a:.1f}-{b:.1f}s sem rosto na ROI: posição padrão")
+                        cx = default_cx
+                        cy = round(float(default_y if default_y is not None else 0.0))
+                else:
+                    fx = ((face_detect(src, mid, roi, float(source_w or 0), source_h) or (None,))[0]
+                          if face_detect else face_cx(src, mid, roi, float(source_w or 0)))
+                    cx = round(fx + face_offset_x) if fx is not None else None
+                    if cx is None:
+                        warns.append(f"plano {a:.1f}-{b:.1f}s sem rosto na ROI: cx padrão")
+                        cx = default_cx
+            else:
+                cid, cx = classify(thumb_for(src, (a + b) / 2, refs), refs)
+                if cx is None:
+                    warns.append(f"plano {a:.1f}-{b:.1f}s não reconhecido: cx padrão")
+                    cx = default_cx
+            if (out and out[-1][2] == cx and abs(out[-1][1] - a) < 1e-6
+                    and (not track_y or len(out[-1]) < 4 or out[-1][3] == cy)):
                 out[-1][1] = b
             else:
-                out.append([a, b, cx])
+                out.append([a, b, cx] + ([cy] if track_y else []))
     return out, warns, new_segs

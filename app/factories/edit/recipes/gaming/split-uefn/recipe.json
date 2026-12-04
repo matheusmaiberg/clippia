@@ -1,23 +1,31 @@
 {
   "schema": "recipe/1",
   "name": "gaming/split-uefn",
-  "version": 2,
-  "descricao": "Tela dividida (aprovada em plano com Opus, 2026-11-30): vídeo do podcast em cima (1080x960), foto embaixo (1080x960), legenda no meio (na junção), sem hook de texto e sem pop. Fotos trocam por frase dita (split_images no clip.json).",
+  "version": 5,
+  "descricao": "Split vertical Full HD (1080x1920) para Fortnite Creative/UEFN: webcam em cima, gameplay embaixo (mesmo VOD do corte, crop medido do exemplo), título persistente em 2 linhas via HyperFrames (pacote uefn-title, overlay WebM com alfa). Sem logo, sem barra de progresso, sem foto, sem sfx. Legenda desligada por padrão; ativar com `overrides.captions.enabled = true`.",
   "canvas": {
     "w": 1080,
     "h": 1920,
     "fps": 30,
-    "source_w": 1920
+    "source_w": 1280
   },
   "speed": 1.15,
   "zoom": {
-    "amount": 0.2,
+    "amount": 0,
     "duration": 2.5
   },
   "framing": {
-    "default_cx": 960
+    "default_cx": 1155,
+    "anchor_y_src": 320,
+    "src_h": 720,
+    "webcam_roi": [0.75, 0.0, 1.0, 1.0],
+    "face_detect": "mediapipe",
+    "face_offset_x": 36,
+    "face_offset_y": 20,
+    "track_y": true
   },
   "captions": {
+    "enabled": false,
     "font": "Arial Black",
     "size": 96,
     "margin_v": 520,
@@ -41,12 +49,18 @@
     "fade_out_ms": 300
   },
   "progress_bar": {
-    "enabled": true,
+    "enabled": false,
     "height": 10,
     "y": 1900
   },
   "watermark": {
-    "file": "{identity}/logo_topo-esquerdo_1080x1920.png"
+    "file": null
+  },
+  "overlay": {
+    "engine": "hyperframes-title",
+    "pack": "uefn-title",
+    "workers": 2,
+    "timeout_s": 900
   },
   "sfx": [],
   "pop": {
@@ -104,16 +118,20 @@
     ]
   },
   "layout": {
-    "type": "split",
-    "video_h": 960,
-    "scale": 1.2,
-    "anchor_y_src": 400,
-    "src_h": 1080,
-    "photo_bg": "0x101010",
-    "photo_zoom": 0.06,
-    "cutout_h": 900,
-    "cutout_bottom": 40,
-    "min_hold_s": 2.5,
+    "type": "split-video",
+    "video_h": 858,
+    "scale": 4.0,
+    "anchor_y_src": 320,
+    "src_h": 720,
+    "bg": "0x101010",
+    "work_fps": 60,
+    "lead_s": 0.1,
+    "min_clip_s": 2.5,
+    "max_clip_s": 8.0,
+    "max_clips": 8,
+    "aspect_tol": 0.03,
+    "max_upscale": 2.0,
+    "bottom_crop": [720, 708, 320, 12],
     "auto_photos": false,
     "max_hold_s": 8.0,
     "fallback_q": []
