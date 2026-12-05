@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from core import log as logevt, sources
-from core.atomicio import read_json, write_json
+from core.atomicio import read_json, write_json, write_text
 from core.cliargs import add_campaign_args
 from core.paths import PROJECT_ROOT, Campaign
 from core.settings import load as settings
@@ -58,11 +58,18 @@ def cmd_clip(a) -> None:
         if a.units:
             ranges = [r.split("-") for r in a.units.split(",")]          # "uA-uB,uC-uD": jump cut entre intervalos
         else:
-            if not a.run:
-                raise SystemExit("--moment exige --run")
-            m = next((m for m in read_json(c.runs / a.run / "moments.json")["moments"] if m["id"] == a.moment), None)
-            if m is None:
-                raise SystemExit(f"momento {a.moment} não existe em {a.run}")
+            if a.run:
+                m = next((m for m in read_json(c.runs / a.run / "moments.json")["moments"] if m["id"] == a.moment), None)
+                if m is None:
+                    raise SystemExit(f"momento {a.moment} não existe em {a.run}")
+            else:
+                # R9: id estável permite resolver o momento sem passar --run (run mais recente que o tem)
+                for rp in sorted(c.runs.glob("*/moments.json"), reverse=True):
+                    m = next((x for x in read_json(rp)["moments"] if x.get("id") == a.moment), None)
+                    if m is not None:
+                        break
+                if m is None:
+                    raise SystemExit(f"momento {a.moment} não existe em nenhum run; informe --run <nome>")
             ranges = [[m["u_start"], m["u_end"]]]
         if m and m.get("parts"):          # momento MONTADO: partes na ordem de reprodução (cold open etc.)
             segs = RS.segments_from_parts(idx, words, m["parts"], recipe["cut_rules"])
@@ -104,8 +111,9 @@ def cmd_clip(a) -> None:
         spec["phases"] = RS.phases_for_parts(idx, words, m["parts"], recipe["cut_rules"], Timeline([tuple(s) for s in segs], recipe["speed"]).final_dur)
     if getattr(a, "cards", ""):
         spec["split_cards"] = {"schema": "split_cards/1", "items": read_json(Path(a.cards))}
-    if getattr(a, "cta", ""):
-        spec["cta_question"] = a.cta
+    cta = getattr(a, "cta", "") or (m or {}).get("cta_question", "")
+    if cta:
+        spec["cta_question"] = cta
     cid = a.id or RD.next_clip_id(c)
     spec["id"], spec["nome"] = cid, a.name
     logevt.step("spec montado", episodio=a.episode, clip=cid, receita=a.recipe, trechos=len(segs),
@@ -227,7 +235,45 @@ def cmd_clip_score(a) -> None:
     return {"clipes": scores}
 
 
+def cmd_post_seo(a) -> None:
+    """Gera/valida `cortes/C##/seo.md` (título, descrição, tags, miniatura, comentário fixado) a partir do clip.json."""
+    from core.policy import FilePolicy
+    from . import seo as SEO, resolve as RS
+
+    c = Campaign.find(a.campaign)
+    policy = FilePolicy().load(c)
+    metadados = settings().naming.clipes["metadados"]
+    if not a.clip and not a.all:
+        raise SystemExit("informe --clip C## ou --all")
+    targets = []
+    for d in sorted(c.cortes.glob("C*")):
+        if a.clip and d.name != a.clip:
+            continue
+        spec_path = d / metadados / "clip.json"
+        if spec_path.exists():
+            targets.append((d, spec_path))
+    if not targets:
+        raise SystemExit("nenhum clip.json encontrado (use --clip C## ou --all)")
+    done = []
+    for d, spec_path in targets:
+        spec = read_json(spec_path)
+        words = RS.load_words(c, spec.get("episode", "episodio"))
+        seo = SEO.compose(spec, words, policy=policy)
+        erros = [f for f in seo["findings"] if f["nivel"] == "ERRO"]
+        if erros:
+            raise SystemExit(f"{d.name}: seo inválido:\n  " + "\n  ".join(e["msg"] for e in erros))
+        out = d / "seo.md"
+        write_text(out, SEO.render_md(spec, seo))
+        done.append({"clip": d.name, "seo": str(out), "titulo": seo["title"], "tags": len(seo["tags"])})
+        print(f"{d.name}: {out}  ({len(seo['tags'])} tags, título {len(seo['title'])}/100)")
+    return {"clipes": done, "total": len(done)}
+
+
 def register(sub) -> None:
+    sp = sub.add_parser("post-seo", help="gera seo.md (título/descrição/tags/miniatura/comentário) dos clipes")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_post_seo)
+    sp.add_argument("--clip", default="", help="id do clipe, ex.: C01")
+    sp.add_argument("--all", action="store_true", help="todos os clipes com clip.json")
     sp = sub.add_parser("clip"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip)
     sp.add_argument("--name", default="", help="nome descritivo (vai no clip.json e no .md; a pasta é C01, C02...)")
     sp.add_argument("--id", default="", help="id do segmento (ex.: C07, o mesmo do julgamento cego); padrão: próximo livre")

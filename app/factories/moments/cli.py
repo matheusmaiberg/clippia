@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import time
 from pathlib import Path
+from typing import Any
 
 from core import log as logevt
 from core.atomicio import read_json, read_jsonl, write_json, write_text
@@ -42,10 +43,11 @@ def _chapter_ranges(c: Campaign, pattern: str | None) -> list[tuple[float, float
 
 
 def _save_run(c: Campaign, run_dir: Path, units_res, method: dict, moments: list[dict], executor: str,
-              script: Path, wall_s: float, extra_metrics: dict | None = None) -> None:
+              script: Path, wall_s: float, extra_metrics: dict | None = None,
+              min_dur: float = 25.0, max_dur: float = 60.0) -> None:
     idx = UnitIndex.from_doc(units_res.load())
     doc = make_moments_doc(c.transcript().stem, units_res.key, method, moments)
-    errs = validate_moments_doc(doc, idx)
+    errs = validate_moments_doc(doc, idx, min_dur=min_dur, max_dur=max_dur)
     if errs:
         raise SystemExit("moments.json inválido:\n  " + "\n  ".join(errs))
     write_json(run_dir / "moments.json", doc, indent=1)
@@ -106,6 +108,44 @@ def _load_signals(c, a, idx) -> dict | None:
     return doc
 
 
+def _parse_top(valor: Any) -> int | None:
+    """`--top all` (ou 0/negativo) = sem teto; inteiro positivo = teto."""
+    if isinstance(valor, int):
+        return valor if valor > 0 else None
+    s = str(valor or "").strip().lower()
+    if s in ("all", "tudo", "*", "0", ""):
+        return None
+    try:
+        n = int(s)
+    except ValueError:
+        raise SystemExit(f"--top {valor!r} inválido: use um inteiro ou 'all'")
+    return n if n > 0 else None
+
+
+def _clip_used_ranges(c: Campaign) -> list[tuple[float, float]]:
+    """Trechos já viraram clipe (cortes/C##/<metadados>/clip.json), para novidade entre runs."""
+    meta = settings().naming.clipes["metadados"]
+    out: list[tuple[float, float]] = []
+    for p in sorted(c.cortes.glob(f"C*/{meta}/clip.json")):
+        spec = read_json(p)
+        for seg in spec.get("segments") or []:
+            if isinstance(seg, (list, tuple)) and len(seg) == 2:
+                out.append((float(seg[0]), float(seg[1])))
+    return out
+
+
+def _run_used_ranges(c: Campaign) -> list[tuple[float, float]]:
+    """Momentos propostos por runs anteriores (histórico), para não repetir entre duas execuções."""
+    out: list[tuple[float, float]] = []
+    for p in sorted(c.runs.glob("*/moments.json")):
+        try:
+            for m in read_json(p).get("moments") or []:
+                out.append((float(m["start"]), float(m["end"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
 def cmd_find(a) -> None:
     from core.policy import FilePolicy
 
@@ -119,18 +159,58 @@ def cmd_find(a) -> None:
     from . import signals as _S
     sig_doc = _load_signals(c, a, idx)
     sig_marks = _S.marks(sig_doc)
-    params = {"t_min": t_min, "top": a.top, "exclude_ranges": exclude, "subjects": subjects,
-              "quality": a.method == "heuristic", "feedback": fb_meta, "signals": _S.describe(sig_doc)}
+    top = _parse_top(a.top)
+    params = {"t_min": t_min, "top": top if top is not None else "all", "exclude_ranges": exclude,
+              "subjects": subjects, "quality": a.method in ("heuristic", "phrases"), "feedback": fb_meta,
+              "signals": _S.describe(sig_doc)}
+    if a.method == "phrases":
+        from . import mining
+        used = []
+        if getattr(a, "exclude_used", False) or getattr(a, "novelty", False):
+            used = _clip_used_ranges(c) + _run_used_ranges(c)
+        params |= {"min_score": a.min_score, "max_per_beat": a.max_per_beat,
+                   "max_per_beat_frac": a.max_per_beat_frac, "max_outro_frac": a.max_outro_frac,
+                   "block_s": a.coverage, "exclude_used": a.exclude_used, "novelty": a.novelty,
+                   "cold_open": a.cold_open, "min_dur": mining.DUR_MIN, "max_dur": mining.DUR_MAX,
+                   "used_ranges": len(used), "weights": mining.WEIGHTS}
+        moments, met = mining.find_phrases(
+            idx, min_dur=mining.DUR_MIN, max_dur=mining.DUR_MAX, t_min=t_min, exclude=exclude,
+            top=top, min_score=a.min_score, subjects=subjects, signals=sig_marks,
+            used_ranges=used, novelty=a.novelty, exclude_used=a.exclude_used,
+            max_per_beat=a.max_per_beat, max_per_beat_frac=a.max_per_beat_frac,
+            max_outro_frac=a.max_outro_frac, block_s=a.coverage, cold_open=a.cold_open,
+            wav=_S.wav_for(c, a.episode) if hasattr(_S, "wav_for") else None)
+        ver, script = mining.VERSION if hasattr(mining, "VERSION") else "1", Path(mining.__file__)
+        method = {"name": "phrases", "version": ver, "executor": "codigo", "prompt_sha1": None,
+                  "params": params}
+        logevt.step("mineração por frase executada", unidades=len(idx.units), t_min=t_min,
+                    candidatos=met["candidatos"], selecionados=met["selecionados"])
+        run_dir = c.new_run_dir("phrases")
+        _save_run(c, run_dir, ures, method, moments, "codigo", script, time.perf_counter() - t0,
+                  {k: v for k, v in met.items() if k not in ("beats",)}, min_dur=mining.DUR_MIN,
+                  max_dur=mining.DUR_MAX)
+        logevt.step("run salvo", run=run_dir.name, momentos=len(moments))
+        print(f"{run_dir.name}: {len(moments)} momentos (de {met['candidatos']} frases candidatas) -> {run_dir / 'moments.json'}")
+        print(f"  beats: {met['beats']} | duração mediana {met['duracao_mediana']}s | VAD {'on' if met['vad'] else 'off'}")
+        for m in moments:
+            print(f"  #{m['rank']:>3} {m['start']:7.1f}-{m['end']:7.1f} ({m['end']-m['start']:4.1f}s) [{m['category']}] {m['id']} {m['hook'][:56]}")
+        return {"run": run_dir.name, "momentos": len(moments), "candidatos": met["candidatos"],
+                "arquivo": str(run_dir / "moments.json"), "beats": met["beats"],
+                "duracao_mediana": met["duracao_mediana"], "vad": met["vad"],
+                "top": [{"id": m["id"], "inicio": round(m["start"], 2), "fim": round(m["end"], 2),
+                         "category": m["category"], "overlay": m.get("overlay", [])} for m in moments[:10]]}
     if a.method == "heuristic":
         re_w = _S.config(c).get("peso_reacao")
         params |= {"min_dur": 25.0, "max_dur": 60.0, "weights": heuristic.WEIGHTS, "reacao_weight": re_w}
+        top_int = top if top is not None else 10
         moments = heuristic.find_moments(idx, min_dur=25.0, max_dur=60.0, t_min=t_min, exclude=exclude,
-                                         top=a.top, subjects=subjects, feedback=feedback, signals=sig_marks,
+                                         top=top_int, subjects=subjects, feedback=feedback, signals=sig_marks,
                                          reacao_weight=re_w)
         ver, script = heuristic.VERSION, Path(heuristic.__file__)
     else:
         cands = read_json(c.runs / "candidatos_pre.json")
-        moments = [m for m in legacy.find_moments(idx, cands, t_min=t_min, top=a.top)
+        top_int = top if top is not None else 10
+        moments = [m for m in legacy.find_moments(idx, cands, t_min=t_min, top=top_int)
                    if not any(m["start"] < r1 and r0 < m["end"] for r0, r1 in exclude)]
         ver, script = legacy.VERSION, Path(legacy.__file__)
     method = {"name": a.method, "version": ver, "executor": "codigo", "prompt_sha1": None, "params": params}
@@ -148,7 +228,7 @@ def cmd_find(a) -> None:
         print(f"  #{m['rank']:>2} {m['start']:7.1f}–{m['end']:7.1f} ({m['end']-m['start']:4.1f}s) {m['hook'][:70]}")
     return {"run": run_dir.name, "momentos": len(moments), "arquivo": str(run_dir / "moments.json"),
             "top": [{"id": m.get("id", ""), "inicio": round(m["start"], 2), "fim": round(m["end"], 2),
-                     "hook": m["hook"][:80]} for m in moments[:a.top]]}
+                     "hook": m["hook"][:80]} for m in moments[:(top or 10)]]}
 
 
 def _approved_examples(c: Campaign, idx: UnitIndex) -> list[str]:
@@ -414,9 +494,18 @@ def cmd_signals(a) -> None:
 
 def register(sub) -> None:
     sp = sub.add_parser("find"); add_campaign_args(sp); sp.set_defaults(fn=cmd_find)
-    sp.add_argument("--method", choices=["heuristic", "legacy"], required=True)
+    sp.add_argument("--method", choices=["phrases", "heuristic", "legacy"], required=True,
+                    help="phrases = mineração por frase com beat/cobertura/novidade; heuristic = piso do benchmark; legacy = candidatos_pre")
     sp.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (0 = episódio inteiro)")
-    sp.add_argument("--top", type=int, default=10)
+    sp.add_argument("--top", default="10", help="inteiro ou 'all' (sem teto; ver --min-score)")
+    sp.add_argument("--min-score", type=float, default=0.0, help="[phrases] piso de score (padrão 0)")
+    sp.add_argument("--max-per-beat", type=int, default=3, help="[phrases] teto absoluto por categoria (padrão 3)")
+    sp.add_argument("--max-per-beat-frac", type=float, default=0.25, help="[phrases] fração máxima por categoria (padrão 0.25)")
+    sp.add_argument("--max-outro-frac", type=float, default=0.15, help="[phrases] fração máxima de 'outro' (padrão 0.15)")
+    sp.add_argument("--coverage", type=float, default=300.0, help="[phrases] bloco de cobertura em segundos (padrão 300; 0 desliga)")
+    sp.add_argument("--exclude-used", action="store_true", help="[phrases] bloqueia trechos já em cortes/C## e em runs anteriores")
+    sp.add_argument("--novelty", action="store_true", help="[phrases] desconta score de trechos já usados (sem bloquear)")
+    sp.add_argument("--cold-open", action="store_true", help="[phrases] monta o payoff nos primeiros ~2 s (parts)")
     sp.add_argument("--exclude-chapter", default="", help="regex de capítulo do yt_meta a excluir (faixas fixas da campanha ficam em <campanha>/exclusoes.json)")
     gfb = sp.add_mutually_exclusive_group()
     gfb.add_argument("--feedback", default="", help="arquivo errors/1 (.jsonl ou .json); padrão: <campanha>/runs/erros.jsonl")

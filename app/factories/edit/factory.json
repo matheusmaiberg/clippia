@@ -19,6 +19,7 @@
     "clip",
     "render",
     "seams",
-    "clip-score"
+    "clip-score",
+    "post-seo"
   ]
 }

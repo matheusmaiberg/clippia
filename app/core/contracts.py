@@ -26,7 +26,11 @@ def dur_pref(dur: float, lo: float = DUR_MIN, hi: float = DUR_MAX) -> float:
     return min(max((dur - lo) / (hi - lo), 0.0), 1.0)
 
 
-CATEGORIES = ("historia", "frase", "humor", "reacao", "outro")
+# Taxonomia fechada da mineração por frase (R3) + valores legados ainda aceitos para não
+# invalidar runs antigos. `moments find --method phrases` só emite os BEATS.
+BEATS = ("pull_raro", "preco_upgrade", "fail_morte", "historia_pessoal", "reacao_chat",
+         "vitoria", "tutorial", "conflito", "outro")
+CATEGORIES = BEATS + ("historia", "frase", "humor", "reacao")
 
 
 def norm(text: str) -> str:
