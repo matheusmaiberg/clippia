@@ -10,9 +10,10 @@ from core.atomicio import read_json, write_json
 NOT_SPEAKERS = ("WIDE", "AD")
 
 
-def _source(c):
-    vids = sorted(c.raw.glob("*.mp4")) if c.raw.exists() else []
-    return vids[0] if len(vids) == 1 else None
+def _source(c, episode: str = ""):
+    """Live declarada em fontes.yaml — nunca glob solto em bruto/."""
+    from core import sources
+    return sources.caminho(c, episode)
 
 
 def _cache_path(c, units_key: str):
@@ -28,10 +29,10 @@ def sample_uids(idx, u_start: str, u_end: str, n: int = 14) -> list[str]:
     return [idx.units[k].uid for k in ks]
 
 
-def speaker_track(c, idx, units_key: str, uids: list[str], log=None) -> dict[str, str]:
+def speaker_track(c, idx, units_key: str, uids: list[str], log=None, episode: str = "") -> dict[str, str]:
     """{uid: BRIGGS|ZACH|WIDE|AD|?}. Só calcula o que falta no cache. {} se não há como medir."""
-    cams = c.root / "cameras" / "cameras.json"
-    src = _source(c)
+    cams = c.cameras / "cameras.json"
+    src = _source(c, episode)
     if not cams.exists() or src is None:
         return {}
     cache = _cache_path(c, units_key)
@@ -41,7 +42,7 @@ def speaker_track(c, idx, units_key: str, uids: list[str], log=None) -> dict[str
         try:
             from factories.edit import camera
             cfg = read_json(cams)
-            refs = camera.load_refs(c.root / "cameras")
+            refs = camera.load_refs(c.cameras)
             for u in todo:
                 un = idx.units[idx.pos[u]]
                 try:
@@ -90,10 +91,10 @@ def check_narrator(idx, track: dict[str, str], uids: list[str], narrator: str, a
 
 
 # ---------------------------------------------------------------- câmera por unidade (pré-portão: logo no quadro e apresentador em quadro)
-def camera_track(c, idx, units_key: str, uids: list[str], log=None) -> dict[str, str]:
+def camera_track(c, idx, units_key: str, uids: list[str], log=None, episode: str = "") -> dict[str, str]:
     """{uid: id da câmera em cameras.json | '?'} pela câmera ativa no meio da unidade (mesma técnica de `speaker_track`; cache próprio cams_<units_sha1>.json). {} se não há como medir."""
-    cams = c.root / "cameras" / "cameras.json"
-    src = _source(c)
+    cams = c.cameras / "cameras.json"
+    src = _source(c, episode)
     if not cams.exists() or src is None:
         return {}
     cache = c.cache_dir / "swarm" / f"cams_{units_key[:16]}.json"
@@ -102,7 +103,7 @@ def camera_track(c, idx, units_key: str, uids: list[str], log=None) -> dict[str,
     if todo:
         try:
             from factories.edit import camera
-            refs = camera.load_refs(c.root / "cameras")
+            refs = camera.load_refs(c.cameras)
             for u in todo:
                 un = idx.units[idx.pos[u]]
                 try:

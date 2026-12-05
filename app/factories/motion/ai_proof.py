@@ -87,7 +87,7 @@ def metrics(stills: list[Path], area: str) -> tuple[dict, list[dict]]:
 
 def watermark_for(c) -> Path | None:
     """Logo da marca d'água da campanha (<campanha>/identidade ou <marca>/identidade)."""
-    for d in (c.root / "identidade", c.root.parents[1] / "identidade"):
+    for d in (c.identidade, c.root.parents[1] / "identidade"):
         f = d / "logo_topo-esquerdo_1080x1920.png"
         if f.exists():
             return f
@@ -98,7 +98,7 @@ def make_base(c, dest: Path) -> Path | None:
     """Quadro de podcast real (de um MP4 standard já renderizado do projeto) 1080x1920 como pano de fundo do crítico. Falha = None (o crítico usa cinza)."""
     if dest.exists():
         return dest
-    cands = sorted((c.root / "cuts").glob("C*/standard-*.mp4"))
+    cands = sorted(c.cortes.glob("C*/standard-*.mp4"))
     for mp4 in cands[::-1]:
         r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "6", "-i", str(mp4), "-frames:v", "1", "-vf", "scale=1080:1920", str(dest)], capture_output=True, timeout=60)
         if r.returncode == 0 and dest.exists():

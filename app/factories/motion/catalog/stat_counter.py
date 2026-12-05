@@ -41,7 +41,7 @@ def build(pid: str, p: dict, t0: float, dur: float) -> dict:
     fs = int(min(330, (x1 - x0 - 120) / (0.74 * digits)))
     sid = f"{pid}_num"
     html += (f'<div class="pe" style="left:{x0}px;top:{y0}px;width:{x1 - x0}px;height:{y1 - y0}px;display:flex;align-items:center;justify-content:center">'
-             f'<div id="{sid}_in" style="position:relative;background:{K.YEL};border:10px solid {K.INK};box-shadow:0 0 0 6px {K.YEL},0 0 0 12px {K.INK};filter:{E.SHADOW};'
+             f'<div id="{sid}_in" style="position:relative;background:{E.V_YEL};border:10px solid {E.V_INK};box-shadow:0 0 0 6px {E.V_YEL},0 0 0 12px {E.V_INK};filter:{E.SHADOW};'
              f'padding:0 40px;transform:rotate(1.5deg)"><span id="{sid}_n" class="pp-txt" style="display:block;font-size:{fs}px;line-height:{int(fs * 1.12)}px;text-align:center;'
              f'min-width:{int(fs * 0.74 * digits)}px">{a}</span></div></div>')
     r0, r1 = timing(p, dur)

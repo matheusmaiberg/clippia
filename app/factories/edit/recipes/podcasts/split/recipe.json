@@ -106,9 +106,7 @@
   },
   "post": {
     "title_max": 100,
-    "base_tags": [
-      "DoubleCoverage"
-    ]
+    "base_tags": []
   },
   "layout": {
     "type": "split",
@@ -125,8 +123,7 @@
     "max_hold_s": 8.0,
     "fallback_q": [
       "fight",
-      "ring",
-      "boxing"
+      "ring"
     ]
   }
 }

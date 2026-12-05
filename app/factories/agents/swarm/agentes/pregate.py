@@ -49,7 +49,7 @@ class Gate:
         self.cfg = campaign_cfg.load(ctx.c)
         self.t_min = float(ctx.params.get("t_min", 0.0))
         self.excl = evidence.exclude_ranges(ctx.c)
-        cams = ctx.c.root / "cameras" / "cameras.json"
+        cams = ctx.c.cameras / "cameras.json"
         self.cams = read_json(cams) if cams.exists() else {}
         self.logo_cams = {k for k, v in self.cams.items() if v.get("logo_boxes") and v.get("kind") != "ad"}
         self.exige = bool(self.cfg.get("exige_apresentador")) and bool(self.cfg.get("apresentador"))

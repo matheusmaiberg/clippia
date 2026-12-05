@@ -94,6 +94,12 @@ class TestIntactos(unittest.TestCase):
         self.assertTrue((paths.PROJECT_ROOT / "app" / "run.py").exists())
         self.assertEqual(paths.ASSETS_ROOT, paths.PROJECT_ROOT / "content" / "assets")
 
+    def test_settings_yaml_existem(self):
+        from core import settings
+        for nome in ("paths", "naming", "campaigns"):
+            p = settings.PROJECT_ROOT / "settings" / f"{nome}.yaml"
+            self.assertTrue(p.is_file(), f"settings/{nome}.yaml é a fonte única de caminhos/nomes/apelidos")
+
 
 class TestDependencias(unittest.TestCase):
     def test_core_nao_importa_factories_nem_cli(self):
@@ -102,6 +108,11 @@ class TestDependencias(unittest.TestCase):
             for m in imports_of(p, APP):
                 if m.split(".")[0] in ("factories", "cli", "editing"):
                     ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual(ruins, [])
+
+    def test_core_settings_nao_importa_factories_nem_cli(self):
+        p = APP / "core" / "settings.py"
+        ruins = [m for m in imports_of(p, APP) if m.split(".")[0] in ("factories", "cli")]
         self.assertEqual(ruins, [])
 
     def test_factory_nao_importa_cli_de_outra_nem_a_camada_cli(self):

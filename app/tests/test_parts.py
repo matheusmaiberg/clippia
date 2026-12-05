@@ -428,5 +428,59 @@ class SentenceChanges(unittest.TestCase):
         self.assertIn("if", lost)
 
 
+class FaceDetect(unittest.TestCase):
+    def test_skin_mask_flags_warm_skin_and_ignores_blue(self):
+        import numpy as np
+        from factories.edit import camera
+        img = np.array([[[200, 150, 120]], [[30, 60, 200]]], dtype=np.float32)
+        m = camera.skin_mask(img)
+        self.assertTrue(bool(m[0, 0]))             # tom de pele
+        self.assertFalse(bool(m[1, 0]))            # azul do jogo
+
+    def test_largest_blob_picks_the_biggest_component(self):
+        import numpy as np
+        from factories.edit import camera
+        mask = np.zeros((10, 10), dtype=bool)
+        mask[1:3, 1:3] = True                       # 2x2 = 4
+        mask[5:8, 6:9] = True                       # 3x3 = 9
+        pts, area = camera._largest_blob(mask)
+        self.assertEqual(area, 9)
+        self.assertTrue(all(5 <= y < 8 and 6 <= x < 9 for y, x in pts))
+
+    def test_plan_uses_face_roi_plus_offset_when_configured(self):
+        import tempfile
+        from pathlib import Path as P
+        from factories.edit import camera
+        cam_dir = P(tempfile.mkdtemp())
+        (cam_dir / "cameras.json").write_text('{"emiru": {"cx": 1155, "ref": "emiru.jpg"}}', encoding="utf-8")
+        orig_sc, orig_fc = camera.scene_cuts, camera.face_cx
+        camera.scene_cuts = lambda src, a, b: []                     # uma tomada só
+        camera.face_cx = lambda src, t, roi, sw: 500.0               # rosto "detectado"
+        try:
+            cams, warns, segs = camera.plan(P("x.mp4"), [(0.0, 4.0)], cam_dir, 960.0,
+                                            roi=(0.78, 0.0, 1.0, 0.62), source_w=1280, face_offset_x=31)
+        finally:
+            camera.scene_cuts, camera.face_cx = orig_sc, orig_fc
+        self.assertEqual(cams, [[0.0, 4.0, 531]])                    # 500 + offset 31, sem tocar nas refs
+        self.assertEqual(warns, [])
+
+    def test_plan_falls_back_to_default_when_no_face_in_roi(self):
+        import tempfile
+        from pathlib import Path as P
+        from factories.edit import camera
+        cam_dir = P(tempfile.mkdtemp())
+        (cam_dir / "cameras.json").write_text('{"emiru": {"cx": 1155, "ref": "emiru.jpg"}}', encoding="utf-8")
+        orig_sc, orig_fc = camera.scene_cuts, camera.face_cx
+        camera.scene_cuts = lambda src, a, b: []
+        camera.face_cx = lambda src, t, roi, sw: None                # sem rosto
+        try:
+            cams, warns, _ = camera.plan(P("x.mp4"), [(0.0, 4.0)], cam_dir, 960.0,
+                                         roi=(0.78, 0.0, 1.0, 0.62), source_w=1280)
+        finally:
+            camera.scene_cuts, camera.face_cx = orig_sc, orig_fc
+        self.assertEqual(cams, [[0.0, 4.0, 960.0]])
+        self.assertTrue(any("sem rosto" in w for w in warns))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,12 +5,14 @@ from . import reference as RF
 
 
 def cmd_ref_add(a) -> None:
-    d = RF.add(a.url, a.slug or RF.slugify(a.url.rsplit("/", 1)[-1]))
+    slug = RF.validate_slug(a.slug or RF.slugify(a.url.rsplit("/", 1)[-1]))
+    d = RF.add(a.url, slug)
     print("baixado em", d)
 
 
 def cmd_ref_analyze(a) -> None:
     for s in a.slugs or sorted(p.name for p in RF.REF_ROOT.iterdir() if p.is_dir() and not p.name.startswith("_")):
+        RF.validate_slug(s)
         r = RF.analyze(RF.REF_ROOT / s, a.model)
         print(f"{s}: {r['dur']}s, {r['n_cuts']} cortes ({r['cuts_per_min']}/min), {r['wpm']} palavras/min, {r['lufs']} LUFS -> {RF.REF_ROOT / s / 'analise.md'}")
 

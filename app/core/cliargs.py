@@ -1,7 +1,7 @@
 """Argumentos comuns dos comandos de campanha: `--campaign` e `--episode` (mesmos nomes e padrões de sempre)."""
 from __future__ import annotations
 
-DEFAULT_CAMPAIGN = "shannon-briggs"
+DEFAULT_CAMPAIGN = ""
 DEFAULT_EPISODE = "episodio"
 
 

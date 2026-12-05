@@ -75,7 +75,7 @@ def hook_features(text: str, overlay: list[str] | None = None, registry: dict | 
 def visual_events(spec: dict, tl: Timeline, extra: list[tuple[float, str]] | None = None) -> list[dict]:
     """Eventos que mudam o que se VÊ, em tempo final: troca de câmera (plano), + `extra` (foto/vídeo/cartão/texto de tela entrando)."""
     ev = [{"t": 0.0, "tipo": "abertura"}]
-    for a, b, _cx in spec.get("cameras", []):
+    for a, b, *_ in spec.get("cameras", []):
         t = tl.to_final(a)
         if t is not None and t > 0.05:
             ev.append({"t": round(t, 2), "tipo": "camera"})

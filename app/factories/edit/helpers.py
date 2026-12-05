@@ -7,6 +7,7 @@ from pathlib import Path
 from core.atomicio import read_json, write_json, write_text
 from core.hashing import sha1_file
 from core.paths import ASSETS_ROOT, Campaign
+from core.settings import load as settings
 from core.units_index import units_for
 from factories import stages  # noqa: F401  (registra o estágio units, usado por units_for)
 
@@ -22,7 +23,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     from core.policy import FilePolicy
 
     policy = policy or FilePolicy().load(c)
-    cams = c.root / "cameras" / "cameras.json"
+    cams = c.cameras / "cameras.json"
     names = {float(v["cx"]): v.get("speaker", k).upper() for k, v in read_json(cams).items() if v.get("kind") != "ad"} if cams.exists() else {float(recipe.get("framing", {}).get("default_cx", 960.0)): (list(policy.falantes)[0] if policy.falantes else preflight.DEFAULT_SPEAKERS.get(960.0, "BRIGGS"))}
     tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
     script = preflight.build_script(spec, words, tl, names)
@@ -90,10 +91,11 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         from factories.edit import render as RD0
         vclips, vsrc, _ = RD0.resolve_video_clips(spec, recipe, words, tl, c)
         fs += preflight.video_findings(vclips, vsrc, recipe["layout"])
-    write_text(out_dir / "_fontes" / "preflight.md", preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs, regras=policy.regras_text))
+    meta = settings().naming.clipes["metadados"]
+    write_text(out_dir / meta / "preflight.md", preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs, regras=policy.regras_text))
     for f in fs:
         print(f"  pré-voo {f['nivel']} [{f['codigo']}] {f['t']:.1f}s: {f['msg']}")
-    print(f"  roteiro e perguntas para a revisão: {out_dir / '_fontes' / 'preflight.md'}")
+    print(f"  roteiro e perguntas para a revisão: {out_dir / meta / 'preflight.md'}")
     erros = [f for f in fs if f["nivel"] == "ERRO"]
     if getattr(a, "preflight_only", False):
         if erros and getattr(a, "strict", False):
@@ -104,10 +106,10 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
 
 
 def _score_clip(c: Campaign, clip_dir: Path, rn: str, metas: dict) -> dict:
-    """Mede um clipe pronto (rn = nome do arquivo sem .mp4, ex.: split-video-a) e grava _fontes/<rn>.score.json."""
+    """Mede um clipe pronto (rn = nome do arquivo sem .mp4, ex.: split-video-a) e grava <metadados>/<rn>.score.json."""
     from factories.edit import people, render as RD, resolve as RS, scorecard
     from factories.edit.timeline import Timeline
-    fonts = clip_dir / "_fontes"
+    fonts = clip_dir / settings().naming.clipes["metadados"]
     ver = rn.rsplit("-", 1)[-1] if re.search(r"-[a-z]$", rn) else ""
     spec_p = fonts / f"{rn}.clip.json" if (fonts / f"{rn}.clip.json").exists() else fonts / (f"clip-{ver}.json" if ver and (fonts / f"clip-{ver}.json").exists() else "clip.json")
     spec, recipe = read_json(spec_p), read_json(fonts / f"{rn}.recipe.json")

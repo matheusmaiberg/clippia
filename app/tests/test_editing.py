@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from factories.edit import captions, graph, recipe as R, resolve  # noqa: E402
-from factories.edit.render import short_name  # noqa: E402
+from factories.edit.render import output_root, short_name  # noqa: E402
 from factories.edit.timeline import Timeline  # noqa: E402
 from core.contracts import UnitIndex  # noqa: E402
 from factories.stages.units import build_units  # noqa: E402
@@ -101,10 +101,10 @@ class ClipIds(unittest.TestCase):
         from factories.edit.render import next_clip_id
         with tempfile.TemporaryDirectory() as d:
             c = Campaign(Path(d))
-            (c.root / "cuts" / "C03").mkdir(parents=True)
-            (c.root / "cuts" / "outra-coisa").mkdir()
+            (c.cortes / "C03").mkdir(parents=True)       # settings/paths.yaml -> pastas.cortes
+            (c.cortes / "outra-coisa").mkdir()
             self.assertEqual(next_clip_id(c), "C04")
-            (c.runs / "blind_x").mkdir(parents=True)
+            (c.runs / "blind_x").mkdir(parents=True)     # settings/paths.yaml -> internas.runs
             (c.runs / "blind_x" / "chave.json").write_text(json.dumps({"itens": {"C01": {}, "C21": {}}}), encoding="utf-8")
             self.assertEqual(next_clip_id(c), "C22")
 
@@ -120,13 +120,15 @@ class GoldenAndSplit(unittest.TestCase):
         try:
             c = Campaign.find("shannon-briggs")
             c.transcript().stat()
+            from core import settings
+            meta = settings.load().naming.clipes["metadados"]
+            spec = json.loads((self.GOLD / "tyson_clip.json").read_text(encoding="utf-8"))
+            with tempfile.TemporaryDirectory() as d:
+                RD.render(c, spec, Path(d), dry=True)
+                got = (Path(d) / meta / "standard.filter.txt").read_text(encoding="utf-8")
+            self.assertEqual(got, (self.GOLD / "tyson_standard.filter.txt").read_text(encoding="utf-8"))
         except (SystemExit, OSError):
-            self.skipTest("campanha shannon-briggs indisponível")
-        spec = json.loads((self.GOLD / "tyson_clip.json").read_text(encoding="utf-8"))
-        with tempfile.TemporaryDirectory() as d:
-            RD.render(c, spec, Path(d), dry=True)
-            got = (Path(d) / "_fontes" / "standard.filter.txt").read_text(encoding="utf-8")
-        self.assertEqual(got, (self.GOLD / "tyson_standard.filter.txt").read_text(encoding="utf-8"))
+            self.skipTest("campanha shannon-briggs indisponível ou fontes não declaradas")
 
     def test_split_graph_layout_and_photo_windows(self):
         r = R.load("podcasts/split")
@@ -181,6 +183,28 @@ class SplitVideo(unittest.TestCase):
         self.assertEqual(codes, {"video_logo_no_crop", "imagem_negativa", "split_comeca_sem_video"})
         self.assertIn("video_terceiros", {f["codigo"] for f in P.video_findings(self.clips(), src, ly)})
         self.assertEqual(P.video_findings([], src, ly)[0]["codigo"], "split_sem_video")
+
+
+class OutputDirTests(unittest.TestCase):
+    def test_output_root_never_fontes(self):
+        from core import settings
+        s = settings.load()
+        c = Path(s.paths.pastas["cortes"]) / f"{s.naming.clipes['prefixo']}02"
+        meta = s.naming.clipes["metadados"]
+        self.assertEqual(output_root(c), c)
+        self.assertEqual(output_root(c / meta), c)
+        self.assertEqual(output_root(c / meta / meta), c)
+
+
+class SettingsPathsTests(unittest.TestCase):
+    def test_alias_shannon_briggs_vem_da_configuracao(self):
+        from core import paths, settings
+        alias = settings.load().campaigns.aliases["shannon-briggs"]
+        try:
+            c = paths.Campaign.find("shannon-briggs")
+        except SystemExit:
+            self.skipTest("campanha shannon-briggs indisponível nesta máquina")
+        self.assertTrue(Path(str(c.root).replace("\\", "/")).as_posix().endswith(alias))
 
 
 if __name__ == "__main__":

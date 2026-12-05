@@ -10,17 +10,22 @@ def title_from(spec: dict) -> str:
 
 
 def hashtags(spec: dict, recipe: dict, *, policy=None) -> str:
-    # Precedência: hashtags validadas do SEO > política da campanha > legado da receita + --tags.
+    """Precedência: hashtags validadas do SEO > `CampaignPolicy.hashtags_base` > `recipe.post.base_tags` da receita.
+
+    Sem `policy`/`hashtags_base`, não herda outra campanha nem `spec.tags`; `base_tags` só vem da receita
+    atual (ex.: `gaming/split-uefn` `fortnitecreative`,`uefn`) e nunca é `DoubleCoverage`.
+    """
+    post_cfg = recipe.get("post") or {}
     if spec.get("hashtags"):
         tags = list(spec["hashtags"])
     elif policy is not None and getattr(policy, "hashtags_base", ()):
         tags = list(policy.hashtags_base)
     else:
-        tags = list(recipe["post"]["base_tags"]) + [t for t in spec.get("tags", []) if t]
+        tags = list(post_cfg.get("base_tags") or [])
     seen, out = set(), []
     for t in tags:
-        t = t.strip().lstrip("#")
-        if t and t.lower() not in seen:
+        t = str(t).strip().lstrip("#")
+        if t and t.lower() not in seen and t.lower() != "doublecoverage":
             seen.add(t.lower()); out.append("#" + t)
     return " ".join(out)
 
@@ -51,23 +56,18 @@ def seo_block(spec: dict, *, policy=None) -> str:
     return chr(10).join(L) + chr(10) * 2
 
 
-LEGACY_CHECKLIST = """- [ ] Marca d'água do podcast visível (TikTok, Shorts, Reels); só o logo do Double Coverage
-- [ ] Texto e legendas em inglês, nada em japonês
-- [ ] Sem imagem negativa do convidado ou do podcast; sem IA gerando vídeo, imagem ou voz
-- [ ] `#DoubleCoverage` na legenda do post
-- [ ] Postado em: ____ · link enviado ao Content Rewards até 30 min depois: ____"""
-
-
+# Checklist vem de `CampaignPolicy.checklist` + `REGRAS.md` + hard rules da campanha;
+# não há `LEGACY_CHECKLIST` global nem `#DoubleCoverage` injetado.
 def make_md(spec: dict, recipe: dict, rname: str, final_dur: float, segments: list[tuple[float, float]], credits: list[str] | None = None,
             *, policy=None) -> str:
     title, tags = title_from(spec), hashtags(spec, recipe, policy=policy)
-    first_tag = tags.split()[0]
+    first_tag = tags.split()[0] if tags.split() else ""
     srcs = ", ".join(f"{a:.1f}–{b:.1f} s" for a, b in segments)
     spd = recipe["speed"]
     cred = ("\n## Créditos de imagem (obrigatório pela licença: colar na descrição do post)\n" + "\n".join(f"- {x}" for x in credits) + "\n") if credits else ""
     cta = (f"\n## Comentário fixado (pergunta de opinião)\n```\n{spec['cta_question']}\n```\n" if spec.get("cta_question") else "")
     seo = seo_block(spec, policy=policy)
-    checklist = "\n".join(policy.checklist) if policy is not None and getattr(policy, "checklist", ()) else LEGACY_CHECKLIST
+    checklist = "\n".join(policy.checklist) if policy is not None and getattr(policy, "checklist", ()) else ""
     yt_desc = spec.get("description_yt") or f"{title}{chr(10)}{chr(10)}{tags}"
     short = spec.get("caption_short") or f"{title} {tags}"
     reels = spec.get("caption_short") or f"{title}{chr(10)}{chr(10)}{tags}"

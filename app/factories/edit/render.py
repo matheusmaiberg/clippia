@@ -1,11 +1,11 @@
-"""clip.json + receita -> <receita>.mp4 e <receita>.md na pasta do clipe; intermediários em _fontes/.
+"""clip.json + receita -> <receita>.mp4 e <receita>.md na pasta do clipe; intermediários na pasta de metadados configurada.
 
 Layout da pasta do clipe (raiz só com o que vai para fora):
     <clipe>/standard.mp4  standard.md     (um par por receita: dá para renderizar várias receitas do mesmo clipe)
-    <clipe>/_fontes/clip.json             conteúdo (compartilhado entre receitas)
-    <clipe>/_fontes/standard.recipe.json  cópia da receita usada (reprodutível mesmo se a receita mudar depois)
-    <clipe>/_fontes/standard.ass  standard.filter.txt
-Nunca escreve na pasta raw.
+    <clipe>/<metadados>/clip.json          conteúdo (compartilhado entre receitas)
+    <clipe>/<metadados>/standard.recipe.json  cópia da receita usada (reprodutível mesmo se a receita mudar depois)
+    <clipe>/<metadados>/standard.ass  standard.filter.txt
+Nunca escreve na pasta bruto/.
 """
 from __future__ import annotations
 
@@ -15,11 +15,13 @@ import subprocess
 import time
 from pathlib import Path
 
+from core import log as logevt, sources
 from core.atomicio import read_json, write_json, write_text
 from core.paths import Campaign
 from core.policy import FilePolicy
+from core.settings import load as settings
 
-from . import advanced, captions, cards as cards_mod, compliance, graph, post, recipe as recipe_mod, resolve, scorecard, sfx_bus
+from . import advanced, captions, cards as cards_mod, compliance, graph, post, recipe as recipe_mod, resolve, scorecard, sfx_bus, title_overlay
 from .timeline import Timeline
 
 
@@ -27,7 +29,7 @@ def next_clip_id(c: Campaign) -> str:
     """Próximo id livre: C01, C02, ... O id é do SEGMENTO (o mesmo do julgamento cego) e vira a pasta cuts/C##; o nome descritivo fica no
     clip.json. Considera pastas em cuts/ e ids já usados em runs/blind_*/chave.json, para nunca colidir."""
     import json, re
-    nums = [int(m.group(1)) for d in (c.root / "cuts").glob("C*") if d.is_dir() and (m := re.fullmatch(r"C(\d+)", d.name))]
+    nums = [int(m.group(1)) for d in c.cortes.glob("C*") if d.is_dir() and (m := re.fullmatch(r"C(\d+)", d.name))]
     for k in (c.runs).glob("blind_*/chave.json"):
         nums += [int(i[1:]) for i in json.loads(k.read_text(encoding="utf-8"))["itens"] if re.fullmatch(r"C\d+", i)]
     return f"C{max(nums, default=0) + 1:02d}"
@@ -41,13 +43,16 @@ def short_name(recipe_name: str) -> str:
 
 
 def find_source(c: Campaign, spec: dict) -> Path:
+    """Fonte do clipe: `sources` quando o spec não declara uma; se declara, só dentro de bruto/."""
     if spec.get("source"):
         p = Path(spec["source"])
-        return p if p.is_absolute() else c.root / p
-    vids = sorted(p for p in c.raw.glob("*.mp4"))
-    if len(vids) != 1:
-        raise SystemExit(f"{len(vids)} vídeos em {c.raw}; informe 'source' no clip.json")
-    return vids[0]
+        p = (p if p.is_absolute() else c.root / p).resolve()
+        try:
+            p.relative_to(c.bruto.resolve())
+        except ValueError:
+            raise SystemExit(f"source {p} fora de {c.bruto}: use --episode <id> ou declare a live em fontes.yaml")
+        return p
+    return sources.caminho(c, spec.get("episode", ""))
 
 
 def resolve_pops(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c: Campaign) -> tuple[list[dict], list[str]]:
@@ -161,11 +166,28 @@ def probe_video(path: Path) -> dict:
     return {"w": int(d["streams"][0]["width"]), "h": int(d["streams"][0]["height"]), "dur": float(d["format"]["duration"])}
 
 
+def auto_split_videos(spec: dict, recipe: dict) -> dict | None:
+    """Receita `split-uefn`: a metade de baixo usa o MESMO VOD do clipe (crop medido do exemplo).
+    Preenche `split_videos/1` quando o spec não traz a colagem manual."""
+    ly = recipe["layout"]
+    crop = ly.get("bottom_crop")
+    if not crop or not spec.get("source") or not spec.get("segments"):
+        return None
+    return {"source": {"file": spec["source"], "rights": "own", "credit": "VOD da campanha (29/11)", "logo_boxes": []},
+            "items": [{"src_start": float(spec["segments"][0][0]), "crop": [int(v) for v in crop],
+                       "subject": "gameplay", "evidence": "gameplay do mesmo VOD, sem webcam", "r9": "ok"}]}
+
+
 def resolve_video_clips(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c: Campaign) -> tuple[list[dict], dict, list[str]]:
     """split_videos -> trechos [start,end) em segundos do vídeo FINAL. O 1º começa em 0 (a metade de baixo nunca começa parada em imagem);
     os demais entram `lead_s` antes da 1ª palavra de `say` (corte seco). -> (trechos, info da fonte, avisos). Erro duro (SystemExit): fonte
     ausente, recorte fora da fonte ou fora da proporção da vaga, trecho além do fim da fonte, `say` não encontrado, nenhum trecho."""
     sv, ly, warns = spec.get("split_videos"), recipe["layout"], []
+    if not sv or not sv.get("items"):
+        sv = auto_split_videos(spec, recipe)
+        if sv:
+            spec["split_videos"] = sv
+            logevt.step("split_videos preenchido automaticamente", fonte=sv["source"]["file"], crop=sv["items"][0]["crop"])
     if not sv or not sv.get("items"):
         raise SystemExit("receita split-video exige split_videos.items no clip.json (ver app/ARCHITECTURE.md, contrato split_videos/1)")
     src = sv["source"]
@@ -282,6 +304,18 @@ def make_overlay(c: Campaign, spec: dict, recipe: dict, words: list[dict], tl: T
     return ovl, [{"role": "bus", "file": bus["file"], "at_s": 0.0, "volume": 1.0, "skip_s": 0.0}], info
 
 
+def make_title_overlay(c: Campaign, spec: dict, recipe: dict, tl: Timeline, fonts: Path, rn: str) -> tuple[Path | None, dict]:
+    """Pacote `uefn-title`: título persistente em HyperFrames, desacoplado do visual_plan avançado."""
+    lines = spec.get("hook") or []
+    if not isinstance(lines, list) or not lines:
+        raise SystemExit("overlay uefn-title exige `hook` como lista de 1-2 linhas no clip.json")
+    proj = c.cache_dir / "hf" / f"{spec['id']}-{rn}-title"
+    info = title_overlay.make(proj, [str(x) for x in lines[:2]], tl.final_dur)
+    write_json(fonts / f"{rn}.overlay.json", info, indent=1)
+    ovl = Path(info["overlay"]) if info.get("overlay") and not info.get("errors") else None
+    return ovl, info
+
+
 def trim_cards(cs: list[dict], wins: list[dict], min_s: float = 1.0) -> tuple[list[dict], list[str]]:
     """Cartão ASS nunca fica por cima de interlúdio (o ASS vem depois do overlay): começo dentro da janela -> começa quando ela acaba; fim dentro -> termina onde ela começa; < min_s -> cai."""
     out, warns = [], []
@@ -329,7 +363,7 @@ def validate_interludes(c: Campaign | None, spec: dict, recipe: dict | None = No
 
 def camera_face_boxes(c: Campaign) -> dict:
     """{ref: face_box} de cameras/cameras.json (recorte automático do rosto no photo-collage)."""
-    f = c.root / "cameras" / "cameras.json"
+    f = c.cameras / "cameras.json"
     return {k.lower(): v["face_box"] for k, v in read_json(f).items() if isinstance(v, dict) and v.get("face_box")} if f.exists() else {}
 
 
@@ -383,7 +417,26 @@ def credits_for(files: list[Path]) -> list[str]:
     return out
 
 
+def output_root(p: Path) -> Path:
+    """Pasta de saída do clipe: sobe enquanto o último componente for a pasta de metadados configurada.
+
+    Nunca passa da pasta `cortes` (nome vem de settings/paths.yaml): o MP4 fica
+    sempre em cortes/C##/, nunca dentro de <metadados>/ nem na raiz da campanha.
+    """
+    p = Path(p)
+    meta = settings().naming.clipes["metadados"]
+    cortes = settings().paths.pastas["cortes"]
+    while p.name == meta and p.name != cortes:
+        p = p.parent
+    return p
+
+
 def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = None, dry: bool = False, version: str = "") -> dict:
+    root = output_root(out_dir)
+    if root != out_dir:
+        logevt.warn("saída dentro da pasta de metadados: usando a pasta do clipe", codigo="out_dir_fontes",
+                    de=str(out_dir), para=str(root))
+        out_dir = root
     rname_full = recipe_name or spec["recipe"]
     recipe = recipe_mod.load(rname_full, spec.get("overrides"))
     from core.naming import output_stem                                    # porta: um único lugar decide nomes de saída
@@ -397,7 +450,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     tl = Timeline(segs, recipe["speed"])
     words = resolve.load_words(c, spec.get("episode", "episodio"))
     src = find_source(c, spec)
-    fonts = out_dir / "_fontes"
+    fonts = out_dir / settings().naming.clipes["metadados"]
     fonts.mkdir(parents=True, exist_ok=True)
 
     cr = recipe["cut_rules"]
@@ -480,16 +533,27 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
                                                    cards_mod.style_lines(recipe["captions"]["font"]) if cs else None,
                                                    cards_mod.ass_events(cs, tl.speed, recipe["canvas"]["w"], ccfg["card_top"], ccfg["card_h"], cov) if cs else None))
     ovl, ometa = None, {}
-    if recipe.get("overlay", {}).get("engine") == "hyperframes":
+    eng = recipe.get("overlay", {}).get("engine")
+    if eng == "hyperframes":
         ovl, bus_sfx, ometa = make_overlay(c, spec, recipe, words, tl, fonts, rn, src)
         sfx = sfx + bus_sfx
         warns += [f"overlay: {a}" for a in ometa.get("avisos", [])] + ([f"overlay caiu para {ometa['nivel_entregue']}: {ometa.get('erro', '')[:120]}"] if ometa.get("nivel_entregue") != "N3" else [])
+    elif eng == "hyperframes-title":
+        try:
+            ovl, ometa = make_title_overlay(c, spec, recipe, tl, fonts, rn)
+            logevt.step("overlay de título", pack=ometa.get("pack"), cache=ometa.get("cache"),
+                        dur_s=ometa.get("dur"), linhas=ometa.get("linhas"))
+        except Exception as e:
+            ometa = {"erro": str(e)[:200]}
+            warns.append(f"overlay título caiu: {ometa['erro']}")
     if iwins or cwins:
         ovl, bus_sfx, ometa = make_interludes(c, spec, recipe, sorted(iwins + cwins, key=lambda w: w["t0"]), tl, fonts, rn, src)
         sfx = sfx + bus_sfx
         if ometa.get("nivel_entregue") != "N2":
             warns.append(f"interlúdios caíram para {ometa['nivel_entregue']}: {ometa.get('erro', '')[:120]}")
-    plan = graph.build(recipe, spec, tl, src, ass_name, wm, pops, sfx, spec.get("cameras", []), photos, vclips, ovl)
+    pr = probe_video(src)
+    plan = graph.build(recipe, spec, tl, src, ass_name, wm, pops, sfx, spec.get("cameras", []), photos, vclips, ovl,
+                       src_w=pr["w"], src_h=pr["h"])
     write_text(fonts / f"{rn}.filter.txt", plan.filter)
     write_json(fonts / ("clip.json" if not version else f"clip-{version}.json"), spec, indent=1)
     write_json(fonts / f"{rn}.clip.json", spec, indent=1)                      # o conteúdo EXATO desta saída (versões de receitas diferentes não se sobrescrevem)
@@ -506,12 +570,15 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     info = {"photos": [(round(p["start"], 2), round(p["end"], 2), Path(p["file"]).name) for p in photos], "recipe": rname_full, "mp4": str(mp4), "final_dur": tl.final_dur, "warnings": warns, "pops": len(pops),
             "videos": [(round(v["start"], 2), round(v["end"], 2), v["src_start"], v["src_end"]) for v in vclips],
             "cards": [(round(c["start"], 2), round(c["end"], 2), c["kind"], c["title"] or c["eyebrow"]) for c in cs], "overlay": ometa}
+    logevt.step("grafo pronto", receita=rname_full, dur_s=round(tl.final_dur, 2),
+                trechos=len(segs), videos=len(vclips), overlay=bool(ovl), seco=bool(dry))
     if dry:
         return info
     t0 = time.perf_counter()
     rc = subprocess.call(cmd, cwd=str(fonts))
     if rc != 0:
         raise SystemExit(f"ffmpeg saiu com código {rc}")
+    logevt.artifact(mp4, wall_s=round(time.perf_counter() - t0, 1))
     cred = credits_for([Path(p["file"]) for p in pops] + [Path(p["file"]) for p in photos])
     if vsrc.get("credit"):
         cred.append(f"Video: {vsrc['credit']}")

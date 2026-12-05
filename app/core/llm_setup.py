@@ -13,7 +13,7 @@ def make_client(c: Campaign, session_limit: int = 150, timeout: float = 300.0):
     cache = c.cache_dir / "llm"
     catalog = llm_catalog.load(cache)
     if not catalog:
-        raise SystemExit("catálogo em cache ausente: rode `app/run.py llm-models-refresh` primeiro")
+        raise SystemExit("catálogo em cache ausente: rode `clippia llm-models-refresh` primeiro")
     key = llm_client.get_setting("OPENROUTER_API_KEY", env_path=ENV_PATH)
     client = llm_client.LLMClient(
         cache, catalog, api_key=key, base_url=llm_client.get_setting("OPENROUTER_BASE_URL", llm_client.DEFAULT_BASE, ENV_PATH),

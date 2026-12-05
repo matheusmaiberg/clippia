@@ -17,14 +17,15 @@ from pathlib import Path
 from core.atomicio import read_json, write_json, write_text
 from core.hashing import sha1_json
 from core.paths import PROJECT_ROOT, Campaign
+from core.settings import load as settings
 
 ADV = "podcasts/advanced-papel"
-PLAN_NAME = "clip-adv-swarm"
 
 
 # ---------------------------------------------------------------- utilitários
 def fontes(c: Campaign, cid: str) -> Path:
-    return c.root / "cuts" / cid / "_fontes"
+    """Única pasta de metadados do clipe: <campanha>/cortes/<id>/<metadados> (settings/naming.yaml)."""
+    return c.cortes / cid / settings().naming.clipes["metadados"]
 
 
 def find_draft(c: Campaign, cid: str) -> Path:
@@ -73,7 +74,8 @@ def plan_report_md(cid: str, res: dict, spec_path: Path) -> str:
     return "\n".join(L) + "\n"
 
 
-def write_plan(c: Campaign, ctx, cid: str, n: int, out_name: str, draft_path: Path | None = None, run: Path | None = None, log=print) -> dict:
+def write_plan(c: Campaign, ctx, cid: str, n: int, draft_path: Path | None = None, run: Path | None = None, log=print) -> dict:
+    """Nome do plano é derivado do spec de entrada; a CLI nunca escolhe nome nem diretório."""
     from .agentes import visual_planner as VP
     draft_path = draft_path or find_draft(c, cid)
     draft = read_json(draft_path)
@@ -81,31 +83,36 @@ def write_plan(c: Campaign, ctx, cid: str, n: int, out_name: str, draft_path: Pa
     story = VP.story_text_for(ctx, draft, emap)
     res = VP.plan_clip(ctx, draft, cid, n, story, log)
     spec = VP.build_spec(draft, res["plan"])
-    out = fontes(c, cid) / f"{out_name}.json"
+    plan_name = f"{draft_path.stem.split('-')[0]}-adv-swarm"
+    out = fontes(c, cid) / f"{plan_name}.json"
+    md = out.with_suffix(".md")
     write_json(out, spec, indent=1)
-    write_text(fontes(c, cid) / f"{out_name}.md", plan_report_md(cid, res, out))
-    return {"spec": str(out), "md": str(fontes(c, cid) / f"{out_name}.md"), **{k: res[k] for k in ("chosen", "candidatos", "stats", "requests", "findings")}, "erros": sum(1 for f in res["findings"] if f["nivel"] == "ERRO")}
+    write_text(md, plan_report_md(cid, res, out))
+    return {"spec": str(out), "md": str(md), **{k: res[k] for k in ("chosen", "candidatos", "stats", "requests", "findings")}, "erros": sum(1 for f in res["findings"] if f["nivel"] == "ERRO")}
 
 
 # ---------------------------------------------------------------- subprocessos do app
 def app_cmd(*args: str, timeout: int = 3600) -> subprocess.CompletedProcess:
-    cmd = [sys.executable, "-I", "-X", "utf8", str(PROJECT_ROOT / "app" / "run.py"), *args]
+    """Chama o mesmo CLI público (`clippia`), nunca `app/run.py`; `app/run.py` é wrapper interno."""
+    cmd = ["clippia", *args]
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=str(PROJECT_ROOT))
 
 
-def preflight(c: Campaign, spec: Path, recipe: str, out_dir: Path) -> dict:
-    p = app_cmd("render", "--campaign", c.name, "--spec", str(spec), "--recipe", recipe, "--out", str(out_dir), "--preflight-only", timeout=900)
+def preflight(c: Campaign, spec: Path, recipe: str) -> dict:
+    """O render grava o pré-voo ao lado do spec, em cortes/<id>/<metadados>/; nenhuma flag de saída."""
+    p = app_cmd("render", "--campaign", c.name, "--spec", str(spec), "--recipe", recipe, "--preflight-only", timeout=900)
     lines = [x.strip() for x in (p.stdout or "").splitlines() if "pré-voo" in x]
     errs = [x for x in lines if "pré-voo ERRO" in x]
-    return {"rc": p.returncode, "erros": errs, "avisos": [x for x in lines if "pré-voo AVISO" in x], "md": str(out_dir / "_fontes" / "preflight.md"),
+    return {"rc": p.returncode, "erros": errs, "avisos": [x for x in lines if "pré-voo AVISO" in x], "md": str(spec.parent / "preflight.md"),
             "falha": (p.stderr or p.stdout or "")[-500:] if p.returncode not in (0,) else ""}
 
 
 def render(c: Campaign, spec: Path, recipe: str, version: str, cid: str) -> dict:
     t0 = time.perf_counter()
-    p = app_cmd("render", "--campaign", c.name, "--spec", str(spec), "--recipe", recipe, "--version", version, "--out", str(c.root / "cuts" / cid), timeout=5400)
-    rn = recipe.split("/")[-1] + (f"-{version}" if version else "")
-    mp4 = c.root / "cuts" / cid / f"{rn}.mp4"
+    p = app_cmd("render", "--campaign", c.name, "--spec", str(spec), "--recipe", recipe, "--version", version, timeout=5400)
+    from core.naming import output_stem
+    rn = output_stem(recipe, version)
+    mp4 = c.cortes / cid / f"{rn}.mp4"
     ok = p.returncode == 0 and mp4.exists()
     return {"ok": ok, "rn": rn, "mp4": str(mp4) if ok else None, "md": str(mp4.with_suffix(".md")) if ok and mp4.with_suffix(".md").exists() else None,
             "wall_s": round(time.perf_counter() - t0, 1), "falha": "" if ok else ((p.stderr or "") + (p.stdout or ""))[-600:]}
@@ -152,14 +159,14 @@ def make_one(c: Campaign, ctx, client, item: dict, a, run: Path, log=print) -> d
         write_json(stf, st, indent=1)
         return r
     if adv:
-        pl = step("visual_plan", lambda: {"ok": True, **write_plan(c, ctx, cid, a.candidates, a.out or PLAN_NAME, draft, run, log)})
+        pl = step("visual_plan", lambda: {"ok": True, **write_plan(c, ctx, cid, a.candidates, draft, run, log)})
         if not pl.get("ok") or not pl.get("spec"):
             res["status"], res["motivos"] = "falhou", [f"visual_planner: {pl.get('falha', 'sem plano')}"]
             return _finish(res, st, stf, client, r0)
         spec = Path(pl["spec"])
         if pl.get("erros"):
             res["motivos"].append(f"plano visual com {pl['erros']} erro(s) restante(s) após reparo e troca de modelo: {[e for r in pl['candidatos'] for e in r['erros_restantes']][:3]}")
-    pf = step("preflight", lambda: {"ok": True, **preflight(c, spec, recipe, run / "make" / cid)})
+    pf = step("preflight", lambda: {"ok": True, **preflight(c, spec, recipe)})
     if not pf.get("ok") or pf.get("rc") not in (0, None):
         res["status"], res["motivos"] = "falhou", res["motivos"] + [f"pré-voo não rodou: {pf.get('falha', '')[:300]}"]
         return _finish(res, st, stf, client, r0)
@@ -169,8 +176,9 @@ def make_one(c: Campaign, ctx, client, item: dict, a, run: Path, log=print) -> d
     res["status"] = "aprovado_no_preflight"
     if not a.render:
         return _finish(res, st, stf, client, r0)
-    rn_ = recipe.split("/")[-1] + f"-{version}"
-    mp4 = c.root / "cuts" / cid / f"{rn_}.mp4"
+    from core.naming import output_stem
+    rn_ = output_stem(recipe, version)
+    mp4 = c.cortes / cid / f"{rn_}.mp4"
     if "render" in st["steps"] and st["steps"]["render"].get("ok") and mp4.exists():
         rd = {**st["steps"]["render"], "cache": True}
     else:
@@ -311,11 +319,14 @@ def pick_spec(c: Campaign, cid: str) -> Path:
 
 
 def next_letter(c: Campaign, cid: str, rn: str) -> str:
-    used = {m.group(1) for p in (c.root / "cuts" / cid).glob(f"{rn}-*.mp4") if (m := re.fullmatch(rf"{re.escape(rn)}-([a-z])", p.stem))}
+    """Próxima versão livre no stem real de output (`output_stem`), não no nome cravado da receita."""
+    from core.naming import output_stem
+    stem = output_stem(rn, "x").removesuffix("-x")
+    used = {m.group(1) for p in (c.cortes / cid).glob(f"{stem}-*.mp4") if (m := re.fullmatch(rf"{re.escape(stem)}-([a-z])", p.stem))}
     for ch in "abcdefghijklmnopqrstuvwxyz":
         if ch not in used:
             return ch
-    raise SystemExit(f"{cid}: sem letra livre para {rn}")
+    raise SystemExit(f"{cid}: sem letra livre para {stem}")
 
 
 def contact_sheet(mp4: Path, out: Path) -> bool:
@@ -361,7 +372,7 @@ def mass_one(c: Campaign, ctx, client, catalog, cid: str, a, run: Path, log=prin
         else:
             v = o.get("versao") or next_letter(c, cid, "standard")
             o["versao"] = v
-            pf = preflight(c, spec, MASS_RECIPES["standard"], mdir / f"{cid}_std")
+            pf = preflight(c, spec, MASS_RECIPES["standard"])
             o.update(erros=pf["erros"], avisos=pf["avisos"], preflight_md=pf["md"])
             if pf["rc"] != 0:
                 o["status"] = "preflight_nao_rodou"
@@ -426,7 +437,7 @@ def mass_one(c: Campaign, ctx, client, catalog, cid: str, a, run: Path, log=prin
                 res["motivos"].append(f"interlúdios: {type(e).__name__}: {str(e)[:250]}")
             save()
     # ---- 3) post.md (uma vez por clipe)
-    pm = c.root / "cuts" / cid / "post.md"
+    pm = c.cortes / cid / "post.md"
     if list(fontes(c, cid).glob("*.post.json")) and pm.exists() and pm.stat().st_size > 0:      # o render grava um post.md básico; o do swarm-post tem o .post.json ao lado
         res["post"] = {"md": str(pm), "ja_existia": True}
     elif a.post and any(x.get("mp4") for x in sd.values()):

@@ -58,7 +58,7 @@ class Ctx:
         regras = campaign_cfg.regras_text(self.c)      # REGRAS.md da campanha (se campanha.json pedir) manda sobre exemplos de outro tema nos prompts
         if regras:
             user = ("# CONTEXTO DA CAMPANHA — MANDA sobre qualquer exemplo, nome ou regra de OUTRO programa/campanha citado nas instruções abaixo "
-                    "(ex.: boxe, Double Coverage, Briggs, #DoubleCoverage NÃO se aplicam aqui). ATENÇÃO: estas regras servem para você ANOTAR riscos de postagem; "
+                    "(ex.: exemplos de outro programa/campanha NÃO se aplicam aqui; `CampaignPolicy` + REGRAS.md mandam). ATENÇÃO: estas regras servem para você ANOTAR riscos de postagem; "
                     "na SELEÇÃO os melhores cortes por retenção vêm primeiro: nunca deixe de propor ou aprovar um corte só por causa delas (o usuário decide no fim)\n\n" + regras + "\n\n---\n\n" + user)
         cap = self.routing["capabilities"][capability]
         params = {"temperature": cap.get("temperature", 0.2), "max_tokens": cap.get("max_tokens", 8000)}

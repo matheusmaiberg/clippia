@@ -8,7 +8,12 @@ YEL, WHT = r"{\c&H0000FFFF&}", r"{\c&H00FFFFFF&}"
 
 
 def clean(t: str) -> str:
-    return t.strip().upper().replace(",", "").replace(".", "")
+    t = t.strip().upper()
+    t = t.replace(",", "").replace(".", "")
+    # Remove caracteres que podem quebrar o libass no .ass
+    t = t.replace("\\", "").replace("{", "").replace("}", "")
+    t = "".join(ch for ch in t if ord(ch) >= 32)  # remove caracteres de controle
+    return t
 
 
 def ts(t: float) -> str:
@@ -19,6 +24,8 @@ def ts(t: float) -> str:
 
 
 def events(words: list[dict], tl: Timeline, cap: dict) -> list[tuple[float, float, str]]:
+    if not cap.get("enabled", True):
+        return []
     ev: list[tuple[float, float, str]] = []
     for (s0, s1), off in zip(tl.segments, tl.offsets):
         ws = [dict(w=clean(w["w"]), p=w["w"].strip()[-1:] in ".?!", s=w["s"] - s0 + off, e=min(w["e"], s1) - s0 + off)

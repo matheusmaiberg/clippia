@@ -73,7 +73,7 @@ class ImageMeta(unittest.TestCase):
             itens = manifest.load(root)
             by = {it["nome"]: it for it in itens.values()}
             self.assertEqual(manifest.usable(by["a.jpg"]), [])
-            self.assertIn("contém logo (só o do Double Coverage é permitido)", manifest.usable(by["c.jpg"]))   # logo vem do visual
+            self.assertIn("contém logo (só o logo da campanha/`CampaignPolicy` é permitido)", manifest.usable(by["c.jpg"]))   # logo vem do visual
             res = meta.find(root, itens, ["knockout", "fight"], folder="imagens/p")
             self.assertEqual([Path(r[1]).name for r in res], ["a.jpg", "b.jpg"])     # c bloqueada, d sensível; b score 0 mas liberada
             self.assertEqual(res[0][0], 6.0)       # 2 tags x2 + 2 termos no texto

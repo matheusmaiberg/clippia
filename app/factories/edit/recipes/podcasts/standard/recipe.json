@@ -105,9 +105,7 @@
   },
   "post": {
     "title_max": 100,
-    "base_tags": [
-      "DoubleCoverage"
-    ]
+    "base_tags": []
   },
   "layout": {
     "type": "standard"

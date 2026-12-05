@@ -1,8 +1,8 @@
 """`swarm-post`: gera/regera SÓ o pacote de postagem (SEO) de um clipe já existente, sem renderizar nada.
-Lê cuts/C##/_fontes/<clip>.json (+ ficha da história do mapa do episódio), pede ao creator v2 em MODO SÓ POSTAGEM (1 requisição; 1 de reparo se a descrição
+Lê <campanha>/cortes/C##/<metadados>/<clip>.json (+ ficha da história do mapa do episódio), pede ao creator v2 em MODO SÓ POSTAGEM (1 requisição; 1 de reparo se a descrição
 reprovar no código), valida por código (agentes/seo.py + creator.clean_*) e escreve:
-  cuts/C##/_fontes/<clip>.post.json   pacote validado + descartes + avisos (cache: sem --regen reaproveita, 0 requisição)
-  cuts/C##/post.md                    .md de postagem (UM por clipe, não por versão de vídeo) com TUDO em blocos de código (nunca sobrescreve MP4 nem o .md do render)
+  cortes/C##/<metadados>/<clip>.post.json   pacote validado + descartes + avisos (cache: sem --regen reaproveita, 0 requisição)
+  cortes/C##/post.md                        .md de postagem (UM por clipe, não por versão de vídeo) com TUDO em blocos de código (nunca sobrescreve MP4 nem o .md do render)
   e, só se o clipe for `clip-ai-draft.json`, acrescenta description_yt/caption_short/keywords/hashtags ao próprio rascunho.
 """
 from __future__ import annotations
@@ -64,24 +64,30 @@ def clean(raw: dict, env: PostEnv, ev: set[str]) -> dict:
     creator._CAMPAIGN = env.c
     cfg = campaign_cfg.load(env.c)
     drops = []
+    # `postpack` usa `CampaignPolicy` da campanha; nada `DoubleCoverage` hardcoded.
     titles, d = creator.clean_titles(raw.get("titles"), env); drops += d
-    tags, d = creator.clean_tags(raw.get("tags") or raw.get("hashtags")); drops += d
+    raw_tags = raw.get("tags") or raw.get("hashtags")
+    sg = seo.clean_seo({**raw, "hashtags": raw_tags}, cfg, ev, creator._base_tags(), set()); drops += sg["descartes"]
+    tags, d = creator.clean_tags(raw_tags); drops += d
     cta, d = creator.clean_cta(raw.get("cta_question")); drops += d
-    sg = seo.clean_seo({**raw, "hashtags": tags}, cfg, ev, creator._base_tags(), {"doublecoverage"}); drops += sg["descartes"]
     return {"titles": titles, "cta_question": cta, "tags": tags, **{k: sg[k] for k in ("caption_short", "youtube_description", "keywords", "hashtags")},
             "avisos": sg["avisos"], "descartes": drops}
 
 
 def _mp4_stem(c: Campaign, cid: str, spec: dict) -> str:
     rn = str(spec.get("recipe", "clip")).split("/")[-1]
-    mp4s = sorted((c.root / "cuts" / cid).glob(f"{rn}*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+    mp4s = sorted((c.cortes / cid).glob(f"{rn}*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not mp4s:                                                  # sem MP4 da receita do rascunho: o MP4 mais recente do clipe (ex.: advanced-papel-a)
-        mp4s = sorted((c.root / "cuts" / cid).glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+        mp4s = sorted((c.cortes / cid).glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
     return mp4s[0].stem if mp4s else rn
 
 
 def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run_dir: Path, episode: str = "episodio", log=print) -> dict:
     from factories.edit import post, recipe as R
+    if spec_name:
+        p = Path(spec_name)
+        if p.name != spec_name or p.is_absolute() or ".." in p.parts or "/" in spec_name or "\\" in spec_name:
+            raise SystemExit(f"--spec deve ser só o nome do JSON em cortes/C##/<metadados>/ ({spec_name!r})")
     spec_path = (make.fontes(c, cid) / f"{spec_name}.json") if spec_name else make.find_draft(c, cid)
     if not spec_path.exists():
         raise SystemExit(f"{spec_path} não existe")
@@ -119,8 +125,9 @@ def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run
     md_spec = {**spec, **{k: pk[v] for k, v in SEO_KEYS if pk.get(v)}, "titles_alt": pk["titles"], "title": pk["titles"][0] if pk["titles"] else spec.get("title", ""),
                "cta_question": pk.get("cta_question") or spec.get("cta_question", "")}
     rname = _mp4_stem(c, cid, spec)
-    md = post.make_md(md_spec, recipe, rname, env.tl.final_dur, env.segs)
-    md_path = c.root / "cuts" / cid / "post.md"          # gerado UMA vez por clipe (SEO); o render não sobrescreve
+    from core.policy import FilePolicy
+    md = post.make_md(md_spec, recipe, rname, env.tl.final_dur, env.segs, policy=FilePolicy().load(env.c))
+    md_path = c.cortes / cid / "post.md"                 # gerado UMA vez por clipe (SEO); o render não sobrescreve
     write_text(md_path, md)
     pk["md"], pk["pacote"] = str(md_path), str(side)
     pk["requisicoes_nesta_execucao"] = client.budget.session - req0

@@ -133,7 +133,7 @@ class PlanEnv:
         self.tl = Timeline([tuple(s) for s in spec["segments"]], self.recipe["speed"])
         self.played, self.sentences = self._played()
         self.story_text = story_text
-        cams = ctx.c.root / "cameras" / "cameras.json"
+        cams = ctx.c.cameras / "cameras.json"
         self.cam_cfg = read_json(cams) if cams.exists() else {}
         self.allowed = self._allowed_words()
 

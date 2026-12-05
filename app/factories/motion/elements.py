@@ -11,7 +11,12 @@ import html as _h
 import math
 import random
 
-INK, PAPER, YEL, KRAFT, WHITE = "#16130f", "#E9E0C9", "#FFE600", "#C9A678", "#FBF7EC"
+from .styles import palette as _palette, var as _var
+
+_PAL = _palette()                      # stylepack/1 — a paleta vem do JSON versionado
+INK, PAPER, YEL, KRAFT, WHITE = (_PAL["tinta"], _PAL["papel"], _PAL["acento"], _PAL["kraft"], _PAL["branco"])
+# Mesmas cores como variáveis CSS: editáveis no painel do Studio, com fallback para quem não declara variáveis.
+V_INK, V_PAPER, V_YEL, V_KRAFT, V_WHITE = (_var("tinta"), _var("papel"), _var("acento"), _var("kraft"), _var("branco"))
 SHADOW = "drop-shadow(5px 7px 0 rgba(0,0,0,.32))"
 
 
@@ -97,6 +102,7 @@ def mesa_papel(it):
 PAPER_CSS = (".paper{background-color:#E9E0C9;background-image:url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='360' height='360'><filter id='n'>"
              "<feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='3'/><feColorMatrix values='0 0 0 0 .32  0 0 0 0 .27  0 0 0 0 .18  0 0 0 .26 0'/>"
              "</filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>\"),radial-gradient(ellipse at 50% 40%,rgba(255,255,255,.22),rgba(80,60,20,.18))}")
+PAPER_CSS = PAPER_CSS.replace("#E9E0C9", f"var(--cor-papel,{PAPER})", 1)   # fundo da mesa troca no Studio
 
 
 def folha_rasgada(it):
@@ -148,7 +154,7 @@ def etiqueta_texto(it):
     sid = vid(it["id"])
     rot = it.get("params", {}).get("rot", 0)
     cor = YEL if it.get("params", {}).get("cor") == "acento" else WHITE
-    ls = "".join(f'<div class="ln" style="font-size:{44 if i == 0 else 30}px;font-weight:700;letter-spacing:{2 if i else 1}px">{esc(l)}</div>' for i, l in enumerate(lines))
+    ls = "".join(f'<div class="ln" data-layout-allow-occlusion style="font-size:{44 if i == 0 else 30}px;font-weight:700;letter-spacing:{2 if i else 1}px">{esc(l)}</div>' for i, l in enumerate(lines))   # fita sobre o rótulo é colagem intencional
     tape = f'<div style="position:absolute;left:-22px;top:-14px;width:96px;height:34px;background:rgba(255,230,0,.82);transform:rotate(-28deg)"></div>' if it.get("params", {}).get("fita") else ""
     inner = (f'<div id="{sid}_in" style="position:absolute;inset:0;background:{cor};color:{INK};font-family:CourierB;padding:14px 20px;box-sizing:border-box;'
              f'border:3px solid {INK};filter:{SHADOW};transform:rotate({rot}deg)">{ls}{tape}</div>')

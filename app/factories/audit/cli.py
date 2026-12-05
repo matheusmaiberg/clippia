@@ -1,0 +1,151 @@
+"""Comando `clip-audit`: pré-voo + clip-score + auditoria do spec -> errors/1 (e feedback para `find`)."""
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from core import log as logevt
+from core.atomicio import append_jsonl, read_json, read_jsonl, write_json, write_text
+from core.cliargs import add_campaign_args
+from core.paths import Campaign
+from core.policy import FilePolicy
+from core.settings import load as settings
+from factories.edit import recipe as R
+
+from . import audit
+
+
+def _cfg(c: Campaign) -> dict[str, Any]:
+    p = c.config("campanha.json")
+    return read_json(p) if p.exists() else {}
+
+
+def _input(c: Campaign, value: str, flag: str) -> Path | None:
+    """Input opcional: nome relativo dentro da campanha; caminho absoluto ou '..' é ERRO."""
+    if not value:
+        return None
+    p = Path(value)
+    if p.is_absolute() or p.drive or ".." in p.parts or "/" in value or "\\" in value:
+        raise SystemExit(f"{flag} não aceita caminho ({value!r}); use um nome relativo dentro da campanha")
+    return c.root / p
+
+
+def _subjects(cfg: dict[str, Any], policy) -> list[str]:
+    vals = [str(x) for x in policy.falantes] + [str(x) for x in cfg.get("falantes") or []]
+    al = cfg.get("speaker_aliases") or {}
+    vals += [str(x) for x in al.values()] if isinstance(al, dict) else []
+    return list(dict.fromkeys(v.strip() for v in vals if v.strip()))
+
+
+def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any]) -> tuple[Path, Path, Path, Path, str]:
+    """(spec, receita, preflight, score, rn) a partir dos artefatos já gravados pelo clip/render."""
+    spec_path = _input(c, a.spec, "--spec")
+    if spec_path is None:
+        cand = []
+        for rp in sorted(fonts.glob("*.recipe.json")):
+            rn = rp.name[:-len(".recipe.json")]
+            sp = fonts / f"{rn}.clip.json"
+            if sp.exists():
+                cand.append((sp, rp, rn))
+        if a.recipe:
+            cand = [x for x in cand if read_json(x[1]).get("name") == a.recipe] or cand
+        use = next((x for x in cand if read_json(x[0]).get("recipe") == spec.get("recipe")), None)
+        spec_path, recipe_path, rn = use or (cand[0] if cand else (None, None, ""))
+        if spec_path is None:
+            spec_path = fonts / "clip.json" if (fonts / "clip.json").exists() else c.cortes / a.clip / "clip.json"
+            recipe_path, rn = None, ""
+    if not spec_path or not Path(spec_path).exists():
+        raise SystemExit(f"spec não encontrado para {a.clip}: use --spec <clip.json>")
+    spec_path = Path(spec_path)
+    if recipe_path is None or not Path(recipe_path).exists():
+        recipe_path = R.RECIPES_ROOT / str(spec.get("recipe", "")) / "recipe.json"
+    preflight_path = _input(c, a.preflight, "--preflight") or fonts / "preflight.md"
+    scores = sorted(fonts.glob("*.score.json"))
+    score_path = _input(c, a.score, "--score") or next((s for s in scores if rn and s.name.startswith(rn)), None)
+    return spec_path, Path(recipe_path), preflight_path, score_path if score_path else "", rn
+
+
+def _refresh_preflight(c: Campaign, spec: dict[str, Any], recipe: dict[str, Any], clip_dir: Path, policy) -> None:
+    """Opcional: roda o MESMO pré-voo do `render --preflight-only` (não renderiza nada)."""
+    from factories.edit import helpers as EH, resolve as RS
+
+    words = RS.load_words(c, spec.get("episode", "episodio"))
+    args = SimpleNamespace(preflight_only=True, strict=False, ignore_preflight=False)
+    try:
+        EH._preflight(c, spec, recipe, words, clip_dir, args, policy=policy)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            raise
+
+
+def cmd_clip_audit(a) -> None:
+    """Agrega ERROs/AVISOs do pré-voo, clip-score e spec -> errors/1; alimenta o `find` com feedback determinístico."""
+    c = Campaign.find(a.campaign)
+    p = Path(a.clip)
+    if p.is_absolute() or p.drive or ".." in p.parts or "/" in a.clip or "\\" in a.clip:
+        raise SystemExit(f"--clip não aceita caminho ({a.clip!r}); use um id de clipe (ex.: C01)")
+    clip_dir = c.cortes / a.clip
+    if not clip_dir.is_dir():
+        raise SystemExit(f"clipe {a.clip!r} não encontrado em {c.cortes}")
+    fonts = clip_dir / settings().naming.clipes["metadados"]
+    spec_p = _input(c, a.spec, "--spec") or (fonts / "clip.json" if (fonts / "clip.json").exists() else clip_dir / "clip.json")
+    if not spec_p.exists():
+        raise SystemExit(f"spec não encontrado: {spec_p}")
+    spec = read_json(spec_p)
+    spec_p, recipe_p, preflight_p, score_p, rn = _resolve_inputs(c, a, fonts, spec)
+    spec = read_json(spec_p)
+    recipe = read_json(recipe_p) if recipe_p.exists() else R.load(spec.get("recipe", ""), spec.get("overrides"))
+    policy = FilePolicy().load(c)
+    cfg = _cfg(c)
+    if getattr(a, "refresh_preflight", False):
+        _refresh_preflight(c, spec, recipe, clip_dir, policy)
+    if not preflight_p.exists():
+        raise SystemExit(f"pré-voo ausente: {preflight_p}\nrode primeiro: clippia render --spec {spec_p} --recipe {recipe.get('name')} --preflight-only")
+    score = read_json(score_p) if score_p and Path(score_p).exists() else {}
+    post_p = clip_dir / "post.md"
+    post_text = post_p.read_text(encoding="utf-8-sig") if post_p.exists() else ""
+    expected = str(a.recipe or cfg.get("receita_padrao") or "")
+    report = audit.build_report(
+        campaign=c.name, clip=a.clip, episode=str(spec.get("episode", "")), spec_path=str(spec_p.relative_to(c.root)),
+        recipe_path=str(recipe_p.relative_to(c.root) if recipe_p.is_relative_to(c.root) else recipe_p),
+        preflight_path=str(preflight_p.relative_to(c.root) if preflight_p.is_relative_to(c.root) else preflight_p),
+        score_path=str(score_p.relative_to(c.root) if score_p and Path(score_p).is_relative_to(c.root) else score_p or ""),
+        spec=spec, recipe=recipe, preflight_text=preflight_p.read_text(encoding="utf-8-sig"), score=score,
+        expected_recipe=expected, subjects=_subjects(cfg, policy), hashtags=cfg.get("hashtags_base") or (),
+        fontes=tuple(v for v in (cfg.get("fontes") or {}).values()), post_text=post_text)
+    out_p = fonts / "erros.json"
+    md_p = fonts / "erros.md"
+    write_json(out_p, report, indent=1)
+    write_text(md_p, audit.to_markdown(report))
+    log = c.runs / "erros.jsonl"
+    linha = {"schema": audit.SCHEMA, "versao": audit.VERSION, "clip": a.clip, "episode": report["episode"],
+             "feedback": report["feedback"], "resumo": report["resumo"], "sha1": report["sha1"],
+             "achados": [f["codigo"] for f in report["achados"]]}
+    if not any(r.get("sha1") == report["sha1"] for r in read_jsonl(log)):
+        append_jsonl(log, linha)
+    logevt.step("auditoria agregada", clip=a.clip, spec=str(spec_p.relative_to(c.root)),
+                receita_usada=recipe.get("name"), receita_esperada=expected,
+                erros=report["resumo"]["erros"], avisos=report["resumo"]["avisos"])
+    for f in report["achados"]:
+        if f["nivel"] == "ERRO":
+            logevt.error(f["msg"][:160], codigo=f["codigo"], origem=f["origem"])
+    print(f"{a.clip}: {report['resumo']['erros']} ERRO(S), {report['resumo']['avisos']} AVISO(S) -> {out_p}")
+    for f in report["achados"]:
+        print(f"  {f['nivel']} [{f['origem']}] {f['codigo']}: {f['msg'][:120]}")
+    print(f"  markdown: {md_p}")
+    print(f"  feedback para o find: {log} ({'BLOQUEIA trecho' if report['feedback']['bloqueio'] else 'só penaliza'})")
+    logevt.artifact(out_p); logevt.artifact(md_p); logevt.artifact(log, bloqueio=report["feedback"]["bloqueio"])
+    return {"relatorio": report, "json": str(out_p), "md": str(md_p), "feedback_log": str(log)}
+
+
+def register(sub) -> None:
+    sp = sub.add_parser("clip-audit", help="Agrega pre-voo + clip-score + spec em errors/1 e grava feedback para o find")
+    add_campaign_args(sp)
+    sp.set_defaults(fn=cmd_clip_audit)
+    sp.add_argument("--clip", required=True, help="id do clipe, ex.: C01_extraemily")
+    sp.add_argument("--spec", default="", help="clip.json explícito (nome relativo na campanha; padrão: <metadados>/<receita>.clip.json)")
+    sp.add_argument("--recipe", default="", help="receita ESPERADA da campanha (padrão: receita_padrao de campanha.json em .clippia/)")
+    sp.add_argument("--preflight", default="", help="preflight.md explícito (nome relativo na campanha; padrão: <metadados>/preflight.md)")
+    sp.add_argument("--score", default="", help="score.json explícito (nome relativo na campanha; padrão: <metadados>/<receita>.score.json)")
+    sp.add_argument("--refresh-preflight", action="store_true", help="roda o pre-voo antes de agregar (sem renderizar)")

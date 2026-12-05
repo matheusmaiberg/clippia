@@ -31,9 +31,9 @@ DEFAULT_SPEAKERS = {960.0: "BRIGGS", 750.0: "ZACH"}
 
 
 def speaker_at(cameras: list[list[float]], t: float, names: dict[float, str]) -> str:
-    for a, b, cx in cameras:
+    for a, b, *rest in cameras:
         if a - 1e-6 <= t <= b + 1e-6:
-            return names.get(float(cx), "?")
+            return names.get(float(rest[0]), "?") if rest else "?"
     return "?"
 
 
@@ -131,11 +131,12 @@ def crop_window(recipe: dict, cx: float) -> tuple[float, float, float, float]:
 
 
 def logo_findings(spec: dict, tl: Timeline, recipe: dict, cam_cfg: dict) -> list[dict]:
-    """Regra 12 (só o logo do Double Coverage): cruza a janela visível de cada tomada com as caixas de logo da câmera (cameras.json)."""
+    """Regra 12 (só o logo da campanha): cruza a janela visível de cada tomada com as caixas de logo da câmera (cameras.json)."""
     out: list[dict] = []
     by_cx = {float(v["cx"]): (k, v) for k, v in cam_cfg.items() if v.get("kind") != "ad"}
-    for a, b, cx in spec.get("cameras", []):
-        cid, cfg = by_cx.get(float(cx), (None, None))
+    for a, b, *rest in spec.get("cameras", []):
+        cx = rest[0] if rest else None
+        cid, cfg = by_cx.get(float(cx), (None, None)) if cx is not None else (None, None)
         if not cfg:
             continue
         x0, y0, x1, y1 = crop_window(recipe, float(cx))
@@ -181,7 +182,7 @@ def video_findings(vclips: list[dict], vsrc: dict, ly: dict) -> list[dict]:
             bx0, by0, bx1, by1 = lg["box"]
             if x0 < bx1 and bx0 < x0 + cw and y0 < by1 and by0 < y0 + ch:
                 out.append({"nivel": "ERRO", "codigo": "video_logo_no_crop", "t": t0,
-                            "msg": f"o recorte {v['crop']} (fonte {v['src_start']:.1f}s) inclui {lg['nome']}: regra 12 (só o logo do Double Coverage)"})
+                            "msg": f"o recorte {v['crop']} (fonte {v['src_start']:.1f}s) inclui {lg['nome']}: regra 12 (só o logo da campanha)"})
         if dur < ly["min_clip_s"]:
             out.append({"nivel": "AVISO", "codigo": "video_curto", "t": t0, "msg": f"trecho de {dur:.1f}s (< {ly['min_clip_s']}s): troca rápida demais"})
         if dur > ly["max_clip_s"]:
@@ -418,7 +419,7 @@ def advanced_findings(resolved: dict, spec: dict, tl: Timeline, cam_cfg: dict, r
     """Nível avançado: ERRO `elemento_cobre_rosto` (item `over` sobre a caixa de rosto da câmera vigente por > 0,5 s acumulado), `cobre_marca_dagua`,
     `podcast_visivel_min` (< 60% do tempo com podcast visível: rasgos de tela cheia e flashes não contam). Rasgo/flash/seta são transições curtas (contam no tempo, não no rosto)."""
     out: list[dict] = []
-    cams = [(tl.to_final(a), tl.to_final(b), cx) for a, b, cx in spec.get("cameras", [])]
+    cams = [(tl.to_final(a), tl.to_final(b), (row[2] if len(row) > 2 else None)) for row in spec.get("cameras", []) for a, b in [(row[0], row[1])]]
     by_cx = {float(v["cx"]): v for v in cam_cfg.values() if v.get("face_box")}
     covered = 0.0
     for it in resolved["items"]:

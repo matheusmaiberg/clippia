@@ -1,0 +1,10 @@
+{
+  "schema": "factory/1",
+  "nome": "audit",
+  "camada": "diagnostico",
+  "descricao": "Agrega findings do pre-voo, clip-score e auditoria do spec/receita em errors/1 para alimentar a selecao deterministica de momentos",
+  "entradas": ["cuts/C##/_fontes/preflight.md", "_fontes/<receita>.score.json", "clip.json", "recipe.json", "runs/erros.jsonl"],
+  "saidas": ["cuts/C##/_fontes/erros.json", "cuts/C##/_fontes/erros.md", "runs/erros.jsonl"],
+  "versao": "1",
+  "comandos": ["clip-audit"]
+}

@@ -9,7 +9,7 @@ A chave futura no S3 é DERIVADA (`s3_key`), então subir para a nuvem não exig
 para uma pasta de tipo.
 
 Cada item carrega proveniência (licença, IA, logo) porque a campanha proíbe vídeo gerado por IA e logos que não
-sejam o do Double Coverage. 'desconhecida'/None bloqueia o uso em clipe até alguém classificar (ver `usable`).
+sejam o logo da campanha. 'desconhecida'/None bloqueia o uso em clipe até alguém classificar (ver `usable`).
 """
 from __future__ import annotations
 
@@ -141,5 +141,5 @@ def usable(it: dict) -> list[str]:
     if it.get("ia_gerado") is not False:
         why.append("não confirmado como não-IA" if it.get("ia_gerado") is None else "gerado por IA (proibido)")
     if it["tipo"] in ("gifs", "imagens") and it.get("contem_logo") is not False:
-        why.append("logo não verificado" if it.get("contem_logo") is None else "contém logo (só o do Double Coverage é permitido)")
+        why.append("logo não verificado" if it.get("contem_logo") is None else "contém logo (só o logo da campanha/`CampaignPolicy` é permitido)")
     return why

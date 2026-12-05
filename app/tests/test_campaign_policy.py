@@ -16,36 +16,37 @@ from types import SimpleNamespace
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
+from core import settings, sources  # noqa: E402
 from core.policy import FilePolicy  # noqa: E402
 from core.paths import Campaign  # noqa: E402
 from factories.edit import post, preflight as edit_preflight, render as edit_render  # noqa: E402
 from factories.moments.cli import resolve_t_min  # noqa: E402
 
 
-RECIPE = {"speed": 1.0, "post": {"base_tags": ["DoubleCoverage"], "title_max": 100}}
+RECIPE = {"speed": 1.0, "post": {"base_tags": ["DoubleCoverage", "fortnite"], "title_max": 100}}
 SPEC = {"id": "C01", "nome": "teste", "title": "Test title", "hook": [], "tags": ["fortnite"], "segments": [(0.0, 10.0)]}
 
 
 class Characterization(unittest.TestCase):
     def test_hashtags_herdam_base_tags_da_receita(self):
-        # HOJE: vaza DoubleCoverage de outra campanha. DEPOIS: vem da policy da campanha.
-        self.assertEqual(post.hashtags(SPEC, RECIPE), "#DoubleCoverage #fortnite")
+        # Sem vazamento de DoubleCoverage de outra campanha
+        self.assertEqual(post.hashtags(SPEC, RECIPE), "#fortnite")
 
     def test_checklist_tem_regras_do_double_coverage(self):
         md = post.make_md(SPEC, RECIPE, "split", 10.0, [(0.0, 10.0)])
-        self.assertIn("`#DoubleCoverage` na legenda", md)
-        self.assertIn("Marca d'água do podcast visível", md)
+        self.assertNotIn("`#DoubleCoverage` na legenda", md)
 
 
 class FilePolicyTests(unittest.TestCase):
     def test_le_config_regras_e_faixas(self):
+        # Fallback legado: arquivos na raiz da campanha ainda são lidos.
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root / "campanha.json").write_text(json.dumps({
                 "t_min": 0, "hashtags_base": ["fortnitecreative", "uefn"],
                 "marca_dagua": "nenhuma", "falantes": ["EMIRU", "EXTRAEMILY"],
                 "checklist": ["- [ ] English only"],
-                "fontes": {"emiru_20042s": "raw/emiru.mp4"},
+                "fontes": {"emiru_20042s": "bruto/emiru.mp4"},
             }), encoding="utf-8")
             (root / "REGRAS.md").write_text("# Regras", encoding="utf-8")
             (root / "exclusoes.json").write_text(json.dumps({
@@ -56,11 +57,46 @@ class FilePolicyTests(unittest.TestCase):
         self.assertEqual(p.marca_dagua, "nenhuma")
         self.assertEqual(p.falantes, ("EMIRU", "EXTRAEMILY"))
         self.assertEqual(p.checklist, ("- [ ] English only",))
-        self.assertEqual(p.fonte("emiru_20042s"), "raw/emiru.mp4")
+        self.assertEqual(p.fonte("emiru_20042s"), "bruto/emiru.mp4")
         self.assertEqual(p.regras_text, "# Regras")
         self.assertTrue(p.bloqueia(15, 16))
         self.assertFalse(p.bloqueia(25, 26))
         self.assertEqual(len(p.fontes_sha1), 3)
+
+    def test_novo_layout_documentos_interno_e_bruto(self):
+        nomes = settings.load()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / nomes.paths.pastas["documentos"]).mkdir(parents=True)
+            (root / nomes.paths.interno).mkdir()
+            (root / nomes.paths.pastas["bruto"]).mkdir()
+            c = Campaign(root=root)
+            c.documento(nomes.naming.documentos["regras"]).write_text("# Regras novas", encoding="utf-8")
+            c.config("campanha.json").write_text(json.dumps({
+                "t_min": 2.5, "hashtags_base": ["uefn"], "falantes": ["EMIRU"],
+                "marca_dagua": "nenhuma", "checklist": ["- [ ] English only"],
+            }), encoding="utf-8")
+            c.config("exclusoes.json").write_text(json.dumps({
+                "schema": "exclusoes/1", "ranges": [{"start": 3, "end": 4, "motivo": "x"}]}), encoding="utf-8")
+            c.documento(nomes.naming.documentos["fontes"]).write_text(
+                "fontes:\n"
+                "  live-a:\n"
+                f"    arquivo: {nomes.naming.fontes['download']}\n"
+                "    offset_s: 12.5\n"
+                "    tipo: download\n", encoding="utf-8")
+            self.assertEqual(c.documento(nomes.naming.documentos["regras"]),
+                             root / nomes.paths.pastas["documentos"] / nomes.naming.documentos["regras"])
+            self.assertEqual(c.bruto, root / nomes.paths.pastas["bruto"])
+            p = FilePolicy().load(c)
+        self.assertEqual(p.regras_text, "# Regras novas")
+        self.assertEqual(p.t_min, 2.5)
+        self.assertEqual(p.hashtags_base, ("uefn",))
+        self.assertEqual(p.marca_dagua, "nenhuma")
+        self.assertEqual(p.fonte("live-a"), f"{nomes.paths.pastas['bruto']}/{nomes.naming.fontes['download']}")
+        self.assertEqual(p.fontes_offset_s, (("live-a", 12.5),))
+        self.assertEqual(p.offset("live-a"), 12.5)
+        self.assertTrue(p.bloqueia(3.5, 3.8))
+        self.assertEqual(len(p.fontes_sha1), 4)
 
     def test_defaults_sem_arquivo_preservam_legado(self):
         with tempfile.TemporaryDirectory() as td:
@@ -99,8 +135,38 @@ class SourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             c = Campaign(root=root)
-            self.assertEqual(edit_render.find_source(c, {"source": "raw/emiru_2944650569_20042-27560.mp4"}), root / "raw" / "emiru_2944650569_20042-27560.mp4")
-            self.assertEqual(edit_render.find_source(c, {"source": str(root / "raw" / "emiru_2944650569_20042-27560.mp4")}), root / "raw" / "emiru_2944650569_20042-27560.mp4")
+            rel = f"{c.bruto.name}/emiru_2944650569_20042-27560.mp4"
+            self.assertEqual(edit_render.find_source(c, {"source": rel}), c.bruto / "emiru_2944650569_20042-27560.mp4")
+            self.assertEqual(edit_render.find_source(c, {"source": str(c.bruto / "emiru_2944650569_20042-27560.mp4")}),
+                             c.bruto / "emiru_2944650569_20042-27560.mp4")
+
+    def test_duas_lives_exigem_episode_e_offset_vem_do_yaml(self):
+        nomes = settings.load()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / nomes.paths.pastas["documentos"]).mkdir(parents=True)
+            (root / nomes.paths.pastas["bruto"]).mkdir()
+            c = Campaign(root=root)
+            c.documento(nomes.naming.documentos["fontes"]).write_text(
+                "fontes:\n"
+                "  live-a:\n"
+                f"    arquivo: {nomes.naming.fontes['download']}\n"
+                "    offset_s: 12.5\n"
+                "    tipo: download\n"
+                "  live-b:\n"
+                f"    arquivo: {nomes.naming.fontes['exportado']}\n"
+                "    offset_s: 30.0\n"
+                "    tipo: exportado\n", encoding="utf-8")
+            self.assertEqual(set(sources.ids(c)), {"live-a", "live-b"})
+            with self.assertRaises(SystemExit) as ctx:
+                sources.escolher(c, "")
+            self.assertIn("--episode", str(ctx.exception))
+            with self.assertRaises(SystemExit):
+                sources.caminho(c, "inexistente")
+            a = sources.escolher(c, "live-a")
+            self.assertEqual((a.arquivo, a.offset_s), (c.bruto / nomes.naming.fontes["download"], 12.5))
+            self.assertEqual(sources.offset(c, "live-b"), 30.0)
+            self.assertEqual(sources.caminho(c, "live-b"), c.bruto / nomes.naming.fontes["exportado"])
 
 
 

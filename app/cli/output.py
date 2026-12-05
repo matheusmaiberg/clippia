@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from core import log as clog
 from core.atomicio import write_text
 from core.paths import PROJECT_ROOT
 
@@ -89,50 +90,68 @@ def cmd_rotulo(status: str) -> str:
 
 
 def executar(cmd: str, fn: Callable[[Any], Any], args: Any) -> None:
-    """Roda `fn(args)` no modo atual. No modo normal, só chama direto."""
+    """Roda `fn(args)` no modo atual, com logger centralizado sempre ativo.
+
+    O logger grava `.cache/clippia/<cmd>-<ts>.jsonl` com STEP/INFO/WARN/ERROR/ARQUIVO/METRICA/FIM.
+    No modo normal ele também ecoa no stdout; em compacto/json os eventos ficam só no jsonl.
+    """
+    log_path = caminho_log(cmd)
+    jsonl = log_path.with_suffix(".jsonl")
     if modo() == "normal":
-        fn(args)
+        with clog.command_log(cmd, jsonl, echo=True):
+            try:
+                fn(args)
+            except SystemExit as e:
+                codigo = e.code if isinstance(e.code, int) else (0 if e.code in (None, 0, "") else 1)
+                clog.finish("erro" if codigo != 0 else "ok")
+                raise
+            except BaseException:
+                clog.finish("erro")
+                raise
         return
 
     real = sys.stdout
     cap = _Captura()
     sys.stdout = cap
     status, codigo, dados = "ok", None, None
-    try:
-        ret = fn(args)
-        dados = ret if isinstance(ret, dict) else None
-    except SystemExit as e:
-        codigo = e.code if isinstance(e.code, int) else (0 if e.code in (None, 0, "") else 1)
-        status = "ok" if codigo == 0 else "erro"
-    except BaseException:
-        sys.stdout = real
-        log = caminho_log(cmd)
-        write_text(log, cap.getvalue())
-        _emitir(cmd, status="erro", linhas=resumo(cap.getvalue(), "erro"), total=len(cap.getvalue().splitlines()), log=log)
-        raise
-    finally:
-        sys.stdout = real
+    with clog.command_log(cmd, jsonl):
+        try:
+            ret = fn(args)
+            dados = ret if isinstance(ret, dict) else None
+        except SystemExit as e:
+            codigo = e.code if isinstance(e.code, int) else (0 if e.code in (None, 0, "") else 1)
+            status = "ok" if codigo == 0 else "erro"
+        except BaseException:
+            sys.stdout = real
+            write_text(log_path, cap.getvalue())
+            clog.finish("erro")
+            _emitir(cmd, status="erro", linhas=resumo(cap.getvalue(), "erro"), total=len(cap.getvalue().splitlines()), log=log_path, jsonl=jsonl)
+            raise
+        finally:
+            sys.stdout = real
+        clog.finish(status)
 
-    log = caminho_log(cmd)
-    write_text(log, cap.getvalue())
+    write_text(log_path, cap.getvalue())
     linhas = resumo(cap.getvalue(), status)
-    _emitir(cmd, status=status, linhas=linhas, total=len([l for l in cap.getvalue().splitlines() if l.strip()]), log=log, dados=dados)
+    _emitir(cmd, status=status, linhas=linhas, total=len([l for l in cap.getvalue().splitlines() if l.strip()]), log=log_path, jsonl=jsonl, dados=dados)
     if codigo is not None and codigo != 0:
         raise SystemExit(codigo)
 
 
-def _emitir(cmd: str, status: str, linhas: list[str], total: int, log: Path, dados: dict | None = None) -> None:
+def _emitir(cmd: str, status: str, linhas: list[str], total: int, log: Path, jsonl: Path, dados: dict | None = None) -> None:
     if modo() == "json":
-        obj = {"comando": cmd, "status": status, "linhas": total, "resumo": linhas, "log": str(log)}
+        obj = {"comando": cmd, "status": status, "linhas": total, "resumo": linhas,
+               "log": str(log), "log_jsonl": str(jsonl)}
         if dados is not None:
             obj["dados"] = dados
         print(json.dumps(obj, ensure_ascii=False, default=str))
         return
     try:
         rel = log.relative_to(PROJECT_ROOT).as_posix()
+        relj = jsonl.relative_to(PROJECT_ROOT).as_posix()
     except ValueError:
-        rel = str(log)
+        rel, relj = str(log), str(jsonl)
     print(f"{cmd}: {cmd_rotulo(status)} — {total} linha(s)")
     for linha in linhas:
         print("  " + linha)
-    print(f"-> log: {rel}")
+    print(f"-> log: {rel} · eventos: {relj}")

@@ -75,7 +75,7 @@ def run(ctx: Ctx) -> dict:
     crt = ctx.inputs["creator"]
     vids = []
     for d in crt.get("drafts", []):
-        folder = ctx.c.root / "cuts" / d["segment_id"]
+        folder = ctx.c.cortes / d["segment_id"]
         mp4s = sorted(folder.glob("standard-interludes-*.mp4"), key=lambda p: p.stat().st_mtime)
         if mp4s:
             vids.append((d["id"], mp4s[-1]))

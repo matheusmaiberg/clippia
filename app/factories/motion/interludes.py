@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from . import ai_templates
+from . import styles as S
 from .catalog import headline_stack, lower_card, map_hop, photo_collage, quote_torn, speech_bubbles, stat_counter, timeline_ruler, title_slam
 from .catalog import _papel
 from .catalog._common import BASE_CSS
@@ -200,8 +201,9 @@ def build_html(wins: list[dict], dur: float) -> tuple[str, list[dict]]:
     if papel:                                     # catálogo v2: fontes do sistema, textura de papel e `on2` (só quando usado: o HTML dos tipos antigos não muda)
         css += _papel.HEAD_CSS
         fns = _papel.ON2_JS + fns
+    var_attrs = ' data-composition-variables=\'' + S.declarations() + '\'' if papel else ''   # só nos tipos v2: HTML dos antigos não muda (cache)
     page = f"""<!doctype html>
-<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=1080, height=1920"/>
+<html lang="en"{var_attrs}><head><meta charset="UTF-8"/><meta name="viewport" content="width=1080, height=1920"/>
 <script src="assets/vendor/gsap.min.js"></script>
 <style>*{{margin:0;padding:0;box-sizing:border-box}}html,body{{width:1080px;height:1920px;overflow:hidden;background:transparent}}
 #root{{position:relative;width:1080px;height:1920px;background:transparent;overflow:hidden}}

@@ -14,7 +14,7 @@ META = {"version": 1, "dur_s": [1.5, 2.5], "params": ["from", "to", "start", "en
                        "label": "texto <= 24 (título, ex.: AGE IN THE RING)", "stamp": "texto <= 12, opcional (carimbo no ponto final)"}}
 
 # fixture: DIFERENTE do C23/C24 (que usam idade 18-45/54): aqui anos
-PROOF = {"dur": 2.4, "params": {"from": 1995, "to": 2026, "start": 1997, "end": 2026, "label": "Years in boxing", "stamp": "Still here",
+PROOF = {"dur": 2.4, "params": {"from": 1995, "to": 2026, "start": 1997, "end": 2026, "label": "Years in motion", "stamp": "Still here",
                                 "marks": [{"at": 1997, "label": "Pro debut"}, {"at": 2007, "label": "Title"}]}, "at": [0.3, 0.9, 1.5, 2.15]}
 X0, X1, Y = 135, 945, 900
 

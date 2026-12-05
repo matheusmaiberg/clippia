@@ -42,7 +42,7 @@ Todo seletor começa com `#{{ID}}` (ex.: `#{{ID}}-num{...}`, `#{{ID}}-lab span{.
 - Margem lateral >= 60 px; o texto precisa CABER no pior caso (`max` caracteres): `Archivo Black` ocupa ~0.72 em por letra, `Inter` 900 ~0.65 em: largura_necessária = n_letras x 0.72 x font-size; escolha font-size <= largura_do_box / (max x 0.72), ou quebre em linhas fixas. Use `white-space:nowrap` e `text-align:center` dentro de box com largura em px.
 - Texto grande e alto contraste (papel sobre azul/kraft; tinta sobre acento). Fundo de `area:full` tem tom médio.
 ## Idioma e conteúdo
-Inglês, MAIÚSCULAS. Sem marcas/logos, sem IA/japonês, sem rostos/pessoas/bandeiras/corações/lábios. Literais no HTML só A-Z/0-9 e pontuação simples.
+Inglês, MAIÚSCULAS. Sem marcas/logos, sem IA/japonês, sem rostos/pessoas/bandeiras/corações/lábios. Literais no HTML só A-Z/0-9 e pontuação simples. **Todo texto na tela deve ser SUPER CHAMATIVO**: alto contraste, palavras de impacto, tamanho grande, que prenda a atenção imediatamente.
 
 ## Exemplo válido (outro tipo: NÃO copie o visual; copie o rigor do formato)
 ```json

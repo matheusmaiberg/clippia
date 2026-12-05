@@ -95,7 +95,7 @@ def candidate_text(ctx: Ctx, c: dict, with_context: bool) -> str:
         i = idx.pos[m["u_start"]]
         L.append("contexto ANTERIOR à história (o espectador NÃO ouve):")
         L += [f"  [{u.uid}] {u.text}" for u in idx.units[max(i - 3, 0):i]]
-    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags(idx, ctx.c))]
+    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags(idx, ctx.c, ctx.episode))]
     return "\n".join(L)
 
 
@@ -238,7 +238,7 @@ def gate_md(ctx: Ctx, data: dict) -> str:
         if c.get("falha_objetiva"):
             L.append(f"- FALHA OBJETIVA: {c['falha_objetiva']}")
         L += [f"- risco `{x['code']}` ({x.get('source', '?')}): {x['detail']}" for x in c["risks"]]
-        L += ["", "```"] + script_lines(idx, m, with_time=True, tags=evidence.tags(idx, ctx.c)) + ["```"]
+        L += ["", "```"] + script_lines(idx, m, with_time=True, tags=evidence.tags(idx, ctx.c, ctx.episode)) + ["```"]
     L += ["", "## Como aprovar", "`clippia swarm-approve critic` aprova todos com veredito aprovado/ajustar;",
           "`... swarm-approve critic --ids k001,k004` aprova exatamente esses (inclusive um rejeitado, se você discordar). Depois: `swarm-run`."]
     return "\n".join(L) + "\n"

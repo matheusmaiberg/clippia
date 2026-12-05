@@ -1,0 +1,16 @@
+schema: clippia/naming/1
+
+# Nomes canônicos dentro de <campanha>/bruto/.
+fontes:
+  download: "raw.mp4"      # live baixada direto
+  exportado: "edited.mp4"  # live já exportada/cortada antes de entrar no sistema
+
+# Clipes gerados em <campanha>/cortes/.
+clipes:
+  prefixo: "C"             # C01, C02, ...
+  metadados: "_fontes"     # JSONs de origem do clipe, dentro de cortes/<id>/
+
+# Arquivos em <campanha>/documentos/.
+documentos:
+  regras: "REGRAS.md"
+  fontes: "fontes.yaml"    # declara as lives; --episode é obrigatório com 2+ entradas

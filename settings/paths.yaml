@@ -1,0 +1,25 @@
+schema: clippia/paths/1
+
+# Locais travados. NENHUMA opção de linha de comando pode substituí-los:
+# a única forma de mudar é editar este arquivo.
+roots:
+  # Destino de tudo que vai para o ar. Caminho absoluto (use / para evitar escape).
+  saida: "C:/Users/mathe/Videos/Cortes"
+  # Campanhas antigas. Somente leitura; mantido para não quebrar trabalho existente.
+  legado: "content"
+
+# Pastas visíveis ao usuário dentro de <raiz>/<influenciador>/<campanha>/.
+pastas:
+  bruto: "bruto"              # vídeos-fonte (raw.mp4 = download da live, edited.mp4 = exportado)
+  cortes: "cortes"            # ÚNICO destino de clipes gerados (não existe cuts/ nem clips/)
+  transcricao: "transcricao"  # texto com tempo, consultado pelo usuário
+  documentos: "documentos"    # REGRAS.md, fontes.yaml
+
+# Estado interno e regenerável: fica escondido, fora da visão do usuário.
+interno: ".clippia"
+internas:
+  runs: "runs"
+  avaliacao: "avaliacao"
+  cameras: "cameras"
+  identidade: "identidade"
+  cache: "cache"

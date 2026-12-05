@@ -27,7 +27,7 @@ def blocked_ranges(ctx: Ctx) -> list[tuple[float, float]]:
 
 def units_text(ctx: Ctx) -> str:
     """Episódio anotado SEM o trecho antes do t_min da campanha e sem as faixas de exclusoes.json (viram uma linha `[faixa excluída]`)."""
-    return evidence.annotated_units(ctx.c, ctx.idx, ctx.params.get("t_min", 0.0), blocked_ranges(ctx))
+    return evidence.annotated_units(ctx.c, ctx.idx, ctx.params.get("t_min", 0.0), blocked_ranges(ctx), ctx.episode)
 
 
 def cap_story(idx, a: str, b: str, payoff: str | None, cap: float = STORY_CAP_S) -> tuple[str, str, dict | None]:
@@ -167,7 +167,7 @@ def run(ctx: Ctx) -> dict:
     # conferência do narrador x câmera (código; 0 requisição)
     aliases = dict(ctx.params.get("speaker_aliases") or {})                  # por campanha (campanha.json -> speaker_aliases)
     samples = {s["id"]: speakers.sample_uids(idx, s["u_start"], s["u_end"]) for s in stories}
-    track = speakers.speaker_track(ctx.c, idx, ctx.units_key, [u for v in samples.values() for u in v]) if ctx.params.get("check_speakers", True) else {}
+    track = speakers.speaker_track(ctx.c, idx, ctx.units_key, [u for v in samples.values() for u in v], episode=ctx.episode) if ctx.params.get("check_speakers", True) else {}
     stats.update(narradores_inconsistentes=0, narradores_nao_verificados=0)
     for s in stories:
         s["narrator_check"] = speakers.check_narrator(idx, track, samples[s["id"]], s["narrator"], aliases)

@@ -117,9 +117,13 @@ def _split_layout(recipe: dict, tl: Timeline, cx: str, cy: str, photos: list[dic
 
 def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, watermark: Path | None,
           pops: list[dict], sfx: list[dict], cameras: list[list[float]], photos: list[dict] | None = None,
-          vclips: list[dict] | None = None, overlay: Path | None = None) -> Plan:
+          vclips: list[dict] | None = None, overlay: Path | None = None,
+          src_w: int | None = None, src_h: int | None = None) -> Plan:
     cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]
     W, H = cv["w"], cv["h"]
+    # Dimensões reais da fonte: se não fornecidas, fallback para source_w da receita + 16:9 (comportamento legado)
+    sw = src_w if src_w else cv["source_w"]
+    sh = src_h if src_h else round(sw * 9 / 16)
     Z = "1" if zm["amount"] == 0 else f"(1+{zm['amount']}*pow(1-min(t/{zm['duration'] * speed},1),2))"
     cx, cy = camera_exprs(recipe["framing"]["default_cx"], float(recipe.get("layout", {}).get("anchor_y_src", 0.0) or 0.0), cameras, tl)
     n = len(tl.segments)
@@ -149,8 +153,8 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
         fg += lay_fg
     else:
         photo_inputs = []
-        fg.append(f"[cv]scale=w='trunc({H}*16/9*{Z}/2)*2':h='trunc({H}*{Z}/2)*2':eval=frame,"
-                  f"crop={W}:{H}:x='clip(({cx})*iw/{cv['source_w']}-{W // 2},0,iw-{W})':y='(ih-{H})/2',setsar=1[bg]")
+        fg.append(f"[cv]scale=w='trunc({H}*{sw}/{sh}*{Z}/2)*2':h='trunc({H}*{Z}/2)*2':eval=frame,"
+                  f"crop={W}:{H}:x='clip(({cx})*iw/{sw}-{W // 2},0,iw-{W})':y='(ih-{H})/2',setsar=1[bg]")
     last, idx = "bg", n
     ov_i = n + (1 if watermark else 0) + len(photo_inputs)
     if overlay:                                           # camada HyperFrames (webm com alfa, 30 fps no tempo FINAL): [bg] vira 30/speed fps na linha pré-aceleração

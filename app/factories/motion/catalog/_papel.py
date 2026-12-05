@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 
 from .. import elements as E
+from .. import styles as S
 from ._common import transitions
 
 FONTS = {"ariblk.ttf": "ArialBlack", "impact.ttf": "ImpactF", "georgiab.ttf": "GeorgiaB", "courbd.ttf": "CourierB"}
@@ -21,11 +22,11 @@ ZONE_A = (300, 1160)
 ZONE_B = (1475, 1860)
 INK, YEL, WHITE, KRAFT, PAPER = E.INK, E.YEL, E.WHITE, E.KRAFT, E.PAPER
 
-HEAD_CSS = ("".join(f'@font-face{{font-family:"{fam}";src:url("assets/fonts/{fn}")}}' for fn, fam in FONTS.items()) + E.PAPER_CSS +
+HEAD_CSS = (S.root_css() + "".join(f'@font-face{{font-family:"{fam}";src:url("assets/fonts/{fn}")}}' for fn, fam in FONTS.items()) + E.PAPER_CSS +
             ".pp .pe{position:absolute}.pp-bg{position:absolute;inset:0}"
             ".pp-vig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 42%,rgba(255,255,255,0) 55%,rgba(60,40,10,.28))}"
             ".pp-shk{position:absolute;inset:0}.pp-fl{position:absolute;inset:0;background:#fff;opacity:0}"
-            ".pp-txt{font-family:ArialBlack;color:#16130f;white-space:nowrap}")
+            ".pp-txt{font-family:ArialBlack;color:" + E.V_INK + ";white-space:nowrap}")
 ON2_JS = "const on2=(base,d)=>{const e=gsap.parseEase(base),n=Math.max(1,Math.round(d*15));return p=>e(Math.floor(p*n)/n)};\n"
 _CLIP_RX = re.compile(r'<div class="clip" id="([^"]+)" data-start="[^"]*" data-duration="[^"]*" data-track-index="[^"]*" ')
 
@@ -48,7 +49,7 @@ def item(pid: str, key: str, t_in: float, t_out: float, box, text: str = "", par
 
 def kraft_band(pid: str, top: int = 0, h: int = 300, key: str = "kb") -> str:
     """Faixa kraft rasgada (topo: atrás da marca d'água, tom médio; base: moldura da colagem): meio-tom, profundidade de papel."""
-    return (f'<div class="pe" style="left:0;top:{top}px;width:1080px;height:{h}px;filter:{E.SHADOW}"><div style="position:absolute;inset:0;background:{KRAFT};'
+    return (f'<div class="pe" style="left:0;top:{top}px;width:1080px;height:{h}px;filter:{E.SHADOW}"><div style="position:absolute;inset:0;background:{E.V_KRAFT};'
             f'clip-path:{E.torn(pid + key, 1080, h, 16, 44)};background-image:radial-gradient(rgba(0,0,0,.18) 22%,transparent 24%);background-size:12px 12px"></div></div>')
 
 

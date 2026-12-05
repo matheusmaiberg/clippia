@@ -1,9 +1,9 @@
 """Agente creator (prompt v2, SEO): PACOTE DE POSTAGEM por candidato da lista de trabalho (saída da fase `fit`: aprovado/ajustar do critic).
 UMA requisição para todos os candidatos (capacidade `creator`); o CÓDIGO valida e descarta o que reprovar (nada da IA chega ao clip.json sem passar aqui):
-  títulos (<= 100, sem marca/IA/japonês, aspas só com fala LITERAL do clipe), descrição, tags (+DoubleCoverage), cta_question (compliance.cta_errors),
+  títulos (<= 100, sem marca/IA/japonês, aspas só com fala LITERAL do clipe), descrição, tags (+ `CampaignPolicy.hashtags_base`), cta_question (compliance.cta_errors),
   texto de gancho (<= 2 linhas de 24, A-Z), split_cards/1 (cards.validate_items + resolve + quote_ok, `say` achado nos trechos tocados) e
   interludes/1 (render.interlude_windows = a MESMA validação do render: podcast visível >= 60%, gancho e payoff livres, rótulos A-Z, quote literal).
-A IA devolve frases (`say`), nunca segundos. Para os melhores candidatos monta um RASCUNHO clip.json (cuts/C##/_fontes/clip-ai-draft.json) e roda
+A IA devolve frases (`say`), nunca segundos. Para os melhores candidatos monta um RASCUNHO clip.json (cortes/C##/<metadados>/clip-ai-draft.json) e roda
 `render --preflight-only` (sem renderizar vídeo); só entram os que passam sem ERRO.
 SEO (creator_v2; validação em agentes/seo.py): caption_short (<=150), youtube_description (300-2000, só a URL do episodio_url, hashtags no fim), keywords (12-25, evidência no roteiro/ficha/mapa),
 hashtags (3-5, as da campanha primeiro). Cada campanha é independente (campanha.json: hashtags_base, seo_foco, episodio_url).
@@ -21,6 +21,7 @@ from pathlib import Path
 from core.atomicio import write_json
 from core.contracts import part_indices
 from core.paths import PROJECT_ROOT
+from core.settings import load as settings
 
 from factories.edit import cards as cards_mod
 from factories.edit import compliance
@@ -60,7 +61,7 @@ class Env:
             if fr.get("face_detect") == "mediapipe":
                 from factories.vision import face as VF
                 detect = VF.detect_center
-            self.cams, self.warns, segs = camera.plan(RD.find_source(self.c, {}), segs, self.c.root / "cameras", recipe["framing"]["default_cx"], self.words,
+            self.cams, self.warns, segs = camera.plan(RD.find_source(self.c, {}), segs, self.c.cameras, recipe["framing"]["default_cx"], self.words,
                                                       roi=fr.get("webcam_roi"), source_w=recipe.get("canvas", {}).get("source_w"),
                                                       face_offset_x=fr.get("face_offset_x", 0.0), track_y=bool(fr.get("track_y")),
                                                       source_h=fr.get("src_h"), default_y=recipe.get("layout", {}).get("anchor_y_src"),
@@ -163,6 +164,7 @@ _CAMPAIGN = None          # campanha em validação (definida em clean_package):
 
 
 def _base_tags() -> list[str]:
+    """Hashtags fixas da `CampaignPolicy` da campanha; sem `DoubleCoverage` global."""
     from core import campaign_cfg
     return list(campaign_cfg.load(_CAMPAIGN)["hashtags_base"]) if _CAMPAIGN is not None else []
 
@@ -221,9 +223,8 @@ def clean_tags(raw) -> tuple[list[str], list[dict]]:
         if t.lower() in [x.lower() for x in out]:
             continue
         (drop.append({"campo": "tag", "texto": t, "motivo": "; ".join(why)}) if why else out.append(t))
-    base = _base_tags()                                              # hashtags fixas SÓ da campanha; hashtag de outra campanha (ex.: DoubleCoverage) é descartada
-    foreign = {"doublecoverage"} - {b.lower() for b in base}
-    out = [t for t in out if t.lower() not in foreign]
+    base = _base_tags()                                              # hashtags fixas SÓ da `CampaignPolicy`; hashtag de outra campanha é descartada
+    out = [t for t in out if t.lower() != "doublecoverage" or any(b.lower() == "doublecoverage" for b in base)]
     for b in reversed(base):
         if b.lower() not in [x.lower() for x in out]:
             out.insert(0, b)
@@ -409,7 +410,7 @@ def clean_package(raw: dict, env: Env, ev: set[str] | None = None) -> dict:
     titles, d = clean_titles(raw.get("titles"), env); drops += d
     from core import campaign_cfg
     cfg = campaign_cfg.load(env.c)
-    sg = seo.clean_seo({**raw, "hashtags": tags}, cfg, ev or set(), _base_tags(), {"doublecoverage"}); drops += sg["descartes"]
+    sg = seo.clean_seo({**raw, "hashtags": raw.get("hashtags") or raw.get("tags")}, cfg, ev or set(), _base_tags(), set()); drops += sg["descartes"]
     desc, d = clean_desc(raw.get("description") or re.sub(r"[^\x20-\x7e]", "", re.sub(r"#\w+", "", sg["caption_short"])).strip()); drops += d      # `description` curta (compat com ai_draft/visual_planner)
     tags, d = clean_tags(raw.get("tags") or raw.get("hashtags")); drops += d
     cta, d = clean_cta(raw.get("cta_question")); drops += d
@@ -478,15 +479,15 @@ def draft_spec(ctx: Ctx, cand: dict, pkg: dict, env: Env, cid: str) -> dict:
     return spec
 
 
-def preflight_cli(c, spec_path: Path, out_dir: Path) -> dict:
-    """`app/run.py render --spec ... --recipe podcasts/standard-interludes --preflight-only` (nada é renderizado). -> {rc, erros[], avisos[]}."""
-    cmd = [sys.executable, "-I", "-X", "utf8", str(PROJECT_ROOT / "app" / "run.py"), "render", "--campaign", c.name, "--spec", str(spec_path), "--recipe", RECIPE,
-           "--out", str(out_dir), "--preflight-only"]
+def preflight_cli(c, spec_path: Path) -> dict:
+    """`clippia render --spec ... --recipe podcasts/standard-interludes --preflight-only` (nada é renderizado). -> {rc, erros[], avisos[]}."""
+    cmd = ["clippia", "render", "--campaign", c.name, "--spec", str(spec_path), "--recipe", RECIPE,
+           "--preflight-only"]
     p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=600, cwd=str(PROJECT_ROOT))
     lines = [x.strip() for x in (p.stdout or "").splitlines() if "pré-voo" in x]
     errs = [x for x in lines if "pré-voo ERRO" in x]
     return {"rc": p.returncode, "erros": errs, "avisos": [x for x in lines if "pré-voo AVISO" in x],
-            "falha": (p.stderr or "")[-400:] if p.returncode not in (0,) else "", "preflight_md": str(out_dir / "_fontes" / "preflight.md")}
+            "falha": (p.stderr or "")[-400:] if p.returncode not in (0,) else "", "preflight_md": str(spec_path.parent / "preflight.md")}
 
 
 # ---------------------------------------------------------------- agente
@@ -566,9 +567,9 @@ def run(ctx: Ctx) -> dict:
         cid = segment_id(ctx.c, cand["moment"], taken, ctx.run_dir / "creator_ids.json", cand["id"])
         taken.add(cid)
         spec = draft_spec(ctx, cand, pk, env, cid)
-        spec_path = ctx.c.root / "cuts" / cid / "_fontes" / "clip-ai-draft.json"
+        spec_path = ctx.c.cortes / cid / settings().naming.clipes["metadados"] / "clip-ai-draft.json"
         write_json(spec_path, spec, indent=1)
-        pf = preflight_cli(ctx.c, spec_path, ctx.run_dir / "creator_preflight" / cid)
+        pf = preflight_cli(ctx.c, spec_path)
         ok = pf["rc"] == 0 and not pf["erros"]
         p["draft"] = {"estado": "passou_preflight" if ok else "reprovado_no_preflight", "segment_id": cid, "spec": str(spec_path), "preflight": pf,
                       "revalidacao_descartes": pk["descartes"]}

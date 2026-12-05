@@ -11,7 +11,7 @@ def cmd_list(a) -> None:
 
 
 def cmd_proof(a) -> None:
-    """Renderiza a fixture de cada tipo (parâmetros diferentes dos do C14) e salva stills em <campanha>/.cache/interlude-proof/<tipo>/.
+    """Renderiza a fixture de cada tipo (parâmetros diferentes dos do C14) e salva stills em <campanha>/.clippia/cache/interlude-proof/<tipo>/.
     Tipos de IA (interlude-template/1): também roda lint + sonda do JS + `hyperframes check` + medidas e imprime os achados (ERRO = o template não entra no catálogo)."""
     from core.paths import Campaign
     from . import ai_proof, ai_templates, interludes as MI
@@ -36,23 +36,23 @@ def cmd_proof(a) -> None:
             continue
         pr = t["proof"]
         win = {"id": "p", "type": f"{name}@1", "t0": 0.0, "t1": pr["dur"], "dur": pr["dur"], "params": pr["params"]}
-        wins, assets, warns = MI.prepare_assets([win], episode_video(c), proj, face_boxes(c))
+        wins, assets, warns = MI.prepare_assets([win], episode_video(c, getattr(a, "episode", "") or ""), proj, face_boxes(c))
         html, _ = MI.build_html(wins, pr["dur"])
         MI.write_project(proj, html, assets)
         shots = MI.snapshot(proj, pr["at"], proj / "stills")
         print(f"{name}: {len(shots)} stills em {proj / 'stills'}" + "".join(f"\n    [AVISO] {w}" for w in warns))
 
 
-def episode_video(c):
-    """Vídeo do episódio (raw/, SOMENTE leitura) para o recorte do photo-collage; None se não houver exatamente um."""
-    vids = sorted(c.raw.glob("*.mp4"))
-    return vids[0] if len(vids) == 1 else None
+def episode_video(c, episode: str = ""):
+    """Live declarada em fontes.yaml (bruto/, SOMENTE leitura) para o recorte do photo-collage."""
+    from core import sources
+    return sources.caminho(c, episode)
 
 
 def face_boxes(c) -> dict:
-    """{ref: face_box} das câmeras da campanha (cameras/cameras.json), para o recorte automático do rosto."""
+    """{ref: face_box} das câmeras da campanha (.clippia/cameras/cameras.json), para o recorte automático do rosto."""
     import json
-    f = c.root / "cameras" / "cameras.json"
+    f = c.cameras / "cameras.json"
     if not f.exists():
         return {}
     return {k.lower(): v["face_box"] for k, v in json.loads(f.read_text(encoding="utf-8")).items() if isinstance(v, dict) and v.get("face_box")}
@@ -67,6 +67,6 @@ def register(sub) -> None:
     sp = sub.add_parser("interlude-list", help="lista o catálogo de interlúdios de motion (tipos e parâmetros)")
     sp.set_defaults(fn=cmd_list)
     sp2 = sub.add_parser("interlude-proof", help="renderiza stills da fixture de cada tipo do catálogo, inclusive os de IA em catalog_ai/ (lint + sonda JS + hyperframes check + medidas)")
-    sp2.add_argument("--campaign", default="shannon-briggs"); sp2.add_argument("--type", default="")
+    sp2.add_argument("--campaign", default=""); sp2.add_argument("--type", default="")
     sp2.add_argument("--file", default="", help="template interlude-template/1 avulso (JSON) para provar sem registrar no catálogo")
     sp2.set_defaults(fn=cmd_proof)

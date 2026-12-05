@@ -2,6 +2,7 @@ import json
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -29,6 +30,43 @@ def transcript(n_sent=40, sent_len=6, step=0.4):
             t += step
         t += 0.1
     return {"duration": t, "segments": [{"id": 0, "start": 0, "end": t, "text": "", "words": words(ws)}]}
+
+
+def write_settings(root, saida, legado, aliases=None):
+    """Escreve os 3 YAMLs em `root` para isolar `settings.SETTINGS_ROOT` num teste."""
+    import yaml
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "paths.yaml").write_text(yaml.safe_dump({
+        "schema": "clippia/paths/1",
+        "roots": {"saida": Path(saida).as_posix(), "legado": Path(legado).as_posix()},
+        "pastas": {"bruto": "bruto", "cortes": "cortes", "transcricao": "transcricao", "documentos": "documentos"},
+        "interno": ".clippia",
+        "internas": {"runs": "runs", "avaliacao": "avaliacao", "cameras": "cameras", "identidade": "identidade", "cache": "cache"},
+    }), encoding="utf-8")
+    (root / "naming.yaml").write_text(yaml.safe_dump({
+        "schema": "clippia/naming/1",
+        "fontes": {"download": "raw.mp4", "exportado": "edited.mp4"},
+        "clipes": {"prefixo": "C", "metadados": "_fontes"},
+        "documentos": {"regras": "REGRAS.md", "fontes": "fontes.yaml"},
+    }), encoding="utf-8")
+    (root / "campaigns.yaml").write_text(yaml.safe_dump({
+        "schema": "clippia/campaigns/1",
+        "aliases": aliases or {},
+    }), encoding="utf-8")
+
+
+@contextmanager
+def settings_root(pasta):
+    """Troca SETTINGS_ROOT e recarrega; restaura SEMPRE no finally."""
+    from core import settings
+    antigo = settings.SETTINGS_ROOT
+    settings.SETTINGS_ROOT = Path(pasta)
+    settings.reload()
+    try:
+        yield
+    finally:
+        settings.SETTINGS_ROOT = antigo
+        settings.reload()
 
 
 class Units(unittest.TestCase):
@@ -84,24 +122,43 @@ class Stage(unittest.TestCase):
 
 
 class CampaignFind(unittest.TestCase):
-    def test_find_by_name_suffix_ambiguity_and_depth(self):
+    def _prepare(self):
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        saida, legado = root / "Cortes", root / "content"
+        write_settings(root / "settings", saida, legado,
+                       aliases={"alias-b": "m1/campanhas/ep-b"})
+        (saida / "m1/campanhas/ep-a/bruto").mkdir(parents=True)
+        (saida / "m1/campanhas/ep-b/cortes").mkdir(parents=True)
+        (legado / "m2/campanhas/ep-a/transcricao").mkdir(parents=True)
+        return tmp, root / "settings", saida, legado
+
+    def test_find_by_suffix_alias_ambiguity_and_depth(self):
         from core import paths
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            (root / "m1/campanhas/ep-a/raw").mkdir(parents=True)
-            (root / "m2/campanhas/ep-a/transcricao").mkdir(parents=True)
-            (root / "m1/campanhas/ep-b/raw").mkdir(parents=True)
-            old = paths.CAMPAIGNS_ROOT
-            paths.CAMPAIGNS_ROOT = root
-            try:
-                self.assertEqual(paths.Campaign.find("ep-b").root, root / "m1/campanhas/ep-b")
-                self.assertEqual(paths.Campaign.find("m2/campanhas/ep-a").root, root / "m2/campanhas/ep-a")
+        tmp, cfg, saida, legado = self._prepare()
+        try:
+            with settings_root(cfg):
+                self.assertEqual(paths.Campaign.find("ep-b").root, saida / "m1/campanhas/ep-b")
+                self.assertEqual(paths.Campaign.find("alias-b").root, saida / "m1/campanhas/ep-b")  # alias do YAML
+                self.assertEqual(paths.Campaign.find("m2/campanhas/ep-a").root, legado / "m2/campanhas/ep-a")
                 with self.assertRaises(SystemExit):
-                    paths.Campaign.find("ep-a")          # ambíguo
+                    paths.Campaign.find("ep-a")          # ambíguo nas duas raízes
                 with self.assertRaises(SystemExit):
                     paths.Campaign.find("nao-existe")
-            finally:
-                paths.CAMPAIGNS_ROOT = old
+        finally:
+            tmp.cleanup()
+
+    def test_rejeita_caminho_absoluto_e_traversal(self):
+        from core import paths
+        tmp, cfg, saida, _legado = self._prepare()
+        try:
+            with settings_root(cfg):
+                for ruim in (str(saida / "m1/campanhas/ep-b"), "../m1/campanhas/ep-b",
+                             "m1/../m1/campanhas/ep-b"):
+                    with self.assertRaises(SystemExit):
+                        paths.Campaign.find(ruim)        # --campaign nunca redireciona output
+        finally:
+            tmp.cleanup()
 
 
 class Metrics(unittest.TestCase):

@@ -50,8 +50,8 @@ As partes (`parts`) são listadas **na ordem em que serão reproduzidas**: a 1ª
 - **Nunca escreva segundos.** Só IDs de unidade (`u0412`). Não invente IDs. O código calcula tempos, confere duração e tamanho do gancho.
 - `u_start`/`u_end` de cada parte são IDs existentes, na ordem (u_start <= u_end). `drop` é uma lista de IDs dentro dessa parte.
 - **Gancho por ID:** `hook_uid` = o ID da unidade do gancho (a mesma da parte `hook`). Opcional `hook_words` = `[i, j]`, índices (a partir de 0, inclusive) das palavras da unidade que formam o gancho. NÃO copie o texto do gancho. Prefira unidades curtas.
-- `overlay`: 1 ou 2 linhas de texto na tela, em INGLÊS, MAIÚSCULAS, até 24 caracteres cada, que reforçam o gancho sem repeti-lo; se o gancho usa "he/she", ponha o NOME da pessoa aqui. Nada em japonês.
-- `title`: título do post em inglês (até 90 caracteres), honesto com o que o clipe entrega. `sense_check`: 1 frase dizendo se a reordenação muda o sentido e a quem cada pronome se refere.
+- `overlay`: 1 ou 2 linhas de texto na tela, em INGLÊS, MAIÚSCULAS, até 24 caracteres cada, que reforçam o gancho sem repeti-lo; se o gancho usa "he/she", ponha o NOME da pessoa aqui. **Deve ser SUPER CHAMATIVO**: curta, ousada, que prende a atenção imediatamente. Nada em japonês.
+- `title`: título do post em inglês (até 90 caracteres), honesto com o que o clipe entrega. **SUPER CHAMATIVO**: promessa forte, palavra-chave no começo, que faça clicar.
 - Clipes sem sobreposição de histórias entre si; ordene do melhor (rank 1) ao pior.
 
 ## Saída

@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np  # noqa: E402
 
+from core.paths import Campaign  # noqa: E402
 from factories.cutout import cutout  # noqa: E402
 from factories.inspecao.words import words_in_range  # noqa: E402
 from factories.transcribe import cli as tcli  # noqa: E402
@@ -89,13 +90,17 @@ class TestTranscribePuro(unittest.TestCase):
                 T.load_wav(p2)
 
     def test_cli_limit_nao_sobrescreve_episodio(self):
-        a = types.SimpleNamespace(wav="x.wav", out="saida", campaign="c", episode="episodio", name="", limit=20.0)
-        wav, out, bdir, name = tcli.resolve_paths(a)
-        self.assertEqual(name, "teste_limit20")
-        self.assertEqual(bdir.name, "blocks_limit20")
-        a.limit = 0
-        _, _, bdir, name = tcli.resolve_paths(a)
-        self.assertEqual((name, bdir), ("episodio", None))
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            c = Campaign(root=Path(td))
+            with patch("core.paths.Campaign.find", return_value=c):
+                a = types.SimpleNamespace(wav="x.wav", out="saida", campaign="c", episode="episodio", name="", limit=20.0, tag=None)
+                wav, out, bdir, name = tcli.resolve_paths(a)
+                self.assertEqual(name, "teste_limit20")
+                self.assertEqual(bdir.name, "blocks_limit20")
+                a.limit = 0
+                _, _, bdir, name = tcli.resolve_paths(a)
+                self.assertEqual((name, bdir), ("episodio", None))
 
 
 class TestFactoryContrato(unittest.TestCase):

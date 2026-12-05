@@ -104,7 +104,10 @@ def heuristic_top(c, k: int = 10) -> list[dict]:
     return sorted(read_json(runs[-1] / "moments.json")["moments"], key=lambda m: m["rank"])[:k]
 
 
-def build(c, t_min: float) -> dict:
+def build(c, t_min: float | None = None) -> dict:
+    from core.policy import FilePolicy, resolve_t_min
+    t_min = resolve_t_min(t_min, FilePolicy().load(c))
+
     sil_all = silver.load(c.avaliacao / "prata.json", 0.0)
     sil = silver.load(c.avaliacao / "prata.json", t_min)
     labels = load_labels(c.rotulos)
@@ -191,7 +194,7 @@ def markdown(doc: dict, ev: dict) -> str:
     return "\n".join(L) + "\n"
 
 
-def run(c, t_min: float, out_md: Path, out_run: Path | None) -> dict:
+def run(c, t_min: float | None, out_md: Path, out_run: Path | None) -> dict:
     doc = build(c, t_min)
     ev = router_evidence(c)
     doc["roteador"] = ev

@@ -7,9 +7,21 @@ from core.paths import ASSETS_ROOT
 from . import manifest as assets_manifest
 
 
+def _subdir(value: str, flag: str) -> Path:
+    """Subpasta relativa da biblioteca content/assets/; nunca caminho absoluto nem '..'."""
+    if not value:
+        raise SystemExit(f"{flag} não pode ser vazio; informe uma subpasta de content/assets/")
+    p = Path(value)
+    if p.is_absolute() or p.drive or ".." in p.parts or "\\" in value:
+        raise SystemExit(f"{flag} não aceita caminho ({value!r}); use uma subpasta relativa de content/assets/")
+    dest = ASSETS_ROOT / p
+    if not dest.is_relative_to(ASSETS_ROOT):
+        raise SystemExit(f"{flag} sai de content/assets/: {value!r}")
+    return dest
+
+
 def cmd_assets_scan(a) -> None:
-    root = Path(a.root) if a.root else ASSETS_ROOT
-    r = assets_manifest.scan(root, do_probe=not a.no_probe)
+    r = assets_manifest.scan(ASSETS_ROOT, do_probe=not a.no_probe)
     print(f"assets: {r['total']} itens | novos {len(r['novos'])}, movidos {len(r['movidos'])}, ausentes {len(r['ausentes'])}, "
           f"duplicados {len(r['duplicados'])}, ignorados {len(r['ignorados'])}, na _entrada {len(r['na_entrada'])}")
     for k in ("novos", "ausentes", "duplicados", "na_entrada"):
@@ -18,7 +30,7 @@ def cmd_assets_scan(a) -> None:
 
 
 def cmd_assets_check(a) -> None:
-    root = Path(a.root) if a.root else ASSETS_ROOT
+    root = ASSETS_ROOT
     itens = assets_manifest.load(root)
     ok = 0
     for it in sorted(itens.values(), key=lambda x: x["path"]):
@@ -47,7 +59,7 @@ def cmd_assets_find(a) -> None:
 
 def cmd_assets_fetch(a) -> None:
     from ..assets import commons
-    dest = ASSETS_ROOT / a.dest
+    dest = _subdir(a.dest, "--dest")
     got = []
     for q in a.q:
         got += commons.fetch(q, dest, a.max - len(got), must=a.must, min_w=a.min_w, allow_by=a.allow_cc_by)
@@ -60,9 +72,9 @@ def cmd_assets_fetch(a) -> None:
 
 def register(sub) -> None:
     sp = sub.add_parser("assets-scan"); sp.set_defaults(fn=cmd_assets_scan)
-    sp.add_argument("--root"); sp.add_argument("--no-probe", action="store_true")
+    sp.add_argument("--no-probe", action="store_true")
     sp = sub.add_parser("assets-check"); sp.set_defaults(fn=cmd_assets_check)
-    sp.add_argument("--root"); sp.add_argument("--only-ok", action="store_true")
+    sp.add_argument("--only-ok", action="store_true")
     sp = sub.add_parser("assets-find"); sp.set_defaults(fn=cmd_assets_find)
     sp.add_argument("q", nargs="+"); sp.add_argument("--folder", default=""); sp.add_argument("--blocked", action="store_true"); sp.add_argument("--limit", type=int, default=8)
     sp = sub.add_parser("assets-fetch"); sp.set_defaults(fn=cmd_assets_fetch)

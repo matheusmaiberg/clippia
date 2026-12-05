@@ -35,8 +35,16 @@ def slugify(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
 
 
+def validate_slug(slug: str) -> str:
+    """Slug é o nome de UMA pasta dentro de content/referencias/, nunca um caminho."""
+    p = Path(slug)
+    if not slug or p.name != slug or p.is_absolute() or p.drive or ".." in p.parts or "/" in slug or "\\" in slug:
+        raise SystemExit(f"slug inválido ({slug!r}); use só o nome da pasta em content/referencias/ (sem '/' ou '..')")
+    return slug
+
+
 def add(url: str, slug: str) -> Path:
-    d = REF_ROOT / slug
+    d = REF_ROOT / validate_slug(slug)
     d.mkdir(parents=True, exist_ok=True)
     r = _run(["yt-dlp", "-o", str(d / "video.%(ext)s"), "--write-info-json", "--no-progress", "--no-playlist", url])
     if r.returncode != 0:
@@ -144,7 +152,7 @@ def to_md(r: dict, d: Path) -> str:
 
 
 def style_guide(slugs: list[str] | None = None) -> Path:
-    dirs = [REF_ROOT / s for s in slugs] if slugs else sorted(p for p in REF_ROOT.iterdir() if (p / "analise.json").exists())
+    dirs = [REF_ROOT / validate_slug(s) for s in slugs] if slugs else sorted(p for p in REF_ROOT.iterdir() if (p / "analise.json").exists())
     rs = [read_json(d / "analise.json") for d in dirs if (d / "analise.json").exists()]
     if not rs:
         raise SystemExit("nenhuma referência analisada (rode ref-analyze)")

@@ -1,7 +1,7 @@
 """Clippia — Open Source CLI clipping tool.
 
-Entry point instalado no PATH (`clippia`). Delega para `app/run.py`,
-mantendo um único registro de comandos (factories descobertas automaticamente).
+Entry point instalado no PATH (`clippia`). Delega para `app.cli.main`,
+mantendo um único registro de comandos (factories descobertas automaticamente); `app/run.py` é wrapper interno.
 """
 from pathlib import Path
 import sys

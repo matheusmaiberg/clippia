@@ -1,6 +1,6 @@
 ---
 name: clippia
-description: Use SEMPRE antes de rodar qualquer comando da ferramenta Clippia neste projeto — transcrever podcast, achar momentos, montar/renderizar clipes C##, pré-voo, clip-score, swarm de IA, assets, referências ou postagem. O agente tende a escrever `py -3.12 -I -X utf8 app/run.py ...`, que é longo, gasta tokens e ainda ensina os próximos agentes a fazer o mesmo; use esta skill para converter tudo em `clippia <comando>` com saída compacta. Ativa com menções a clippia, clip, render, cuts/C##, campanha, transcrição, Whisper, Shorts, swarm, pré-voo ou qualquer comando deste repositório.
+description: Use SEMPRE antes de rodar qualquer comando da ferramenta Clippia neste projeto — transcrever podcast, achar momentos, montar/renderizar clipes C##, pré-voo, clip-score, swarm de IA, assets, referências ou postagem. O agente tende a escrever `py -3.12 -I -X utf8 app/run.py ...`, que é longo, gasta tokens e ainda ensina os próximos agentes a fazer o mesmo; use esta skill para converter tudo em `clippia <comando>` com saída compacta. Ativa com menções a clippia, clip, render, cortes/C##, campanha, transcrição, Whisper, Shorts, swarm, pré-voo ou qualquer comando deste repositório.
 ---
 
 # clippia
@@ -21,7 +21,8 @@ Se você escreveu `py -3.12` numa chamada, **pare e reescreva com `clippia`**. A
 - `clippia --version` — conferir instalação.
 - `clippia test` — suíte inteira.
 - `clippia --compact <comando> ...` — resumo curto; a íntegra fica em `.cache/clippia/<comando>-<timestamp>.log`.
-- `clippia --json <comando> ...` — um objeto com `comando`, `status`, `linhas`, `resumo`, `log` e, quando o comando fornece, `dados` estruturados (`mp4`, `dur_s`, `momentos`, `unidades`, `fases`...). Prefira isto a ler saída verbosa.
+- `clippia --json <comando> ...` — um objeto com `comando`, `status`, `linhas`, `resumo`, `log`, `log_jsonl` e, quando o comando fornece, `dados` estruturados (`mp4`, `dur_s`, `momentos`, `unidades`, `fases`...). Prefira isto a ler saída verbosa.
+- **Logger centralizado:** todo comando grava `.cache/clippia/<comando>-<timestamp>.jsonl` com eventos `STEP/INFO/WARN/ERROR/ARQUIVO/METRICA/FIM` (tempo decorrido, contexto e caminhos; segredos mascarados). Em `--compact`, a última linha mostra `-> log: ... · eventos: ...jsonl`. Factories podem chamar `from core import log as logevt; logevt.step(...)` sem receber logger. Leia o `.jsonl` quando precisar saber **o que** o comando fez, não só o resumo.
 - `--compact` e `--json` funcionam antes ou depois do comando.
 
 ## Mapa de comandos
@@ -32,11 +33,13 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 |---|---|
 | Transcrever o episódio | `clippia transcribe --campaign <c>` |
 | Unidades/"palavras com tempo" | `clippia units --campaign <c>` · `clippia words INI FIM --campaign <c>` |
-| Achar momentos sem LLM | `clippia find --method heuristic --campaign <c> --top 10` |
+| Achar momentos sem LLM | `clippia find --method heuristic --campaign <c> --episode <ep> --top 10` (lê `runs/erros.jsonl`; `--no-feedback` desliga) |
+| Gritos/reações (áudio) | `clippia signals --campaign <c> --episode <ep> [--top 20] [--force]` (liga por campanha via `campanha.json.sinais`) |
+| Auditar erros de um clipe | `clippia clip-audit --campaign <c> --clip C## [--refresh-preflight]` → `_fontes/erros.json` + `runs/erros.jsonl` |
 | Preparar/ingerir momento por LLM | `clippia llm-prepare --campaign <c> [--batch-min 20]` → `clippia llm-ingest --campaign <c> --run <id>` |
 | Comparar métodos / julgamento cego | `clippia eval ...` · `clippia blind ...` · `clippia score --blind <pasta>` |
 | Montar clipe C## | `clippia clip --campaign <c> --id C## --name "..." (--units uA-uB | --moment m### --run <id> | --segs a-b,c-d) --hook "L1|L2" --title "..." --recipe podcasts/split` |
-| Pré-voo obrigatório | mesmo `clip`/`render` com `--preflight-only` **antes** de renderizar. Próximo: ler `cuts/C##/_fontes/preflight.md` |
+| Pré-voo obrigatório | mesmo `clip`/`render` com `--preflight-only` **antes** de renderizar. Próximo: ler `cortes/C##/_fontes/preflight.md` |
 | Renderizar spec existente | `clippia render --campaign <c> --spec <clip.json> --recipe <receita> [--version a]` → depois `clip-score` |
 | Medir clipe pronto | `clippia clip-score --campaign <c> --clip C## [--all]` → depois pedir avaliação do usuário |
 | Ajustar emendas | `clippia seams --campaign <c> --clip C##` |
@@ -45,6 +48,12 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 | IA (só modelos `:free`) | `clippia llm-ping` · `clippia llm-models-refresh` · `clippia swarm-run --campaign <c>` · `swarm-status` · `swarm-approve critic` |
 | Produção em massa / post | `clippia swarm-make --campaign <c> [--clips C01,C02] [--render]` · `clippia swarm-post --campaign <c> --clip C##` |
 
+Campanha `fortnite-creative`: use `--recipe gaming/split-uefn` (webcam em cima, gameplay embaixo, título via HyperFrames,
+sem logo). `--hook "LINHA 1|LINHA 2"` em inglês com EXTRAEMILY/EMIRU e ≤24 caracteres por linha. Legenda desligada por
+padrão; para ligar, coloque `"overrides": {"captions": {"enabled": true}}` no `clip.json`. As lives ficam em `bruto/` e são
+declaradas em `documentos/fontes.yaml` (`raw.mp4` = download da live, `edited.mp4` = exportado). Com 2+ lives, `--episode`
+é obrigatório; os tempos dos momentos são relativos ao arquivo escolhido (offset em `fontes.yaml`).
+
 Para qualquer flag que não souber, `clippia <comando> --help` — não abra o `.py` para adivinhar.
 
 ## Como ler a saída sem gastar tokens
@@ -52,7 +61,7 @@ Para qualquer flag que não souber, `clippia <comando> --help` — não abra o `
 1. Comece com `clippia --compact ...` ou `clippia --json ...`. Só abra o log completo se o resumo for insuficiente.
 2. Em `--json`, leia `dados` antes de `resumo`: são campos reais, não texto.
 3. Para inspecionar um clipe, use `clippia words`/`clip-score` em vez de `Get-Content` de transcrição inteira.
-4. Para pré-voo, leia **só** `cuts/C##/_fontes/preflight.md` (ou o resumo do `--json`), não o `.mp4`, não o episódio inteiro.
+4. Para pré-voo, leia **só** `cortes/C##/_fontes/preflight.md` (ou o resumo do `--json`), não o `.mp4`, não o episódio inteiro.
 5. Nunca faça echo/print de `.env`, `OPENROUTER_API_KEY` ou outras chaves.
 
 ## Pré-voo: promessa e limites
@@ -65,9 +74,9 @@ Para qualquer flag que não souber, `clippia <comando> --help` — não abra o `
 
 ## Regras duras do projeto (valem mais que a conveniência)
 
-- `content/` é **local e gitignored**: campanhas, `assets/` e `referencias/` moram lá. Nunca versionar, nunca apagar sem confirmar.
-- `content/<campanha>/raw/` é **somente leitura**; nunca escrever, mover ou apagar nada dentro dele, nem alterar `.llc` original.
-- Regras de marca, hashtags, logo e câmera são **por campanha** (`REGRAS.md` + `campanha.json` da campanha em foco). Não herdar de outra.
+- Saídas em `C:\Users\mathe\Videos\Cortes\<influenciador>\<campanha>\`: `bruto/` (fontes, só leitura), `cortes/C##/` (únicos gerados), `transcricao/`, `documentos/REGRAS.md` + `documentos/fontes.yaml`, e `.clippia/` (runs/cache/config, gravado pelo sistema). Fonte única: `settings/*.yaml`. Nenhuma flag de CLI muda output.
+- `bruto/` (e o legado `content/**/raw/`) é **somente leitura**; nunca escrever, mover ou apagar nada, nem alterar `.llc` original. `content/` é legado e local/gitignored.
+- Regras de marca, hashtags, logo e câmera são **por campanha** (`documentos/REGRAS.md` + `.clippia/campanha.json` da campanha em foco). Não herdar de outra.
 - Sem vídeo/imagem/voz gerados por IA, sem imagem negativa/enganosa do convidado, texto de tela em inglês.
 - Todo clipe sai em `split` por padrão; `standard` só se o pré-voo permitir. Nunca sobrescreva uma versão entregue — crie `-a`, `-b`, ...
 - Não apagar nada (incluindo cache) sem confirmação do usuário.

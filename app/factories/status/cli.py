@@ -37,8 +37,8 @@ def cmd_status(a) -> None:
     else:
         print("\n  runs: (nenhum)")
 
-    # cuts
-    cuts = c.root / "cuts"
+    # cortes
+    cuts = c.cortes
     if cuts.exists():
         cut_dirs = [d for d in cuts.iterdir() if d.is_dir()]
         print(f"\n  cuts ({len(cut_dirs)}):")

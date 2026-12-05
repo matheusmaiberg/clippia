@@ -25,6 +25,6 @@ def cmd_words(a) -> None:
 def register(sub) -> None:
     sp = sub.add_parser("words", help="palavras de um intervalo com tempo (transcript alinhado da campanha)")
     sp.add_argument("ini", type=float); sp.add_argument("fim", type=float)
-    sp.add_argument("--campaign", default="shannon-briggs"); sp.add_argument("--episode", default="episodio")
+    sp.add_argument("--campaign", default=""); sp.add_argument("--episode", default="episodio")
     sp.add_argument("--file", default="", help="json de transcript explícito (substitui a campanha)")
     sp.set_defaults(fn=cmd_words)

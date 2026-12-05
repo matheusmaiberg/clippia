@@ -1,0 +1,12 @@
+schema: clippia/campaigns/1
+
+# Apelidos usados em --campaign. Cada valor é o caminho relativo à raiz
+# (nova ou legada) até a pasta da campanha. Nada aqui é opção de CLI:
+# é apenas tradução de apelido -> local fixo.
+aliases:
+  fortnite-creative: "Emiru/Fortnite"
+  emiru-fortnite: "Emiru/Fortnite"
+  shannon-briggs: "podcast/double-coverage/campanhas/shannon-briggs"
+  financial-audit: "podcast/caleb-hammer/campanhas/financial-audit"
+  puffco: "streams/BenDaDonnn/campanhas/puffco"
+  sledgehammer: "podcast/tom-segura/campanhas/sledgehammer"

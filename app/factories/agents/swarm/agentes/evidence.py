@@ -16,8 +16,10 @@ from factories.moments import heuristic
 LEGENDA = ("Marcas entre chaves (do motor antigo, por regra de texto/tempo; podem errar): excl = exclamação; forte = palavra forte; "
            "risada = risada/reação escrita no texto; hist = marcador de história; PATROCINIO = trecho de patrocínio; pausa Ns = silêncio de N s antes da unidade. "
            "calor pico/alto = trecho entre os mais reassistidos do vídeo no YouTube (heatmap real; só aparece quando o vídeo tem heatmap). "
-           "Não há dados de volume (loudness): não suponha picos de energia além do que as marcas mostram.")
+           "grito/reacao = reação ACÚSTICA medida no áudio (motor de eventos; só quando a campanha ativa `sinais`), com `pico +Nd B` = quanto o pico "
+           "da unidade se ergue acima da base de fala do próprio episódio.")
 PAUSE_MIN_S = 1.5
+PICO_MARK_DB = 5.0
 NOME = {"excl": "excl", "intense": "forte", "laugh": "risada", "story": "hist", "sponsor": "PATROCINIO"}
 
 
@@ -33,7 +35,7 @@ def exclude_ranges(c, pattern: str = "") -> list[tuple[float, float]]:
     """Faixas (s do episódio) fora da descoberta: capítulos cujo título casa `pattern` + `<campanha>/exclusoes.json`
     ({"chapter_patterns": [...], "ranges": [{"start", "end", "motivo"}]}), p.ex. barra com logos de terceiros que a campanha proíbe."""
     out = [(a, b) for t, a, b in chapter_list(c) if pattern and re.search(pattern, t, re.I)]
-    f = c.root / "exclusoes.json"
+    f = c.config("exclusoes.json")
     if f.exists():
         cfg = read_json(f)
         out += [(a, b) for t, a, b in chapter_list(c) for pat in cfg.get("chapter_patterns", []) if re.search(pat, t, re.I)]
@@ -54,13 +56,28 @@ def heat_of(hm: list[tuple[float, float, float]], t0: float, t1: float) -> float
     return sum(vs) / len(vs) if vs else 0.0
 
 
-def tags(idx, c=None) -> dict[str, str]:
+def tags(idx, c=None, episode: str | None = None) -> dict[str, str]:
     out = {}
     hm = heat_levels(c) if c is not None else []
     vals = sorted((v for _, _, v in hm), reverse=True)
     p10, p25 = (vals[max(int(len(vals) * 0.10) - 1, 0)], vals[max(int(len(vals) * 0.25) - 1, 0)]) if vals else (2.0, 2.0)
+    sig: dict[str, dict] = {}
+    if c is not None and episode:
+        try:
+            from factories.moments import signals as S
+            sig = S.marks(S.load(c, episode, idx))
+        except Exception:
+            sig = {}
     for k, u in enumerate(idx.units):
         t = [NOME[n] for n, v in heuristic.unit_features(u.text).items() if v and n in NOME]
+        m = sig.get(u.uid)
+        if m:
+            if m.get("grito"):
+                t.append("grito")
+            elif m.get("reacao"):
+                t.append("reacao")
+            if m.get("pico_db", 0.0) >= PICO_MARK_DB:
+                t.append(f"pico +{m['pico_db']:.0f}dB")
         if hm:
             h = heat_of(hm, u.start, u.end)
             if h >= p10:
@@ -102,10 +119,11 @@ def exclusion_note(a: float, b: float, why: str = "") -> str:
     return f"[faixa excluída da campanha: {a:.0f}–{b:.0f} s{(' (' + why + ')') if why else ''}; nada daqui pode virar clipe]"
 
 
-def annotated_units(c, idx, t_min: float = 0.0, excl: list[tuple[float, float]] | None = None) -> str:
+def annotated_units(c, idx, t_min: float = 0.0, excl: list[tuple[float, float]] | None = None,
+                    episode: str | None = None) -> str:
     """Unidades `[uID | s] {marcas} texto`, com o capítulo do YouTube como cabeçalho quando muda. Unidades antes do `t_min` e em faixas excluídas SAEM da entrada
-    (as faixas viram uma linha `[faixa excluída ...]`; o IDs restantes não mudam)."""
-    tg, chs, lines, cur = tags(idx, c), chapter_list(c), [], None
+    (as faixas viram uma linha `[faixa excluída ...]`; o IDs restantes não mudam). `episode` liga as marcas acústicas (grito/reacao) quando a campanha as tem."""
+    tg, chs, lines, cur = tags(idx, c, episode), chapter_list(c), [], None
     excl = excl or []
     gap_open = None
     for u in idx.units:

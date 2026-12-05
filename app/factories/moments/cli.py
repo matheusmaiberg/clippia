@@ -5,16 +5,27 @@ import re
 import time
 from pathlib import Path
 
-from core.atomicio import read_json, write_json, write_text
+from core import log as logevt
+from core.atomicio import read_json, read_jsonl, write_json, write_text
 from core.cliargs import add_campaign_args
 from core.contracts import UnitIndex, make_moments_doc, validate_moments_doc
 from core.experiment import log_run
-from core.hashing import sha1_text
+from core.hashing import sha1_json, sha1_text
 from core.paths import Campaign
+from core.policy import FilePolicy, resolve_t_min
+from core.settings import load as settings
 from core.units_index import units_for
 from factories import stages  # noqa: F401  (registra o estágio units, usado por units_for)
 from ..sources import llc
 from . import heuristic, legacy, llm
+
+
+def _validar_nome(valor: str, flag: str) -> str:
+    """--run/--feedback são NOMES dentro de runs/, não caminhos: barram '..' e separadores."""
+    v = str(valor or "").strip()
+    if not v or v in (".", "..") or ".." in Path(v).parts or Path(v).name != v or "\\" in v or "/" in v:
+        raise SystemExit(f"{flag} {valor!r} inválido: use só o nome (sem separadores de pasta e sem '..')")
+    return v
 
 
 def _chapter_ranges(c: Campaign, pattern: str | None) -> list[tuple[float, float]]:
@@ -43,9 +54,56 @@ def _save_run(c: Campaign, run_dir: Path, units_res, method: dict, moments: list
             metrics={"n_moments": len(moments), **(extra_metrics or {})})
 
 
-def resolve_t_min(explicit: float | None, policy) -> float:
-    """`--t-min` explícito é soberano; sem ele vale o da campanha (0 = episódio inteiro). Nunca 434 legado."""
-    return float(explicit) if explicit is not None else float(policy.t_min)
+# `resolve_t_min` é reexportado de core.policy para não quebrar callers de moments.cli.
+def _subjects(c: Campaign) -> list[str]:
+    """Nomes da campanha para o gancho (falantes + aliases). Nenhum modelo envolvido."""
+    cfg_p = c.config("campanha.json")
+    cfg = read_json(cfg_p) if cfg_p.is_file() else {}
+    vals = list(cfg.get("falantes") or [])
+    aliases = cfg.get("speaker_aliases") or {}
+    vals += list(aliases.values()) if isinstance(aliases, dict) else []
+    return list(dict.fromkeys(str(v).strip() for v in vals if str(v).strip()))
+
+
+def _load_feedback(c: Campaign, a, episode: str) -> tuple[dict | None, dict]:
+    """Lê `runs/erros.jsonl` (padrão) ou `--feedback` e devolve (feedback, metadados para o experimento).
+
+    `--no-feedback` desliga. A auditoria nunca escolhe o momento: só bloqueia o que já falhou por ERRO
+    objetivo e desconta pontos do que gerou AVISO. O portão humano continua soberano.
+    """
+    if getattr(a, "no_feedback", False):
+        return None, {"ligado": False, "motivo": "--no-feedback"}
+    raw_path = c.runs / (_validar_nome(a.feedback, "--feedback") if getattr(a, "feedback", "") else "erros.jsonl")
+    lidos = [read_json(raw_path)] if raw_path.suffix == ".json" and raw_path.exists() else list(read_jsonl(raw_path))
+    rows = [r for r in lidos if isinstance(r, dict) and (not r.get("episode") or r["episode"] == episode)]
+    fb = heuristic.normalize_feedback(rows)
+    meta = {"ligado": True, "arquivo": str(raw_path), "registros": fb["n"],
+            "bloqueio": fb["bloqueio"], "uids_bloqueados": len(fb["bloquear_uids"]),
+            "trechos_bloqueados": len(fb["bloquear_trechos"]),
+            "codigos_penalizados": sorted(fb["penalizar_codigos"]), "sha1": sha1_json(rows)}
+    if rows:
+        print(f"  feedback de erros: {len(rows)} registro(s) de {raw_path.name} · "
+              f"{len(fb['bloquear_uids'])} uid(s) e {len(fb['bloquear_trechos'])} trecho(s) bloqueados; "
+              f"{len(fb['penalizar_codigos'])} código(s) penalizados")
+    return fb, meta
+
+
+def _load_signals(c, a, idx) -> dict | None:
+    """Motor de áudio (gritos/reações) do episódio, se a campanha ativou. `--no-signals` desliga; `--signals` força mesmo sem opt-in."""
+    if getattr(a, "no_signals", False):
+        return None
+    from . import signals as S
+
+    doc = S.load(c, a.episode, idx)
+    if doc is None and getattr(a, "signals", False):
+        if not S.wav_for(c, a.episode).exists():
+            print(f"  motor de áudio: wav ausente ({S.wav_for(c, a.episode)}); seguindo só com texto")
+            return None
+        doc = S.load(c, a.episode, idx, params={"ativado": True})
+    if doc:
+        d = S.describe(doc)
+        print(f"  motor de áudio: {d['gritos']} grito(s), {d['reacoes']} reação(ões) em {d['unidades']} unidades (base {d['base_db']} dB)")
+    return doc
 
 
 def cmd_find(a) -> None:
@@ -56,10 +114,19 @@ def cmd_find(a) -> None:
     t_min = resolve_t_min(a.t_min, FilePolicy().load(c))
     ures, idx = units_for(c, a.episode)
     exclude = _chapter_ranges(c, a.exclude_chapter)
-    params = {"t_min": t_min, "top": a.top, "exclude_ranges": exclude}
+    subjects = _subjects(c)
+    feedback, fb_meta = _load_feedback(c, a, a.episode)
+    from . import signals as _S
+    sig_doc = _load_signals(c, a, idx)
+    sig_marks = _S.marks(sig_doc)
+    params = {"t_min": t_min, "top": a.top, "exclude_ranges": exclude, "subjects": subjects,
+              "quality": a.method == "heuristic", "feedback": fb_meta, "signals": _S.describe(sig_doc)}
     if a.method == "heuristic":
-        params |= {"min_dur": 25.0, "max_dur": 60.0, "weights": heuristic.WEIGHTS}
-        moments = heuristic.find_moments(idx, min_dur=25.0, max_dur=60.0, t_min=t_min, exclude=exclude, top=a.top)
+        re_w = _S.config(c).get("peso_reacao")
+        params |= {"min_dur": 25.0, "max_dur": 60.0, "weights": heuristic.WEIGHTS, "reacao_weight": re_w}
+        moments = heuristic.find_moments(idx, min_dur=25.0, max_dur=60.0, t_min=t_min, exclude=exclude,
+                                         top=a.top, subjects=subjects, feedback=feedback, signals=sig_marks,
+                                         reacao_weight=re_w)
         ver, script = heuristic.VERSION, Path(heuristic.__file__)
     else:
         cands = read_json(c.runs / "candidatos_pre.json")
@@ -67,8 +134,15 @@ def cmd_find(a) -> None:
                    if not any(m["start"] < r1 and r0 < m["end"] for r0, r1 in exclude)]
         ver, script = legacy.VERSION, Path(legacy.__file__)
     method = {"name": a.method, "version": ver, "executor": "codigo", "prompt_sha1": None, "params": params}
+    logevt.step("heurística executada", metodo=a.method, versao=ver, unidades=len(idx.units),
+                t_min=t_min, feedback=fb_meta.get("arquivo") or fb_meta.get("motivo") or None,
+                registros=fb_meta.get("registros"), bloqueio=fb_meta.get("bloqueio"))
     run_dir = c.new_run_dir(a.method)
     _save_run(c, run_dir, ures, method, moments, "codigo", script, time.perf_counter() - t0)
+    logevt.step("run salvo", run=run_dir.name, momentos=len(moments))
+    for m in moments:
+        logevt.info("momento", id=m.get("id", ""), inicio=round(m["start"], 2), fim=round(m["end"], 2),
+                    gancho=m["hook"][:80])
     print(f"{run_dir.name}: {len(moments)} momentos -> {run_dir / 'moments.json'}")
     for m in moments:
         print(f"  #{m['rank']:>2} {m['start']:7.1f}–{m['end']:7.1f} ({m['end']-m['start']:4.1f}s) {m['hook'][:70]}")
@@ -78,9 +152,10 @@ def cmd_find(a) -> None:
 
 
 def _approved_examples(c: Campaign, idx: UnitIndex) -> list[str]:
-    """Clipes já montados e aprovados (cuts/C##/_fontes/clip.json) como exemplos de estrutura, em IDs de unidade."""
+    """Clipes já montados e aprovados (cortes/C##/<metadados>/clip.json) como exemplos de estrutura, em IDs de unidade."""
     out = []
-    for p in sorted((c.root / "cuts").glob("C*/_fontes/clip.json")):
+    meta = settings().naming.clipes["metadados"]
+    for p in sorted(c.cortes.glob(f"C*/{meta}/clip.json")):
         s = read_json(p)
         if not s.get("aprovado"):          # só clipes que o usuário aprovou viram exemplo
             continue
@@ -98,9 +173,10 @@ def _taste_examples(c: Campaign, idx: UnitIndex, per_grade: int = 4) -> list[str
     from core.atomicio import read_jsonl
     rows = list(read_jsonl(c.rotulos))
     out = ["", "## Notas do usuário em trechos CRUS (contíguos, sem montagem): 2 = cortaria, 0 = não. Muito trecho forte levou 0 por faltar gancho/desfecho."]
-    # recortes que DEPOIS viraram clipe (cuts/C##) não podem aparecer como 'recusou': a publicação contradisse a nota (C01 e C03: nota 0 e as maiores views)
+    # recortes que DEPOIS viraram clipe (cortes/C##) não podem aparecer como 'recusou': a publicação contradisse a nota (C01 e C03: nota 0 e as maiores views)
     made = []
-    for cj in (c.root / "cuts").glob("C*/_fontes/clip.json"):
+    meta = settings().naming.clipes["metadados"]
+    for cj in c.cortes.glob(f"C*/{meta}/clip.json"):
         segs = read_json(cj).get("segments", [])
         if segs:
             made.append((min(a for a, _ in segs), max(b for _, b in segs)))
@@ -161,9 +237,10 @@ def cmd_llm_prepare(a) -> None:
         _verifica_episodio(c, a.episode)
         print(f"check OK: {c.name}/{a.episode} tem transcrição pronta ({c.transcript(a.episode)})")
     _, idx = units_for(c, a.episode)
-    cuts = llc.read_cuts(llc.find_llc(c.raw)) if llc.find_llc(c.raw) else []
+    cuts = llc.read_cuts(llc.find_llc(c.bruto)) if llc.find_llc(c.bruto) else []
     run_dir = c.new_run_dir("llm")
-    prompt = llm.render_prompt(a.t_min)
+    t_min = resolve_t_min(a.t_min, FilePolicy().load(c))
+    prompt = llm.render_prompt(t_min)
     write_text(run_dir / "prompt.md", prompt)
 
     duration = read_json(c.transcript(a.episode)).get("duration")
@@ -174,7 +251,7 @@ def cmd_llm_prepare(a) -> None:
     batch_meta: list[dict] = []
     for bidx, batch_units, b_start, b_end in batches:
         batch_idx = UnitIndex(batch_units)
-        batch_input = llm.build_input(batch_idx, cuts, a.t_min, duration, examples)
+        batch_input = llm.build_input(batch_idx, cuts, t_min, duration, examples)
         batch_file = run_dir / f"llm_input_{bidx:02d}.md"
         write_text(batch_file, batch_input)
         batch_meta.append({
@@ -188,7 +265,7 @@ def cmd_llm_prepare(a) -> None:
         })
 
     write_json(run_dir / "llm_meta.json", {
-        "t_min": a.t_min,
+        "t_min": t_min,
         "top": a.top,
         "batch_min": a.batch_min,
         "num_batches": len(batches),
@@ -211,7 +288,7 @@ def cmd_llm_ingest(a) -> None:
     c = Campaign.find(a.campaign)
     t0 = time.perf_counter()
     ures, idx = units_for(c, a.episode)
-    run_dir = c.runs / a.run
+    run_dir = c.runs / _validar_nome(a.run, "--run")
     meta = read_json(run_dir / "llm_meta.json")
 
     # Se existe llm_raw.json (modo legado, um lote), processa normalmente.
@@ -305,15 +382,57 @@ def cmd_llm_ingest(a) -> None:
             "descartes": {k: v for k, v in all_stats.items() if k not in ("erros", "recebidos")}}
 
 
+def cmd_signals(a) -> None:
+    """Gera/inspeciona o motor de ÁUDIO (gritos e reações) de um episódio. Não mexe no `find` nem no render."""
+    from . import signals as S
+
+    c = Campaign.find(a.campaign)
+    _, idx = units_for(c, a.episode)
+    params: dict = {"ativado": True}
+    if a.gs_db is not None:
+        params["gs_db"] = a.gs_db
+    if a.rc_db is not None:
+        params["rc_db"] = a.rc_db
+    doc = S.load(c, a.episode, idx, params=params, force=a.force)
+    if doc is None:
+        raise SystemExit(f"sem sinais: wav ausente em {S.wav_for(c, a.episode)} (rode `clippia transcribe` ou extraia o wav 16 kHz mono)")
+    marks = S.marks(doc)
+    base = doc.get("baseline") or {}
+    print(f"{c.name}/{a.episode}: base de fala {base.get('base_db')} dB, piso {base.get('floor_db')} dB, zcr {base.get('base_zcr')}")
+    print(f"  {doc['resumo']['n_grito']} grito(s) e {doc['resumo']['n_reacao']} reação(ões) em {doc['resumo']['n_unidades']} unidades")
+    top = sorted(marks.items(), key=lambda kv: -(kv[1].get("excitacao") or 0))[:a.top]
+    for uid, m in top:
+        u = idx.units[idx.pos[uid]]
+        tag = "GRITO" if m["grito"] else ("reacao" if m["reacao"] else "")
+        print(f"  {uid} {u.start:7.1f}–{u.end:7.1f} {m['pico_db']:+5.1f} dB  zcr {m['zcr']:.3f}  {tag:6s} {u.text[:60]}")
+    return {"episode": a.episode, "gritos": doc["resumo"]["n_grito"], "reacoes": doc["resumo"]["n_reacao"],
+            "unidades": doc["resumo"]["n_unidades"],
+            "top": [{"uid": uid, "inicio": round(idx.units[idx.pos[uid]].start, 2), "pico_db": m["pico_db"],
+                     "grito": m["grito"], "reacao": m["reacao"], "texto": idx.units[idx.pos[uid]].text[:80]}
+                    for uid, m in top]}
+
+
 def register(sub) -> None:
     sp = sub.add_parser("find"); add_campaign_args(sp); sp.set_defaults(fn=cmd_find)
     sp.add_argument("--method", choices=["heuristic", "legacy"], required=True)
     sp.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (0 = episódio inteiro)")
     sp.add_argument("--top", type=int, default=10)
     sp.add_argument("--exclude-chapter", default="", help="regex de capítulo do yt_meta a excluir (faixas fixas da campanha ficam em <campanha>/exclusoes.json)")
+    gfb = sp.add_mutually_exclusive_group()
+    gfb.add_argument("--feedback", default="", help="arquivo errors/1 (.jsonl ou .json); padrão: <campanha>/runs/erros.jsonl")
+    gfb.add_argument("--no-feedback", action="store_true", help="ignora a auditoria de erros (ranking só por texto)")
+    gsg = sp.add_mutually_exclusive_group()
+    gsg.add_argument("--signals", action="store_true", help="força o motor de áudio (gritos/reações) mesmo se a campanha não ativou")
+    gsg.add_argument("--no-signals", action="store_true", help="desliga o motor de áudio (ranking só por texto)")
     sp = sub.add_parser("llm-prepare"); add_campaign_args(sp); sp.set_defaults(fn=cmd_llm_prepare)
     sp.add_argument("--check", action="store_true", help="valida episódio e transcrição antes de gerar os lotes e resume ao final")
-    sp.add_argument("--t-min", type=float, default=434.0); sp.add_argument("--top", type=int, default=10)
+    sp.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)"); sp.add_argument("--top", type=int, default=10)
     sp.add_argument("--batch-min", type=int, default=20, help="tamanho do lote em minutos (padrão: 20)")
     sp = sub.add_parser("llm-ingest"); add_campaign_args(sp); sp.set_defaults(fn=cmd_llm_ingest)
     sp.add_argument("--run", required=True); sp.add_argument("--executor", default="subagente")
+    sp = sub.add_parser("signals", help="gera/inspeciona o motor de áudio (gritos e reações) do episódio")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_signals)
+    sp.add_argument("--force", action="store_true", help="recalcula mesmo com cache")
+    sp.add_argument("--top", type=int, default=20)
+    sp.add_argument("--gs-db", type=float, default=None, help="excesso de pico (dB) que configura grito")
+    sp.add_argument("--rc-db", type=float, default=None, help="excesso de pico (dB) que configura reação")

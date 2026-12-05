@@ -5,7 +5,7 @@
   clippia swarm-approve critic [--ids k001,k004]
   clippia swarm-visual --video <mp4> [--frames 10]     # conferência VISUAL (quadros JPEG, modelo free com visão); 1 requisição
   clippia swarm-benchmark                                # mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs
-  clippia swarm-visual-plan --campaign C --clip C24 [--candidates 3] [--out nome]   # plano visual do nível avançado (visual_planner) -> cuts/C24/_fontes/clip-adv-swarm.json + .md
+  clippia swarm-visual-plan --campaign C --clip C24 [--candidates 3]   # plano visual do nível avançado (visual_planner) -> <campanha>/cortes/C24/<metadados>/clip-adv-swarm.json + .md
   clippia swarm-interludes --campaign C --clip C24 [--candidates 3] [--new-types 3] [--render]   # interlúdios com tipos NOVOS criados por IA (interlude-template/1) -> clip-i-swarm.json + interludes_swarm.json
   clippia swarm-make --campaign C [--ids k001,k003 | --clips C24,C25] [--recipe R] [--render] [--visual]   # fit -> creator -> visual_planner -> pré-voo -> render -> score -> visão; resumo em runs/<run>/RESULTADO.md
 Fases após o portão (fit -> creator -> rules_reviewer) rodam em modo PROVISÓRIO sem aprovação; `swarm-run --with visual_check` inclui a visão (opcional).
@@ -17,6 +17,7 @@ import sys
 
 from core import cliargs
 from core.paths import Campaign
+from core.policy import FilePolicy, resolve_t_min
 
 
 def _fail(e: Exception, key: str) -> None:
@@ -34,8 +35,9 @@ def cmd_run(a) -> None:
     run = runner.find_run(c, a.run, a.new)
     client, catalog, key = make_client(c, a.session_limit)
     print(f"run: {run.name} | sessão: limite {a.session_limit} requisições | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
+    t_min = resolve_t_min(getattr(a, "t_min", None), FilePolicy().load(c))
     try:
-        res = runner.run_graph(c, a.episode, run, graph, client, catalog, router.load_routing(), a.until, with_optional=tuple(x for x in a.with_.split(',') if x))
+        res = runner.run_graph(c, a.episode, run, graph, client, catalog, router.load_routing(), a.until, with_optional=tuple(x for x in a.with_.split(',') if x), t_min=t_min)
     except SystemExit:
         raise
     except Exception as e:
@@ -88,7 +90,7 @@ def cmd_visual(a) -> None:
     from .agentes import visual_check
     from .agentes.common import Ctx
     c = Campaign.find(a.campaign)
-    mp4 = Path(a.video) if a.video else c.root / "cuts" / "C14" / "standard-interludes-b.mp4"
+    mp4 = Path(a.video) if a.video else c.cortes / "C14" / "standard-interludes-b.mp4"
     if not mp4.exists():
         raise SystemExit(f"MP4 não existe: {mp4} (a conferência visual só roda sobre um clipe JÁ renderizado)")
     run = runner.find_run(c, a.run)
@@ -115,7 +117,8 @@ def cmd_benchmark(a) -> None:
     from . import benchmark, runner
     c = Campaign.find(a.campaign)
     run = runner.find_run(c, a.run)
-    doc = benchmark.run(c, a.t_min, PROJECT_ROOT / "docs" / "planejamento" / "benchmark-swarm.md", run)
+    t_min = resolve_t_min(a.t_min, FilePolicy().load(c))
+    doc = benchmark.run(c, t_min, PROJECT_ROOT / "docs" / "planejamento" / "benchmark-swarm.md", run)
     print(f"benchmark -> {run / 'benchmark.json'} e docs/planejamento/benchmark-swarm.md")
     for rn, r in doc["runs"].items():
         for k in ("clusters_do_finder", "aprovados_ajustar", "pos_fit", "COMBINACAO_aprovados+heuristico"):
@@ -134,7 +137,7 @@ def cmd_visual_plan(a) -> None:
     ctx = make.make_ctx(c, client, catalog, run, a.episode)
     print(f"{a.clip}: visual_planner | run {run.name} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
     try:
-        r = make.write_plan(c, ctx, a.clip, a.candidates, a.out, run=run)
+        r = make.write_plan(c, ctx, a.clip, a.candidates, run=run)
     except SystemExit:
         raise
     except Exception as e:
@@ -178,8 +181,9 @@ def cmd_make_mass(a) -> None:
     from datetime import datetime
     from core.llm_client import mask
     from core.llm_setup import make_client
-    from . import make
+    from . import make, runner
     c = Campaign.find(a.campaign)
+    runner.validate_run(a.run)
     run = (c.runs / a.run) if a.run else c.runs / f"{datetime.now():%Y%m%d}_make"
     run.mkdir(parents=True, exist_ok=True)
     client, catalog, key = make_client(c, a.session_limit, timeout=360.0)
@@ -254,6 +258,7 @@ def register(sub) -> None:
     sp = sub.add_parser("swarm-run", help="roda o grafo do swarm (retomável) até o portão humano")
     cliargs.add_campaign_args(sp)
     sp.add_argument("--run", default="", help="pasta runs/<...>_swarm (padrão: a mais recente)"); sp.add_argument("--new", action="store_true", help="começa um run novo")
+    sp.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
     sp.add_argument("--until", default="", help="para depois desta fase"); sp.add_argument("--session-limit", type=int, default=150)
     sp.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
     sp.set_defaults(fn=cmd_run)
@@ -266,11 +271,11 @@ def register(sub) -> None:
     cliargs.add_campaign_args(sp); sp.add_argument("--video", default="", help="MP4 (padrão: cuts/C14/standard-interludes-b.mp4)"); sp.add_argument("--frames", type=int, default=10)
     sp.add_argument("--run", default=""); sp.add_argument("--session-limit", type=int, default=20); sp.set_defaults(fn=cmd_visual)
     sp = sub.add_parser("swarm-benchmark", help="mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs/planejamento/benchmark-swarm.md")
-    cliargs.add_campaign_args(sp); sp.add_argument("--run", default=""); sp.add_argument("--t-min", type=float, default=434.0); sp.set_defaults(fn=cmd_benchmark)
-    sp = sub.add_parser("swarm-visual-plan", help="plano visual (visual_plan/1) do nível avançado escrito por modelos free e validado pelo código -> cuts/C##/_fontes/clip-adv-swarm.json")
-    cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True, help="id do clipe (ex.: C24); lê _fontes/clip-ai-draft.json ou clip.json")
+    cliargs.add_campaign_args(sp); sp.add_argument("--run", default=""); sp.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)"); sp.set_defaults(fn=cmd_benchmark)
+    sp = sub.add_parser("swarm-visual-plan", help="plano visual (visual_plan/1) do nível avançado escrito por modelos free e validado pelo código -> cortes/C##/<metadados>/clip-adv-swarm.json")
+    cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True, help="id do clipe (ex.: C24); lê <metadados>/clip-ai-draft.json ou clip.json")
     sp.add_argument("--candidates", type=int, default=1, help="N planos com N modelos diferentes; escolhe pela pontuação do código")
-    sp.add_argument("--out", default="clip-adv-swarm", help="nome do arquivo (sem .json) em _fontes/"); sp.add_argument("--run", default="")
+    sp.add_argument("--run", default="")
     sp.add_argument("--session-limit", type=int, default=300); sp.set_defaults(fn=cmd_visual_plan)
     sp = sub.add_parser("swarm-interludes", help="interlúdios de motion de um clipe com TIPOS NOVOS de animação criados por modelos free (planejador + designer best-of-3 + crítica de visão) -> clip-i-swarm.json + runs/<run>/interludes_swarm.json")
     cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True); sp.add_argument("--run", default="")
@@ -282,7 +287,7 @@ def register(sub) -> None:
     sp.add_argument("--ids", default="", help="candidatos do critic (k001,k003): usa os rascunhos do creator"); sp.add_argument("--clips", default="", help="clipes já existentes em cuts/ (C24,C25)")
     sp.add_argument("--recipe", default="", help="receita (padrão: a do rascunho; podcasts/advanced-papel aciona o visual_planner)")
     sp.add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO (local, sem tokens)"); sp.add_argument("--visual", action="store_true", help="conferência por quadros (modelo free com visão; 1 requisição por clipe renderizado)")
-    sp.add_argument("--version", default="", help="letra da versão do MP4 (padrão: s)"); sp.add_argument("--candidates", type=int, default=1); sp.add_argument("--out", default="")
+    sp.add_argument("--version", default="", help="letra da versão do MP4 (padrão: s)"); sp.add_argument("--candidates", type=int, default=1)
     sp.add_argument("--session-limit", type=int, default=300); sp.set_defaults(fn=cmd_make)
     sp.add_argument("--recipes", default="", help="rodada em massa (use com --clips e --render): standard,standard-interludes -> MP4s novos + post.md + sheet")
     sp.add_argument("--post", action="store_true", default=True, help="gera post.md se não existir")

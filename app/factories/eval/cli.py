@@ -15,7 +15,7 @@ from . import blind, metrics, silver
 def cmd_eval(a) -> None:
     c = Campaign.find(a.campaign)
     _, idx = units_for(c, a.episode)
-    cuts = llc.read_cuts(llc.find_llc(c.raw)) if llc.find_llc(c.raw) else []
+    cuts = llc.read_cuts(llc.find_llc(c.bruto)) if llc.find_llc(c.bruto) else []
     for rid in a.runs:
         doc = read_json(c.runs / rid / "moments.json")
         t_min = doc["method"]["params"].get("t_min", 0.0)

@@ -1,4 +1,4 @@
-"""CLI do Clippia: `clippia <comando> [opções]` (também em `app/run.py`).
+"""CLI do Clippia: `clippia <comando> [opções]`; `app/run.py` é wrapper interno.
 
 Comandos vêm das factories: `factories/<nome>/cli.py` com `register(sub)` é descoberto por `cli/registry.py`.
 """
@@ -19,7 +19,7 @@ def _versao() -> str:
     try:
         return importlib.metadata.version("clippia")
     except importlib.metadata.PackageNotFoundError:
-        return "0.1.0"            # app/run.py sem instalação editável
+        return "0.1.0"            # clippia sem instalação editável
 
 
 def cmd_test(_a) -> None:

@@ -14,6 +14,8 @@
                     (padrão 0,2) das unidades tocadas com falante conhecido (campanha "Caleb em quadro")
   peso_60s          peso (em votos) do bônus de duração perto de 60 s no ranking do swarm; ausente/0 = NEUTRO (padrão)
   swarm             sobrescritas de params do swarm.json (p.ex. {"fit": {"stretch": false}}), mescladas em profundidade
+  sinais            motor de áudio (gritos/reações): {"ativado": true, "peso_reacao", "gs_db", "rc_db", ...}. FALSO por padrão
+                    (só a campanha que opta muda o `find`); streams ligam, podcast fica no texto. Ver factories/moments/signals.py
 """
 from __future__ import annotations
 
@@ -21,19 +23,45 @@ from core.atomicio import read_json
 
 DEFAULTS = {"hashtags_base": [], "marcas_bloqueadas": [], "injetar_regras": False, "perfil": "", "episodio_url": "", "seo_foco": [],
             "t_min": None, "imagem_negativa_criterio": "", "speaker_aliases": {}, "exige_apresentador": False, "apresentador": "", "apresentador_min_share": 0.2,
-            "peso_60s": None, "swarm": {}, "marca_dagua": "arquivo", "checklist": [], "falantes": [], "fontes": {}}
+            "peso_60s": None, "swarm": {}, "marca_dagua": "arquivo", "checklist": [], "falantes": [], "fontes": {}, "fontes_offset_s": {}, "sinais": {}}
 
 
 def load(c) -> dict:
-    """Compat: dict para o swarm. Os campos novos vêm do `PolicyProvider`, fonte única."""
-    from core.policy import FilePolicy
+    """Compat: dict para o swarm, com fonte única `Campaign.config` + `FilePolicy`/`CampaignPolicy`.
 
-    f = c.root / "campanha.json"
-    cfg = {**DEFAULTS, **(read_json(f) if f.exists() else {})}
-    p = FilePolicy().load(c)
-    cfg.update({"marca_dagua": p.marca_dagua, "checklist": list(p.checklist),
-                "falantes": list(p.falantes), "fontes": dict(p.fontes)})
+    Não lê `c.root/campanha.json` direto: `Campaign.config` decide `.clippia/` ou legado.
+    Todos os campos conhecidos da `CampaignPolicy` são mesclados, não só o subconjunto
+    histórico do swarm.
+    """
+    from core.policy import CampaignPolicy, FilePolicy
+
+    cfg_p = c.config("campanha.json")
+    raw_cfg = read_json(cfg_p) if cfg_p.exists() else {}
+    cfg = {**DEFAULTS, **raw_cfg}
+    policy = FilePolicy().load(c)
+    policy_cfg = _policy_as_dict(policy)
+    cfg.update(policy_cfg)
+    # `t_min` ausente não vira 434 nem inventa campanha; `resolve_t_min` resolve explicit vs policy.
+    cfg["t_min"] = policy.t_min
     return cfg
+
+
+def _policy_as_dict(policy: CampaignPolicy) -> dict:
+    """Converte `CampaignPolicy` para o formato compat do swarm sem perder campos."""
+    return {
+        "name": policy.name,
+        "t_min": float(policy.t_min),
+        "hashtags_base": list(policy.hashtags_base),
+        "marcas_bloqueadas": list(policy.marcas_bloqueadas),
+        "regras_text": policy.regras_text,
+        "exclusoes": [[a, b] for a, b in policy.exclusoes],
+        "marca_dagua": policy.marca_dagua,
+        "checklist": list(policy.checklist),
+        "falantes": list(policy.falantes),
+        "fontes": dict(policy.fontes),
+        "fontes_offset_s": dict(policy.fontes_offset_s),
+        "fontes_sha1": list(policy.fontes_sha1),
+    }
 
 
 def regras_text(c) -> str:
@@ -50,11 +78,13 @@ def _merge(a: dict, b: dict) -> dict:
     return out
 
 
-def swarm_params(c, base: dict) -> dict:
+def swarm_params(c, base: dict, t_min: float | None = None) -> dict:
     """params do swarm.json + o que a CAMPANHA sobrescreve (t_min, speaker_aliases, peso_60s -> retention.dur_weight, bloco `swarm`). Cada campanha é independente."""
     cfg = load(c)
     over: dict = dict(cfg.get("swarm") or {})
-    if cfg.get("t_min") is not None:
+    if t_min is not None:
+        over["t_min"] = float(t_min)
+    elif cfg.get("t_min") is not None:
         over["t_min"] = float(cfg["t_min"])
     if cfg.get("speaker_aliases"):
         over["speaker_aliases"] = dict(cfg["speaker_aliases"])

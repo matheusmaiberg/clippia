@@ -44,8 +44,19 @@ def agent_module(name: str):
     return importlib.import_module(f"factories.agents.swarm.agentes.{name}")
 
 
+def validate_run(name: str | None) -> None:
+    """--run é só o nome de uma pasta dentro de <campanha>/runs: nunca um caminho."""
+    if not name:
+        return
+    raw = str(name)
+    p = Path(raw)
+    if p.is_absolute() or p.drive or ".." in p.parts or "/" in raw or "\\" in raw:
+        raise SystemExit(f"--run não aceita caminho ({raw!r}); use só o nome da pasta em <campanha>/runs (sem '/' ou '..')")
+
+
 def find_run(c: Campaign, name: str | None = None, new: bool = False) -> Path:
     if name:
+        validate_run(name)
         d = c.runs / name
         if not d.is_dir():
             raise SystemExit(f"run {name!r} não existe em {c.runs}")
@@ -97,12 +108,12 @@ def fingerprint(phase: dict, mod, params: dict, units_key: str, ups: dict, apps:
     return fp, prompts
 
 
-def _params(graph: dict, phase: dict, c: Campaign | None = None) -> dict:
+def _params(graph: dict, phase: dict, c: Campaign | None = None, t_min: float | None = None) -> dict:
     """params globais do swarm.json (+ sobrescritas da CAMPANHA: t_min, aliases, peso_60s, bloco `swarm`) + os da fase."""
     base = graph.get("params", {})
     if c is not None:
         from core import campaign_cfg
-        base = campaign_cfg.swarm_params(c, base)
+        base = campaign_cfg.swarm_params(c, base, t_min=t_min)
     return {**base, **phase.get("params", {})}
 
 
@@ -125,7 +136,7 @@ def _deps(run: Path, graph: dict, phase: dict):
     return ups, apps, None
 
 
-def status(c: Campaign, episode: str, run: Path, graph: dict) -> list[dict]:
+def status(c: Campaign, episode: str, run: Path, graph: dict, t_min: float | None = None) -> list[dict]:
     from core.units_index import units_for
     ures, _ = units_for(c, episode)
     rows = []
@@ -139,7 +150,7 @@ def status(c: Campaign, episode: str, run: Path, graph: dict) -> list[dict]:
             row["estado"] = "bloqueada" if block else ("opcional (--with)" if p.get("optional") else "pendente")
             row["motivo"] = block
         else:
-            fp = fingerprint(p, mod, _params(graph, p, c), ures.key, ups, apps)[0] if block is None else None
+            fp = fingerprint(p, mod, _params(graph, p, c, t_min), ures.key, ups, apps)[0] if block is None else None
             row["estado"] = "feita" if fp == ph["input_sha1"] else ("desatualizada" if block is None else "feita (entrada bloqueada)")
             row["requisicoes"], row["modelos"] = ph.get("requests"), ph.get("models")
             if p.get("gate"):
@@ -148,7 +159,7 @@ def status(c: Campaign, episode: str, run: Path, graph: dict) -> list[dict]:
     return rows
 
 
-def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog: dict, routing: dict, until: str | None = None, log=print, with_optional: tuple = ()) -> dict:
+def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog: dict, routing: dict, until: str | None = None, log=print, with_optional: tuple = (), t_min: float | None = None) -> dict:
     from core.units_index import units_for
     from factories import stages  # noqa: F401  (registra o estágio units)
     from .agentes.common import Ctx
@@ -158,7 +169,7 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
         raise SystemExit(f"--until {until!r} desconhecida; fases: {names}")
     spent_total, stopped = 0, None
     for p in graph["phases"]:
-        pid, mod, params = p["id"], agent_module(p["agent"]), _params(graph, p, c)
+        pid, mod, params = p["id"], agent_module(p["agent"]), _params(graph, p, c, t_min)
         if p.get("optional") and pid not in with_optional:
             log(f"[{pid}] opcional: pulada (use --with {pid})")
             continue
@@ -195,7 +206,7 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
                 ctx = Ctx(c, idx, ures.key, episode, client, catalog, routing, dict(params), inputs={k: v["data"] for k, v in ups.items()}, run_dir=run)
                 write_text(_gate_md(run, pid), mod.gate_md(ctx, ph["data"]))
             stopped = stopped or f"portão {pid!r}"
-            log(f"PORTÃO {pid}: leia {_gate_md(run, pid)} e rode `app/run.py swarm-approve {pid}` (depois `swarm-run` de novo); fases com soft_gate seguem em modo provisório")
+            log(f"PORTÃO {pid}: leia {_gate_md(run, pid)} e rode `clippia swarm-approve {pid}` (depois `swarm-run` de novo); fases com soft_gate seguem em modo provisório")
             if until == pid:
                 break
             continue

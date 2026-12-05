@@ -25,7 +25,7 @@ def _setup(a, need_catalog: bool = True):
     cache = c.cache_dir / "llm"
     catalog = llm_catalog.load(cache)
     if need_catalog and not catalog:
-        raise SystemExit("catálogo em cache ausente: rode `app/run.py llm-models-refresh` primeiro")
+        raise SystemExit("catálogo em cache ausente: rode `clippia llm-models-refresh` primeiro")
     key = llm_client.get_setting("OPENROUTER_API_KEY", env_path=ENV_PATH)
     budget = Budget(cache, session_limit=getattr(a, "session_limit", 150))
     client = llm_client.LLMClient(

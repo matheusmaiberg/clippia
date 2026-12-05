@@ -6,18 +6,21 @@
   "entradas": [
     "units/1 (cache)",
     "runs/candidatos_pre.json (legado)",
-    "runs/<id>/llm_raw.json (LLM)"
+    "runs/<id>/llm_raw.json (LLM)",
+    "transcricao/audio/<episodio>.wav (motor de áudio)"
   ],
   "saidas": [
     "runs/<id>/moments.json",
     "runs/<id>/prompt.md",
     "runs/<id>/llm_input.md",
+    ".cache/audio_signals/<chave>.json",
     "runs/registro.jsonl"
   ],
   "versao": "1",
   "comandos": [
     "find",
     "llm-prepare",
-    "llm-ingest"
+    "llm-ingest",
+    "signals"
   ]
 }

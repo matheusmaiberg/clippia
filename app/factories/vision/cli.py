@@ -4,10 +4,13 @@ Sem LLM, sem rede, sem gerar mídia — o modelo só devolve coordenadas. O `cli
 """
 from __future__ import annotations
 
+import re
+
 from core import log as logevt
 from core.atomicio import read_json, write_json
 from core.cliargs import add_campaign_args
 from core.paths import Campaign
+from core.settings import load as settings
 
 
 def cmd_faces(a) -> None:
@@ -15,12 +18,13 @@ def cmd_faces(a) -> None:
     from . import face
 
     c = Campaign.find(a.campaign)
-    out_dir = c.root / "cuts" / a.clip
-    spec_path = out_dir / "clip.json"
+    if not re.fullmatch(r"C\d+", str(a.clip)):
+        raise SystemExit(f"--clip deve ser um id C## (ex.: C24); veio {a.clip!r}")
+    out_dir = c.cortes / a.clip
+    metadados = out_dir / settings().naming.clipes["metadados"]
+    spec_path = metadados / "clip.json"
     if not spec_path.exists():
-        spec_path = out_dir / "_fontes" / "clip.json"
-    if not spec_path.exists():
-        raise SystemExit(f"clip {a.clip} não encontrado em {out_dir}")
+        raise SystemExit(f"clip {a.clip} não encontrado em {metadados}")
     spec = read_json(spec_path)
     recipe = R.load(a.recipe or spec.get("recipe", "gaming/split-uefn"))
     fr = recipe.get("framing", {})
@@ -54,7 +58,7 @@ def cmd_faces(a) -> None:
         "amostras": samples,
         "avisos": warns,
     }
-    out = out_dir / "_fontes" / "faceboxes.json"
+    out = metadados / "faceboxes.json"
     write_json(out, doc, indent=1)
     if a.write:
         spec["cameras"] = windows

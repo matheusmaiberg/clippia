@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 
 from core.atomicio import write_json
+from core.paths import ASSETS_ROOT
 
 API = "https://commons.wikimedia.org/w/api.php"
 UA = {"User-Agent": "clipping-assets/0.2 (projeto pessoal; matheuhsr@gmail.com)"}
@@ -41,6 +42,9 @@ def search(query: str, limit: int = 50, offset: int = 0) -> list[dict]:
 
 
 def fetch(query: str, dest: Path, max_n: int, must: str = "", min_w: int = 700, pages: int = 3, allow_by: bool = False) -> list[Path]:
+    dest = Path(dest)
+    if not dest.is_relative_to(ASSETS_ROOT):
+        raise SystemExit(f"assets-fetch só escreve dentro de content/assets/ ({dest})")
     dest.mkdir(parents=True, exist_ok=True)
     got: list[Path] = []
     seen_titles = {json.loads(f.read_text(encoding="utf-8")).get("fonte", {}).get("titulo") for f in dest.glob("*.meta.json")}
