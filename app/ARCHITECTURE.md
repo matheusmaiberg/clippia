@@ -39,7 +39,7 @@ Primeira rodada (2026-11-30): descoberta de momentos **só por texto**, sem edi�
 | `stages` | units, align | `stages/cli.py` |
 | `assets` | assets-scan, assets-check, assets-find, assets-fetch | `assets/cli.py` |
 | `reference` | ref-add, ref-analyze, ref-style | `reference/cli.py` + `reference/reference.py` |
-| `edit` | clip, render, seams, clip-score | `edit/cli.py` (+ `helpers.py`: pré-voo e scorecard; o motor e os dados na mesma pasta) |
+| `edit` | clip, render, seams, clip-score, post-seo | `edit/cli.py` (+ `helpers.py`: pré-voo e scorecard; o motor e os dados na mesma pasta) |
 | `audit` | clip-audit | `audit/cli.py` + `audit/audit.py` (agrega pré-voo/score/spec em `errors/1`) |
 | `transcribe` / `cutout` / `inspecao` | transcribe / cutout / words | `<nome>/cli.py` |
 | `agents/models` | llm-models-refresh, llm-ping, prompts-check, llm-budget, llm-task-smoke | `factories/agents/models/` (grupo `agents`: subpasta = factory, módulo `factories.agents.<nome>`) |
@@ -151,12 +151,12 @@ app/
   tests/                  unittest (stdlib): app/run.py test  (golden/: filtros aprovados, NÃO mudar; test_arquitetura.py guarda as camadas)
   factories/              o pacote Python das factories (cada pasta: factory.json + cli.py + código)
     stages/               units.py, align.py + cli.py: comandos units, align
-    moments/              windows, features, heuristic (B), legacy (A), llm (C; prompt em app/prompts/) + cli.py: find, llm-prepare, llm-ingest
+    moments/              windows, features, heuristic (B), legacy (A), mining (frases: R1–R11), llm (C; prompt em app/prompts/) + cli.py: find, llm-prepare, llm-ingest
     eval/                 metrics, silver (gabarito prata), blind (julgamento cego e rótulos) + cli.py: eval, blind, score
     assets/               manifest.py (biblioteca de elementos, ver abaixo), meta, commons + cli.py: assets-*
     reference/            reference.py (referências de estilo) + cli.py: ref-*
-    edit/                 FÁBRICA DE EDIÇÃO (ver seção abaixo): cli.py + helpers.py (clip, render, seams, clip-score) e o motor:
-                          recipe timeline captions graph camera resolve post render preflight seams scorecard compliance people cards advanced sfx_bus
+    edit/                 FÁBRICA DE EDIÇÃO (ver seção abaixo): cli.py + helpers.py (clip, render, seams, clip-score, post-seo) e o motor:
+                          recipe timeline captions graph camera resolve post render preflight seams scorecard compliance people cards advanced sfx_bus seo
       recipes/<tipo>/<nome>/recipe.json    o formato (podcasts/standard, split, split-cards, advanced-papel...)
     vision/               face.py + cli.py (faces): detecção LOCAL de rosto (MediaPipe, modelo versionado), contrato faceboxes/1
     transcribe/ cutout/ inspecao/   comandos transcribe, cutout, words
