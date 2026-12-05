@@ -58,12 +58,13 @@ def _line(ws: list[dict], spec: dict, tl: Timeline, names: dict[float, str]) -> 
             "text": " ".join(w["w"].strip() for w in ws), "words": ws}
 
 
-def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], window_s: float = 12.0) -> list[dict]:
+def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], window_s: float = 12.0, policy=None) -> list[dict]:
     """Achados: [{nivel: 'ERRO'|'AVISO', codigo, t, msg}]. ERRO = não renderizar sem decisão humana."""
     out: list[dict] = []
     named: list[tuple[float, str]] = [(0.0, pid) for pid, _ in people.overlay_mentions(overlay, registry)]
-    from .scorecard import GUEST_NAMES                         # o convidado também é pessoa nomeada (fala ou tela), mesmo fora do registro de fotos
-    if any(g in " ".join(people.tok(" ".join(overlay))) for g in GUEST_NAMES):
+    from .scorecard import guest_names
+    gnames = guest_names(policy)
+    if any(g in " ".join(people.tok(" ".join(overlay))) for g in gnames):
         named.append((0.0, "convidado"))
     pron_seen = False
     for ln in script:
@@ -78,7 +79,7 @@ def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], 
                         line_named.append((k, k + len(nt), pid))
                         if pid not in {x for _, x in named}:
                             named.append((ln["t"], pid))
-        if any(g in " ".join(toks) for g in GUEST_NAMES) and "convidado" not in {x for _, x in named}:
+        if any(g in " ".join(toks) for g in gnames) and "convidado" not in {x for _, x in named}:
             named.append((ln["t"], "convidado"))
         distinct = {pid for t, pid in named if t <= ln["t"] + 0.01}
         # "I haven't spoken to Joshua, but he..." tem o antecedente na própria frase: não é ambíguo.

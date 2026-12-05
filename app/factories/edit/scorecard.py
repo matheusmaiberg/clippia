@@ -19,7 +19,19 @@ PAUSE_S = 0.35
 SETUP_OPENERS = re.compile(r"^(?:so|and|then|well|like|i was|we kind of|yeah|um|uh)\b", re.I)
 EXTREME = {"never", "always", "every", "worst", "best", "hardest", "biggest", "greatest", "nobody", "everybody", "only", "first", "last", "most", "ever", "insane", "crazy"}
 CONFLICT = {"not", "no", "never", "nobody", "nothing", "without", "refused", "fought", "fight", "lost", "won", "beat", "knocked", "cussed", "yelled", "told", "said"}
-GUEST_NAMES = ("shannon briggs", "shannon", "briggs")        # convidado da campanha atual: nomeá-lo na fala ou na tela é sujeito do gancho
+def guest_names(policy=None) -> tuple[str, ...]:
+    """Nomes do convidado/apresentadores da campanha atual (sem hardcode global)."""
+    if policy is not None and getattr(policy, "falantes", ()):
+        out = []
+        for f in policy.falantes:
+            name = str(f).lower().strip()
+            if name:
+                out.append(name)
+                parts = name.split()
+                if len(parts) > 1:
+                    out.extend(parts)
+        return tuple(dict.fromkeys(out))
+    return ()
 QUOTE = re.compile(r"\b(?:she|he|they|i)\s+(?:was like|said|told me)\b", re.I)
 
 
@@ -46,7 +58,7 @@ def hook_text(ws: list[dict], until: float = 3.0) -> str:
     return " ".join(w["w"] for w in ws if w["s"] < until)
 
 
-def hook_features(text: str, overlay: list[str] | None = None, registry: dict | None = None) -> list[str]:
+def hook_features(text: str, overlay: list[str] | None = None, registry: dict | None = None, policy=None) -> list[str]:
     """Traços de gancho nos 3 s iniciais (fala + texto de tela). Determinístico; 'sujeito' = nome de pessoa conhecida na fala ou na tela."""
     toks = people.tok(text)
     feats = []
@@ -65,9 +77,10 @@ def hook_features(text: str, overlay: list[str] | None = None, registry: dict | 
     if any(people.tok(n) and " ".join(people.tok(n)) in spoken for p in reg.values() for n in p["nomes"]):
         feats.append("sujeito_falado")
     screen = " ".join(people.tok(" ".join(overlay or [])))
-    if any(g in spoken for g in GUEST_NAMES) and "sujeito_falado" not in feats:
+    gnames = guest_names(policy)
+    if any(g in spoken for g in gnames) and "sujeito_falado" not in feats:
         feats.append("sujeito_falado")
-    if overlay and (people.overlay_mentions(overlay, reg) or any(g in screen for g in GUEST_NAMES)):
+    if overlay and (people.overlay_mentions(overlay, reg) or any(g in screen for g in gnames)):
         feats.append("sujeito_tela")
     return feats
 
