@@ -27,7 +27,7 @@ REFERENCIAS_INTERNAS = {          # trecho -> o que o espectador precisa saber p
     "rumble in the jungle": "luta Ali x Foreman (1974)", "thrilla": "luta Ali x Frazier", "the greatest": "apelido do Muhammad Ali",
 }
 OPENERS = re.compile(r"^(?:and|but|so|because|which|then|yeah|well|like|or)\b", re.I)
-DEFAULT_SPEAKERS = {960.0: "BRIGGS", 750.0: "ZACH"}
+DEFAULT_SPEAKERS = {}
 
 
 def speaker_at(cameras: list[list[float]], t: float, names: dict[float, str]) -> str:

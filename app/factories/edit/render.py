@@ -552,6 +552,12 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
         if ometa.get("nivel_entregue") != "N2":
             warns.append(f"interlúdios caíram para {ometa['nivel_entregue']}: {ometa.get('erro', '')[:120]}")
     pr = probe_video(src)
+    if "split" in recipe.get("name", "").lower() and pr["w"] < pr["h"]:
+        raise SystemExit(
+            f"ERRO: A receita {recipe.get('name')!r} espera um vídeo-fonte horizontal (16:9, source_w > source_h), "
+            f"mas a fonte fornecida é vertical (9:16, {pr['w']}x{pr['h']}). "
+            f"Use uma receita vertical (ex.: podcasts/simple-title ou simples)."
+        )
     plan = graph.build(recipe, spec, tl, src, ass_name, wm, pops, sfx, spec.get("cameras", []), photos, vclips, ovl,
                        src_w=pr["w"], src_h=pr["h"])
     write_text(fonts / f"{rn}.filter.txt", plan.filter)

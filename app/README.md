@@ -69,7 +69,7 @@ clippia blind <run_id> <run_id> <run_id>   # notas em runs/blind_*/julgamento_ce
 clippia score --blind <pasta blind_*>
 ```
 
-Campanha padrão: `Double Coverage` (`--campaign` e `--episode` para outras).
+Campanha padrão definida em settings/campaigns.yaml ou via `--campaign` (cada campanha é independente).
 
 Edição (ver ARCHITECTURE.md, seção "Fábrica de edição"):
 

@@ -24,7 +24,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
 
     policy = policy or FilePolicy().load(c)
     cams = c.cameras / "cameras.json"
-    names = {float(v["cx"]): v.get("speaker", k).upper() for k, v in read_json(cams).items() if v.get("kind") != "ad"} if cams.exists() else {float(recipe.get("framing", {}).get("default_cx", 960.0)): (list(policy.falantes)[0] if policy.falantes else preflight.DEFAULT_SPEAKERS.get(960.0, "BRIGGS"))}
+    names = {float(v["cx"]): v.get("speaker", k).upper() for k, v in read_json(cams).items() if v.get("kind") != "ad"} if cams.exists() else {float(recipe.get("framing", {}).get("default_cx", 960.0)): (list(policy.falantes)[0] if policy.falantes else "?")}
     tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
     script = preflight.build_script(spec, words, tl, names)
     from factories.edit import compliance, scorecard
