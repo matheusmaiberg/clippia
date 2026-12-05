@@ -17,8 +17,8 @@ from . import audit
 
 
 def _cfg(c: Campaign) -> dict[str, Any]:
-    p = c.config("campanha.json")
-    return read_json(p) if p.exists() else {}
+    from core import campaign_cfg
+    return campaign_cfg.load(c)
 
 
 def _input(c: Campaign, value: str, flag: str) -> Path | None:

@@ -57,8 +57,8 @@ def _save_run(c: Campaign, run_dir: Path, units_res, method: dict, moments: list
 # `resolve_t_min` é reexportado de core.policy para não quebrar callers de moments.cli.
 def _subjects(c: Campaign) -> list[str]:
     """Nomes da campanha para o gancho (falantes + aliases). Nenhum modelo envolvido."""
-    cfg_p = c.config("campanha.json")
-    cfg = read_json(cfg_p) if cfg_p.is_file() else {}
+    from core import campaign_cfg
+    cfg = campaign_cfg.load(c)
     vals = list(cfg.get("falantes") or [])
     aliases = cfg.get("speaker_aliases") or {}
     vals += list(aliases.values()) if isinstance(aliases, dict) else []
