@@ -47,3 +47,6 @@ desktop.ini
 # ---------------------------------------------------------------- Claude Code (skills do projeto ficam versionadas; config local não)
 .claude/settings.local.json
 .claude/**/*.local.*
+
+# saída gerada pelo teste de paridade ffmpeg (MP4 de ~50 MB cada)
+app/tests/parity_out/
