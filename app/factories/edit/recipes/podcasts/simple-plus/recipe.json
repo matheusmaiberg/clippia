@@ -2,7 +2,7 @@
   "schema": "recipe/1",
   "name": "podcasts/simple-plus",
   "version": 1,
-  "descricao": "LAB. Simple + riser no início + B-roll em tela cheia com entrada deslizante e swoosh (spec.broll) + trilha com ducking sob a voz (spec.music). Sem hook, zoom, pop, interlúdios. Fonte 16:9.",
+  "descricao": "LAB. Simple + riser no início + B-roll em tela cheia com entrada deslizante e swoosh (spec.broll) + trilha com ducking sob a voz (spec.music). Face tracking (tracking.enabled: o quadro segue o nariz). Sem hook, zoom, pop, interlúdios. Fonte 16:9.",
   "canvas": {
     "w": 1080,
     "h": 1920,
@@ -115,5 +115,26 @@
     "volume": 0.18,
     "fade_s": 1.5,
     "start_s": 0
+  },
+  "tracking": {
+    "enabled": true,
+    "detector": "mediapipe-blaze-full",
+    "alvo": "nariz",
+    "amostra_fps": 0,
+    "min_score": 0.5,
+    "max_buraco_s": 0.5,
+    "outlier": {
+      "janela": 3,
+      "n": 3.0
+    },
+    "suavizacao": {
+      "tipo": "gauss",
+      "sigma_s": 0.33
+    },
+    "vmax_px_s": 96,
+    "zona_morta_px": 0,
+    "rdp_eps_px": 2.0,
+    "corte_scene": 0.08,
+    "multirosto": "camera"
   }
 }

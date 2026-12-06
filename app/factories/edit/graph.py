@@ -20,11 +20,69 @@ class Plan:
     audio_label: str = "[ca]"
 
 
+def track_expr(keys: list[list[float]]) -> str:
+    """Chaves `[t, cx]` (t na linha concatenada pré-speed, cx em px da fonte) -> expressão linear por trechos em `t`.
+    Árvore BINÁRIA de `if(lt(t,..))`: profundidade log2(n) (o ffmpeg quebra com ~98 `if` encadeados) e avaliação O(log n) por frame.
+    Dois pontos no mesmo `t` = degrau seco (corte de plano). Fora do intervalo das chaves, segura o valor da ponta."""
+    segs = [(a[0], b[0], a[1], b[1]) for a, b in zip(keys, keys[1:]) if b[0] > a[0]]
+    if not segs:
+        return f"{keys[0][1]:g}" if keys else "0"
+
+    def leaf(sg) -> str:
+        t0, t1, x0, x1 = sg
+        return f"{x0:g}+({x1 - x0:g})*clip((t-{t0:g})/{t1 - t0:g},0,1)" if x1 != x0 else f"{x0:g}"
+
+    def node(lo: int, hi: int) -> str:
+        if hi - lo == 1:
+            return leaf(segs[lo])
+        m = (lo + hi) // 2
+        return f"if(lt(t,{segs[m][0]:g}),{node(lo, m)},{node(m, hi)})"
+
+    return node(0, len(segs))
+
+
+def _step_tree(default: float, wins: list[tuple[float, float, float]]) -> str:
+    """Valor constante por janela `(t0, t1, v)` (disjuntas, ordenadas) em árvore balanceada; fora das janelas = `default`."""
+    pts: list[tuple[float, float, float]] = []
+    prev = None
+    for t0, t1, v in wins:
+        if prev is not None and t0 > prev:
+            pts.append((prev, t0, default))
+        pts.append((t0, t1, v))
+        prev = t1
+
+    def node(lo: int, hi: int) -> str:
+        if hi - lo == 1:
+            return f"{pts[lo][2]:g}"
+        m = (lo + hi) // 2
+        return f"if(lt(t,{pts[m][0]:.3f}),{node(lo, m)},{node(m, hi)})"
+
+    if not pts:
+        return f"{default:g}"
+    return f"if(lt(t,{pts[0][0]:.3f}),{default:g},if(lt(t,{pts[-1][1]:.3f}),{node(0, len(pts))},{default:g}))"
+
+
+BIG_CAMERAS = 40    # acima disso o `if` encadeado de `camera_exprs` chega perto do limite de ~97 níveis do ffmpeg: usa a árvore balanceada
+
+
 def camera_exprs(default_cx: float, default_cy: float, cameras: list[list[float]], tl: Timeline) -> tuple[str, str]:
     """Centro x/y por plano: if() aninhado, tempos convertidos de origem para a linha concatenada.
     Aceita janelas `[de, ate, cx]` (y fica no padrão) e `[de, ate, cx, cy]` (y segue o rosto, motor de áudio/câmera)."""
     cx = f"{default_cx}"
     cy = f"{default_cy}"
+    if len(cameras) * len(tl.segments) > BIG_CAMERAS:
+        wx: list[tuple[float, float, float]] = []
+        wy: list[tuple[float, float, float]] = []
+        for row in cameras:
+            for (s0, s1), off in zip(tl.segments, tl.offsets):
+                lo, hi = max(row[0], s0), min(row[1], s1)
+                if lo < hi:
+                    wx.append((lo - s0 + off, hi - s0 + off, float(row[2])))
+                    if len(row) > 3:
+                        wy.append((lo - s0 + off, hi - s0 + off, float(row[3])))
+        wx.sort()
+        wy.sort()
+        return _step_tree(float(default_cx), wx), _step_tree(float(default_cy), wy)
     for row in cameras:
         i0, i1, c = row[0], row[1], row[2]
         y = row[3] if len(row) > 3 else None
@@ -138,7 +196,7 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
           pops: list[dict], sfx: list[dict], cameras: list[list[float]], photos: list[dict] | None = None,
           vclips: list[dict] | None = None, overlay: Path | None = None,
           src_w: int | None = None, src_h: int | None = None,
-          broll: list[dict] | None = None, music: dict | None = None) -> Plan:
+          broll: list[dict] | None = None, music: dict | None = None, track: list[list[float]] | None = None) -> Plan:
     cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]
     W, H = cv["w"], cv["h"]
     # Dimensões reais da fonte: se não fornecidas, fallback para source_w da receita + 16:9 (comportamento legado)
@@ -146,6 +204,8 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
     sh = src_h if src_h else round(sw * 9 / 16)
     Z = "1" if zm["amount"] == 0 else f"(1+{zm['amount']}*pow(1-min(t/{zm['duration'] * speed},1),2))"
     cx, cy = camera_exprs(recipe["framing"]["default_cx"], float(recipe.get("layout", {}).get("anchor_y_src", 0.0) or 0.0), cameras, tl)
+    if track:                                             # face tracking: o recorte segue a trajetória do rosto (cameras[] só vale onde não há trajetória)
+        cx = track_expr(track)
     n = len(tl.segments)
     fg: list[str] = []
     inputs: list[list[str]] = []
