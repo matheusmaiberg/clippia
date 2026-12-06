@@ -119,6 +119,10 @@ def _fix_people(idx, people: list[dict]) -> tuple[list[dict], int]:
 
 
 def run(ctx: Ctx) -> dict:
+    import time
+    from core import log as clog
+    clog.step("iniciando episode_map")
+    t0 = time.perf_counter()
     t_min = ctx.params["t_min"]
     excl = blocked_ranges(ctx)
     res = ctx.ask("episode_map", "episode_map", f"# Entrada: {len(ctx.idx)} unidades\n\n{evidence.LEGENDA}\n\n" + units_text(ctx) + "\n", check(ctx.idx), T_MIN=f"{t_min:g}", task="episode_map")
@@ -180,6 +184,9 @@ def run(ctx: Ctx) -> dict:
     brands = [{"name": str(b["name"]), "first_uid": b.get("first_uid") if uid_ok(idx, b.get("first_uid")) else None}
               for b in d.get("brands") or [] if isinstance(b, dict) and b.get("name")]
     cands = [{"u_start": s["u_start"], "u_end": s["u_end"], "why": s["why"], "kind": s["kind"]} for s in stories]
+    dt = time.perf_counter() - t0
+    clog.step(f"episode_map concluído: {len(stories)} histórias, {len(cands)} candidatos")
+    clog.metric("phase_duration_s", round(dt, 3), phase="episode_map", stories=len(stories), candidates=len(cands))
     return {"schema": "episode_map/2", "chapters": d["chapters"], "people": people, "brands": brands, "tone": str(d.get("tone", "")),
             "stories": stories, "candidates": cands, "descartes": stats, "camera_checada": bool(track)}
 

@@ -12,7 +12,7 @@ Saída (critic/2) com riscos nos códigos do pré-voo.
 """
 from __future__ import annotations
 
-from factories.edit import compliance
+from core import compliance
 
 from core.contracts import DUR_MAX, DUR_MIN
 
@@ -149,6 +149,10 @@ def _chunks(xs: list, n: int) -> list[list]:
 
 
 def run(ctx: Ctx) -> dict:
+    import time
+    from core import log as clog
+    clog.step("iniciando critic")
+    t0 = time.perf_counter()
     fin = ctx.inputs["moment_finder"]
     ctx.params["_n_voters"] = len(fin["voters"])
     cands = fin["clusters"][:int(ctx.params.get("top_candidates", 28))]
@@ -200,6 +204,9 @@ def run(ctx: Ctx) -> dict:
                     "verdict": verdict, "justification": just, "risks": risks, "adjust": str(d.get("adjust_nota") or d.get("adjust") or "")[:400], "adjust_struct": adj,
                     "code_risks": [r["code"] for r in cr_code[c["id"]]], "riscos_restaurados": omitted, "verdict_do_arbitro": d["verdict"], "falha_objetiva": fail,
                     "critic_verdict": rv.get("verdict"), "critic_note": str(rv.get("note", ""))[:300], "critic_risks": _risks(rv.get("risks"))})
+    dt = time.perf_counter() - t0
+    clog.step(f"critic concluído: {len(out)} candidatos, {sum(1 for c in out if c['verdict'] == 'aprovado')} aprovados, {sum(1 for c in out if c['verdict'] == 'ajustar')} ajustar")
+    clog.metric("phase_duration_s", round(dt, 3), phase="critic", candidates=len(out), aprovados=sum(1 for c in out if c['verdict'] == 'aprovado'))
     return {"schema": "critic/3", "n_voters": len(fin["voters"]), "critic_model": m1, "arbiter_model": m2, "n_candidatos": len(out),
             "regra_dura": {"candidatos_com_risco_de_codigo": sum(bool(c["code_risks"]) for c in out), "arbitro_omitiu_risco_de_codigo": restored_n,
                            "veredito_rebaixado_pelo_codigo": floored_n, "rejeicoes_convertidas_em_anotacao": conv_n, "rejeitados_por_falha_objetiva": sum(1 for c in out if c["falha_objetiva"])},

@@ -24,7 +24,7 @@ from core.paths import PROJECT_ROOT
 from core.settings import load as settings
 
 from factories.edit import cards as cards_mod
-from factories.edit import compliance
+from core import compliance
 
 from . import episode_map, fit, seo
 from .common import Ctx, script_lines, selected
@@ -501,7 +501,7 @@ def campaign_brief(c) -> str:
                       f"episodio_url: {cfg.get('episodio_url') or '(sem URL: não escreva nenhuma URL)'}"]) + "\n"
 
 
-def dossier(ctx: Ctx, cand: dict, stories: list[dict]) -> str:
+def dossier(ctx: Ctx, cand: dict, stories: list[dict], compliance: dict | None = None) -> str:
     m, idx = cand["moment"], ctx.idx
     ks = [k for p in m["parts"] for k in part_indices(idx, p)] if m.get("parts") else list(range(*[idx.pos[m["u_start"]], idx.pos[m["u_end"]] + 1]))
     lo, hi = min(ks), max(ks)
@@ -510,7 +510,15 @@ def dossier(ctx: Ctx, cand: dict, stories: list[dict]) -> str:
          f"hook falado: «{m['hook']}» | título de trabalho do finder: {m.get('title', '-')} | motivo: {m.get('reason', '')}",
          "ficha(s) da história:"] + [f"  {f}" for f in fichas or ["  (sem ficha)"]]
     L += [f"riscos já apontados pelo crítico: {[(r['code'], r['detail'][:90]) for r in cand.get('risks', [])] or 'nenhum'}",
-          f"ajuste pedido pelo crítico: {cand.get('adjust') or '-'}", "ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m)]
+          f"ajuste pedido pelo crítico: {cand.get('adjust') or '-'}"]
+    if compliance:
+        erros = compliance.get("erros", [])
+        avisos = compliance.get("avisos", [])
+        if erros:
+            L.append(f"compliance_check ERROS (não renderizar sem resolver): {[(e['code'], e['msg'][:90]) for e in erros]}")
+        if avisos:
+            L.append(f"compliance_check AVISOS: {[(a['code'], a['msg'][:90]) for a in avisos]}")
+    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m)]
     return "\n".join(L)
 
 
@@ -529,22 +537,38 @@ def rank_key(c: dict, pk: dict) -> tuple:
 
 
 def run(ctx: Ctx) -> dict:
+    import time
+    from core import log as clog
+    clog.step("iniciando creator")
+    t0 = time.perf_counter()
     from factories.edit import recipe as R
     fitd = ctx.inputs["fit"]
     cands = fitd["candidates"]
     mp = ctx.inputs["episode_map"]
     recipe = R.load(RECIPE)
+    
+    # Carregar resultados do compliance_check
+    compliance_data = ctx.inputs.get("compliance_check", {})
+    compliance_by_id = {c["id"]: c for c in compliance_data.get("candidates", [])}
+    
     if not cands:
         return {"schema": "creator/1", "provisional": fitd["provisional"], "packages": [], "drafts": [], "n_requisicao_ia": 0}
     ids = [c["id"] for c in cands]
     head = campaign_brief(ctx.c) + "\n" + episode_map.brief(mp) + "\n"
-    user = head + "\n# Candidatos\n\n" + "\n\n".join(dossier(ctx, c, mp.get("stories") or []) for c in cands) + "\n"
+    user = head + "\n# Candidatos\n\n" + "\n\n".join(dossier(ctx, c, mp.get("stories") or [], compliance_by_id.get(c["id"])) for c in cands) + "\n"
     res = ctx.ask("creator", "creator", user, _validate(ids), task="pacotes")
     raw = {x["id"]: x for x in res.data["packages"] if isinstance(x, dict) and x.get("id") in ids}
     out, envs = [], {}
     for c in cands:
         env = Env(ctx, c["moment"], recipe)
         pk = clean_package(raw.get(c["id"], {}), env, evidence_for(ctx, env, mp))
+        # Adicionar achados de compliance do momento
+        comp = compliance_by_id.get(c["id"], {})
+        pk["compliance_moment"] = {
+            "erros": comp.get("erros", []),
+            "avisos": comp.get("avisos", []),
+            "tem_erro": comp.get("tem_erro", False),
+        }
         out.append({"id": c["id"], "verdict": c["verdict"], "dur": c["moment"].get("dur"), **pk, "draft": None})
         envs[c["id"]] = env
     # rascunhos: os melhores com pacote completo e pré-voo SEM ERRO (tenta o próximo da fila quando um reprova)
@@ -576,5 +600,8 @@ def run(ctx: Ctx) -> dict:
         p["cards_final"], p["interludes_final"] = pk["cards"], pk["interludes"]
         if ok:
             drafts.append({"id": p["id"], "segment_id": cid, "spec": str(spec_path), "preflight_md": pf["preflight_md"], "avisos": pf["avisos"]})
+    dt = time.perf_counter() - t0
+    clog.step(f"creator concluído: {len(cands)} candidatos, {len(queue)} pacotes completos, {len(drafts)} rascunhos OK")
+    clog.metric("phase_duration_s", round(dt, 3), phase="creator", candidatos=len(cands), pacotes=len(queue), rascunhos=len(drafts))
     return {"schema": "creator/1", "provisional": fitd["provisional"], "model": res.model, "n_candidatos": len(cands), "n_pacotes_completos": len(queue),
             "n_rascunhos_ok": len(drafts), "packages": out, "drafts": drafts}

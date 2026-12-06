@@ -113,6 +113,10 @@ def finder_input(ctx: Ctx, t_min: float, excl: list[tuple[float, float]]) -> str
 
 
 def run(ctx: Ctx) -> dict:
+    import time
+    from core import log as clog
+    clog.step("iniciando moment_finder")
+    t0 = time.perf_counter()
     n = int(ctx.params.get("voters", 3))
     ranked = ctx.ranked("moments_discover")
     voters = ranked[:n]                                              # os N primeiros modelos DISTINTOS do roteador
@@ -136,8 +140,11 @@ def run(ctx: Ctx) -> dict:
         except LLMError as e:
             return vi, None, e, time.perf_counter() - t0
 
-    with ThreadPoolExecutor(max_workers=n) as ex:
+    ex = ThreadPoolExecutor(max_workers=n)
+    try:
         results = sorted((f.result() for f in [ex.submit(vote, vi) for vi in range(n)]), key=lambda r: r[0])
+    finally:
+        ex.shutdown(wait=False)
     info, votes, used = [], [], set()
     for vi, res, err, dt in results:
         m = voters[vi]
@@ -218,5 +225,8 @@ def run(ctx: Ctx) -> dict:
               "acoes": [{"cluster": c["id"], **a} for c in out for a in c["pregate"].get("acoes", [])]}
     metrics = {"votos_recebidos": rec, "votos_validos": val, "pct_validos": round(val / rec, 3) if rec else 0.0, "descartes": desc,
                "dur_candidatos": sorted(round(c["dur"]) for c in out), "n_entre_50_60": sum(50 <= c["dur"] <= 60 for c in out)}
+    dt = time.perf_counter() - t0
+    clog.step(f"moment_finder concluído: {len(out)} clusters, {val} votos válidos")
+    clog.metric("phase_duration_s", round(dt, 3), phase="moment_finder", clusters=len(out), valid_votes=val)
     return {"schema": "finder/2", "voters": info, "n_voters_ok": sum(1 for i in info if i["validos"]), "n_raw": len(votes) - len(heur), "metrics": metrics,
             "heuristic": {"n": len(heur), "exclui": evidence.exclude_ranges(ctx.c)}, "pregate": pg_sum, "clusters": out}

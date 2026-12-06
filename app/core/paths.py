@@ -72,7 +72,12 @@ class Campaign:
         if len(unicos) != 1:
             lista = "".join(f"\n  - {h}" for h in unicos)
             raise SystemExit(f"campanha '{name}': {len(unicos)} resultados{lista}")
-        return cls(unicos[0])
+        # Validar que o caminho está dentro de uma das raízes configuradas
+        root_paths = roots()
+        chosen = unicos[0]
+        if not any(chosen.is_relative_to(r) for r in root_paths):
+            raise SystemExit(f"campanha '{name}': caminho {chosen} não está dentro das raízes configuradas {root_paths}")
+        return cls(chosen)
 
     @property
     def name(self) -> str:

@@ -14,8 +14,8 @@ VERSION = "1"
 PROMPTS = ["rules_reviewer"]
 
 
-def code_findings(cand: dict, pk: dict) -> list[dict]:
-    """O que o código já mediu: riscos de código do critic + ERRO/AVISO do pré-voo do rascunho (se houver) + descartes por regra no pacote."""
+def code_findings(cand: dict, pk: dict, compliance: dict | None = None) -> list[dict]:
+    """O que o código já mediu: riscos de código do critic + ERRO/AVISO do pré-voo do rascunho (se houver) + descartes por regra no pacote + compliance_check do momento."""
     out = [{"code": r["code"], "detail": r["detail"], "where": "roteiro", "source": "codigo", "nivel": "ERRO"} for r in cand.get("risks", []) if r.get("source") == "codigo"]
     dr = (pk.get("draft") or {}).get("preflight") or {}
     for nivel, key in (("ERRO", "erros"), ("AVISO", "avisos")):
@@ -26,6 +26,11 @@ def code_findings(cand: dict, pk: dict) -> list[dict]:
         if any(k in d["motivo"] for k in ("marca", "IA", "japon", "literal")):
             out.append({"code": "marca_no_texto" if "marca" in d["motivo"] else "outro", "detail": f"pacote: {d['campo']} descartado: {d['motivo'][:160]}", "where": d["campo"],
                         "source": "codigo", "nivel": "AVISO"})
+    # Incluir achados do compliance_check do momento
+    if compliance:
+        for nivel, key in (("ERRO", "erros"), ("AVISO", "avisos")):
+            for f in compliance.get(key, []):
+                out.append({"code": f["code"], "detail": f["msg"], "where": "compliance_check", "source": "codigo", "nivel": nivel})
     return out
 
 
@@ -74,11 +79,16 @@ def block(ctx: Ctx, cand: dict, pk: dict, code: list[dict]) -> str:
 
 def run(ctx: Ctx) -> dict:
     crt, fitd = ctx.inputs["creator"], ctx.inputs["fit"]
+    
+    # Carregar resultados do compliance_check
+    compliance_data = ctx.inputs.get("compliance_check", {})
+    compliance_by_id = {c["id"]: c for c in compliance_data.get("candidates", [])}
+    
     byid = {c["id"]: c for c in fitd["candidates"]}
     pks = [p for p in crt["packages"] if p["completo"] and p["id"] in byid]
     if not pks:
         return {"schema": "rules_review/1", "provisional": crt["provisional"], "reviews": [], "n_ia": 0}
-    codes = {p["id"]: code_findings(byid[p["id"]], p) for p in pks}
+    codes = {p["id"]: code_findings(byid[p["id"]], p, compliance_by_id.get(p["id"])) for p in pks}
     ids = [p["id"] for p in pks]
     user = episode_map.brief(ctx.inputs["episode_map"]) + "\n# Candidatos com pacote\n\n" + "\n\n".join(block(ctx, byid[p["id"]], p, codes[p["id"]]) for p in pks) + "\n"
     res = ctx.ask("rules_review", "rules_reviewer", user, _validate(ids), task="revisao_de_regras")

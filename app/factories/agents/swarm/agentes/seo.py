@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from factories.edit import compliance
+from core import compliance
 
 CAPTION_MAX, DESC_YT_MIN, DESC_YT_MAX, DESC_YT_ALVO = 150, 300, 2000, 800
 KW_MIN, KW_MAX, KW_CSV_MAX, KW_TERM_MAX, KW_WORDS_MAX = 12, 25, 500, 45, 6

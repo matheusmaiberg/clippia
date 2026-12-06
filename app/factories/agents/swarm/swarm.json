@@ -80,12 +80,22 @@
    ]
   },
   {
+   "id": "compliance_check",
+   "agent": "compliance_check",
+   "capability": null,
+   "inputs": [
+    "episode_map",
+    "fit"
+   ]
+  },
+  {
    "id": "creator",
    "agent": "creator",
    "capability": "creator",
    "inputs": [
     "episode_map",
-    "fit"
+    "fit",
+    "compliance_check"
    ]
   },
   {
@@ -95,6 +105,7 @@
    "inputs": [
     "episode_map",
     "fit",
+    "compliance_check",
     "creator"
    ]
   },
@@ -103,7 +114,8 @@
    "agent": "visual_check",
    "capability": "vision_check",
    "inputs": [
-    "creator"
+    "creator",
+    "compliance_check"
    ],
    "optional": true
   },

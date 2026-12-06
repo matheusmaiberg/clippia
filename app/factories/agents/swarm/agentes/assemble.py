@@ -10,6 +10,10 @@ PROMPTS: list[str] = []
 
 
 def run(ctx: Ctx) -> dict:
+    import time
+    from core import log as clog
+    clog.step("iniciando assemble")
+    t0 = time.perf_counter()
     crit, ap = ctx.inputs["critic"], ctx.approvals["critic"]
     want = ap.get("ids")
     sel = [c for c in crit["candidates"] if (c["id"] in want if want else c["verdict"] in ("aprovado", "ajustar"))]
@@ -28,4 +32,7 @@ def run(ctx: Ctx) -> dict:
     errs = validate_moments_doc(doc, ctx.idx, hook_max=HOOK_MAX_S + HOOK_TOL_S)
     if errs:
         raise SystemExit("moments.json do swarm inválido:\n  " + "\n  ".join(errs))
+    dt = time.perf_counter() - t0
+    clog.step(f"assemble concluído: {len(moments)} moments gerados")
+    clog.metric("phase_duration_s", round(dt, 3), phase="assemble", moments=len(moments))
     return {"schema": "assemble/1", "n_moments": len(moments), "ids": [m["id"] for m in moments], "_files": {"moments.json": doc}}

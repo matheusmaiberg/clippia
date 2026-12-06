@@ -1,6 +1,9 @@
 """Orçamento de requisições ao LLM: teto diário persistente (budget.json, escrita atômica), teto de sessão e limite por minuto.
 
 Cada TENTATIVA de rede conta (retry incluso): o provedor também conta. O arquivo guarda só contagens por dia, nunca chave nem conteúdo.
+
+Budget por campanha (REQ-BGT-03): o arquivo fica em `cache_llm/<campanha>/budget.json`.
+Migração automática na primeira execução: lê o `budget.json` global (se existir) e cria um por campanha copiando os dias.
 """
 from __future__ import annotations
 
@@ -22,17 +25,39 @@ class BudgetExceeded(RuntimeError):
 
 
 class Budget:
-    def __init__(self, cache_llm: Path, daily_limit: int = DAILY_LIMIT, session_limit: int = SESSION_LIMIT, rpm: int = RPM_LIMIT,
+    def __init__(self, cache_llm: Path, campaign: str | None = None, daily_limit: int = DAILY_LIMIT, session_limit: int = SESSION_LIMIT, rpm: int = RPM_LIMIT,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep, today: Callable[[], str] | None = None):
-        self.path = Path(cache_llm) / "budget.json"
+        # Budget por campanha: cache_llm/<campanha>/budget.json
+        # Se campaign é None, usa o global (compatibilidade; não deve acontecer em produção)
+        base = Path(cache_llm)
+        if campaign:
+            base = base / campaign
+            base.mkdir(parents=True, exist_ok=True)
+        self.path = base / "budget.json"
         self.daily_limit, self.session_limit, self.rpm = daily_limit, session_limit, rpm
         self.clock, self.sleep = clock, sleep
         self.today = today or (lambda: date.today().isoformat())
         self.session = 0
         self._stamps: list[float] = []
-        self._lock = threading.Lock()                  # votantes em paralelo (threads) compartilham o mesmo orçamento e o mesmo limite por minuto
+        self._lock = threading.Lock()
+        self._migrated = False
+
+    def _migrate_if_needed(self) -> None:
+        """Migra budget global (cache_llm/budget.json) para por-campanha na primeira execução."""
+        if self._migrated:
+            return
+        self._migrated = True
+        global_path = Path(self.path).parent.parent / "budget.json"
+        if global_path.exists() and not self.path.exists():
+            try:
+                global_data = read_json(global_path)
+                if isinstance(global_data, dict) and "days" in global_data:
+                    write_json(self.path, global_data, indent=1)
+            except Exception:
+                pass  # Se falhar, começa do zero
 
     def _read(self) -> dict:
+        self._migrate_if_needed()
         return read_json(self.path) if self.path.exists() else {"schema": "llm_budget/1", "days": {}}
 
     def used_today(self) -> int:
