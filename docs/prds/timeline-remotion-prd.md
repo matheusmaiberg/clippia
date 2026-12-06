@@ -1,7 +1,7 @@
 # PRD inicial — Sistema de edição de vídeo (Timeline + Remotion + FFmpeg)
 
 **Origem:** escrito pelo usuário com o Claude web (sem acesso ao projeto), 2026-12-06, @Matheus Maiberg.
-**Status:** v0.1, NÃO validado. Tudo é hipótese construída a partir dos problemas vividos com o sistema atual em Python. Antes de implementar, o agente deve dizer se o plano funciona.
+**Status:** REJEITADO como escrito — substituído por render-declarativo-camadas-prd.md; ver timeline-remotion-prd-validacao.md
 
 **Como validar:** para cada seção responder viável / viável com ajustes / não viável, com justificativa; apontar requisitos ausentes, vagos ou contraditórios; checar se o MVP é o menor escopo que resolve os riscos; propor mudanças concretas; responder às perguntas abertas.
 
