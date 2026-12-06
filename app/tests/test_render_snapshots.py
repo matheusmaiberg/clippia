@@ -1,0 +1,67 @@
+"""Rede de proteção do grafo: o filtro e as entradas de cada receita não mudam sem decisão explícita.
+Fixture sintética, sem I/O e sem campanha. Regenerar de propósito: UPDATE_GOLDEN=1 clippia test (e revisar o diff)."""
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from factories.edit import graph, recipe as R  # noqa: E402
+from factories.edit.timeline import Timeline  # noqa: E402
+
+GOLD = Path(__file__).parent / "golden" / "recipes"
+
+
+def recipe_names() -> list[str]:
+    return sorted(p.parent.relative_to(R.RECIPES_ROOT).as_posix() for p in R.RECIPES_ROOT.rglob("recipe.json"))
+
+
+def fixture_plan(name: str) -> graph.Plan:
+    r = R.load(name)
+    tl = Timeline([(10.0, 14.0), (20.0, 26.0)], r["speed"])
+    sw = int(r["canvas"].get("source_w") or 1920)
+    kw: dict = {"src_w": sw, "src_h": round(sw * 9 / 16)}
+    lay = r["layout"]["type"]
+    pops = [{"file": "pop.png", "at": 1.0, "duration": 2.0, "side": "right", "height": 600, "y": 800}] if r["pop"].get("enabled") else []
+    sfx = [{**s, "file": "sfx.mp3"} for s in r["sfx"]]
+    if lay == "split":
+        kw["photos"] = [{"file": "p1.jpg", "start": 1.0, "end": 3.0, "fit": "cover", "focus_x": 0.5, "focus_y": 0.5},
+                        {"file": "p2.png", "start": 3.0, "end": 6.0, "fit": "cutout"}]
+    if lay == "split-video":
+        kw["vclips"] = [{"file": "v.mp4", "start": 1.0, "end": 4.0, "src_start": 30.0, "src_end": 33.0, "crop": [1280, 720, 0, 0]}]
+    if r.get("overlay") or r.get("interludes"):
+        kw["overlay"] = Path("ovl.webm")
+    if (r.get("tracking") or {}).get("enabled"):
+        kw["track"] = [[0.0, 900.0], [4.0, 950.0], [4.0, 1100.0], [10.0, 1050.0]]
+    if (r.get("broll") or {}).get("enabled"):
+        kw["broll"] = [{"file": "b.mp4", "src_start": 5.0, "start": 2.0, "end": 4.0}]
+    if (r.get("music") or {}).get("enabled"):
+        kw["music"] = {"file": "m.mp3", "start_s": 3.0, "volume": 0.18, "fade_s": 1.5}
+    wm = Path("wm.png") if r["watermark"].get("file") else None
+    return graph.build(r, {}, tl, Path("src.mp4"), "x.ass", wm, pops, sfx, [[10.0, 14.0, 900.0], [20.0, 26.0, 1000.0]], **kw)
+
+
+class RecipeSnapshots(unittest.TestCase):
+    def test_cada_receita_tem_filtro_e_entradas_identicos_ao_golden(self):
+        names = recipe_names()
+        self.assertGreaterEqual(len(names), 12)
+        GOLD.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            with self.subTest(receita=name):
+                plan = fixture_plan(name)
+                stem = name.replace("/", "__")
+                f, i = GOLD / f"{stem}.filter.txt", GOLD / f"{stem}.inputs.json"
+                inputs = json.dumps(plan.inputs, ensure_ascii=False, indent=1) + "\n"
+                if os.environ.get("UPDATE_GOLDEN"):
+                    f.write_text(plan.filter, encoding="utf-8", newline="\n")
+                    i.write_text(inputs, encoding="utf-8", newline="\n")
+                self.assertTrue(f.exists(), f"sem golden para {name}: rode UPDATE_GOLDEN=1")
+                self.assertEqual(plan.filter, f.read_text(encoding="utf-8"))
+                self.assertEqual(inputs, i.read_text(encoding="utf-8"))
+                self.assertEqual(plan.audio_label, "[aln]" if "loudnorm" in plan.filter else plan.audio_label)
+
+
+if __name__ == "__main__":
+    unittest.main()
