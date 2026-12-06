@@ -1,0 +1,119 @@
+{
+  "schema": "recipe/1",
+  "name": "podcasts/simple-plus",
+  "version": 1,
+  "descricao": "LAB. Simple + riser no início + B-roll em tela cheia com entrada deslizante e swoosh (spec.broll) + trilha com ducking sob a voz (spec.music). Sem hook, zoom, pop, interlúdios. Fonte 16:9.",
+  "canvas": {
+    "w": 1080,
+    "h": 1920,
+    "fps": 30,
+    "source_w": 1920
+  },
+  "speed": 1.0,
+  "zoom": {
+    "amount": 0,
+    "duration": 0
+  },
+  "framing": {
+    "default_cx": 960
+  },
+  "captions": {
+    "enabled": true,
+    "font": "Arial Black",
+    "size": 96,
+    "margin_v": 520,
+    "outline": 7,
+    "shadow": 2,
+    "words_per_group": 2,
+    "max_chars": 16,
+    "highlight": true,
+    "min_event_s": 0.08,
+    "hold_after_s": 0.6
+  },
+  "hook": {
+    "enabled": false,
+    "size": 77,
+    "bottom_y": 560,
+    "start_s": 0.1,
+    "duration_s": 2.6,
+    "fade_in_ms": 200,
+    "fade_out_ms": 300
+  },
+  "progress_bar": {
+    "enabled": false
+  },
+  "watermark": {
+    "file": "{identity}/logo_topo-esquerdo_1080x1920.png"
+  },
+  "sfx": [
+    {
+      "role": "riser",
+      "file": "{assets}/sons/riser/u_1pruylktlg-riser-7-130957.mp3",
+      "at_s": 0,
+      "volume": 0.6,
+      "skip_s": 1.0
+    }
+  ],
+  "pop": {
+    "enabled": false
+  },
+  "cut_rules": {
+    "pad_start_s": 0.08,
+    "pad_end_s": 0.15,
+    "neighbor_gap_s": 0.02,
+    "filler_max_words": 5,
+    "filler_regex": [
+      "^(you know what i'?m saying)\\??$",
+      "^(you know)\\??$",
+      "^(right)\\??$",
+      "^(yeah)\\.?$",
+      "^(man)\\.?$",
+      "^(uh+|um+)\\.?$"
+    ],
+    "min_total_s": 25,
+    "max_total_s": 60,
+    "lead_trim_max_words": 3,
+    "lead_trim_regex": [
+      "^(let's go|all right|alright|okay|ok|yeah|yes|so|well|man|look|listen|oh|wow|damn)$"
+    ],
+    "lead_trim_words": [
+      "so",
+      "well"
+    ]
+  },
+  "audio": {
+    "edge_fade_s": 0.015,
+    "loudnorm": {
+      "I": -14,
+      "TP": -1.5,
+      "LRA": 11
+    }
+  },
+  "encode": {
+    "preset": "veryfast",
+    "crf": 20,
+    "audio_bitrate": "160k"
+  },
+  "post": {
+    "title_max": 100,
+    "base_tags": [
+      "fortnitecreative"
+    ]
+  },
+  "layout": {
+    "type": "standard"
+  },
+  "broll": {
+    "enabled": true,
+    "in_s": 0.12,
+    "swoosh": "{assets}/sons/whoosh/dragon-studio-simple-whoosh-382724.mp3",
+    "swoosh_volume": 0.7,
+    "swoosh_lead_s": 0.15
+  },
+  "music": {
+    "enabled": true,
+    "volume": 0.18,
+    "fade_s": 1.5,
+    "start_s": 0
+  }
+}
