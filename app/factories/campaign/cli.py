@@ -45,6 +45,12 @@ def register(sub: argparse._SubParsersAction) -> None:
     p_validate.add_argument("--campaign", required=True)
     p_validate.set_defaults(fn=cmd_validate)
 
+    # ics-validate
+    p_ics_validate = sub_cmd.add_parser("ics-validate", help="Valida arquivo ICS (RFC 5545)")
+    p_ics_validate.add_argument("--campaign", required=True)
+    p_ics_validate.add_argument("--input", default="campaign.ics", help="Arquivo ICS (padrão: campaign.ics na pasta documentos)")
+    p_ics_validate.set_defaults(fn=cmd_ics_validate)
+
     # summary
     p_summary = sub_cmd.add_parser("summary", help="Resumo da campanha")
     p_summary.add_argument("--campaign", required=True)
@@ -174,6 +180,27 @@ def cmd_validate(a) -> None:
             print(f"ERRO: {e}")
         raise SystemExit(1)
     print("OK: tracking.md válido")
+
+
+def cmd_ics_validate(a) -> None:
+    c = _get_campaign(a.campaign)
+    from .ics_generator import validate_ics_file
+    from pathlib import Path
+    
+    ics_path = Path(a.input)
+    if not ics_path.is_absolute():
+        # Se não for absoluto, procurar na pasta documentos
+        ics_path = c.documentos / a.input
+    
+    if not ics_path.exists():
+        raise SystemExit(f"Arquivo ICS não encontrado: {ics_path}")
+    
+    errors = validate_ics_file(ics_path)
+    if errors:
+        for e in errors:
+            print(f"ERRO ICS: {e}")
+        raise SystemExit(1)
+    print(f"OK: {ics_path} válido (RFC 5545)")
 
 
 def cmd_summary(a) -> None:

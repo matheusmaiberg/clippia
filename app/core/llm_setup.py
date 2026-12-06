@@ -6,10 +6,10 @@ from .paths import PROJECT_ROOT, Campaign
 ENV_PATH = PROJECT_ROOT / ".env"
 
 
-def make_client(c: Campaign, session_limit: int = 150, timeout: float = 300.0, provider: str = "openrouter"):
+def make_client(c: Campaign, session_limit: int = 150, timeout: float = 300.0, provider: str = "nvidia"):
     """-> (client, catalog, key). Catálogo ausente = erro claro (rode `llm-models-refresh`).
     
-    provider: "openrouter" (padrão, modelos :free) ou "nvidia" (API direta build.nvidia.com)
+    provider: "nvidia" (padrão, API direta build.nvidia.com) ou "openrouter" (modelos :free)
     """
     from . import llm_catalog, llm_client
     from .llm_budget import Budget
@@ -25,7 +25,7 @@ def make_client(c: Campaign, session_limit: int = 150, timeout: float = 300.0, p
         app_title = llm_client.get_setting("NVIDIA_APP_TITLE", "clipping-pipeline", ENV_PATH)
         data_collection = "allow"  # NVIDIA direto não tem essa opção
     else:
-        # OpenRouter (padrão)
+        # OpenRouter (opcional, modelos :free)
         catalog = llm_catalog.load(cache)
         if not catalog:
             raise SystemExit("catálogo em cache ausente: rode `clippia llm-models-refresh` primeiro")
@@ -37,5 +37,5 @@ def make_client(c: Campaign, session_limit: int = 150, timeout: float = 300.0, p
     client = llm_client.LLMClient(
         cache, catalog, api_key=key, base_url=base_url,
         app_title=app_title, budget=Budget(cache, session_limit=session_limit),
-        data_collection=data_collection, timeout=timeout, only_free=(provider == "openrouter"))
+        data_collection=data_collection, timeout=timeout, only_free=(provider == "openrouter"), provider=provider)
     return client, catalog, key

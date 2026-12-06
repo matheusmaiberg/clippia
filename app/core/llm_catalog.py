@@ -99,19 +99,40 @@ def load_nvidia(cache_llm: Path) -> dict[str, dict]:
     return read_json(p).get("models", {})
 
 
-def fetch_nvidia(transport: Callable, url: str = NVIDIA_CATALOG_URL, timeout: float = 30.0) -> dict[str, dict]:
-    """GET catálogo NVIDIA (requer Authorization com NVIDIA_API_KEY)."""
-    # NVIDIA API precisa de key para listar modelos
-    # Por enquanto retorna catálogo estático conhecido
-    return _nvidia_builtin_catalog()
+def fetch_nvidia(transport: Callable, url: str = NVIDIA_CATALOG_URL, timeout: float = 30.0, api_key: str = "") -> dict[str, dict]:
+    """GET catálogo NVIDIA (ids reais) e completa metadados com o registro embutido.
+
+    A API só devolve `id/object/created/owned_by`; contexto, modalidades e preço vêm do registro
+    embutido. Sem chave ou em falha de rede, devolve só o registro embutido (sem ids inventados).
+    """
+    builtin = _nvidia_builtin_catalog()
+    if not api_key:
+        return builtin
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+    try:
+        status, _headers, raw = transport("GET", url, headers, None, timeout)
+        if status != 200:
+            return builtin
+        text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        data = (json.loads(text) or {}).get("data") or []
+        ids = [e.get("id") for e in data if isinstance(e, dict) and e.get("id")]
+    except Exception:
+        return builtin
+    if not ids:
+        return builtin
+    out: dict[str, dict] = {}
+    for mid in ids:
+        out[mid] = dict(builtin[mid]) if mid in builtin else {
+            "id": mid, "name": mid, "context_length": 0, "input_modalities": ["text"],
+            "output_modalities": ["text"], "supported_parameters": [], "max_completion_tokens": None,
+            "pricing": {"prompt": None, "completion": None},
+            "description": "Listado pela API NVIDIA sem metadados locais; chame por --model.",
+        }
+    return out
 
 
 def _nvidia_builtin_catalog() -> dict[str, dict]:
-    """Catálogo embutido dos modelos NVIDIA disponíveis no build.nvidia.com.
-    
-    Baseado em: Nemotron 3 Ultra 550B A55B, Nemotron 3.5 Super VL, Nemotron 3.5 Lightning,
-    Nemotron 3 Nano Omni 30B A3B Reasoning.
-    """
+    """Registro embutido dos modelos NVIDIA com metadados (ids reais do build.nvidia.com)."""
     import time
     models = {
         "nvidia/nemotron-3-ultra-550b-a55b": {
@@ -125,9 +146,9 @@ def _nvidia_builtin_catalog() -> dict[str, dict]:
             "pricing": {"prompt": 0.0001, "completion": 0.0001},  # pago, mas barato
             "description": "Modelo flagship NVIDIA para raciocínio complexo, tool calling, JSON estruturado"
         },
-        "nvidia/nemotron-3.5-super-vl": {
-            "id": "nvidia/nemotron-3.5-super-vl",
-            "name": "Nemotron 3.5 Super VL",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b": {
+            "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "name": "Nemotron 3.5 Super VL 120B A12B",
             "context_length": 128000,
             "input_modalities": ["text", "image"],
             "output_modalities": ["text"],
@@ -136,9 +157,9 @@ def _nvidia_builtin_catalog() -> dict[str, dict]:
             "pricing": {"prompt": 0.0001, "completion": 0.0001},
             "description": "Modelo vision-language, suporta entrada de imagem"
         },
-        "nvidia/nemotron-3.5-lightning": {
-            "id": "nvidia/nemotron-3.5-lightning",
-            "name": "Nemotron 3.5 Lightning",
+        "nvidia/nemotron-3.5-lightning-30b-a3b": {
+            "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "name": "Nemotron 3.5 Lightning 30B A3B",
             "context_length": 128000,
             "input_modalities": ["text"],
             "output_modalities": ["text"],
@@ -146,6 +167,17 @@ def _nvidia_builtin_catalog() -> dict[str, dict]:
             "max_completion_tokens": 8192,
             "pricing": {"prompt": 0.00005, "completion": 0.00005},
             "description": "Modelo rápido e eficiente para tarefas gerais"
+        },
+        "nvidia/nemotron-3.5-bolt-e4b": {
+            "id": "nvidia/nemotron-3.5-bolt-e4b",
+            "name": "Nemotron 3.5 Bolt E4B",
+            "context_length": 128000,
+            "input_modalities": ["text"],
+            "output_modalities": ["text"],
+            "supported_parameters": ["temperature", "max_tokens", "top_p", "stream", "tools"],
+            "max_completion_tokens": 8192,
+            "pricing": {"prompt": 0.00003, "completion": 0.00003},
+            "description": "Modelo compacto e rápido com tool calling"
         },
         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": {
             "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",

@@ -44,7 +44,8 @@ class Ctx:
         return self._words
 
     def ranked(self, capability: str, exclude=()) -> list[str]:
-        r = router.ranked(capability, self.catalog, exclude, self.routing)
+        provider = "openrouter" if getattr(self.client, "only_free", True) else "nvidia"
+        r = router.ranked(capability, self.catalog, exclude, self.routing, provider=provider)
         if not r:
             raise SystemExit(f"nenhum modelo gratuito serve a capacidade {capability!r}")
         return r

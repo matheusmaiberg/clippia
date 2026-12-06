@@ -23,7 +23,7 @@ def _setup(a, need_catalog: bool = True):
     from core.llm_budget import Budget
     c = Campaign.find(a.campaign)
     cache = c.cache_dir / "llm"
-    provider = getattr(a, "provider", "openrouter")
+    provider = getattr(a, "provider", "nvidia")
     
     if provider == "nvidia":
         catalog = llm_catalog.load_nvidia(cache)
@@ -45,7 +45,7 @@ def _setup(a, need_catalog: bool = True):
     budget = Budget(cache, session_limit=getattr(a, "session_limit", 150))
     client = llm_client.LLMClient(
         cache, catalog, api_key=key, base_url=base_url,
-        app_title=app_title, budget=budget, data_collection=data_collection, only_free=(provider == "openrouter"))
+        app_title=app_title, budget=budget, data_collection=data_collection, only_free=(provider == "openrouter"), provider=provider)
     return c, cache, catalog, client, key
 
 
@@ -76,15 +76,16 @@ def render_models_doc(catalog: dict, fetched_at: str) -> str:
 
 
 def cmd_refresh(a) -> None:
-    from core import llm_catalog
+    from core import llm_catalog, llm_client
     from core.atomicio import write_text
     from core.llm_client import default_transport
     c = Campaign.find(a.campaign)
-    provider = getattr(a, "provider", "openrouter")
+    provider = getattr(a, "provider", "nvidia")
+    key = llm_client.get_setting("NVIDIA_API_KEY", env_path=ENV_PATH) if provider == "nvidia" else ""
     
     try:
         if provider == "nvidia":
-            catalog = llm_catalog.fetch_nvidia(default_transport)
+            catalog = llm_catalog.fetch_nvidia(default_transport, api_key=key)
             doc_path = PROJECT_ROOT / "docs" / "planejamento" / "06_swarm" / "nvidia-modelos.md"
             save_func = llm_catalog.nvidia_save
         else:
@@ -119,7 +120,7 @@ def cmd_ping(a) -> None:
     from core import prompt_store
     from . import router
     c, cache, catalog, client, key = _setup(a)
-    model = a.model or router.pick("ping", catalog)
+    model = a.model or router.pick("ping", catalog, provider=getattr(a, "provider", "nvidia"))
     if not model:
         raise SystemExit("nenhum modelo gratuito utilizável no catálogo para ping")
     p = prompt_store.load("ping")
@@ -183,7 +184,7 @@ def cmd_smoke(a) -> None:
     from core.atomicio import read_json
     from . import router
     c, cache, catalog, client, key = _setup(a)
-    models = [a.model] if a.model else router.ranked("smoke", catalog)[:4]          # cadeia: falhou num modelo, tenta o próximo free
+    models = [a.model] if a.model else router.ranked("smoke", catalog, provider=getattr(a, "provider", "nvidia"))[:4]          # cadeia: falhou num modelo, tenta o próximo free
     if not models:
         raise SystemExit("nenhum modelo gratuito utilizável para a tarefa")
     doc = read_json(c.transcricao / f"{a.episode}.aligned.json")
@@ -205,13 +206,13 @@ def cmd_smoke(a) -> None:
 def register(sub) -> None:
     sp = sub.add_parser("llm-models-refresh", help="baixa o catálogo público (OpenRouter ou NVIDIA direto) e lista os modelos")
     sp.add_argument("--campaign", default=cliargs.DEFAULT_CAMPAIGN)
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter", help="provedor: openrouter (gratuito) ou nvidia (direto, pago)")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia", help="provedor: nvidia (padrão, direto, pago) ou openrouter (gratuito)")
     sp.set_defaults(fn=cmd_refresh)
     
     sp = sub.add_parser("llm-ping", help="UMA chamada mínima ao vivo a um modelo (mostra ok/latência/tokens; nunca a chave)")
     sp.add_argument("--campaign", default=cliargs.DEFAULT_CAMPAIGN)
     sp.add_argument("--model", default="")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
     sp.add_argument("--session-limit", type=int, default=150)
     sp.set_defaults(fn=cmd_ping)
     
@@ -228,6 +229,6 @@ def register(sub) -> None:
     sp.add_argument("--start", type=float, default=600.0)
     sp.add_argument("--dur", type=float, default=60.0)
     sp.add_argument("--model", default="")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
     sp.add_argument("--session-limit", type=int, default=150)
     sp.set_defaults(fn=cmd_smoke)

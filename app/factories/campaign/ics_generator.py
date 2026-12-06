@@ -36,7 +36,64 @@ def generate_ics(data: TrackingData, campaign_name: str) -> str:
     ics_bytes = cal.to_ical()
     # Re-parse para validar
     Calendar.from_ical(ics_bytes)
-    return ics_bytes.decode('utf-8')
+    ics_str = ics_bytes.decode('utf-8')
+    
+    # Validar estrutura RFC 5545 adicional
+    _validate_ics_structure(ics_str)
+    
+    return ics_str
+
+
+def _validate_ics_structure(ics_str: str) -> None:
+    """Valida estrutura adicional do ICS (RFC 5545 + boas práticas)."""
+    from icalendar import Calendar
+    cal = Calendar.from_ical(ics_str)
+    
+    # Verificar se tem pelo menos um VEVENT
+    events = [c for c in cal.subcomponents if c.name == "VEVENT"]
+    if not events:
+        raise ValueError("ICS deve conter pelo menos um VEVENT")
+    
+    for ev in events:
+        # UID obrigatório
+        if not ev.get('uid'):
+            raise ValueError("VEVENT deve ter UID")
+        
+        # DTSTART obrigatório
+        if not ev.get('dtstart'):
+            raise ValueError("VEVENT deve ter DTSTART")
+        
+        # DTEND deve existir e ser > DTSTART
+        dtstart = ev.get('dtstart').dt
+        dtend = ev.get('dtend')
+        if dtend:
+            dtend_dt = dtend.dt
+            if dtend_dt <= dtstart:
+                raise ValueError("DTEND deve ser posterior a DTSTART")
+        
+        # TRANSPARENT para eventos instantâneos
+        if ev.get('transp') and str(ev.get('transp')).upper() != 'TRANSPARENT':
+            pass  # warning only
+        
+        # SEQUENCE se presente deve ser int >= 0
+        seq = ev.get('sequence')
+        if seq is not None:
+            try:
+                seq_int = int(seq)
+                if seq_int < 0:
+                    raise ValueError("SEQUENCE deve ser >= 0")
+            except (ValueError, TypeError):
+                raise ValueError("SEQUENCE deve ser inteiro >= 0")
+
+
+def validate_ics_file(ics_path) -> list[str]:
+    """Valida arquivo ICS; retorna lista de erros (vazio = ok)."""
+    try:
+        content = ics_path.read_text(encoding='utf-8')
+        _validate_ics_structure(content)
+        return []
+    except Exception as e:
+        return [str(e)]
 
 
 def _find_first_post(data: TrackingData) -> Optional[tuple[ClipEntry, PlatformPost]]:
@@ -59,10 +116,12 @@ def _find_first_post(data: TrackingData) -> Optional[tuple[ClipEntry, PlatformPo
 def _make_campaign_started_event(first: tuple[ClipEntry, PlatformPost], tz_default: str, campaign_name: str) -> Event:
     clip, pub = first
     dt = datetime.fromisoformat(pub.datetime_post.replace('Z', '+00:00'))
+    # Converter para UTC para evitar TZID inválido (icalendar serializa timezone local como TZID não-IANA)
+    dt_utc = dt.astimezone(timezone.utc)
     ev = Event()
     ev.add('uid', f'campaign-started-{campaign_name.lower().replace(" ", "-")}@clippia')
     ev.add('dtstamp', datetime.now(timezone.utc))
-    ev.add('dtstart', dt)
+    ev.add('dtstart', dt_utc)
     ev.add('summary', f'🎬 Campanha Iniciada: {clip.titulo}')
     ev.add('description', f'Primeiro post: {pub.plataforma}\nClipe: {clip.clip_id}')
     ev.add('status', 'CONFIRMED')

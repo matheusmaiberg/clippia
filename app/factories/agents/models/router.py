@@ -33,7 +33,7 @@ def _serve(entry: dict, req: dict, banned: set[str], only_free: bool = True) -> 
     return set(req.get("requires", [])) <= set(entry.get("supported_parameters") or [])
 
 
-def ranked(capability: str, catalog: dict[str, dict], exclude=(), routing: dict | None = None, provider: str = "openrouter") -> list[str]:
+def ranked(capability: str, catalog: dict[str, dict], exclude=(), routing: dict | None = None, provider: str = "nvidia") -> list[str]:
     """Retorna lista de modelos ordenados para a capacidade.
     
     provider: "openrouter" (só modelos :free) ou "nvidia" (modelos diretos, pagos permitidos)
@@ -49,18 +49,21 @@ def ranked(capability: str, catalog: dict[str, dict], exclude=(), routing: dict 
     # Modelos curados da capability
     curated = cap.get("models", [])
     if provider == "nvidia":
-        # Para NVIDIA direto, usa modelos sem sufixo :free
-        curated = [m.replace(":free", "") if m.endswith(":free") else m for m in curated]
+        # Para NVIDIA direto, usa modelos sem sufixo :free e os ids reais do build.nvidia.com
+        aliases = {
+            "nvidia/nemotron-3.5-super-vl": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "nvidia/nemotron-3.5-lightning": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        }
+        curated = [aliases.get(m[:-5] if m.endswith(":free") else m, m[:-5] if m.endswith(":free") else m) for m in curated]
         # Adiciona modelos NVIDIA específicos se não estiverem
         nvidia_models = [
             "nvidia/nemotron-3-ultra-550b-a55b",
-            "nvidia/nemotron-3.5-super-vl",
-            "nvidia/nemotron-3.5-lightning",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "nvidia/nemotron-3.5-bolt-e4b",
             "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
         ]
-        for nm in nvidia_models:
-            if nm not in curated:
-                curated.insert(0, nm)
+        curated = curated + [nm for nm in nvidia_models if nm not in curated]
     
     out = [m for m in curated if m in catalog and _serve(catalog[m], req, banned, only_free)]
     
@@ -72,6 +75,6 @@ def ranked(capability: str, catalog: dict[str, dict], exclude=(), routing: dict 
     return out
 
 
-def pick(capability: str, catalog: dict[str, dict], exclude=(), routing: dict | None = None, provider: str = "openrouter") -> str | None:
+def pick(capability: str, catalog: dict[str, dict], exclude=(), routing: dict | None = None, provider: str = "nvidia") -> str | None:
     r = ranked(capability, catalog, exclude, routing, provider)
     return r[0] if r else None

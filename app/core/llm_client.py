@@ -128,12 +128,14 @@ class LLMClient:
     def __init__(self, cache_llm: Path, catalog: dict[str, dict], api_key: str | None = None, base_url: str = DEFAULT_BASE,
                  app_title: str = "clipping-pipeline", transport: Callable = default_transport, budget: Budget | None = None,
                  sleep: Callable[[float], None] = time.sleep, only_free: bool = True, data_collection: str = "deny",
-                 timeout: float = 120.0, max_retries: int = 3, backoff_base: float = 2.0, backoff_cap: float = 30.0):
+                 timeout: float = 120.0, max_retries: int = 3, backoff_base: float = 2.0, backoff_cap: float = 30.0,
+                 provider: str = "nvidia"):
         self.cache_llm, self.catalog = Path(cache_llm), catalog
         self._key = api_key or ""
         self.base_url, self.app_title, self.transport = base_url.rstrip("/"), app_title, transport
         self.budget = budget or Budget(self.cache_llm, sleep=sleep)
         self.sleep, self.only_free, self.data_collection = sleep, only_free, data_collection
+        self.provider = provider
         self.timeout, self.max_retries, self.backoff_base, self.backoff_cap = timeout, max_retries, backoff_base, backoff_cap
 
     # --- política -------------------------------------------------------------------------------------------------------
@@ -213,11 +215,13 @@ class LLMClient:
         ucontent = user if not images else [{"type": "text", "text": user}] + [
             {"type": "image_url", "image_url": {"url": "data:image/" + ("png" if b.startswith(bytes([0x89]) + b"PNG") else "jpeg") + ";base64," + base64.b64encode(b).decode()}} for b in images]
         payload = {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": ucontent}],
-                   "temperature": params.get("temperature", 0.2), "max_tokens": mt,
-                   "provider": {"data_collection": self.data_collection}}
+                   "temperature": params.get("temperature", 0.2), "max_tokens": mt}
+        if self.provider == "openrouter":                     # NVIDIA direto rejeita o campo `provider` (HTTP 400)
+            payload["provider"] = {"data_collection": self.data_collection}
         if expect_json and "response_format" in sup:
             payload["response_format"] = {"type": "json_object"}
-            payload["provider"]["require_parameters"] = True
+            if self.provider == "openrouter":
+                payload["provider"]["require_parameters"] = True
         elif expect_json:
             payload["messages"][0]["content"] += "\n\nResponda SOMENTE com um objeto JSON válido."
         spent, dt, usage = 0, 0.0, {}

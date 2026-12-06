@@ -28,7 +28,7 @@ def _fail(e: Exception, key: str) -> None:
 
 def _make_client(c, a):
     from core.llm_setup import make_client
-    return make_client(c, a.session_limit, provider=getattr(a, "provider", "openrouter"))
+    return make_client(c, a.session_limit, provider=getattr(a, "provider", "nvidia"))
 
 
 def cmd_run(a) -> None:
@@ -38,7 +38,7 @@ def cmd_run(a) -> None:
     graph = runner.load_graph()
     run = runner.find_run(c, a.run, a.new)
     client, catalog, key = _make_client(c, a)
-    print(f"run: {run.name} | provedor: {getattr(a, 'provider', 'openrouter')} | sessão: limite {a.session_limit} requisições | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
+    print(f"run: {run.name} | provedor: {getattr(a, 'provider', 'nvidia')} | sessão: limite {a.session_limit} requisições | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
     t_min = resolve_t_min(getattr(a, "t_min", None), FilePolicy().load(c))
     try:
         res = runner.run_graph(c, a.episode, run, graph, client, catalog, router.load_routing(), a.until, with_optional=tuple(x for x in a.with_.split(',') if x), t_min=t_min)
@@ -137,7 +137,7 @@ def cmd_visual_plan(a) -> None:
     run = runner.find_run(c, a.run)
     client, catalog, key = _make_client(c, a)
     ctx = make.make_ctx(c, client, catalog, run, a.episode)
-    print(f"{a.clip}: visual_planner | run {run.name} | provedor: {getattr(a, 'provider', 'openrouter')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
+    print(f"{a.clip}: visual_planner | run {run.name} | provedor: {getattr(a, 'provider', 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
     try:
         r = make.write_plan(c, ctx, a.clip, a.candidates, run=run)
     except SystemExit:
@@ -156,7 +156,7 @@ def cmd_interludes(a) -> None:
     run = runner.find_run(c, a.run)
     client, catalog, key = _make_client(c, a)
     ctx = make.make_ctx(c, client, catalog, run, a.episode)
-    print(f"swarm-interludes {a.clip} | run {run.name} | provedor: {getattr(a, 'provider', 'openrouter')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
+    print(f"swarm-interludes {a.clip} | run {run.name} | provedor: {getattr(a, 'provider', 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
     try:
         doc = ID.run_clip(ctx, a.clip, candidates=a.candidates, new_types=a.new_types, run_dir=run, log=lambda *x: print(*x, flush=True))
         if a.render and doc["montagem"]["ok"]:
@@ -187,7 +187,7 @@ def cmd_make_mass(a) -> None:
     run = (c.runs / a.run) if a.run else c.runs / f"{datetime.now():%Y%m%d}_make"
     run.mkdir(parents=True, exist_ok=True)
     client, catalog, key = _make_client(c, a)
-    print(f"swarm-make (massa) | run {run.name} | provedor: {getattr(a, 'provider', 'openrouter')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
+    print(f"swarm-make (massa) | run {run.name} | provedor: {getattr(a, 'provider', 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
     ctx = make.make_ctx(c, client, catalog, run, a.episode)
     results = []
     for cid in [x.strip() for x in a.clips.split(",") if x.strip()]:
@@ -210,7 +210,7 @@ def cmd_make(a) -> None:
     c = Campaign.find(a.campaign)
     run = runner.find_run(c, a.run, a.new)
     client, catalog, key = _make_client(c, a)
-    print(f"swarm-make | run {run.name} | provedor: {getattr(a, 'provider', 'openrouter')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
+    print(f"swarm-make | run {run.name} | provedor: {getattr(a, 'provider', 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
     try:
         items, skipped = make.work_items(c, a, run, client, catalog)
     except SystemExit:
@@ -253,7 +253,7 @@ def register(sub) -> None:
     cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True, help="id do clipe (ex.: C24)")
     sp.add_argument("--spec", default="", help="clip json em _fontes/ sem .json (padrão: clip-ai-draft, senão clip)"); sp.add_argument("--regen", action="store_true", help="refaz mesmo com pacote existente")
     sp.add_argument("--run", default=""); sp.add_argument("--session-limit", type=int, default=30)
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
     sp.set_defaults(fn=cmd_post)
     
     sp = sub.add_parser("swarm-run", help="roda o grafo do swarm (retomável) até o portão humano")
@@ -262,7 +262,7 @@ def register(sub) -> None:
     sp.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
     sp.add_argument("--until", default="", help="para depois desta fase"); sp.add_argument("--session-limit", type=int, default=150)
     sp.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
     sp.set_defaults(fn=cmd_run)
     
     sp = sub.add_parser("swarm-status", help="estado de cada fase do run do swarm")
@@ -275,7 +275,7 @@ def register(sub) -> None:
     sp = sub.add_parser("swarm-visual", help="conferência visual de um MP4 renderizado (quadros JPEG a um modelo free com visão; 1 requisição)")
     cliargs.add_campaign_args(sp); sp.add_argument("--video", default="", help="MP4 (padrão: cuts/C14/standard-interludes-b.mp4)"); sp.add_argument("--frames", type=int, default=10)
     sp.add_argument("--run", default=""); sp.add_argument("--session-limit", type=int, default=20)
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
     sp.set_defaults(fn=cmd_visual)
     
     sp = sub.add_parser("swarm-benchmark", help="mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs/planejamento/benchmark-swarm.md")
@@ -285,14 +285,14 @@ def register(sub) -> None:
     cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True, help="id do clipe (ex.: C24); lê <metadados>/clip-ai-draft.json ou clip.json")
     sp.add_argument("--candidates", type=int, default=1, help="N planos com N modelos diferentes; escolhe pela pontuação do código")
     sp.add_argument("--run", default="")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
     sp.add_argument("--session-limit", type=int, default=300); sp.set_defaults(fn=cmd_visual_plan)
     
     sp = sub.add_parser("swarm-interludes", help="interlúdios de motion de um clipe com TIPOS NOVOS de animação criados por modelos free (planejador + designer best-of-3 + crítica de visão) -> clip-i-swarm.json + runs/<run>/interludes_swarm.json")
     cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True); sp.add_argument("--run", default="")
     sp.add_argument("--candidates", type=int, default=3, help="planos candidatos (modelos diferentes)"); sp.add_argument("--new-types", type=int, default=0, help="tipos novos de animação a pedir/criar")
     sp.add_argument("--render", action="store_true", help="se o pré-voo passar sem ERRO, renderiza cuts/C##/standard-interludes-<version>.mp4 + clip-score + miniaturas/visão"); sp.add_argument("--version", default="c")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
     sp.add_argument("--session-limit", type=int, default=300); sp.set_defaults(fn=cmd_interludes)
     
     sp = sub.add_parser("swarm-make", help="por clipe: fit -> creator -> visual_planner -> pré-voo -> (--render) render -> clip-score -> (--visual) visão; resumo em runs/<run>/RESULTADO.md")
@@ -301,7 +301,7 @@ def register(sub) -> None:
     sp.add_argument("--recipe", default="", help="receita (padrão: a do rascunho; podcasts/advanced-papel aciona o visual_planner)")
     sp.add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO (local, sem tokens)"); sp.add_argument("--visual", action="store_true", help="conferência por quadros (modelo free com visão; 1 requisição por clipe renderizado)")
     sp.add_argument("--version", default="", help="letra da versão do MP4 (padrão: s)"); sp.add_argument("--candidates", type=int, default=1)
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
     sp.add_argument("--session-limit", type=int, default=300); sp.set_defaults(fn=cmd_make)
     sp.add_argument("--recipes", default="", help="rodada em massa (use com --clips e --render): standard,standard-interludes -> MP4s novos + post.md + sheet")
     sp.add_argument("--post", action="store_true", default=True, help="gera post.md se não existir")
