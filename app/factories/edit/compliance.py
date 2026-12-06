@@ -15,7 +15,8 @@ from core.paths import PROJECT_ROOT
 AI_TERMS = re.compile(r"\b(?:AI|A\.I\.|IA)\b|\b(?:generated|artificial|chatgpt|claude|gpt)\b", re.I)
 AI_UPPER = re.compile(r"\b(?:AI|A\.I\.|IA)\b")
 JAPANESE = re.compile(r"[぀-ヿ一-鿿]")
-BRANDS_FILE = PROJECT_ROOT / "docs" / "estilo" / "marcas_bloqueadas.json"
+# ICM: movido para docs/planejamento/03_estilo/
+BRANDS_FILE = PROJECT_ROOT / "docs" / "planejamento" / "03_estilo" / "marcas_bloqueadas.json"
 
 
 def load_brands(path: Path = BRANDS_FILE, campaign=None) -> list[str]:
