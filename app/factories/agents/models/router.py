@@ -1,7 +1,7 @@
-"""Roteador `routing/1`: capacidade -> lista ordenada de modelos GRATUITOS, sempre conferida contra o catálogo em cache.
+"""Roteador `routing/1`: capacidade -> lista ordenada de modelos (OpenRouter free + NVIDIA direto).
 
-`pick` é puro (sem rede, sem disco): pula modelo que sumiu do catálogo, ficou pago, gera mídia, está banido, excluído, sem contexto
-ou sem os parâmetros exigidos (ex.: tools). Depois da lista curada, completa com os demais free que servem (Nemotron primeiro).
+`pick` é puro (sem rede, sem disco): pula modelo que sumiu do catálogo, ficou pago (se only_free), gera mídia, está banido, excluído, sem contexto
+ou sem os parâmetros exigidos (ex.: tools). Depois da lista curada, completa com os demais que servem (Nemotron primeiro).
 """
 from __future__ import annotations
 
@@ -21,8 +21,10 @@ def load_routing(path: Path = ROUTING_PATH) -> dict:
     return doc
 
 
-def _serve(entry: dict, req: dict, banned: set[str]) -> bool:
-    if not usable(entry) or entry["id"] in banned:
+def _serve(entry: dict, req: dict, banned: set[str], only_free: bool = True) -> bool:
+    if only_free and not usable(entry):
+        return False
+    if entry["id"] in banned:
         return False
     if (entry.get("context_length") or 0) < req.get("min_ctx", 0):
         return False
@@ -31,22 +33,45 @@ def _serve(entry: dict, req: dict, banned: set[str]) -> bool:
     return set(req.get("requires", [])) <= set(entry.get("supported_parameters") or [])
 
 
-def ranked(capability: str, catalog: dict[str, dict], exclude=(), routing: dict | None = None) -> list[str]:
+def ranked(capability: str, catalog: dict[str, dict], exclude=(), routing: dict | None = None, provider: str = "openrouter") -> list[str]:
+    """Retorna lista de modelos ordenados para a capacidade.
+    
+    provider: "openrouter" (só modelos :free) ou "nvidia" (modelos diretos, pagos permitidos)
+    """
     routing = routing or load_routing()
     cap = routing["capabilities"].get(capability)
     if cap is None:
         raise KeyError(f"capacidade {capability!r} desconhecida; existentes: {sorted(routing['capabilities'])}")
     banned = set(routing["policy"].get("banned_models", [])) | set(exclude)
     req = cap.get("req", {})
-    out = [m for m in cap["models"] if m in catalog and _serve(catalog[m], req, banned)]
+    only_free = (provider == "openrouter")
+    
+    # Modelos curados da capability
+    curated = cap.get("models", [])
+    if provider == "nvidia":
+        # Para NVIDIA direto, usa modelos sem sufixo :free
+        curated = [m.replace(":free", "") if m.endswith(":free") else m for m in curated]
+        # Adiciona modelos NVIDIA específicos se não estiverem
+        nvidia_models = [
+            "nvidia/nemotron-3-ultra-550b-a55b",
+            "nvidia/nemotron-3.5-super-vl",
+            "nvidia/nemotron-3.5-lightning",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+        ]
+        for nm in nvidia_models:
+            if nm not in curated:
+                curated.insert(0, nm)
+    
+    out = [m for m in curated if m in catalog and _serve(catalog[m], req, banned, only_free)]
+    
     if cap.get("fallback_any_free", True):
-        resto = [e for e in catalog.values() if e["id"] not in out and _serve(e, req, banned)]
+        resto = [e for e in catalog.values() if e["id"] not in out and _serve(e, req, banned, only_free)]
         pref = tuple(routing["policy"].get("preferred_vendor_prefixes", []))
         resto.sort(key=lambda e: (not e["id"].startswith(pref) if pref else 0, -(e.get("context_length") or 0), e["id"]))
         out += [e["id"] for e in resto]
     return out
 
 
-def pick(capability: str, catalog: dict[str, dict], exclude=(), routing: dict | None = None) -> str | None:
-    r = ranked(capability, catalog, exclude, routing)
+def pick(capability: str, catalog: dict[str, dict], exclude=(), routing: dict | None = None, provider: str = "openrouter") -> str | None:
+    r = ranked(capability, catalog, exclude, routing, provider)
     return r[0] if r else None

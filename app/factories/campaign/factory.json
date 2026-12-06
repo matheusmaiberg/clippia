@@ -1,0 +1,10 @@
+{
+  "schema": "factory/1",
+  "nome": "campaign",
+  "camada": "infra",
+  "descricao": "Campaign tracking, ICS generation, publishing registry",
+  "entradas": ["tracking.md", "campaign.json", "cortes/C##/"],
+  "saidas": ["tracking.md", "campaign.ics", "summary output"],
+  "versao": "1",
+  "comandos": ["campaign-tracking"]
+}

@@ -1,3 +1,9 @@
+---
+role: Product
+schema: swarm/1
+version: 1
+source: docs/planejamento/06_swarm/benchmark-swarm.md
+---
 # Benchmark do swarm (gerado por `swarm-benchmark`; 0 requisição)
 
 Gabarito honesto e pequeno: prata = escolhas de fora do nosso método (poucos itens, tempos aproximados), rótulos = notas 0-2 do usuário no julgamento cego. Serve de alarme, não de ciência. Cobertura = o candidato toca o item (IoU >= 0,3 ou cobre >= 50% do menor).

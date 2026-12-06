@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ICM Workspace Graph</title>
+<script src="https://unpkg.com/vis-network@9.1.2/dist/vis-network.min.js"></script>
+<style>
+body { font-family: system-ui, sans-serif; margin: 0; height: 100vh; display: flex; flex-direction: column; }
+#controls { padding: 1rem; background: #f5f5f5; border-bottom: 1px solid #ddd; display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+#network { flex: 1; }
+.node-label { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+h1 { font-size: 1.2rem; margin: 0; }
+select, button { padding: 0.4rem 0.8rem; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<div id="controls">
+<h1>ICM Workspace Graph — 20 nós, 44 arestas</h1>
+<label>Layout: <select id="layoutSelect">
+<option value="hierarchical">Hierárquico</option>
+<option value="force">Força</option>
+</select></label>
+<button onclick="downloadPNG()">Baixar PNG</button>
+<button onclick="fitAll()">Ajustar Tudo</button>
+</div>
+<div id="network"></div>
+<script>
+const nodes = new vis.DataSet([{"id": "00_contexto\\CONTEXT.md", "label": "00_contexto\\CONTEXT", "title": "00_contexto\\CONTEXT.md", "url": "file:///00_contexto\\CONTEXT.md"}, {"id": "01_extracao\\CONTEXT.md", "label": "01_extracao\\CONTEXT", "title": "01_extracao\\CONTEXT.md", "url": "file:///01_extracao\\CONTEXT.md"}, {"id": "01_extracao\\padroes-retencao.md", "label": "01_extracao\\padroes-retencao", "title": "01_extracao\\padroes-retencao.md", "url": "file:///01_extracao\\padroes-retencao.md"}, {"id": "02_exportacao\\02-exportacao-editores.md", "label": "02_exportacao\\02-exportacao-editores", "title": "02_exportacao\\02-exportacao-editores.md", "url": "file:///02_exportacao\\02-exportacao-editores.md"}, {"id": "02_exportacao\\CONTEXT.md", "label": "02_exportacao\\CONTEXT", "title": "02_exportacao\\CONTEXT.md", "url": "file:///02_exportacao\\CONTEXT.md"}, {"id": "03_estilo\\CONTEXT.md", "label": "03_estilo\\CONTEXT", "title": "03_estilo\\CONTEXT.md", "url": "file:///03_estilo\\CONTEXT.md"}, {"id": "04_edicao\\CONTEXT.md", "label": "04_edicao\\CONTEXT", "title": "04_edicao\\CONTEXT.md", "url": "file:///04_edicao\\CONTEXT.md"}, {"id": "05_interludios\\CONTEXT.md", "label": "05_interludios\\CONTEXT", "title": "05_interludios\\CONTEXT.md", "url": "file:///05_interludios\\CONTEXT.md"}, {"id": "05_interludios\\catalogo.md", "label": "05_interludios\\catalogo", "title": "05_interludios\\catalogo.md", "url": "file:///05_interludios\\catalogo.md"}, {"id": "05_interludios\\tipos\\headline-stack.md", "label": "05_interludios\\tipos\\headline-stack", "title": "05_interludios\\tipos\\headline-stack.md", "url": "file:///05_interludios\\tipos\\headline-stack.md"}, {"id": "05_interludios\\tipos\\photo-collage.md", "label": "05_interludios\\tipos\\photo-collage", "title": "05_interludios\\tipos\\photo-collage.md", "url": "file:///05_interludios\\tipos\\photo-collage.md"}, {"id": "05_interludios\\tipos\\quote-torn.md", "label": "05_interludios\\tipos\\quote-torn", "title": "05_interludios\\tipos\\quote-torn.md", "url": "file:///05_interludios\\tipos\\quote-torn.md"}, {"id": "05_interludios\\tipos\\stat-counter.md", "label": "05_interludios\\tipos\\stat-counter", "title": "05_interludios\\tipos\\stat-counter.md", "url": "file:///05_interludios\\tipos\\stat-counter.md"}, {"id": "05_interludios\\tipos\\timeline-ruler.md", "label": "05_interludios\\tipos\\timeline-ruler", "title": "05_interludios\\tipos\\timeline-ruler.md", "url": "file:///05_interludios\\tipos\\timeline-ruler.md"}, {"id": "06_swarm\\CONTEXT.md", "label": "06_swarm\\CONTEXT", "title": "06_swarm\\CONTEXT.md", "url": "file:///06_swarm\\CONTEXT.md"}, {"id": "06_swarm\\plano-openrouter-multifase.md", "label": "06_swarm\\plano-openrouter-multifase", "title": "06_swarm\\plano-openrouter-multifase.md", "url": "file:///06_swarm\\plano-openrouter-multifase.md"}, {"id": "07_avancado\\CONTEXT.md", "label": "07_avancado\\CONTEXT", "title": "07_avancado\\CONTEXT.md", "url": "file:///07_avancado\\CONTEXT.md"}, {"id": "08_ferramentas\\CONTEXT.md", "label": "08_ferramentas\\CONTEXT", "title": "08_ferramentas\\CONTEXT.md", "url": "file:///08_ferramentas\\CONTEXT.md"}, {"id": "09_branches\\CONTEXT.md", "label": "09_branches\\CONTEXT", "title": "09_branches\\CONTEXT.md", "url": "file:///09_branches\\CONTEXT.md"}, {"id": "10_workflow\\CONTEXT.md", "label": "10_workflow\\CONTEXT", "title": "10_workflow\\CONTEXT.md", "url": "file:///10_workflow\\CONTEXT.md"}]);
+const edges = new vis.DataSet([{"from": "00_contexto\\CONTEXT.md", "to": "01_extracao\\CONTEXT.md", "label": "01_extracao", "title": "01_extracao"}, {"from": "00_contexto\\CONTEXT.md", "to": "02_exportacao\\CONTEXT.md", "label": "02_exportacao", "title": "02_exportacao"}, {"from": "00_contexto\\CONTEXT.md", "to": "03_estilo\\CONTEXT.md", "label": "03_estilo", "title": "03_estilo"}, {"from": "00_contexto\\CONTEXT.md", "to": "04_edicao\\CONTEXT.md", "label": "04_edicao", "title": "04_edicao"}, {"from": "00_contexto\\CONTEXT.md", "to": "05_interludios\\CONTEXT.md", "label": "05_interludios", "title": "05_interludios"}, {"from": "00_contexto\\CONTEXT.md", "to": "06_swarm\\CONTEXT.md", "label": "06_swarm", "title": "06_swarm"}, {"from": "00_contexto\\CONTEXT.md", "to": "07_avancado\\CONTEXT.md", "label": "07_avancado", "title": "07_avancado"}, {"from": "00_contexto\\CONTEXT.md", "to": "08_ferramentas\\CONTEXT.md", "label": "08_ferramentas", "title": "08_ferramentas"}, {"from": "00_contexto\\CONTEXT.md", "to": "09_branches\\CONTEXT.md", "label": "09_branches", "title": "09_branches"}, {"from": "00_contexto\\CONTEXT.md", "to": "10_workflow\\CONTEXT.md", "label": "10_workflow", "title": "10_workflow"}, {"from": "01_extracao\\CONTEXT.md", "to": "02_exportacao\\CONTEXT.md", "label": "02_exportacao", "title": "02_exportacao"}, {"from": "01_extracao\\CONTEXT.md", "to": "03_estilo\\CONTEXT.md", "label": "03_estilo", "title": "03_estilo"}, {"from": "01_extracao\\CONTEXT.md", "to": "04_edicao\\CONTEXT.md", "label": "04_edicao", "title": "04_edicao"}, {"from": "02_exportacao\\CONTEXT.md", "to": "03_estilo\\CONTEXT.md", "label": "03_estilo", "title": "03_estilo"}, {"from": "02_exportacao\\CONTEXT.md", "to": "04_edicao\\CONTEXT.md", "label": "04_edicao", "title": "04_edicao"}, {"from": "02_exportacao\\CONTEXT.md", "to": "05_interludios\\CONTEXT.md", "label": "05_interludios", "title": "05_interludios"}, {"from": "03_estilo\\CONTEXT.md", "to": "04_edicao\\CONTEXT.md", "label": "04_edicao", "title": "04_edicao"}, {"from": "03_estilo\\CONTEXT.md", "to": "05_interludios\\CONTEXT.md", "label": "05_interludios", "title": "05_interludios"}, {"from": "03_estilo\\CONTEXT.md", "to": "07_avancado\\CONTEXT.md", "label": "07_avancado", "title": "07_avancado"}, {"from": "03_estilo\\CONTEXT.md", "to": "08_ferramentas\\CONTEXT.md", "label": "08_ferramentas", "title": "08_ferramentas"}, {"from": "04_edicao\\CONTEXT.md", "to": "05_interludios\\CONTEXT.md", "label": "05_interludios", "title": "05_interludios"}, {"from": "04_edicao\\CONTEXT.md", "to": "06_swarm\\CONTEXT.md", "label": "06_swarm", "title": "06_swarm"}, {"from": "04_edicao\\CONTEXT.md", "to": "07_avancado\\CONTEXT.md", "label": "07_avancado", "title": "07_avancado"}, {"from": "04_edicao\\CONTEXT.md", "to": "08_ferramentas\\CONTEXT.md", "label": "08_ferramentas", "title": "08_ferramentas"}, {"from": "05_interludios\\catalogo.md", "to": "05_interludios\\tipos\\stat-counter.md", "label": "`stat-counter`", "title": "`stat-counter`"}, {"from": "05_interludios\\catalogo.md", "to": "05_interludios\\tipos\\quote-torn.md", "label": "`quote-torn`", "title": "`quote-torn`"}, {"from": "05_interludios\\catalogo.md", "to": "05_interludios\\tipos\\photo-collage.md", "label": "`photo-collage`", "title": "`photo-collage`"}, {"from": "05_interludios\\catalogo.md", "to": "05_interludios\\tipos\\headline-stack.md", "label": "`headline-stack`", "title": "`headline-stack`"}, {"from": "05_interludios\\catalogo.md", "to": "05_interludios\\tipos\\timeline-ruler.md", "label": "`timeline-ruler`", "title": "`timeline-ruler`"}, {"from": "05_interludios\\CONTEXT.md", "to": "06_swarm\\CONTEXT.md", "label": "06_swarm", "title": "06_swarm"}, {"from": "05_interludios\\CONTEXT.md", "to": "07_avancado\\CONTEXT.md", "label": "07_avancado", "title": "07_avancado"}, {"from": "05_interludios\\CONTEXT.md", "to": "08_ferramentas\\CONTEXT.md", "label": "08_ferramentas", "title": "08_ferramentas"}, {"from": "06_swarm\\CONTEXT.md", "to": "07_avancado\\CONTEXT.md", "label": "07_avancado", "title": "07_avancado"}, {"from": "06_swarm\\CONTEXT.md", "to": "08_ferramentas\\CONTEXT.md", "label": "08_ferramentas", "title": "08_ferramentas"}, {"from": "06_swarm\\CONTEXT.md", "to": "09_branches\\CONTEXT.md", "label": "09_branches", "title": "09_branches"}, {"from": "07_avancado\\CONTEXT.md", "to": "08_ferramentas\\CONTEXT.md", "label": "08_ferramentas", "title": "08_ferramentas"}, {"from": "07_avancado\\CONTEXT.md", "to": "09_branches\\CONTEXT.md", "label": "09_branches", "title": "09_branches"}, {"from": "07_avancado\\CONTEXT.md", "to": "10_workflow\\CONTEXT.md", "label": "10_workflow", "title": "10_workflow"}, {"from": "08_ferramentas\\CONTEXT.md", "to": "09_branches\\CONTEXT.md", "label": "09_branches", "title": "09_branches"}, {"from": "08_ferramentas\\CONTEXT.md", "to": "10_workflow\\CONTEXT.md", "label": "10_workflow", "title": "10_workflow"}, {"from": "09_branches\\CONTEXT.md", "to": "10_workflow\\CONTEXT.md", "label": "10_workflow", "title": "10_workflow"}, {"from": "09_branches\\CONTEXT.md", "to": "00_contexto\\CONTEXT.md", "label": "00_contexto", "title": "00_contexto"}, {"from": "10_workflow\\CONTEXT.md", "to": "00_contexto\\CONTEXT.md", "label": "00_contexto", "title": "00_contexto"}, {"from": "10_workflow\\CONTEXT.md", "to": "09_branches\\CONTEXT.md", "label": "09_branches", "title": "09_branches"}]);
+const container = document.getElementById('network');
+const data = { nodes, edges };
+const options = {
+  nodes: { shape: 'box', font: { size: 11 }, margin: 8, color: { background: '#e3f2fd', border: '#1976d2' } },
+  edges: { arrows: 'to', smooth: { type: 'cubicBezier', forceDirection: 'vertical' }, color: '#666' },
+  layout: { hierarchical: { direction: 'UD', sortMethod: 'directed' } },
+  physics: { hierarchicalRepulsion: { nodeDistance: 120 }, stabilization: { iterations: 200 } },
+  interaction: { hover: true, navigationButtons: true, keyboard: true },
+  manipulation: { enabled: false }
+};
+const network = new vis.Network(container, data, options);
+
+network.on('click', (params) => {
+  if (params.nodes.length) {
+    const nodeId = params.nodes[0];
+    const node = nodes.get(nodeId);
+    if (node.url) window.open(node.url, '_blank');
+  }
+});
+
+document.getElementById('layoutSelect').addEventListener('change', (e) => {
+  const hierarchical = e.target.value === 'hierarchical';
+  network.setOptions({ layout: { hierarchical: { enabled: hierarchical, direction: 'UD' } }, physics: { enabled: !hierarchical } });
+});
+
+function fitAll() { network.fit({ animation: { duration: 500 } }); }
+function downloadPNG() { network.toCanvas((canvas) => { const a = document.createElement('a'); a.href = canvas.toDataURL('image/png'); a.download = 'icm-graph.png'; a.click(); }); }
+</script>
+</body>
+</html>

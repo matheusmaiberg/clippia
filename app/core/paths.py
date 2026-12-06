@@ -168,6 +168,11 @@ class Campaign:
     def transcript(self, episode: str = "episodio") -> Path:
         return self.transcricao / f"{episode}.json"
 
+    @property
+    def tracking_path(self) -> Path:
+        """Caminho do tracking.md: <campanha>/documentos/tracking.md"""
+        return self.documentos / "tracking.md"
+
     def new_run_dir(self, label: str) -> Path:
         run_id = f"{datetime.now():%Y%m%d-%H%M%S}_{label}"
         d = self.runs / run_id

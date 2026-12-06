@@ -11,7 +11,7 @@
   ],
   "saidas": [
     "<campanha>/.cache/llm/models.json, budget.json, <sha1>.json",
-    "docs/planejamento/openrouter-modelos-free.md"
+    "docs/planejamento/06_swarm/openrouter-modelos-free.md"
   ],
   "versao": "1",
   "comandos": [

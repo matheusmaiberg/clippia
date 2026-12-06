@@ -129,5 +129,85 @@
     "workers": 2,
     "timeout_s": 1500,
     "cards_motion": true
-  }
+  },
+  "steps": [
+    {
+      "name": "cut_segments",
+      "type": "cut",
+      "engine": "ffmpeg-skill",
+      "params": { "pad_start_s": 0.08, "pad_end_s": 0.15, "snap": "silence" }
+    },
+    {
+      "name": "speed_adjust",
+      "type": "speed",
+      "engine": "ffmpeg-skill",
+      "params": { "factor": 1.15 }
+    },
+    {
+      "name": "zoom_in",
+      "type": "fit",
+      "engine": "ffmpeg-skill",
+      "params": { "zoom_amount": 0.3, "zoom_duration": 2.5, "framing_cx": 960 }
+    },
+    {
+      "name": "burn_captions",
+      "type": "caption",
+      "engine": "ffmpeg-skill",
+      "params": { "font": "Arial Black", "size": 96, "margin_v": 520, "outline": 7, "shadow": 2, "words_per_group": 2, "max_chars": 16, "highlight": true, "animate": "pop", "karaoke": true, "min_event_s": 0.08, "hold_after_s": 0.6 }
+    },
+    {
+      "name": "add_hook",
+      "type": "overlay",
+      "engine": "ffmpeg-skill",
+      "params": { "enabled": true, "text_source": "clip.json", "size": 77, "bottom_y": 560, "start_s": 0.1, "duration_s": 2.6, "fade_in_ms": 200, "fade_out_ms": 300 }
+    },
+    {
+      "name": "add_progress_bar",
+      "type": "overlay",
+      "engine": "ffmpeg-skill",
+      "params": { "enabled": true, "height": 10, "y": 1900, "color": "white" }
+    },
+    {
+      "name": "add_watermark",
+      "type": "overlay",
+      "engine": "ffmpeg-skill",
+      "params": { "image": "{identity}/logo_topo-esquerdo_1080x1920.png", "position": "top-left" }
+    },
+    {
+      "name": "add_sfx",
+      "type": "audio",
+      "engine": "ffmpeg-skill",
+      "params": { "role": "riser", "file": "{assets}/sons/riser/u_1pruylktlg-riser-7-130957.mp3", "at_s": 0, "volume": 0.6, "skip_s": 1.0 }
+    },
+    {
+      "name": "pop_animation",
+      "type": "overlay",
+      "engine": "internal",
+      "params": { "enabled": true, "slide_s": 0.35, "height": 700, "y": 860, "side": "right", "duration_s": 2.2, "lead_s": 0.3, "margin": 24, "auto_people": true }
+    },
+    {
+      "name": "overlay_cards",
+      "type": "overlay",
+      "engine": "internal",
+      "params": { "enabled": true, "card_top": 1450, "card_h": 240, "lead_s": 0.1, "min_card_s": 2.0, "max_card_s": 5.0, "max_cards": 8 }
+    },
+    {
+      "name": "interludes_motion",
+      "type": "advanced",
+      "engine": "hyperframes",
+      "params": { "max_each_s": 2.5, "min_gap_s": 3.0, "max_share": 0.3, "podcast_visible_min": 0.6, "hook_protect_s": 2.5, "workers": 2, "timeout_s": 1500, "cards_motion": true }
+    },
+    {
+      "name": "audio_normalize",
+      "type": "loudness",
+      "engine": "ffmpeg-skill",
+      "params": { "target": -14, "tp": -1.5, "lra": 11, "edge_fade_s": 0.015 }
+    },
+    {
+      "name": "encode_final",
+      "type": "render",
+      "engine": "ffmpeg-skill",
+      "params": { "preset": "veryfast", "crf": 20, "audio_bitrate": "160k" }
+    }
+  ]
 }

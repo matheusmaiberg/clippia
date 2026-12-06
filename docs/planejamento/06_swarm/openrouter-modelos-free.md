@@ -1,3 +1,10 @@
+---
+role: Product
+schema: routing/1
+version: 1
+source: docs/planejamento/06_swarm/openrouter-modelos-free.md
+snapshot: 2026-12-02
+---
 # Modelos gratuitos do OpenRouter (gerado por `llm-models-refresh` em 2026-12-02 23:43 UTC)
 
 Fonte: GET https://openrouter.ai/api/v1/models (público). Gratuito = id `:free` e pricing prompt/completion = 0; só saída de texto é usável (sem mídia gerada).
