@@ -1,41 +1,53 @@
 """Convenção central de nomes de arquivos de saída (porta).
 
 O render (adapter) chama `output_stem`; a CLI e os testes usam a mesma função.
-Nomes amigáveis: `simple-v1.mp4` (sem interlúdios), `interlude-v1.mp4` (com
-interlúdios). Receitas fora do par continua com o nome curto da receita.
+O nome do arquivo é o caminho da receita sem a categoria, com `-` no lugar de `/`
+(`simple/title` -> `simple-title.mp4`, `interlude` -> `interlude.mp4`), mais a versão.
 """
 from __future__ import annotations
 
 import re
 
 
-# alias de publiqueza: nome da receita -> nome base do arquivo
-ALIASES = {
-    "standard": "simple",
-    "standard-interludes": "interlude",
+# Receitas de podcast: 3 raízes (simple, interlude, split) e variantes de UM nível (<raiz>/<variante>).
+# Nomes antigos continuam valendo (clip.json antigos, swarm, docs): `canonical` troca pelo nome novo.
+RECIPE_ALIASES = {
+    "podcasts/simple-title": "podcasts/simple/title",
+    "podcasts/simple-plus": "podcasts/simple/plus",
+    "podcasts/standard-interludes": "podcasts/interlude",
+    "podcasts/standard-cards": "podcasts/interlude/cards",
+    "podcasts/standard": "podcasts/interlude/plain",
+    "podcasts/split-cards": "podcasts/split/cards",
+    "podcasts/split-video": "podcasts/split/video",
+    "podcasts/advanced-papel": "podcasts/split/papel",
 }
 
 
+def canonical(recipe_name: str) -> str:
+    """Nome atual da receita (aceita o nome antigo)."""
+    if "/" not in recipe_name and "podcasts/" + recipe_name in RECIPE_ALIASES:      # sem categoria (ex.: "standard-interludes", como o swarm guarda)
+        return RECIPE_ALIASES["podcasts/" + recipe_name].removeprefix("podcasts/")
+    return RECIPE_ALIASES.get(recipe_name, recipe_name)
+
+
 def short_name(recipe_name: str) -> str:
-    """ Último componente do nome da receita (podcasts/standard -> standard)."""
-    return recipe_name.rsplit("/", 1)[-1]
+    """Nome da receita sem a categoria, com `/` trocado por `-` (podcasts/simple/title -> simple-title; gaming/split-uefn -> split-uefn)."""
+    return canonical(recipe_name).split("/", 1)[-1].replace("/", "-")
 
 
 def output_stem(recipe_name: str, version: str = "") -> str:
     """Nome base do MP4/.md/.ass/etc. para uma receita e versão.
 
-    >>> output_stem("podcasts/standard", "v1")
-    'simple-v1'
+    >>> output_stem("podcasts/simple/title")
+    'simple-title'
     >>> output_stem("podcasts/standard-interludes", "v1")
     'interlude-v1'
     >>> output_stem("podcasts/split", "a")
     'split-a'
     """
+    base = short_name(recipe_name)
     v = str(version).strip()
-    if not v:                                          # golden/legacy: nome da receita, sem alias
-        return short_name(recipe_name)
-    base = ALIASES.get(short_name(recipe_name), short_name(recipe_name))
-    if v == base:
+    if not v or v == base:
         return base
     if re.fullmatch(r"[a-z]", v):          # compat: versões por letra
         return f"{base}-{v}"

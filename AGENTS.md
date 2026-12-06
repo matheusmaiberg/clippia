@@ -34,7 +34,7 @@ Use `.claude/skills/clippia/SKILL.md`. Todo comando da ferramenta é `clippia <c
 - Único destino de clipe é `cortes/C##/` (nomes e pastas vêm de `settings/*.yaml`); fontes vêm de `documentos/fontes.yaml`, nunca da raiz. Nada é escrito em `bruto/`.
 - Padrão: `split`; `standard` só se o pré-voo permitir. `clip-score` depois do render. Todas as receitas normalizam para -14 LUFS.
 - Sem marca escrita na tela (`docs/estilo/marcas_bloqueadas.json`), sem IA e sem japonês no texto. Famoso nomeado pela primeira vez ganha foto na tela.
-- Receitas especiais (`advanced-papel`, `standard-interludes`, `standard-cards`, `split-cards`, `split-video`), catálogo de interlúdios e regras de anúncio do patrocinador: `app/ARCHITECTURE.md` e `docs/planejamento/05_interludios/catalogo.md`. Lab não postar sem avaliação da Reach.
+- **Receitas de podcast: 3 raízes (`simple`, `interlude`, `split`) + variantes de 1 nível** (`simple/title`, `simple/plus`, `interlude/cards`, `interlude/plain`, `split/cards`, `split/video`, `split/papel`). Variante = mãe + o que declara (dicionário mescla, lista substitui; `remove` tira chaves). `clippia recipe` lista; `clippia recipe <nome>` mostra a receita resolvida. Nomes antigos (`simple-title`, `standard-interludes`, `standard`, `advanced-papel`...) continuam valendo (`core/naming.py::RECIPE_ALIASES`). Receitas especiais, catálogo de interlúdios e regras de anúncio do patrocinador: `app/ARCHITECTURE.md` e `docs/planejamento/05_interludios/catalogo.md`. Lab não postar sem avaliação da Reach.
 - Corte estendido (≥4 trechos e ≥40 s) sem `phases` dá ERRO `fases_obrigatorias`; `sem_janela_camera` é AVISO. `--preflight-only` ainda sai com exit 0 mesmo havendo ERRO: leia o arquivo, não o código de saída.
 
 ## 6. Como trabalhar

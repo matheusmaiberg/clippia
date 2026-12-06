@@ -303,10 +303,34 @@ def cmd_validate(a) -> None:
     return {"alvos": alvos, "erros": len(erros), "avisos": len(achados) - len(erros)}
 
 
+def cmd_recipe(a) -> None:
+    """Sem nome: lista as receitas (raiz e variantes, com a descrição). Com nome: a receita RESOLVIDA (mãe + variante + presets), o lugar único para ver o que ela faz."""
+    import json
+    from core.naming import RECIPE_ALIASES, canonical
+    from . import recipe as R
+    names = sorted(p.parent.relative_to(R.RECIPES_ROOT).as_posix() for p in R.RECIPES_ROOT.rglob("recipe.json"))
+    if not a.name:
+        for n in names:
+            raw = R._read(n)
+            print(f"{n:34} {'variante de ' + raw['extends'] if raw.get('extends') else 'raiz':30} {raw.get('descricao', '')[:70]}")
+        return {"receitas": names}
+    nome = canonical(a.name)
+    r = R.load(a.name)
+    raw = R._read(nome)
+    antigo = [k for k, v in RECIPE_ALIASES.items() if v == nome]
+    print(f"# {nome} - " + (f"variante de {raw['extends']} (remove: {raw.get('remove', [])})" if raw.get("extends") else "raiz")
+          + (f" - nome antigo: {', '.join(antigo)}" if antigo else ""))
+    print(json.dumps(r, ensure_ascii=False, indent=1))
+    return {"receita": nome, "extends": raw.get("extends")}
+
+
 def register(sub) -> None:
+    sp = sub.add_parser("recipe", help="lista receitas ou mostra uma resolvida")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_recipe, campaign=None)
+    sp.add_argument("name", nargs="?", default="", help="ex.: podcasts/simple/title (aceita nome antigo)")
     sp = sub.add_parser("validate", help="valida receitas e clip.json (schemas)")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_validate, campaign=None)
-    sp.add_argument("--recipe", default="", help="uma receita (ex.: podcasts/simple-plus)")
+    sp.add_argument("--recipe", default="", help="uma receita (ex.: podcasts/simple/plus)")
     sp.add_argument("--spec", default="", help="um clip.json")
     sp.add_argument("--all", action="store_true", help="as 12 receitas; com --campaign, também todos os clip.json dela")
     sp = sub.add_parser("post-seo", help="gera seo.md (título/descrição/tags/miniatura/comentário) dos clipes")
@@ -316,7 +340,7 @@ def register(sub) -> None:
     sp = sub.add_parser("clip"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip)
     sp.add_argument("--name", default="", help="nome descritivo (vai no clip.json e no .md; a pasta é C01, C02...)")
     sp.add_argument("--id", default="", help="id do segmento (ex.: C07, o mesmo do julgamento cego); padrão: próximo livre")
-    sp.add_argument("--recipe", default="podcasts/standard")
+    sp.add_argument("--recipe", default="podcasts/interlude/plain")
     g = sp.add_mutually_exclusive_group(required=True)
     g.add_argument("--moment", help="id do momento (ex.: m003); requer --run")
     g.add_argument("--units", help="uA-uB[,uC-uD] (ex.: u0412-u0420,u0430-u0430)")

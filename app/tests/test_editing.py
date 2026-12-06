@@ -32,7 +32,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual((r["speed"], r["zoom"]["amount"], r["zoom"]["duration"]), (1.15, 0.30, 2.5))
         r2 = R.load("podcasts/standard", {"zoom": {"amount": 0.2}})
         self.assertEqual((r2["zoom"]["amount"], r2["zoom"]["duration"]), (0.2, 2.5))   # merge profundo
-        self.assertEqual(short_name("podcasts/standard"), "standard")
+        self.assertEqual(short_name("podcasts/standard"), "interlude-plain")      # nome antigo -> canônico (interlude/plain)
 
 
 class CaptionTests(unittest.TestCase):
@@ -139,7 +139,7 @@ class SplitVideo(unittest.TestCase):
 
     def test_recipe_is_standalone_and_graph(self):
         r = R.load("podcasts/split-video")
-        self.assertEqual((r["layout"]["type"], r["name"]), ("split-video", "podcasts/split-video"))
+        self.assertEqual((r["layout"]["type"], r["name"]), ("split-video", "podcasts/split/video"))
         self.assertNotIn("photo_bg", r["layout"])                  # autônoma: não herda nada do split de fotos
         tl = Timeline([(10, 14), (20, 26)], r["speed"])
         plan = graph.build(r, {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [], None, self.clips())

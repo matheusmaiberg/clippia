@@ -31,7 +31,7 @@ from .common import Ctx
 
 VERSION = "1"
 PROMPTS = ["visual_planner"]
-RECIPE = "podcasts/advanced-papel"
+RECIPE = "podcasts/split/papel"
 EXEMPLOS = Path(__file__).resolve().parents[1] / "exemplos"
 MAX_GAP = 2.5
 MESA_Y = 960
@@ -322,7 +322,7 @@ def _toks(s: str) -> list[str]:
 # ---------------------------------------------------------------- normalização e validação em código
 def normalize(plan: dict) -> dict:
     """Preenche o que o CÓDIGO decide (schema, pack, layer, pessoa_real) e tira qualquer tempo que a IA tenha mandado (segundos nunca valem)."""
-    p = {"schema": "visual_plan/1", "pack": "papel-meio-tom@1", "nivel": "N3", "fallback_recipe": "podcasts/split-cards",
+    p = {"schema": "visual_plan/1", "pack": "papel-meio-tom@1", "nivel": "N3", "fallback_recipe": "podcasts/split/cards",
          "caption_fixes": plan.get("caption_fixes") if isinstance(plan.get("caption_fixes"), dict) else {}, "sprites": plan.get("sprites") if isinstance(plan.get("sprites"), list) else [],
          "scenes": [], "items": [], "fallback_cards": []}
     for s in plan.get("scenes") or []:

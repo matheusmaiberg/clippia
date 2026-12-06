@@ -3,7 +3,7 @@ Extrai N miniaturas (ffmpeg, JPEG pequeno, ~540 px de largura) em instantes unif
 entrada `image` (capacidade `vision_check`: o roteador exige `input_modalities: [image]`). Uma requisição por clipe; cache por sha1 dos quadros.
 Pergunta: marca d'água do podcast visível? texto legível e em inglês? algo cobrindo rosto ou marca d'água? logo de terceiros? A saída é validada por código
 (todos os quadros, booleanos). A conferência visual NÃO substitui o pré-voo nem o olho do usuário: só acrescenta um achado.
-Fase opcional do grafo (`swarm-run --with visual_check`): confere o MP4 mais novo `standard-interludes-*.mp4` de cada rascunho; comando avulso: `swarm-visual`.
+Fase opcional do grafo (`swarm-run --with visual_check`): confere o MP4 mais novo `interlude-*.mp4` de cada rascunho; comando avulso: `swarm-visual`.
 """
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ def run(ctx: Ctx) -> dict:
     vids = []
     for d in crt.get("drafts", []):
         folder = ctx.c.cortes / d["segment_id"]
-        mp4s = sorted(folder.glob("standard-interludes-*.mp4"), key=lambda p: p.stat().st_mtime)
+        mp4s = sorted(folder.glob("interlude-*.mp4"), key=lambda p: p.stat().st_mtime)
         if mp4s:
             vids.append((d["id"], mp4s[-1]))
     if ctx.params.get("videos"):
@@ -114,7 +114,7 @@ def run(ctx: Ctx) -> dict:
     clog.step(f"visual_check concluído: {len(checks)} vídeos conferidos")
     clog.metric("phase_duration_s", round(dt, 3), phase="visual_check", videos=len(checks))
     return {"schema": "visual_check_phase/1", "n_videos": len(checks), "checks": checks,
-            "pulado": [] if checks else ["nenhum MP4 renderizado standard-interludes-*.mp4 nas pastas dos rascunhos"]}
+            "pulado": [] if checks else ["nenhum MP4 renderizado interlude-*.mp4 nas pastas dos rascunhos"]}
 
 
 def _correlate_findings(vc_achados: list[dict], comp: dict) -> list[dict]:

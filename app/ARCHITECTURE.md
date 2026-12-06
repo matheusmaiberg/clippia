@@ -506,3 +506,19 @@ Tracking: presets `agil` (σ 0,08 s, vmax 400 px/s) e `agressiva` (σ 0,04 s, vm
 
 ## Face tracking e cameras[]
 Nos blocos sem rosto (`origem=padrao`) ou com 2+ rostos (`origem=camera`), a trajetória usa o `cx` da janela de `cameras[]` (convertida para a linha concatenada por `track.cameras_to_pre`) e, sem janela, o `framing.default_cx`. `cameras` entra na `chave` do `track.json`. Bloco < `tracking.min_bloco_s` (0,5 s) colado na borda de um trecho gera AVISO `tracking_plano_relampago` (sobra de outro plano no corte).
+
+## Receitas de podcast: 3 raízes + variantes (reorganizado em 2026-12-06)
+`recipes/podcasts/<raiz>/recipe.json` (completa) e `recipes/podcasts/<raiz>/<variante>/recipe.json` (só a diferença: `extends` = a raiz, `remove` = chaves a tirar). Uma regra: variante = mãe + o que declara; dicionário mescla, lista substitui; só 1 nível (variante de variante é erro). `recipe["name"]` = caminho da pasta. `clippia recipe [nome]` mostra o resultado resolvido.
+| Nome | Mãe | Antes |
+|---|---|---|
+| `simple` | raiz | simple |
+| `simple/title` | simple | simple-title |
+| `simple/plus` | simple | simple-plus |
+| `interlude` | raiz | standard-interludes |
+| `interlude/cards` | interlude | standard-cards |
+| `interlude/plain` | interlude | standard |
+| `split` | raiz | split |
+| `split/cards` | split | split-cards |
+| `split/video` | split | split-video |
+| `split/papel` | split | advanced-papel |
+Nomes antigos continuam aceitos (`core/naming.py::RECIPE_ALIASES` + `canonical`); o `clip.json` não precisa ser reescrito. Nome do MP4 = caminho sem a categoria com `-` (`simple/title` -> `simple-title.mp4`, `interlude` -> `interlude.mp4`); `standard` deixou de colidir com `simple` (agora `interlude-plain`). Prova de equivalência: as 12 receitas resolvem idênticas à linha de base e os snapshots de filtro (`tests/golden/recipes/`, renomeados) ficaram byte-idênticos. Nos textos acima, `split-video`/`split-cards` como TIPO DE LAYOUT (`layout.type`) não mudaram.

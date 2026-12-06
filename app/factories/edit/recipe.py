@@ -38,11 +38,43 @@ def apply_presets(recipe: dict) -> dict:
     return recipe
 
 
-def load(name: str, overrides: dict[str, Any] | None = None) -> dict:
+def _read(name: str) -> dict:
     path = RECIPES_ROOT / name / "recipe.json"
     if not path.exists():
         raise SystemExit(f"receita '{name}' não encontrada em {RECIPES_ROOT}")
-    return apply_presets(deep_merge(read_json(path), overrides or {}))
+    return read_json(path)
+
+
+def _drop(d: dict, dotted: str) -> None:
+    node = d
+    *head, last = dotted.split(".")
+    for k in head:
+        node = node.get(k)
+        if not isinstance(node, dict):
+            return
+    node.pop(last, None)
+
+
+def load(name: str, overrides: dict[str, Any] | None = None) -> dict:
+    """Receita resolvida. Regra de herança (uma só): variante = mãe + o que a variante declara (dicionário mescla, lista substitui);
+    `remove` lista chaves (com ponto) que a variante tira da mãe. Só 1 nível: `podcasts/<raiz>/<variante>` estende `podcasts/<raiz>`.
+    Aceita o nome antigo (`naming.canonical`). `name` é sempre o caminho da pasta."""
+    from core.naming import canonical
+    name = canonical(name)
+    r = _read(name)
+    parent, remove = r.pop("extends", None), r.pop("remove", [])
+    if parent:
+        parent = canonical(parent)
+        if name.count("/") != 2 or parent != name.rsplit("/", 1)[0]:
+            raise SystemExit(f"receita '{name}': `extends` só vale numa variante (podcasts/<raiz>/<variante>) e aponta para a raiz dela, não '{parent}'")
+        base = _read(parent)
+        if "extends" in base:
+            raise SystemExit(f"receita '{parent}' é raiz e não pode ter `extends`")
+        for k in remove:
+            _drop(base, k)
+        r = deep_merge(base, r)
+    r["name"] = name
+    return apply_presets(deep_merge(r, overrides or {}))
 
 
 def identity_dir(c: Campaign) -> Path:

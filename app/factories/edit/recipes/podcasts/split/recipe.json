@@ -2,7 +2,7 @@
   "schema": "recipe/1",
   "name": "podcasts/split",
   "version": 2,
-  "descricao": "Tela dividida (aprovada em plano com Opus, 2026-11-30): vídeo do podcast em cima (1080x960), foto embaixo (1080x960), legenda no meio (na junção), sem hook de texto e sem pop. Fotos trocam por frase dita (split_images no clip.json).",
+  "descricao": "RAIZ. Podcast em cima e fotos embaixo, 1,15x. Base de split/*.",
   "canvas": {
     "w": 1080,
     "h": 1920,
@@ -131,61 +131,116 @@
       "name": "cut_segments",
       "type": "cut",
       "engine": "ffmpeg-skill",
-      "params": { "pad_start_s": 0.08, "pad_end_s": 0.15, "snap": "silence" }
+      "params": {
+        "pad_start_s": 0.08,
+        "pad_end_s": 0.15,
+        "snap": "silence"
+      }
     },
     {
       "name": "speed_adjust",
       "type": "speed",
       "engine": "ffmpeg-skill",
-      "params": { "factor": 1.15 }
+      "params": {
+        "factor": 1.15
+      }
     },
     {
       "name": "zoom_in",
       "type": "fit",
       "engine": "ffmpeg-skill",
-      "params": { "zoom_amount": 0.2, "zoom_duration": 2.5, "framing_cx": 960 }
+      "params": {
+        "zoom_amount": 0.2,
+        "zoom_duration": 2.5,
+        "framing_cx": 960
+      }
     },
     {
       "name": "compose_split_layout",
       "type": "overlay",
       "engine": "internal",
-      "params": { "layout": "split", "video_h": 960, "scale": 1.2, "anchor_y_src": 400, "photo_bg": "0x101010", "photo_zoom": 0.06 }
+      "params": {
+        "layout": "split",
+        "video_h": 960,
+        "scale": 1.2,
+        "anchor_y_src": 400,
+        "photo_bg": "0x101010",
+        "photo_zoom": 0.06
+      }
     },
     {
       "name": "burn_captions",
       "type": "caption",
       "engine": "ffmpeg-skill",
-      "params": { "font": "Arial Black", "size": 96, "margin_v": 520, "outline": 8, "shadow": 2, "words_per_group": 2, "max_chars": 16, "highlight": true, "animate": "pop", "karaoke": true, "min_event_s": 0.08, "hold_after_s": 0.6, "align": 5, "margin_r": 120 }
+      "params": {
+        "font": "Arial Black",
+        "size": 96,
+        "margin_v": 520,
+        "outline": 8,
+        "shadow": 2,
+        "words_per_group": 2,
+        "max_chars": 16,
+        "highlight": true,
+        "animate": "pop",
+        "karaoke": true,
+        "min_event_s": 0.08,
+        "hold_after_s": 0.6,
+        "align": 5,
+        "margin_r": 120
+      }
     },
     {
       "name": "add_progress_bar",
       "type": "overlay",
       "engine": "ffmpeg-skill",
-      "params": { "enabled": true, "height": 10, "y": 1900, "color": "white" }
+      "params": {
+        "enabled": true,
+        "height": 10,
+        "y": 1900,
+        "color": "white"
+      }
     },
     {
       "name": "add_watermark",
       "type": "overlay",
       "engine": "ffmpeg-skill",
-      "params": { "image": "{identity}/logo_topo-esquerdo_1080x1920.png", "position": "top-left" }
+      "params": {
+        "image": "{identity}/logo_topo-esquerdo_1080x1920.png",
+        "position": "top-left"
+      }
     },
     {
       "name": "add_sfx",
       "type": "audio",
       "engine": "ffmpeg-skill",
-      "params": { "role": "riser", "file": "{assets}/sons/riser/u_1pruylktlg-riser-7-130957.mp3", "at_s": 0, "volume": 0.6, "skip_s": 1.0 }
+      "params": {
+        "role": "riser",
+        "file": "{assets}/sons/riser/u_1pruylktlg-riser-7-130957.mp3",
+        "at_s": 0,
+        "volume": 0.6,
+        "skip_s": 1.0
+      }
     },
     {
       "name": "audio_normalize",
       "type": "loudness",
       "engine": "ffmpeg-skill",
-      "params": { "target": -14, "tp": -1.5, "lra": 11, "edge_fade_s": 0.015 }
+      "params": {
+        "target": -14,
+        "tp": -1.5,
+        "lra": 11,
+        "edge_fade_s": 0.015
+      }
     },
     {
       "name": "encode_final",
       "type": "render",
       "engine": "ffmpeg-skill",
-      "params": { "preset": "veryfast", "crf": 20, "audio_bitrate": "160k" }
+      "params": {
+        "preset": "veryfast",
+        "crf": 20,
+        "audio_bitrate": "160k"
+      }
     }
   ]
 }

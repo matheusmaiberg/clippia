@@ -1,0 +1,13 @@
+{
+  "schema": "recipe/1",
+  "name": "podcasts/interlude/cards",
+  "extends": "podcasts/interlude",
+  "remove": [
+    "interludes",
+    "steps"
+  ],
+  "descricao": "Variante de interlude: cartões ASS no terço de baixo, sem interlúdios de motion. Antes: standard-cards.",
+  "hook": {
+    "duration_s": 2.8
+  }
+}

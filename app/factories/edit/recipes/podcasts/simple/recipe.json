@@ -2,7 +2,7 @@
   "schema": "recipe/1",
   "name": "podcasts/simple",
   "version": 1,
-  "descricao": "Receita simples: vídeo 9:16 sem zoom, sem marca d'água, sem barra de progresso, sem sfx/pop/hook. Somente o trecho cortado com legenda palavra a palavra em uma linha.",
+  "descricao": "RAIZ. Vídeo 9:16 cru: sem zoom, marca d'água, pops, sfx nem hook; legenda de 2 palavras em MAIÚSCULAS com a palavra falada em amarelo. Base de simple/*.",
   "canvas": {
     "w": 1080,
     "h": 1920,

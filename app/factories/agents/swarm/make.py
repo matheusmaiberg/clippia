@@ -19,7 +19,7 @@ from core.hashing import sha1_json
 from core.paths import PROJECT_ROOT, Campaign
 from core.settings import load as settings
 
-ADV = "podcasts/advanced-papel"
+ADV = "podcasts/split/papel"
 
 
 # ---------------------------------------------------------------- utilitários
@@ -300,7 +300,7 @@ def work_items(c: Campaign, a, run: Path, client, catalog, log=print) -> tuple[l
 
 
 # ---------------------------------------------------------------- rodada em massa: standard + standard-interludes + post por clipe
-MASS_RECIPES = {"standard": "podcasts/standard", "standard-interludes": "podcasts/standard-interludes"}
+MASS_RECIPES = {"standard": "podcasts/interlude/plain", "standard-interludes": "podcasts/interlude"}
 MASS_INTERLUDES = (3, 4)                      # interlúdios por clipe exigidos pelo código (lower_cards à parte)
 MASS_PEDIDO = ("Total: EXATAMENTE 3 a 4 INTERLÚDIOS (obrigatório; lower_cards são à parte). NÃO peça tipos novos (`novos_tipos`: []): use SÓ o catálogo acima, incluindo "
                "stat-counter (idade/valor), quote-torn (citação literal), photo-collage (foto em meio-tom), headline-stack (lista de frases) e timeline-ruler (régua de tempo) onde fizerem sentido. "

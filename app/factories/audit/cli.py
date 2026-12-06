@@ -8,6 +8,7 @@ from typing import Any
 from core import log as logevt
 from core.atomicio import append_jsonl, read_json, read_jsonl, write_json, write_text
 from core.cliargs import add_campaign_args
+from core.naming import canonical
 from core.paths import Campaign
 from core.policy import FilePolicy
 from core.settings import load as settings
@@ -49,8 +50,8 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any]) -> tuple[
             if sp.exists():
                 cand.append((sp, rp, rn))
         if a.recipe:
-            cand = [x for x in cand if read_json(x[1]).get("name") == a.recipe] or cand
-        use = next((x for x in cand if read_json(x[0]).get("recipe") == spec.get("recipe")), None)
+            cand = [x for x in cand if canonical(read_json(x[1]).get("name", "")) == canonical(a.recipe)] or cand
+        use = next((x for x in cand if canonical(read_json(x[0]).get("recipe", "")) == canonical(spec.get("recipe", ""))), None)
         spec_path, recipe_path, rn = use or (cand[0] if cand else (None, None, ""))
         if spec_path is None:
             spec_path = fonts / "clip.json" if (fonts / "clip.json").exists() else c.cortes / a.clip / "clip.json"

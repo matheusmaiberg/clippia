@@ -34,7 +34,7 @@ from .common import Ctx
 
 VERSION = "1"
 PROMPTS = ["interlude_planner", "interlude_designer", "interlude_critic"]
-RECIPE = "podcasts/standard-interludes"
+RECIPE = "podcasts/interlude"
 OUT_NAME = "clip-i-swarm"
 def builtin_doc() -> dict[str, str]:
     """Documentação dos tipos ESCRITOS À MÃO, gerada do META de cada um (descricao + dur_s + params_doc): tipo novo no CATALOG aparece sozinho para o planejador.

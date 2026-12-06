@@ -1,0 +1,9 @@
+{
+  "schema": "recipe/1",
+  "name": "podcasts/simple/title",
+  "extends": "podcasts/simple",
+  "descricao": "Variante de simple: + título persistente no meio da tela (overlay HyperFrames). Antes: simple-title (67 clipes).",
+  "overlay": {
+    "engine": "hyperframes-title"
+  }
+}

@@ -32,7 +32,7 @@ from .common import Ctx, script_lines, selected
 
 VERSION = "5"
 PROMPTS = ["creator"]
-RECIPE = "podcasts/standard-interludes"
+RECIPE = "podcasts/interlude"
 TITLE_MAX, DESC_MAX, HOOK_LINE_MAX = 100, 200, 24
 QUOTE_RX = re.compile(r"[“\"]([^”\"]{2,})[”\"]")
 HOOK_OK = re.compile(r"[A-Z0-9 .,'!?&:$%-]+")
