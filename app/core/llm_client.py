@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 
 from . import llm_cache
 from .llm_budget import Budget, BudgetExceeded
@@ -129,7 +129,8 @@ class LLMClient:
                  app_title: str = "clipping-pipeline", transport: Callable = default_transport, budget: Budget | None = None,
                  sleep: Callable[[float], None] = time.sleep, only_free: bool = True, data_collection: str = "deny",
                  timeout: float = 120.0, max_retries: int = 3, backoff_base: float = 2.0, backoff_cap: float = 30.0,
-                 provider: str = "nvidia"):
+                 provider: str = "nvidia", rate_limiter: Optional["RateLimiter"] = None):
+        from .rate_limiter import RateLimiter
         self.cache_llm, self.catalog = Path(cache_llm), catalog
         self._key = api_key or ""
         self.base_url, self.app_title, self.transport = base_url.rstrip("/"), app_title, transport
@@ -137,6 +138,7 @@ class LLMClient:
         self.sleep, self.only_free, self.data_collection = sleep, only_free, data_collection
         self.provider = provider
         self.timeout, self.max_retries, self.backoff_base, self.backoff_cap = timeout, max_retries, backoff_base, backoff_cap
+        self.rate_limiter = rate_limiter
 
     # --- política -------------------------------------------------------------------------------------------------------
     def require_free(self, model: str) -> dict:
@@ -161,6 +163,10 @@ class LLMClient:
             raise LLMError("payload contém a chave de API: envio abortado")
         spent, last = 0, ""
         for attempt in range(self.max_retries + 1):
+            # Rate limiter: aguardar se quota esgotada (antes de contar no budget)
+            if self.rate_limiter:
+                self.rate_limiter.before_request()
+            
             self.budget.charge()                      # estoura -> BudgetExceeded, sem rede
             spent += 1
             t0 = time.time()
@@ -169,6 +175,11 @@ class LLMClient:
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 status, headers, raw = 0, {}, mask(e, self._key).encode()
             dt = time.time() - t0
+            
+            # Rate limiter: processar headers de rate limit da resposta
+            if self.rate_limiter and status != 0:
+                self.rate_limiter.after_response(headers)
+            
             text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
             doc = None
             try:
