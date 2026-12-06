@@ -1,0 +1,14 @@
+{
+  "agil": {
+    "descricao": "Quadro ágil: segue o nariz com ~0,08 s de suavização (erro mediano ~2 px, aceleração p95 ~2,5). Preset aprovado no C01 (simple-plus-e).",
+    "suavizacao": {"tipo": "gauss", "sigma_s": 0.08},
+    "vmax_px_s": 400,
+    "zona_morta_px": 0
+  },
+  "agressiva": {
+    "descricao": "Quadro agressivo: ~0,04 s de suavização (erro mediano ~1,5 px, aceleração p95 ~5). Pode tremer junto com o ruído do detector (simple-plus-f).",
+    "suavizacao": {"tipo": "gauss", "sigma_s": 0.04},
+    "vmax_px_s": 700,
+    "zona_morta_px": 0
+  }
+}

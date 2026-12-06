@@ -16,6 +16,8 @@ import numpy as np
 
 from core.atomicio import read_json, write_json
 
+from .ports import FaceDetector
+
 SCHEMA = "track/1"
 SAMPLE_W, SAMPLE_H = 640, 360
 DEFAULTS = {
@@ -273,6 +275,9 @@ def detect_segment(src: Path, s0: float, s1: float, fps: float) -> dict:
     return {"t": ts, "faces": rows}
 
 
+DETECTORS: dict[str, "FaceDetector"] = {"mediapipe-blaze-full": detect_segment}   # adaptadores registrados (porta: ports.FaceDetector)
+
+
 def _cache_key(src: Path, segments, detector: str) -> str:
     st = Path(src).stat()
     raw = json.dumps([str(src), st.st_size, int(st.st_mtime), [list(s) for s in segments], detector, SAMPLE_W, SAMPLE_H])
@@ -284,7 +289,8 @@ def scene_cuts_for(src: Path, segments, thr: float) -> list[list[float]]:
     return [[c for c in camera.scene_cuts(src, s0, s1, thr) if s0 + 0.05 < c < s1 - 0.05] for s0, s1 in segments]
 
 
-def track_for_clip(c, spec: dict, recipe: dict, src: Path, tl, out_json: Path, force: bool = False) -> dict:
+def track_for_clip(c, spec: dict, recipe: dict, src: Path, tl, out_json: Path, force: bool = False,
+                   detector: FaceDetector | None = None) -> dict:
     """Calcula (ou reaproveita) a trajetória do clipe e grava `out_json` (track/1). Cache bruto em <campanha>/.clippia/cache/track;
     mudar só a suavização não re-detecta. `chave` invalida o track.json quando fonte/trechos/parâmetros mudam."""
     p = params_of(recipe)
@@ -309,7 +315,10 @@ def track_for_clip(c, spec: dict, recipe: dict, src: Path, tl, out_json: Path, f
     if raw_f.exists():
         det = read_json(raw_f)
     else:
-        det = [detect_segment(src, a, b, pr["fps"]) for a, b in segs]
+        if detector is None and p["detector"] not in DETECTORS:
+            raise SystemExit(f"detector '{p['detector']}' desconhecido; disponíveis: {', '.join(DETECTORS)}")
+        detect = detector or DETECTORS[p["detector"]]
+        det = [detect(src, a, b, pr["fps"]) for a, b in segs]
         cache.mkdir(parents=True, exist_ok=True)
         write_json(raw_f, det)
     cuts = scene_cuts_for(src, segs, float(p["corte_scene"]))

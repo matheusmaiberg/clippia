@@ -19,16 +19,7 @@
   },
   "captions": {
     "enabled": true,
-    "font": "Arial Black",
-    "size": 96,
-    "margin_v": 520,
-    "outline": 7,
-    "shadow": 2,
-    "words_per_group": 2,
-    "max_chars": 16,
-    "highlight": true,
-    "min_event_s": 0.08,
-    "hold_after_s": 0.6
+    "preset": "limpa-1p"
   },
   "hook": {
     "enabled": false,
@@ -118,23 +109,6 @@
   },
   "tracking": {
     "enabled": true,
-    "detector": "mediapipe-blaze-full",
-    "alvo": "nariz",
-    "amostra_fps": 0,
-    "min_score": 0.5,
-    "max_buraco_s": 0.5,
-    "outlier": {
-      "janela": 3,
-      "n": 3.0
-    },
-    "suavizacao": {
-      "tipo": "gauss",
-      "sigma_s": 0.33
-    },
-    "vmax_px_s": 96,
-    "zona_morta_px": 0,
-    "rdp_eps_px": 2.0,
-    "corte_scene": 0.08,
-    "multirosto": "camera"
+    "preset": "agil"
   }
 }

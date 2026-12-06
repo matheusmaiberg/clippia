@@ -7,8 +7,21 @@ from .timeline import Timeline
 YEL, WHT = r"{\c&H0000FFFF&}", r"{\c&H00FFFFFF&}"
 
 
-def clean(t: str) -> str:
-    t = t.strip().upper()
+CASES = {"upper": str.upper, "lower": str.lower, "asis": str}
+
+
+def ass_color(hex_rgb: str) -> str:
+    """'RRGGBB' -> tag ASS de cor primária (&HBBGGRR&)."""
+    h = hex_rgb.lstrip("#")
+    if len(h) != 6:
+        raise SystemExit(f"cor de legenda inválida: {hex_rgb!r} (use RRGGBB)")
+    return r"{\c&H" + h[4:6] + h[2:4] + h[0:2] + "&}"
+
+
+def clean(t: str, case: str = "upper") -> str:
+    if case not in CASES:
+        raise SystemExit(f"captions.case inválido: {case!r} (upper, lower, asis)")
+    t = CASES[case](t.strip())
     t = t.replace(",", "").replace(".", "")
     # Remove caracteres que podem quebrar o libass no .ass
     t = t.replace("\\", "").replace("{", "").replace("}", "")
@@ -27,9 +40,12 @@ def events(words: list[dict], tl: Timeline, cap: dict) -> list[tuple[float, floa
     if not cap.get("enabled", True):
         return []
     ev: list[tuple[float, float, str]] = []
+    case = cap.get("case", "upper")
+    cycle = [ass_color(c) for c in cap.get("color_cycle", [])]       # cor por grupo, em rodízio ao longo do clipe
+    gi = 0
     for (s0, s1), off in zip(tl.segments, tl.offsets):
-        ws = [dict(w=clean(w["w"]), p=w["w"].strip()[-1:] in ".?!", s=w["s"] - s0 + off, e=min(w["e"], s1) - s0 + off)
-              for w in words if w["s"] >= s0 - 0.02 and w["s"] < s1 - 0.01 and w["e"] <= s1 + 0.1 and clean(w["w"])]   # palavra que começa depois do corte não toca: sem legenda
+        ws = [dict(w=clean(w["w"], case), p=w["w"].strip()[-1:] in ".?!", s=w["s"] - s0 + off, e=min(w["e"], s1) - s0 + off)
+              for w in words if w["s"] >= s0 - 0.02 and w["s"] < s1 - 0.01 and w["e"] <= s1 + 0.1 and clean(w["w"], case)]   # palavra que começa depois do corte não toca: sem legenda
         groups, cur = [], []
         for w in ws:
             if cur and len(cur[0]["w"]) + len(w["w"]) + 1 > cap["max_chars"]:
@@ -43,13 +59,16 @@ def events(words: list[dict], tl: Timeline, cap: dict) -> list[tuple[float, floa
         for i, g in enumerate(groups):
             g_end = groups[i + 1][0]["s"] if i + 1 < len(groups) else seg_end
             g_end = min(g_end, g[-1]["e"] + cap["hold_after_s"], seg_end)
+            hi = cycle[gi % len(cycle)] if cycle else YEL                # cor do grupo (rodízio) ou o amarelo clássico
+            gi += 1
             if not cap["highlight"]:
-                ev.append((g[0]["s"], g_end, " ".join(w["w"] for w in g)))
+                body = " ".join(w["w"] for w in g)
+                ev.append((g[0]["s"], g_end, (hi + body + WHT) if cycle else body))
                 continue
             for j in range(len(g)):
                 t0 = g[0]["s"] if j == 0 else g[j]["s"]
                 t1 = g[j + 1]["s"] if j + 1 < len(g) else g_end
-                txt = " ".join((YEL + w["w"] + WHT) if k == j else w["w"] for k, w in enumerate(g))
+                txt = " ".join((hi + w["w"] + WHT) if k == j else w["w"] for k, w in enumerate(g))
                 ev.append((t0, max(t1, t0 + 0.1), txt))
     return no_overlap(ev, cap["min_event_s"])
 
