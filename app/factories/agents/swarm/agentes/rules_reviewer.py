@@ -14,8 +14,9 @@ VERSION = "1"
 PROMPTS = ["rules_reviewer"]
 
 
-def code_findings(cand: dict, pk: dict, compliance: dict | None = None) -> list[dict]:
-    """O que o código já mediu: riscos de código do critic + ERRO/AVISO do pré-voo do rascunho (se houver) + descartes por regra no pacote + compliance_check do momento."""
+def code_findings(cand: dict, pk: dict, compliance: dict | None = None, idx=None) -> list[dict]:
+    """O que o código já mediu: riscos de código do critic + ERRO/AVISO do pré-voo do rascunho (se houver) + descartes por regra no pacote + compliance_check do momento.
+    Também valida se corte estendido (≥4 trechos e ≥40s) tem `phases` obrigatório."""
     out = [{"code": r["code"], "detail": r["detail"], "where": "roteiro", "source": "codigo", "nivel": "ERRO"} for r in cand.get("risks", []) if r.get("source") == "codigo"]
     dr = (pk.get("draft") or {}).get("preflight") or {}
     for nivel, key in (("ERRO", "erros"), ("AVISO", "avisos")):
@@ -31,6 +32,27 @@ def code_findings(cand: dict, pk: dict, compliance: dict | None = None) -> list[
         for nivel, key in (("ERRO", "erros"), ("AVISO", "avisos")):
             for f in compliance.get(key, []):
                 out.append({"code": f["code"], "detail": f["msg"], "where": "compliance_check", "source": "codigo", "nivel": nivel})
+    
+    # Validar phases obrigatório para cortes estendidos (≥4 trechos e ≥40s)
+    m = cand.get("moment", {})
+    if m.get("parts") and idx:
+        # Conta trechos (segmentos) e duração
+        from core.contracts import part_indices, parts_duration
+        segs_count = len(m["parts"])
+        dur = parts_duration(idx, m["parts"])
+        if segs_count >= 4 and dur >= 40.0:
+            # Verifica se o rascunho tem phases
+            dr_spec = (pk.get("draft") or {}).get("spec")
+            has_phases = False
+            if dr_spec:
+                try:
+                    from core.atomicio import read_json
+                    spec = read_json(dr_spec) if isinstance(dr_spec, str) else dr_spec
+                    has_phases = bool(spec.get("phases"))
+                except Exception:
+                    pass
+            if not has_phases:
+                out.append({"code": "fases_obrigatorias", "detail": f"corte estendido ({segs_count} trechos, {dur:.0f}s) sem 'phases' no clip.json: declare hook/setup/tension/[twist]/payoff em segundos do clipe final", "where": "phases", "source": "codigo", "nivel": "ERRO"})
     return out
 
 
@@ -88,7 +110,7 @@ def run(ctx: Ctx) -> dict:
     pks = [p for p in crt["packages"] if p["completo"] and p["id"] in byid]
     if not pks:
         return {"schema": "rules_review/1", "provisional": crt["provisional"], "reviews": [], "n_ia": 0}
-    codes = {p["id"]: code_findings(byid[p["id"]], p, compliance_by_id.get(p["id"])) for p in pks}
+    codes = {p["id"]: code_findings(byid[p["id"]], p, compliance_by_id.get(p["id"]), ctx.idx) for p in pks}
     ids = [p["id"] for p in pks]
     user = episode_map.brief(ctx.inputs["episode_map"]) + "\n# Candidatos com pacote\n\n" + "\n\n".join(block(ctx, byid[p["id"]], p, codes[p["id"]]) for p in pks) + "\n"
     res = ctx.ask("rules_review", "rules_reviewer", user, _validate(ids), task="revisao_de_regras")

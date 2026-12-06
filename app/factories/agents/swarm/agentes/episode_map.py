@@ -132,7 +132,7 @@ def run(ctx: Ctx) -> dict:
     d, idx = res.data, ctx.idx
     stats = {"fichas_cortadas_110s": 0, "fichas_aparadas_regiao_bloqueada": 0, "fichas_invalidas": 0, "ganchos_invalidos": 0, "ganchos_por_codigo": 0, "payoff_invalido": 0, "risco_codigo_desconhecido": 0}
     stories = []
-    # Processa stories apenas se pedido; mas sempre extrai candidates
+    # Processa stories (sempre vêm do LLM v3); candidates são derivados delas
     raw_stories = d.get("stories") or []
     for x in raw_stories:
         if not (isinstance(x, dict) and _span_ok(idx, x.get("u_start"), x.get("u_end"))):
@@ -169,12 +169,11 @@ def run(ctx: Ctx) -> dict:
                 risks.append({"code": code, "detail": str(r.get("detail", ""))[:240]})
         refs = [{"pronoun": str(r.get("pronoun", ""))[:8], "refers_to": str(r.get("refers_to", "?"))[:60], "at_uid": r.get("at_uid") if uid_ok(idx, r.get("at_uid")) else None}
                 for r in x.get("referents") or [] if isinstance(r, dict)]
-        if with_stories:
-            stories.append({"id": f"s{len(stories) + 1:02d}", "u_start": a, "u_end": b, "ajuste_codigo": [i for i in (tinfo, cinfo) if i] or None, "kind": str(x.get("kind", "outro")), "why": str(x.get("why", ""))[:300],
-                            "narrator": str(x.get("narrator", ""))[:60], "referents": refs, "context_missing": str(x.get("context_missing", ""))[:300],
-                            "hook_options": hooks[:3], "hook_words": x.get("hook_words") if isinstance(x.get("hook_words"), list) else None,
-                            "hook_source": src, "payoff_uid": pay, "risks": risks})
-    # conferência do narrador x câmera (código; 0 requisição) - só se tem stories
+        stories.append({"id": f"s{len(stories) + 1:02d}", "u_start": a, "u_end": b, "ajuste_codigo": [i for i in (tinfo, cinfo) if i] or None, "kind": str(x.get("kind", "outro")), "why": str(x.get("why", ""))[:300],
+                        "narrator": str(x.get("narrator", ""))[:60], "referents": refs, "context_missing": str(x.get("context_missing", ""))[:300],
+                        "hook_options": hooks[:3], "hook_words": x.get("hook_words") if isinstance(x.get("hook_words"), list) else None,
+                        "hook_source": src, "payoff_uid": pay, "risks": risks})
+    # conferência do narrador x câmera (código; 0 requisição) - só se with_stories
     aliases = dict(ctx.params.get("speaker_aliases") or {})
     track = {}
     if with_stories and stories:
@@ -194,9 +193,6 @@ def run(ctx: Ctx) -> dict:
     # candidates: se tem stories, deriva delas; senão usa candidates do LLM (d.get("candidates"))
     if stories:
         cands = [{"u_start": s["u_start"], "u_end": s["u_end"], "why": s["why"], "kind": s["kind"]} for s in stories]
-    else:
-        cands = [{"u_start": c.get("u_start"), "u_end": c.get("u_end"), "why": c.get("why", ""), "kind": c.get("kind", "outro")}
-                 for c in d.get("candidates") or [] if isinstance(c, dict) and _span_ok(idx, c.get("u_start"), c.get("u_end"))]
     dt = time.perf_counter() - t0
     clog.step(f"episode_map concluído: {len(stories)} histórias, {len(cands)} candidatos (with_stories={with_stories})")
     clog.metric("phase_duration_s", round(dt, 3), phase="episode_map", stories=len(stories), candidates=len(cands))

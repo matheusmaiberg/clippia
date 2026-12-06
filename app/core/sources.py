@@ -93,6 +93,13 @@ def escolher(c, episode: str = "") -> Fonte:
             f"nenhuma live declarada. Crie {c.documento(_settings().naming.documentos['fontes'])} "
             "com `fontes:` (ex.: raw.mp4 = download, edited.mp4 = exportado)."
         )
+    # Se episode não foi passado ou é o default "episodio" e há apenas 1 fonte,
+    # usa o id dessa fonte como episódio (resolve o problema de transcript procurar "episodio.json")
+    from core.cliargs import DEFAULT_EPISODE
+    if not episode or episode == DEFAULT_EPISODE:
+        if len(fontes) == 1:
+            return fontes[0]
+        # Múltiplas fontes: exigir --episode explícito (validado abaixo)
     if episode:
         achados = [f for f in fontes if f.id.lower() == episode.lower()]
         if len(achados) != 1:

@@ -52,8 +52,11 @@ def cluster(votes: list[dict], idx) -> list[dict]:
 
 def story_alts(idx, stories: list[dict], raw: dict) -> list[str]:
     """Opções de gancho das fichas cuja faixa cruza as unidades que o momento toca (IDs, na ordem das fichas)."""
+    parts = raw.get("parts")
+    if not parts:
+        return []
     try:
-        ks = [k for p in raw["parts"] for k in part_indices(idx, p)]
+        ks = [k for p in parts for k in part_indices(idx, p)]
     except (KeyError, ValueError, TypeError):
         return []
     lo, hi = (min(ks), max(ks)) if ks else (0, -1)
@@ -205,12 +208,32 @@ def run(ctx: Ctx) -> dict:
         dur = rep.get("dur") or round(rep["end"] - rep["start"], 1)
         bonus, applied = retention.duration_bonus(dur, rep_v["ret"], rcfg)
         heat = round(evidence.heat_of(hm, rep["start"], rep["end"]) / hmax, 3) if hm else None
+        # Encontra referents do episode_map que cobrem este cluster (match por sobreposição de unidades)
+        referents = []
+        for story in stories:
+            s_start, s_end = story.get("u_start"), story.get("u_end")
+            if s_start is None or s_end is None:
+                continue
+            try:
+                s_start_pos = ctx.idx.pos[s_start]
+                s_end_pos = ctx.idx.pos[s_end]
+            except (KeyError, AttributeError):
+                continue
+            overlap_start = max(i, s_start_pos)
+            overlap_end = min(j, s_end_pos)
+            if overlap_start <= overlap_end:
+                for r in story.get("referents") or []:
+                    pid = r.get("refers_to")
+                    if pid:
+                        referents.append(str(pid))
+        referents = list(set(referents))  # únicos
+        
         out.append({"votes": len(voters_in), "voters": [info[k]["model"] for k in voters_in], "score": round(norm_score, 4), "in_map": in_map, "dur": dur,
                     "retention": {**rep_v["ret"], "dur_bonus": bonus, "dur_bonus_aplicado": applied, "min_score": rcfg["min_score"]},
-                    "heat": heat, "rank_eff": round(len(voters_in) + bonus + (HEAT_WEIGHT * heat if heat is not None else 0.0), 3),     # votos + heatmap (+ bônus de duração só se `peso_60s` da campanha for > 0; neutro por padrão)
+                    "heat": heat, "rank_eff": round(len(voters_in) + bonus + (HEAT_WEIGHT * heat if heat is not None else 0.0), 3),
                     "heuristic": {"rank": hv[0]["rank"], "score": hv[0]["moment"]["score"]} if hv else None, "pregate": pg,
                     "members": [{"model": v["model"], "rank": v["rank"], "u_start": v["moment"]["u_start"], "u_end": v["moment"]["u_end"],
-                                 "hook": v["moment"]["hook"], "retention": v["ret"]["score"]} for v in c["members"]], "moment": rep})
+                                 "hook": v["moment"]["hook"], "retention": v["ret"]["score"]} for v in c["members"]], "moment": rep, "referents": referents})
     out.sort(key=lambda x: (-x["rank_eff"], -x["retention"]["score"], x["heuristic"] is None, -x["score"]))
     for k, c in enumerate(out, 1):
         c["id"] = f"k{k:03d}"

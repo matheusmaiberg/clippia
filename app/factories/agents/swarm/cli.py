@@ -64,7 +64,9 @@ def _validate_early(c: Campaign, episode: str, session_limit: int) -> int | None
         return EXIT_VALIDATION
 
     # 2. Verificar API key (OPENROUTER_API_KEY ou NVIDIA_API_KEY)
-    env_path = c.root.parent.parent / ".env" if (c.root.parent.parent / ".env").exists() else None
+    # Usa PROJECT_ROOT (raiz do projeto clippia) onde fica o .env, não a raiz da campanha
+    from core.paths import PROJECT_ROOT
+    env_path = PROJECT_ROOT / ".env" if (PROJECT_ROOT / ".env").exists() else None
     from core.llm_client import get_setting
     openrouter_key = get_setting("OPENROUTER_API_KEY", env_path=env_path)
     nvidia_key = get_setting("NVIDIA_API_KEY", env_path=env_path)
@@ -97,7 +99,7 @@ def cmd_run(a) -> None:
     # Log inicial estruturado
     clog.step("swarm-run iniciado", campanha=c.name, run=run.name, episode=a.episode, 
               session_limit=a.session_limit, budget_today=f"{client.budget.used_today()}/{client.budget.daily_limit}",
-              provider=key, provider_model=client.model)
+              provider=key)
     clog.metric("swarm_session_limit", a.session_limit, campaign=c.name, run=run.name)
     clog.metric("swarm_budget_used_today", client.budget.used_today(), campaign=c.name, run=run.name)
     clog.metric("swarm_budget_daily_limit", client.budget.daily_limit, campaign=c.name, run=run.name)
@@ -418,7 +420,7 @@ def cmd_doctor(a) -> None:
     all_ok = True
     
     # 1. Verificar API key
-    env_path = c.root.parent.parent / ".env" if (c.root.parent.parent / ".env").exists() else None
+    env_path = PROJECT_ROOT / ".env" if (PROJECT_ROOT / ".env").exists() else None
     from core.llm_client import get_setting
     openrouter_key = get_setting("OPENROUTER_API_KEY", env_path=env_path)
     nvidia_key = get_setting("NVIDIA_API_KEY", env_path=env_path)

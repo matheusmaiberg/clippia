@@ -37,7 +37,7 @@
    "capability": "episode_map",
    "inputs": [],
    "params": {
-    "with_stories": false
+    "with_stories": true
    }
   },
   {
@@ -88,7 +88,8 @@
    "capability": null,
    "inputs": [
     "episode_map",
-    "fit"
+    "fit",
+    "moment_finder"
    ]
   },
   {

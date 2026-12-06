@@ -277,7 +277,8 @@ class Gate:
                     for r in s.get("referents") or []:
                         nm = re.sub(r"[^A-Za-z0-9 .'-]", "", str(r.get("refers_to", ""))).strip().upper()
                         if nm and nm != "?" and len(nm) <= 24 and re.match(PRON, str(r.get("pronoun", "he"))):
-                            n = self.rebuild(m, m["parts"], overlay=[nm])
+                            parts = m.get("parts") or [{"role": "clip", "u_start": m["u_start"], "u_end": m["u_end"]}]
+                            n = self.rebuild(m, parts, overlay=[nm])
                             if n is not None and self._clean_of(n, code):
                                 return n, f"texto de tela com o nome «{nm}» (ficha {s['id']})"
             return None, "sem conserto (cortar início/trocar gancho/nome na tela não resolveram)"

@@ -44,10 +44,11 @@ TYPES = tuple(LIM)
 class Env:
     """Trechos de origem do clipe (como o `clip` os monta), linha do tempo e palavras tocadas. full=True aplica câmera e snap de emenda (rascunho)."""
 
-    def __init__(self, ctx: Ctx, m: dict, recipe: dict, full: bool = False):
+    def __init__(self, ctx: Ctx, m: dict, recipe: dict, full: bool = False, episode_map: dict | None = None):
         from factories.edit import camera, render as RD, resolve as RS, scorecard
         from factories.edit.timeline import Timeline
         self.c, self.idx, self.words, self.recipe, self.m = ctx.c, ctx.idx, ctx.words(), recipe, m
+        self.episode_map = episode_map  # Para desambiguação de pronomes
         self.consertos: list[dict] = []                 # cada conserto de código (cartão/interlúdio) é registrado aqui
         cr = recipe["cut_rules"]
         if m.get("parts"):
@@ -402,6 +403,63 @@ def evidence_for(ctx: Ctx, env: Env, mp: dict | None) -> set[str]:
     return seo.evidence_tokens(env.played, seo.stories_overlapping(env.idx, (mp or {}).get("stories") or [], t0, t1), mp, campaign_cfg.load(env.c), t0, t1, env.idx)
 
 
+def _disambiguate_pronouns(text: str, env: Env, field_name: str) -> tuple[str, list[dict]]:
+    """Substitui pronomes ambíguos (he/him/his) por nomes explícitos baseado no contexto do momento.
+    Retorna (texto_corrigido, lista_de_conserto)."""
+    import re
+    consertos = []
+    if not text:
+        return text, consertos
+    
+    # Carrega referentes do episode_map se disponível
+    mp = getattr(env, 'episode_map', None)
+    referents = {}
+    if mp and mp.get("stories"):
+        for s in mp["stories"]:
+            for r in s.get("referents") or []:
+                pid = r.get("refers_to")
+                pron = r.get("pronoun")
+                if pid and pron:
+                    referents[pron.lower()] = pid
+    
+    # Também usa people do mapa
+    people_list = mp.get("people") if mp else []
+    for p in people_list:
+        name = p.get("name")
+        if name:
+            # Mapeia pronomes comuns para o nome
+            referents.setdefault("he", name)
+            referents.setdefault("him", name)
+            referents.setdefault("his", name)
+            referents.setdefault("she", name)
+            referents.setdefault("her", name)
+            referents.setdefault("hers", name)
+    
+    # Se não há referentes, não faz nada
+    if not referents:
+        return text, consertos
+    
+    # Pronomes de 3a pessoa que podem ser ambíguos
+    pronouns_3rd = {"he", "him", "his", "she", "her", "hers"}
+    
+    def replace_pronoun(match):
+        pron = match.group(0).lower()
+        if pron in referents:
+            replacement = referents[pron]
+            consertos.append({"campo": field_name, "conserto": f"pronome '{pron}' -> '{replacement}'"})
+            # Mantém capitalização original
+            if match.group(0)[0].isupper():
+                return replacement.capitalize()
+            return replacement
+        return match.group(0)
+    
+    # Substitui pronomes isolados (com word boundaries)
+    pattern = r'\b(' + '|'.join(re.escape(p) for p in pronouns_3rd) + r')\b'
+    result = re.sub(pattern, replace_pronoun, text, flags=re.IGNORECASE)
+    
+    return result, consertos
+
+
 def clean_package(raw: dict, env: Env, ev: set[str] | None = None) -> dict:
     """`ev` = evidência das keywords (evidence_for); sem ela as keywords não são validadas contra o roteiro e TODAS são descartadas (nunca aceitar sem prova)."""
     global _CAMPAIGN
@@ -412,10 +470,20 @@ def clean_package(raw: dict, env: Env, ev: set[str] | None = None) -> dict:
     from core import campaign_cfg
     cfg = campaign_cfg.load(env.c)
     sg = seo.clean_seo({**raw, "hashtags": raw.get("hashtags") or raw.get("tags")}, cfg, ev or set(), _base_tags(), set()); drops += sg["descartes"]
-    desc, d = clean_desc(raw.get("description") or re.sub(r"[^\x20-\x7e]", "", re.sub(r"#\w+", "", sg["caption_short"])).strip()); drops += d      # `description` curta (compat com ai_draft/visual_planner)
+    desc, d = clean_desc(raw.get("description") or re.sub(r"[^\x20-\x7e]", "", re.sub(r"#\w+", "", sg["caption_short"])).strip()); drops += d
     tags, d = clean_tags(raw.get("tags") or raw.get("hashtags")); drops += d
     cta, d = clean_cta(raw.get("cta_question")); drops += d
     hook, d = clean_hook(raw.get("hook_text")); drops += d
+    
+    # Auto-fix pronomes ambíguos no hook_text (texto de tela)
+    if hook:
+        fixed_hook = []
+        for h in hook:
+            fixed_h, cons = _disambiguate_pronouns(h, env, "hook_text")
+            fixed_hook.append(fixed_h)
+            env.consertos.extend(cons)
+        hook = fixed_hook
+    
     cards, d = clean_cards(raw.get("cards"), env); drops += d
     inter, d = clean_interludes(raw.get("interludes"), env); drops += d
     ok = bool(titles and hook and cta)
@@ -624,7 +692,7 @@ def run(ctx: Ctx) -> dict:
     raw = {x["id"]: x for x in res.data["packages"] if isinstance(x, dict) and x.get("id") in ids}
     out, envs = [], {}
     for c in cands:
-        env = Env(ctx, c["moment"], recipe)
+        env = Env(ctx, c["moment"], recipe, episode_map=mp)
         pk = clean_package(raw.get(c["id"], {}), env, evidence_for(ctx, env, mp))
         # Adicionar achados de compliance do momento
         comp = compliance_by_id.get(c["id"], {})
@@ -643,7 +711,7 @@ def run(ctx: Ctx) -> dict:
         if len(drafts) >= want:
             break
         cand = byid[p["id"]]
-        env = Env(ctx, cand["moment"], recipe, full=True)
+        env = Env(ctx, cand["moment"], recipe, full=True, episode_map=mp)
         pk = clean_package({"titles": p["titles"], "description": p["description"], "tags": p["tags"], "cta_question": p["cta_question"], "hook_text": p["hook_text"],
                             "caption_short": p.get("caption_short"), "youtube_description": p.get("youtube_description"), "keywords": p.get("keywords"), "hashtags": p.get("hashtags"),
                             "cards": p["cards"], "interludes": [{"type": i["type"].split("@")[0], "start_say": i["start"]["say"], "end_say": i["end"].get("say"), "dur_s": i["end"].get("dur_s"),

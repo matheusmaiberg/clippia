@@ -58,8 +58,13 @@ def _line(ws: list[dict], spec: dict, tl: Timeline, names: dict[float, str]) -> 
             "text": " ".join(w["w"].strip() for w in ws), "words": ws}
 
 
-def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], window_s: float = 12.0, policy=None) -> list[dict]:
-    """Achados: [{nivel: 'ERRO'|'AVISO', codigo, t, msg}]. ERRO = não renderizar sem decisão humana."""
+def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], window_s: float = 12.0, policy=None, moment_referents: list[str] | None = None) -> list[dict]:
+    """Achados: [{nivel: 'ERRO'|'AVISO', codigo, t, msg}]. ERRO = não renderizar sem decisão humana.
+    
+    Args:
+        moment_referents: Lista de person_ids que estão no momento (do episode_map referents).
+                          Se fornecido, usa para desambiguar pronomes em vez de speaker_track.
+    """
     out: list[dict] = []
     named: list[tuple[float, str]] = [(0.0, pid) for pid, _ in people.overlay_mentions(overlay, registry)]
     from .scorecard import guest_names
@@ -93,8 +98,36 @@ def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], 
                 out.append({"nivel": "ERRO", "codigo": "pronome_sem_referente", "t": ln["t"],
                             "msg": f"«{ln['text'][:70]}»: '{has_pron[0]}' sem nenhuma pessoa nomeada antes (fala nem texto de tela)"})
             elif len(distinct) >= 2:
-                out.append({"nivel": "ERRO", "codigo": "referente_ambiguo", "t": ln["t"],
-                            "msg": f"«{ln['text'][:70]}»: '{has_pron[0]}' pode ser {' ou '.join(sorted(distinct))}"})
+                # Desambiguação usando moment_referents (do episode_map) se disponível
+                # Se não, tenta usar speaker (compatibilidade com campanhas que têm cameras.json)
+                speaker = ln.get("speaker", "?")
+                if moment_referents:
+                    # moment_referents = person_ids mencionados no momento
+                    # Se há 1 referente -> pronome se refere a ele
+                    # Se múltiplos -> filtra para os referentes do momento
+                    referents_set = set(moment_referents)
+                    # Intersecta com distinct (pessoas já nomeadas antes do pronome)
+                    candidates = distinct & referents_set
+                    if not candidates:
+                        candidates = referents_set
+                    # SEMPRE atualiza distinct para os candidatos filtrados
+                    # (antes só atualizava quando len(candidates) == 1)
+                    distinct = candidates
+                    # Se ainda há múltiplos e o falante está entre eles, remove o falante (não se refere a si mesmo em 3a pessoa)
+                    if len(distinct) >= 2 and speaker != "?" and speaker in distinct and has_pron[0] in {"he", "him", "his"}:
+                        distinct = distinct - {speaker}
+                    if len(distinct) >= 2:
+                        out.append({"nivel": "ERRO", "codigo": "referente_ambiguo", "t": ln["t"],
+                                    "msg": f"«{ln['text'][:70]}»: '{has_pron[0]}' pode ser {' ou '.join(sorted(distinct))}"})
+                else:
+                    # Fallback: usa speaker_track (compatibilidade)
+                    if speaker != "?" and speaker in distinct and has_pron[0] in {"he", "him", "his"}:
+                        distinct_filtered = distinct - {speaker}
+                        if len(distinct_filtered) == 1:
+                            distinct = distinct_filtered
+                    if len(distinct) >= 2:
+                        out.append({"nivel": "ERRO", "codigo": "referente_ambiguo", "t": ln["t"],
+                                    "msg": f"«{ln['text'][:70]}»: '{has_pron[0]}' pode ser {' ou '.join(sorted(distinct))}"})
         pron_seen = pron_seen or bool(has_pron)
         if PROFANITY.search(ln["text"]):
             out.append({"nivel": "AVISO", "codigo": "palavrao", "t": ln["t"], "msg": f"palavrão na legenda: «{ln['text'][:60]}»"})
