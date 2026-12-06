@@ -37,6 +37,9 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     early = list(spec.get("hook", [])) + [x for c_ in (cs or []) if c_["start"] < 3.0 for x in (c_.get("eyebrow", ""), c_.get("title", "")) if x]     # o que está na tela nos 3 s iniciais
     fs = preflight.findings(script, (early if cs else screen_txt)[:4], people.load_registry(), policy=policy)
     fs += [{"nivel": "AVISO", "codigo": "card_duracao", "t": 0.0, "msg": w} for w in cw]
+    from . import validar
+    fs += [{"nivel": f["nivel"], "codigo": f["codigo"], "t": 0.0, "msg": f["msg"]}
+           for f in validar.validate_clip(spec) + validar.validate_recipe(recipe)]            # contrato (schema) primeiro: erro de digitação aparece antes de qualquer render
     fs += preflight.logo_findings(spec, tl, recipe, read_json(cams) if cams.exists() else {})
     _, idx = units_for(c, spec.get("episode", "episodio"))
     segs_t = [tuple(s) for s in spec["segments"]]

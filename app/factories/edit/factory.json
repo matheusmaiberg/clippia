@@ -19,6 +19,7 @@
     "clip",
     "render",
     "seams",
+    "validate",
     "clip-score",
     "post-seo"
   ]

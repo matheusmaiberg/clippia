@@ -269,7 +269,46 @@ def cmd_post_seo(a) -> None:
     return {"clipes": done, "total": len(done)}
 
 
+def cmd_validate(a) -> None:
+    """Valida receitas e clip.json contra os schemas (recipe/1, clip/1). Não escreve nada. Campo desconhecido = AVISO; tipo/obrigatório/valor = ERRO."""
+    import json
+    from . import recipe as R, validar as V
+    achados: list[tuple[str, dict]] = []
+    alvos = 0
+    if a.recipe:
+        names = [a.recipe]
+    elif a.all or not a.spec:
+        names = sorted(p.parent.relative_to(R.RECIPES_ROOT).as_posix() for p in R.RECIPES_ROOT.rglob("recipe.json"))
+    else:
+        names = []
+    for n in names:
+        alvos += 1
+        achados += [(f"receita {n}", f) for f in V.validate_recipe(R.load(n))]
+    specs: list[Path] = []
+    if a.spec:
+        specs = [Path(a.spec)]
+    elif a.all and a.campaign:
+        c = Campaign.find(a.campaign)
+        meta = settings().naming.clipes["metadados"]
+        specs = sorted(c.cortes.glob(f"C*/{meta}/clip.json"))
+    for sp_ in specs:
+        alvos += 1
+        achados += [(f"clip {sp_.parent.parent.name}", f) for f in V.validate_clip(json.loads(sp_.read_text(encoding="utf-8-sig")))]
+    erros = [x for x in achados if x[1]["nivel"] == "ERRO"]
+    print(f"validate: {alvos} alvo(s), {len(erros)} ERRO, {len(achados) - len(erros)} AVISO")
+    for onde, f in achados:
+        print(f"  {f['nivel']:5} {onde}: {V.fmt(f)}")
+    if erros:
+        raise SystemExit(1)
+    return {"alvos": alvos, "erros": len(erros), "avisos": len(achados) - len(erros)}
+
+
 def register(sub) -> None:
+    sp = sub.add_parser("validate", help="valida receitas e clip.json (schemas)")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_validate, campaign=None)
+    sp.add_argument("--recipe", default="", help="uma receita (ex.: podcasts/simple-plus)")
+    sp.add_argument("--spec", default="", help="um clip.json")
+    sp.add_argument("--all", action="store_true", help="as 12 receitas; com --campaign, também todos os clip.json dela")
     sp = sub.add_parser("post-seo", help="gera seo.md (título/descrição/tags/miniatura/comentário) dos clipes")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_post_seo)
     sp.add_argument("--clip", default="", help="id do clipe, ex.: C01")

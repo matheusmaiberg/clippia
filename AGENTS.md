@@ -45,7 +45,7 @@ Use `.claude/skills/clippia/SKILL.md`. Todo comando da ferramenta é `clippia <c
 5. Fechar com caminhos dos arquivos (`cortes/C##/<receita>.mp4`, `.md`, `_fontes/`) e pendências.
 
 ## 7. Decisões fixas e papéis
-- Sem atempo; uma passada de transcrição com palavras; pivô é JSON próprio (EDL/CSV não são); LosslessCut é o primeiro editor, CapCut só por último e com versão congelada.
+- Sem atempo **na transcrição** (uma passada a 1,0x com palavras); no render, acelerar é escolha da receita (`speed`, `setpts`+`atempo` no fim do grafo); pivô é JSON próprio (EDL/CSV não são); LosslessCut é o primeiro editor, CapCut só por último e com versão congelada.
 - Principal conversa/executa/escreve em `app/`; revisor (Opus, só leitura) valida estratégia antes de mudanças grandes; subagentes de exploração só leem (incluir a regra do graphify no prompt).
 
 Pendências históricas (não são instruções ativas): `docs/planejamento/_archive/pendencias-historicas.md`.

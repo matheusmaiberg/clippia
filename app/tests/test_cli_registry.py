@@ -15,7 +15,7 @@ from cli import registry  # noqa: E402
 
 COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind", "score", "assets-scan", "assets-check", "clip", "render",
                     "assets-find", "assets-fetch", "seams", "align", "ref-add", "ref-analyze", "ref-style", "clip-score", "interlude-list", "interlude-proof", "test",
-                    "transcribe", "track", "cutout", "words", "signals",
+                    "transcribe", "track", "validate", "cutout", "words", "signals",
                     "llm-models-refresh", "llm-ping", "prompts-check", "llm-budget", "llm-task-smoke",
                     "swarm-run", "swarm-status", "swarm-approve", "swarm-visual", "swarm-benchmark", "swarm-visual-plan", "swarm-make", "swarm-post", "swarm-interludes", "swarm-doctor",
                     "doctor", "status", "runs", "clip-audit", "faces", "post-seo",

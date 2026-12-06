@@ -564,6 +564,10 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
         out_dir = root
     rname_full = recipe_name or spec["recipe"]
     recipe = recipe_mod.load(rname_full, spec.get("overrides"))
+    from . import validar
+    schema_erros, schema_avisos = validar.split(validar.validate_clip(spec) + validar.validate_recipe(recipe))
+    if schema_erros:                                                      # contrato quebrado: falha aqui, com o caminho do campo, não no meio do ffmpeg
+        raise SystemExit("contrato inválido (clip.json/receita): " + "; ".join(validar.fmt(f) for f in schema_erros))
     from core.naming import output_stem                                    # porta: um único lugar decide nomes de saída
 
     rn = output_stem(rname_full, version)                                  # simple, simple-v1, interlude-v1...
@@ -579,7 +583,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     fonts.mkdir(parents=True, exist_ok=True)
 
     cr = recipe["cut_rules"]
-    warns = []
+    warns = [validar.fmt(f) for f in schema_avisos]
     if not (cr["min_total_s"] <= tl.final_dur <= cr["max_total_s"]):
         warns.append(f"duração final {tl.final_dur:.1f}s fora de [{cr['min_total_s']}, {cr['max_total_s']}]")
     policy = FilePolicy().load(c)

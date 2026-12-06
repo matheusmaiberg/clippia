@@ -1,0 +1,764 @@
+{
+ "type": "object",
+ "properties": {
+  "$schema": {
+   "type": "string"
+  },
+  "schema": {
+   "const": "recipe/1"
+  },
+  "name": {
+   "type": "string"
+  },
+  "version": {
+   "type": "integer"
+  },
+  "descricao": {
+   "type": "string"
+  },
+  "speed": {
+   "type": "number",
+   "exclusiveMinimum": 0
+  },
+  "canvas": {
+   "type": "object",
+   "properties": {
+    "w": {
+     "type": "integer"
+    },
+    "h": {
+     "type": "integer"
+    },
+    "fps": {
+     "type": "number"
+    },
+    "source_w": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "w",
+    "h",
+    "fps"
+   ],
+   "additionalProperties": false
+  },
+  "audio": {
+   "type": "object",
+   "properties": {
+    "edge_fade_s": {
+     "type": "number"
+    },
+    "loudnorm": {
+     "type": "object",
+     "properties": {
+      "I": {
+       "type": "number"
+      },
+      "TP": {
+       "type": "number"
+      },
+      "LRA": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "I",
+      "TP",
+      "LRA"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "edge_fade_s"
+   ],
+   "additionalProperties": false
+  },
+  "encode": {
+   "type": "object",
+   "properties": {
+    "preset": {
+     "type": "string"
+    },
+    "crf": {
+     "type": "number"
+    },
+    "audio_bitrate": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "preset",
+    "crf",
+    "audio_bitrate"
+   ],
+   "additionalProperties": false
+  },
+  "framing": {
+   "type": "object",
+   "properties": {
+    "default_cx": {
+     "type": "number"
+    },
+    "face_detect": {},
+    "face_offset_x": {
+     "type": "number"
+    },
+    "face_offset_y": {
+     "type": "number"
+    },
+    "src_h": {
+     "type": "number"
+    },
+    "track_y": {},
+    "webcam_roi": {
+     "type": "array",
+     "items": {
+      "type": "number"
+     },
+     "minItems": 4,
+     "maxItems": 4
+    },
+    "anchor_y_src": {
+     "type": "number",
+     "deprecated": true,
+     "description": "lido de layout.anchor_y_src"
+    }
+   },
+   "required": [
+    "default_cx"
+   ],
+   "additionalProperties": true
+  },
+  "zoom": {
+   "type": "object",
+   "properties": {
+    "amount": {
+     "type": "number"
+    },
+    "duration": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "amount",
+    "duration"
+   ],
+   "additionalProperties": false
+  },
+  "layout": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "enum": [
+      "standard",
+      "split",
+      "split-video",
+      "split-cards",
+      "split-stage"
+     ]
+    },
+    "video_h": {
+     "type": "number"
+    },
+    "scale": {
+     "type": "number"
+    },
+    "src_h": {
+     "type": "number"
+    },
+    "anchor_y_src": {
+     "type": "number"
+    },
+    "bg": {
+     "type": "string"
+    },
+    "photo_bg": {
+     "type": "string"
+    },
+    "photo_zoom": {
+     "type": "number"
+    },
+    "cutout_h": {
+     "type": "number"
+    },
+    "cutout_bottom": {
+     "type": "number"
+    },
+    "work_fps": {
+     "type": "number"
+    },
+    "lead_s": {
+     "type": "number"
+    },
+    "min_hold_s": {
+     "type": "number"
+    },
+    "max_hold_s": {
+     "type": "number"
+    },
+    "auto_photos": {
+     "type": "boolean"
+    },
+    "fallback_q": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "aspect_tol": {
+     "type": "number"
+    },
+    "max_upscale": {
+     "type": "number"
+    },
+    "min_clip_s": {
+     "type": "number"
+    },
+    "max_clip_s": {
+     "type": "number"
+    },
+    "max_clips": {
+     "type": "integer"
+    },
+    "bottom_crop": {},
+    "card_top": {
+     "type": "number"
+    },
+    "card_h": {
+     "type": "number"
+    },
+    "min_card_s": {
+     "type": "number"
+    },
+    "max_card_s": {
+     "type": "number"
+    },
+    "max_cards": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "type"
+   ],
+   "additionalProperties": true
+  },
+  "captions": {
+   "type": "object",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "preset": {
+     "type": "string"
+    },
+    "font": {
+     "type": "string"
+    },
+    "size": {
+     "type": "number"
+    },
+    "highlight": {
+     "type": "boolean"
+    },
+    "outline": {
+     "type": "number"
+    },
+    "shadow": {
+     "type": "number"
+    },
+    "align": {
+     "type": "integer"
+    },
+    "margin_v": {
+     "type": "number"
+    },
+    "margin_r": {
+     "type": "number"
+    },
+    "words_per_group": {
+     "type": "integer"
+    },
+    "max_chars": {
+     "type": "integer"
+    },
+    "min_event_s": {
+     "type": "number"
+    },
+    "hold_after_s": {
+     "type": "number"
+    },
+    "case": {
+     "enum": [
+      "upper",
+      "lower",
+      "asis"
+     ]
+    },
+    "color_cycle": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^#?[0-9A-Fa-f]{6}$"
+     }
+    }
+   },
+   "required": [
+    "font",
+    "size",
+    "highlight",
+    "outline",
+    "shadow",
+    "margin_v",
+    "words_per_group",
+    "max_chars",
+    "min_event_s",
+    "hold_after_s"
+   ],
+   "additionalProperties": false
+  },
+  "hook": {
+   "type": "object",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "start_s": {
+     "type": "number"
+    },
+    "duration_s": {
+     "type": "number"
+    },
+    "size": {
+     "type": "number"
+    },
+    "bottom_y": {
+     "type": "number"
+    },
+    "fade_in_ms": {
+     "type": "number"
+    },
+    "fade_out_ms": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "enabled",
+    "start_s",
+    "duration_s",
+    "size",
+    "bottom_y"
+   ],
+   "additionalProperties": false
+  },
+  "pop": {
+   "type": "object",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "auto_people": {
+     "type": "boolean"
+    },
+    "duration_s": {
+     "type": "number"
+    },
+    "height": {
+     "type": "number"
+    },
+    "lead_s": {
+     "type": "number"
+    },
+    "margin": {
+     "type": "number"
+    },
+    "side": {
+     "enum": [
+      "left",
+      "right"
+     ]
+    },
+    "slide_s": {
+     "type": "number"
+    },
+    "y": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "enabled"
+   ],
+   "additionalProperties": true
+  },
+  "progress_bar": {
+   "type": "object",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "height": {
+     "type": "number"
+    },
+    "y": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "enabled"
+   ],
+   "additionalProperties": false
+  },
+  "watermark": {
+   "type": "object",
+   "properties": {
+    "file": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "file"
+   ],
+   "additionalProperties": false
+  },
+  "cut_rules": {
+   "type": "object",
+   "properties": {
+    "min_total_s": {
+     "type": "number"
+    },
+    "max_total_s": {
+     "type": "number"
+    },
+    "pad_start_s": {
+     "type": "number"
+    },
+    "pad_end_s": {
+     "type": "number"
+    },
+    "neighbor_gap_s": {
+     "type": "number"
+    },
+    "filler_max_words": {
+     "type": "integer"
+    },
+    "filler_regex": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "lead_trim_max_words": {
+     "type": "integer"
+    },
+    "lead_trim_regex": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "lead_trim_words": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "min_total_s",
+    "max_total_s",
+    "pad_start_s",
+    "pad_end_s",
+    "neighbor_gap_s"
+   ],
+   "additionalProperties": false
+  },
+  "sfx": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "properties": {
+     "role": {
+      "type": "string"
+     },
+     "file": {
+      "type": "string"
+     },
+     "at_s": {
+      "type": "number"
+     },
+     "volume": {
+      "type": "number"
+     },
+     "skip_s": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "file",
+     "at_s"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "post": {
+   "type": "object",
+   "properties": {
+    "base_tags": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "title_max": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "base_tags",
+    "title_max"
+   ],
+   "additionalProperties": false
+  },
+  "broll": {
+   "type": "object",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "in_s": {
+     "type": "number"
+    },
+    "swoosh": {
+     "type": "string"
+    },
+    "swoosh_lead_s": {
+     "type": "number"
+    },
+    "swoosh_volume": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "enabled"
+   ],
+   "additionalProperties": false
+  },
+  "music": {
+   "type": "object",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "fade_s": {
+     "type": "number"
+    },
+    "start_s": {
+     "type": "number"
+    },
+    "volume": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "enabled"
+   ],
+   "additionalProperties": false
+  },
+  "tracking": {
+   "type": "object",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "preset": {
+     "type": "string"
+    },
+    "detector": {
+     "type": "string"
+    },
+    "alvo": {
+     "type": "string"
+    },
+    "amostra_fps": {
+     "type": "number"
+    },
+    "corte_scene": {
+     "type": "number"
+    },
+    "max_buraco_s": {
+     "type": "number"
+    },
+    "min_score": {
+     "type": "number"
+    },
+    "multirosto": {
+     "enum": [
+      "camera",
+      "ignorar"
+     ]
+    },
+    "outlier": {
+     "type": "object",
+     "properties": {
+      "janela": {
+       "type": "integer"
+      },
+      "n": {
+       "type": "number"
+      }
+     },
+     "additionalProperties": false
+    },
+    "rdp_eps_px": {
+     "type": "number"
+    },
+    "suavizacao": {
+     "type": "object",
+     "properties": {
+      "tipo": {
+       "type": "string"
+      },
+      "sigma_s": {
+       "type": "number"
+      }
+     },
+     "additionalProperties": false
+    },
+    "vmax_px_s": {
+     "type": "number"
+    },
+    "zona_morta_px": {
+     "type": "number"
+    },
+    "salto_frac": {
+     "type": "number"
+    },
+    "min_bloco_s": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "enabled"
+   ],
+   "additionalProperties": false
+  },
+  "overlay": {
+   "type": "object",
+   "properties": {
+    "engine": {
+     "enum": [
+      "hyperframes",
+      "hyperframes-title"
+     ]
+    },
+    "pack": {
+     "type": "string"
+    },
+    "fallback": {},
+    "timeout_s": {
+     "type": "number"
+    },
+    "workers": {
+     "type": "integer"
+    },
+    "sprites": {
+     "type": "object"
+    }
+   },
+   "required": [
+    "engine"
+   ],
+   "additionalProperties": true
+  },
+  "overlay_cards": {
+   "type": "object",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "card_top": {
+     "type": "number"
+    },
+    "card_h": {
+     "type": "number"
+    },
+    "lead_s": {
+     "type": "number"
+    },
+    "min_card_s": {
+     "type": "number"
+    },
+    "max_card_s": {
+     "type": "number"
+    },
+    "max_cards": {
+     "type": "integer"
+    }
+   },
+   "additionalProperties": true
+  },
+  "interludes": {
+   "type": "object",
+   "properties": {
+    "engine": {
+     "type": "string"
+    },
+    "cards_motion": {
+     "type": "boolean"
+    },
+    "hook_protect_s": {
+     "type": "number"
+    },
+    "max_each_s": {
+     "type": "number"
+    },
+    "max_share": {
+     "type": "number"
+    },
+    "min_gap_s": {
+     "type": "number"
+    },
+    "podcast_visible_min": {
+     "type": "number"
+    },
+    "timeout_s": {
+     "type": "number"
+    },
+    "workers": {
+     "type": "integer"
+    }
+   },
+   "additionalProperties": true
+  },
+  "steps": {
+   "deprecated": true,
+   "description": "sem leitor no código"
+  }
+ },
+ "required": [
+  "schema",
+  "name",
+  "speed",
+  "canvas",
+  "audio",
+  "encode",
+  "framing",
+  "zoom",
+  "captions",
+  "hook",
+  "pop",
+  "progress_bar",
+  "watermark",
+  "cut_rules",
+  "sfx",
+  "post",
+  "layout"
+ ],
+ "additionalProperties": false,
+ "$id": "recipe-1.schema.json",
+ "title": "recipe/1"
+}
