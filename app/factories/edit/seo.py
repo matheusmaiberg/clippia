@@ -21,7 +21,7 @@ should was wasn't isn't don't doesn't didn't i'm you're it's that's for are but 
 does did doing been being am is isn't aren't weren't won't wouldn't couldn't shouldn't can't cannot may might
 must shall also anyway any every each other another such only own same so too very
 """.split())
-_TAGS_PAD = ("shorts", "clips", "gaming", "stream", "highlights")
+_TAGS_PAD = ("shorts", "clips", "highlights", "podcast", "interview")     # neutras: nada de gaming/stream em clipe de boxe
 
 
 def source_text(spec: dict, words: list[dict]) -> str:
@@ -63,8 +63,15 @@ def _title(spec: dict, sent: list[str], brands: list[str]) -> str:
     return cand[:1].upper() + cand[1:] if cand else cand
 
 
-def _desc(spec: dict, sent: list[str], question: str, brands: list[str]) -> str:
-    body = " ".join(s for s in sent[:3] if s)
+def _desc(spec: dict, sent: list[str], question: str, brands: list[str], title: str = "") -> str:
+    vistas = {title.lower().strip(" .!?")}
+    uteis = []
+    for x in sent:                                    # sem frase repetida e sem repetir o título na descrição
+        k = x.lower().strip(" .!?")
+        if k and k not in vistas:
+            vistas.add(k)
+            uteis.append(x)
+    body = " ".join(uteis[:3])
     body = _clean(body, brands)
     if len(body) > 420:
         body = body[:417].rsplit(" ", 1)[0] + "..."
@@ -72,7 +79,7 @@ def _desc(spec: dict, sent: list[str], question: str, brands: list[str]) -> str:
 
 
 def _tags(spec: dict, text: str, policy, brands: list[str]) -> list[str]:
-    base = list(getattr(policy, "hashtags_base", ()) or []) or [t for t in (spec.get("tags") or []) if t]
+    base = list(getattr(policy, "hashtags_base", ()) or []) + [t for t in (spec.get("tags") or []) if t]      # campanha primeiro, depois o assunto do clipe
     out: list[str] = []
     for t in base:
         t = _clean(str(t).lstrip("#"), brands).replace(" ", "")
@@ -108,7 +115,7 @@ def compose(spec: dict, words: list[dict], *, policy=None, brands: list[str] | N
     sent = _sentences(text)
     question = _question(spec, text)
     title = _title(spec, sent, brands)
-    desc = _desc(spec, sent, question, brands)
+    desc = _desc(spec, sent, question, brands, title)
     tags = _tags(spec, text, policy, brands)
     hashtags = [t.lstrip("#") for t in (list(getattr(policy, "hashtags_base", ()) or []) or tags)][:8]
     thumb = _thumb(spec, text, brands)

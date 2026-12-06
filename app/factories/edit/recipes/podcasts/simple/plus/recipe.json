@@ -19,14 +19,16 @@
     "enabled": true,
     "preset": "limpa-1p"
   },
-  "descricao": "Variante de simple (LAB): riser, B-roll com entrada deslizante + swoosh, trilha com ducking, face tracking (preset agil), legenda limpa (1 palavra, rodízio de cor) e logo embaixo no centro. Antes: simple-plus.",
+  "descricao": "Variante de simple (LAB): riser, B-roll com entrada deslizante + swoosh, trilha com ducking, face tracking (preset agil), hook curto de 2 linhas com o nome, legenda limpa (1 palavra, rodízio de cor) e logo embaixo no centro. Antes: simple-plus.",
   "framing": {
     "default_cx": 960
   },
   "hook": {
     "duration_s": 2.6,
     "fade_in_ms": 200,
-    "fade_out_ms": 300
+    "fade_out_ms": 300,
+    "enabled": true,
+    "bottom_y": 400
   },
   "music": {
     "enabled": true,

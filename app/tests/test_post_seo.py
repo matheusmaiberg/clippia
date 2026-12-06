@@ -57,5 +57,31 @@ class TestCompose(unittest.TestCase):
             self.assertIn(secao, md)
 
 
+class TestSeoBoxe(unittest.TestCase):
+    """Clipe de boxe não herda tags de gaming/stream, e a descrição não repete o título nem frases."""
+
+    class PolicyBoxe:
+        hashtags_base = ("#DoubleCoverage", "#DavidBenavidez")
+
+    WORDS = [{"w": w, "s": k * 0.5, "e": k * 0.5 + 0.4}
+             for k, w in enumerate("Henry Cejudo sparred me at eleven . Henry Cejudo sparred me at eleven . That showed us hard work .".split())]
+    SPEC = {"id": "C01", "segments": [(0.0, WORDS[-1]["e"])], "title": "Henry Cejudo sparred me at eleven",
+            "tags": ["HenryCejudo", "Boxing"]}
+
+    def test_sem_tags_de_gaming_ou_stream(self):
+        out = seo.compose(self.SPEC, self.WORDS, policy=self.PolicyBoxe(), brands=[])
+        low = [t.lower() for t in out["tags"]]
+        self.assertNotIn("gaming", low)
+        self.assertNotIn("stream", low)
+        self.assertIn("henrycejudo", low)
+        self.assertEqual(low[0], "doublecoverage")
+
+    def test_descricao_sem_titulo_nem_frase_repetida(self):
+        out = seo.compose(self.SPEC, self.WORDS, policy=self.PolicyBoxe(), brands=[])
+        corpo = out["description"].split(chr(10) * 2)[0]
+        self.assertNotIn("sparred me at eleven", corpo.lower())
+        self.assertIn("hard work", corpo.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
