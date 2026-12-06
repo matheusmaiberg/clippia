@@ -500,6 +500,46 @@ def output_root(p: Path) -> Path:
     return p
 
 
+def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign) -> tuple[list[dict], dict | None, list[str]]:
+    """B-roll (`spec.broll`) e trilha (`spec.music`): só valem se a receita liga (`broll.enabled` / `music.enabled`); senão viram aviso e são ignorados.
+    Arquivos de B-roll e trilha são externos (nunca gerados por IA); caminhos aceitam {assets}/{identity} ou absolutos."""
+    warns: list[str] = []
+    broll: list[dict] = []
+    if spec.get("broll"):
+        if not recipe.get("broll", {}).get("enabled"):
+            warns.append(f"receita {recipe.get('name')} não liga broll: {len(spec['broll'])} B-roll(s) do clip.json ignorados")
+        else:
+            for b in spec["broll"]:
+                f = recipe_mod.resolve_path(b["file"], c)
+                if not f.exists():
+                    raise SystemExit(f"B-roll ausente: {f}")
+                if not (0 <= b["start"] < b["end"] <= tl.final_dur + 1e-6):
+                    raise SystemExit(f"B-roll {b['start']}-{b['end']} fora do vídeo final (0-{tl.final_dur:.1f}s)")
+                broll.append({**b, "file": str(f), "src_start": float(b.get("src_start", 0))})
+            broll.sort(key=lambda b: b["start"])
+            sw = recipe["broll"].get("swoosh")
+            if sw:                                                    # swoosh na entrada de cada B-roll (o pico do som cai no fim do deslize)
+                f = recipe_mod.resolve_path(sw, c)
+                if not f.exists():
+                    raise SystemExit(f"swoosh ausente: {f}")
+                for b in broll:
+                    b["sfx"] = {"role": "swoosh", "file": str(f), "at_s": max(0.0, b["start"] - float(recipe["broll"].get("swoosh_lead_s", 0.15))),
+                                "volume": float(recipe["broll"].get("swoosh_volume", 0.7)), "skip_s": 0.0}
+            for a, b in zip(broll, broll[1:]):
+                if b["start"] < a["end"]:
+                    raise SystemExit(f"B-rolls sobrepostos: {a['start']}-{a['end']} e {b['start']}-{b['end']}")
+    music = None
+    if spec.get("music"):
+        if not recipe.get("music", {}).get("enabled"):
+            warns.append(f"receita {recipe.get('name')} não liga music: trilha do clip.json ignorada")
+        else:
+            f = recipe_mod.resolve_path(spec["music"]["file"], c)
+            if not f.exists():
+                raise SystemExit(f"trilha ausente: {f}")
+            music = {**recipe["music"], **spec["music"], "file": str(f)}
+    return broll, music, warns
+
+
 def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = None, dry: bool = False, version: str = "") -> dict:
     root = output_root(out_dir)
     if root != out_dir:
@@ -620,6 +660,9 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
         sfx = sfx + bus_sfx
         if ometa.get("nivel_entregue") != "N2":
             warns.append(f"interlúdios caíram para {ometa['nivel_entregue']}: {ometa.get('erro', '')[:120]}")
+    broll, music, wx = resolve_extras(spec, recipe, tl, c)
+    warns += wx
+    sfx = sfx + [b["sfx"] for b in broll if "sfx" in b]
     pr = probe_video(src)
     if "split" in recipe.get("name", "").lower() and pr["w"] < pr["h"]:
         raise SystemExit(
@@ -628,7 +671,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
             f"Use uma receita vertical (ex.: podcasts/simple-title ou simples)."
         )
     plan = graph.build(recipe, spec, tl, src, ass_name, wm, pops, sfx, spec.get("cameras", []), photos, vclips, ovl,
-                       src_w=pr["w"], src_h=pr["h"])
+                       src_w=pr["w"], src_h=pr["h"], broll=broll, music=music)
     write_text(fonts / f"{rn}.filter.txt", plan.filter)
     write_json(fonts / ("clip.json" if not version else f"clip-{version}.json"), spec, indent=1)
     write_json(fonts / f"{rn}.clip.json", spec, indent=1)                      # o conteúdo EXATO desta saída (versões de receitas diferentes não se sobrescrevem)

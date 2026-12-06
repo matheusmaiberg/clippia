@@ -1,7 +1,7 @@
 """Monta o filter_complex do ffmpeg e a lista de entradas a partir de (receita, clip). Sem I/O: só texto, fácil de testar.
 
 Ordem fixa do grafo (não é plugin livre): concat -> layout (standard: zoom+crop 9:16 | split: vídeo em cima + fotos embaixo | split-video: vídeo em cima + trechos de vídeo embaixo | split-cards: vídeo em cima + cartões ASS embaixo)
--> marca d'água -> pops -> barra -> legenda/hook/cartões -> velocidade -> sfx -> loudnorm (entrega). Velocidade vem no fim para legenda, zoom, hook e barra acelerarem juntos sem dessincronizar.
+-> B-roll (cortes de vídeo externo, opcional) -> marca d'água -> pops -> barra -> legenda/hook/cartões -> velocidade -> sfx -> música com ducking (opcional) -> loudnorm (entrega). Velocidade vem no fim para legenda, zoom, hook e barra acelerarem juntos sem dessincronizar.
 """
 from __future__ import annotations
 
@@ -115,10 +115,30 @@ def _split_layout(recipe: dict, tl: Timeline, cx: str, cy: str, photos: list[dic
     return fg, inputs
 
 
+def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: str) -> tuple[list[str], list[list[str]], str]:
+    """B-roll: trechos de vídeo externo em TELA CHEIA por cima do podcast (o áudio do podcast segue; o áudio do B-roll é descartado).
+    Tempos `start`/`end` são do vídeo FINAL; `src_start` é o ponto de entrada no arquivo. Fica abaixo de marca d'água, legenda e hook. `recipe.broll.in_s` > 0 faz o B-roll deslizar para dentro (swoosh: ver `resolve_extras`)."""
+    cv, speed = recipe["canvas"], tl.speed
+    W, H, fps = cv["w"], cv["h"], cv["fps"]
+    fg: list[str] = []
+    inputs: list[list[str]] = []
+    for k, b in enumerate(broll):
+        s, e = b["start"] * speed, b["end"] * speed
+        inputs.append(["-ss", f"{b['src_start']:.3f}", "-t", f"{e - s + 0.3:.3f}", "-i", b["file"]])
+        fg.append(f"[{b0 + k}:v]trim=duration={e - s:.4f},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,"
+                  f"crop={W}:{H},setsar=1,fps={fps / speed:.6f},setpts=PTS-STARTPTS+{s:.4f}/TB[br{k}]")
+        T = float(recipe.get("broll", {}).get("in_s", 0.0)) * speed          # entrada: desliza da direita (ease-out quadrático); 0 = corte seco
+        x = f"W*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),2)" if T > 0 else "0"
+        fg.append(f"[{last}][br{k}]overlay=x='{x}':y=0:enable='between(t,{s:.4f},{e:.4f})':eof_action=pass:format=auto[bo{k}]")
+        last = f"bo{k}"
+    return fg, inputs, last
+
+
 def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, watermark: Path | None,
           pops: list[dict], sfx: list[dict], cameras: list[list[float]], photos: list[dict] | None = None,
           vclips: list[dict] | None = None, overlay: Path | None = None,
-          src_w: int | None = None, src_h: int | None = None) -> Plan:
+          src_w: int | None = None, src_h: int | None = None,
+          broll: list[dict] | None = None, music: dict | None = None) -> Plan:
     cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]
     W, H = cv["w"], cv["h"]
     # Dimensões reais da fonte: se não fornecidas, fallback para source_w da receita + 16:9 (comportamento legado)
@@ -156,9 +176,17 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
         fg.append(f"[cv]scale=w='trunc({H}*{sw}/{sh}*{Z}/2)*2':h='trunc({H}*{Z}/2)*2':eval=frame,"
                   f"crop={W}:{H}:x='clip(({cx})*iw/{sw}-{W // 2},0,iw-{W})':y='(ih-{H})/2',setsar=1[bg]")
     last, idx = "bg", n
-    ov_i = n + (1 if watermark else 0) + len(photo_inputs)
+    b0 = n + (1 if watermark else 0) + len(photo_inputs)
+    broll = broll or []
+    broll_inputs: list[list[str]] = []
+    if broll:
+        if layout != "standard":
+            raise SystemExit("B-roll em tela cheia só no layout standard")
+        b_fg, broll_inputs, last = _broll_layer(recipe, tl, broll, b0, last)
+        fg += b_fg
+    ov_i = b0 + len(broll)
     if overlay:                                           # camada HyperFrames (webm com alfa, 30 fps no tempo FINAL): [bg] vira 30/speed fps na linha pré-aceleração
-        fg.append(f"[bg]fps={FPS_OUT / speed:.6f}[bgf]")
+        fg.append(f"[{last}]fps={FPS_OUT / speed:.6f}[bgf]")
         fg.append(f"[{ov_i}:v]format=rgba,setpts=(PTS-STARTPTS)*{speed}[ovr]")
         fg.append("[bgf][ovr]overlay=0:0:format=auto:eof_action=pass[bgo]")
         last = "bgo"
@@ -167,8 +195,8 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
         fg.append(f"[{idx}:v]scale={W}:{H},format=rgba[wm]")
         fg.append(f"[{last}][wm]overlay=0:0:format=auto[o1]")
         last, idx = "o1", idx + 1
-    inputs += photo_inputs
-    idx += len(photo_inputs)
+    inputs += photo_inputs + broll_inputs
+    idx += len(photo_inputs) + len(broll_inputs)
     if overlay:
         inputs.append(["-c:v", "libvpx-vp9", "-i", str(overlay)])
         idx += 1
@@ -203,6 +231,16 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
         fg.append(f"[{idx}:a]atrim=start={float(s['skip_s'])},asetpts=PTS-STARTPTS,volume={float(s['volume'])},adelay={ms}|{ms}[sx{sk}]")
         fg.append(f"{audio}[sx{sk}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[am{sk}]")
         audio = f"[am{sk}]"
+        idx += 1
+    if music:                                               # trilha sob a voz: sidechain (a voz abaixa a trilha), fade in/out, mixada antes do loudnorm
+        inputs.append(["-ss", f"{float(music.get('start_s', 0)):.3f}", "-i", music["file"]])
+        fd, vol = float(music.get("fade_s", 1.5)), float(music.get("volume", 0.18))
+        fg.append(f"{audio}asplit=2[mv][mk]")
+        fg.append(f"[{idx}:a]aresample=48000,atrim=duration={tl.final_dur:.3f},asetpts=PTS-STARTPTS,volume={vol},"
+                  f"afade=t=in:d={fd},afade=t=out:st={max(tl.final_dur - fd, 0):.3f}:d={fd}[mus]")
+        fg.append("[mus][mk]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=450:makeup=1[mdk]")
+        fg.append("[mv][mdk]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mx]")
+        audio = "[mx]"
         idx += 1
     ln = au.get("loudnorm")
     if ln:                                                  # volume de entrega: o loudnorm sobe o áudio para o alvo e limita o pico; aresample porque ele sai a 192 kHz
