@@ -192,11 +192,78 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
     return fg, inputs, last
 
 
+def _seg_audio_line(i: int, L: float, au: dict) -> str:
+    """Áudio de um trecho: zera o PTS e faz fade curto nas bordas (sem estalo na emenda)."""
+    return f"[{i}:a]asetpts=PTS-STARTPTS,afade=t=in:d={au['edge_fade_s']},afade=t=out:st={L - au['edge_fade_s']:.3f}:d={au['edge_fade_s']}[a{i}]"
+
+
+def _loudnorm_filter(ln: dict, measured: dict | None = None, analyze: bool = False) -> str:
+    """Normalização de entrega. `analyze`: passada 1 (só mede, imprime JSON no stderr). `measured`: passada 2 linear com os valores medidos.
+    Sem nenhum dos dois: 1 passada (o texto histórico de todas as receitas)."""
+    base = f"loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']}"
+    if analyze:
+        return f"{base}:print_format=json"
+    if measured:
+        return (f"{base}:measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:measured_LRA={measured['input_lra']}"
+                f":measured_thresh={measured['input_thresh']}:offset={measured['target_offset']}:linear=true:print_format=summary,aresample=48000")
+    return f"{base},aresample=48000"
+
+
+def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict], music: dict | None,
+                measured: dict | None = None, analyze: bool = False) -> tuple[list[str], list[list[str]], str, int]:
+    """Cadeia de áudio depois do concat/atempo: sfx (amix) -> música com ducking -> loudnorm. Única fonte da ordem semântica do áudio
+    (sfx em tempo FINAL depois do atempo; sidechain sobre voz+sfx; loudnorm por último). Usada pelo `build` e pelo `audio_plan`."""
+    fg: list[str] = []
+    inputs: list[list[str]] = []
+    for sk, s in enumerate(sfx):
+        ms = int(float(s["at_s"]) * 1000)
+        inputs.append(["-i", s["file"]])
+        fg.append(f"[{idx}:a]atrim=start={float(s['skip_s'])},asetpts=PTS-STARTPTS,volume={float(s['volume'])},adelay={ms}|{ms}[sx{sk}]")
+        fg.append(f"{audio}[sx{sk}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[am{sk}]")
+        audio = f"[am{sk}]"
+        idx += 1
+    if music:                                               # trilha sob a voz: sidechain (a voz abaixa a trilha), fade in/out, mixada antes do loudnorm
+        inputs.append(["-ss", f"{float(music.get('start_s', 0)):.3f}", "-i", music["file"]])
+        fd, vol = float(music.get("fade_s", 1.5)), float(music.get("volume", 0.18))
+        fg.append(f"{audio}asplit=2[mv][mk]")
+        fg.append(f"[{idx}:a]aresample=48000,atrim=duration={tl.final_dur:.3f},asetpts=PTS-STARTPTS,volume={vol},"
+                  f"afade=t=in:d={fd},afade=t=out:st={max(tl.final_dur - fd, 0):.3f}:d={fd}[mus]")
+        fg.append("[mus][mk]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=450:makeup=1[mdk]")
+        fg.append("[mv][mdk]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mx]")
+        audio = "[mx]"
+        idx += 1
+    ln = recipe["audio"].get("loudnorm")
+    if ln:                                                  # volume de entrega: o loudnorm sobe o áudio para o alvo e limita o pico; aresample porque ele sai a 192 kHz
+        fg.append(f"{audio}{_loudnorm_filter(ln, measured, analyze)}[aln]")
+        audio = "[aln]"
+    return fg, inputs, audio, idx
+
+
+def audio_plan(recipe: dict, tl: Timeline, src: Path, sfx: list[dict], music: dict | None = None) -> Plan:
+    """Grafo SÓ de áudio para a passada 1 do loudnorm (mede, não escreve): sem vídeo, sem marca, sem ASS. A cadeia é a mesma do `build`
+    (mesmas funções), então o que se mede é o que será entregue. Entradas com `-vn` antes de cada `-i`."""
+    au, speed = recipe["audio"], tl.speed
+    fg: list[str] = []
+    inputs: list[list[str]] = []
+    for i, (s0, s1) in enumerate(tl.segments):
+        inputs.append(["-vn", "-ss", f"{s0:.3f}", "-t", f"{s1 - s0:.3f}", "-i", str(src)])
+        fg.append(_seg_audio_line(i, s1 - s0, au))
+    n = len(tl.segments)
+    fg.append("".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[ca]")
+    audio = "[ca]"
+    if speed != 1.0:
+        fg.append(f"[ca]atempo={speed}[cas]")
+        audio = "[cas]"
+    lines, extra, audio, _ = _audio_tail(recipe, tl, audio, n, sfx, music, analyze=True)
+    return Plan(";\n".join(fg + lines), inputs + extra, audio)
+
+
 def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, watermark: Path | None,
           pops: list[dict], sfx: list[dict], cameras: list[list[float]], photos: list[dict] | None = None,
           vclips: list[dict] | None = None, overlay: Path | None = None,
           src_w: int | None = None, src_h: int | None = None,
-          broll: list[dict] | None = None, music: dict | None = None, track: list[list[float]] | None = None) -> Plan:
+          broll: list[dict] | None = None, music: dict | None = None, track: list[list[float]] | None = None,
+          loudnorm_measured: dict | None = None) -> Plan:
     cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]
     W, H = cv["w"], cv["h"]
     # Dimensões reais da fonte: se não fornecidas, fallback para source_w da receita + 16:9 (comportamento legado)
@@ -204,7 +271,7 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
     sh = src_h if src_h else round(sw * 9 / 16)
     Z = "1" if zm["amount"] == 0 else f"(1+{zm['amount']}*pow(1-min(t/{zm['duration'] * speed},1),2))"
     cx, cy = camera_exprs(recipe["framing"]["default_cx"], float(recipe.get("layout", {}).get("anchor_y_src", 0.0) or 0.0), cameras, tl)
-    if track:                                             # face tracking: o recorte segue a trajetória do rosto (cameras[] só vale onde não há trajetória)
+    if track:                                             # face tracking: a trajetória já embute cameras[] nos blocos sem rosto (ver vision/track.compute_keys); o cy segue vindo de camera_exprs
         cx = track_expr(track)
     n = len(tl.segments)
     fg: list[str] = []
@@ -213,7 +280,7 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
         L = s1 - s0
         inputs.append(["-ss", f"{s0:.3f}", "-t", f"{L:.3f}", "-i", str(src)])
         fg.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}]")
-        fg.append(f"[{i}:a]asetpts=PTS-STARTPTS,afade=t=in:d={au['edge_fade_s']},afade=t=out:st={L - au['edge_fade_s']:.3f}:d={au['edge_fade_s']}[a{i}]")
+        fg.append(_seg_audio_line(i, L, au))
     fg.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[cv][ca]")
     layout = recipe.get("layout", {"type": "standard"})["type"]
     if layout not in ("standard", "split", "split-video", "split-cards", "split-stage"):
@@ -285,25 +352,7 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
     else:
         fg.append(f"[{last}]ass={ass_name}[v]")
         audio = "[ca]"
-    for sk, s in enumerate(sfx):
-        ms = int(float(s["at_s"]) * 1000)
-        inputs.append(["-i", s["file"]])
-        fg.append(f"[{idx}:a]atrim=start={float(s['skip_s'])},asetpts=PTS-STARTPTS,volume={float(s['volume'])},adelay={ms}|{ms}[sx{sk}]")
-        fg.append(f"{audio}[sx{sk}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[am{sk}]")
-        audio = f"[am{sk}]"
-        idx += 1
-    if music:                                               # trilha sob a voz: sidechain (a voz abaixa a trilha), fade in/out, mixada antes do loudnorm
-        inputs.append(["-ss", f"{float(music.get('start_s', 0)):.3f}", "-i", music["file"]])
-        fd, vol = float(music.get("fade_s", 1.5)), float(music.get("volume", 0.18))
-        fg.append(f"{audio}asplit=2[mv][mk]")
-        fg.append(f"[{idx}:a]aresample=48000,atrim=duration={tl.final_dur:.3f},asetpts=PTS-STARTPTS,volume={vol},"
-                  f"afade=t=in:d={fd},afade=t=out:st={max(tl.final_dur - fd, 0):.3f}:d={fd}[mus]")
-        fg.append("[mus][mk]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=450:makeup=1[mdk]")
-        fg.append("[mv][mdk]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mx]")
-        audio = "[mx]"
-        idx += 1
-    ln = au.get("loudnorm")
-    if ln:                                                  # volume de entrega: o loudnorm sobe o áudio para o alvo e limita o pico; aresample porque ele sai a 192 kHz
-        fg.append(f"{audio}loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']},aresample=48000[aln]")
-        audio = "[aln]"
+    tail, tail_inputs, audio, idx = _audio_tail(recipe, tl, audio, idx, sfx, music, measured=loudnorm_measured)
+    fg += tail
+    inputs += tail_inputs
     return Plan(";\n".join(fg), inputs, audio)

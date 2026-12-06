@@ -24,7 +24,7 @@ DEFAULTS = {
     "enabled": False, "detector": "mediapipe-blaze-full", "alvo": "nariz", "amostra_fps": 0,
     "min_score": 0.5, "max_buraco_s": 0.5, "outlier": {"janela": 3, "n": 3.0},
     "suavizacao": {"tipo": "gauss", "sigma_s": 0.33}, "vmax_px_s": 96.0, "zona_morta_px": 0.0,
-    "rdp_eps_px": 2.0, "corte_scene": 0.08, "multirosto": "camera", "salto_frac": 0.25,
+    "rdp_eps_px": 2.0, "corte_scene": 0.08, "multirosto": "camera", "salto_frac": 0.25, "min_bloco_s": 0.5,
 }
 
 
@@ -169,11 +169,31 @@ def smooth_block(x: np.ndarray, fps: float, p: dict, lo: float, hi: float) -> tu
     return np.clip(y, lo, hi), faltam
 
 
+def cameras_to_pre(cameras: list, segments: list[tuple[float, float]], offsets: list[float]) -> list[tuple[float, float, float]]:
+    """Janelas de câmera `[de, ate, cx(, cy)]` (tempo da ORIGEM) -> `(t0, t1, cx)` na linha concatenada pré-speed (o referencial das chaves)."""
+    out: list[tuple[float, float, float]] = []
+    for row in cameras:
+        for (s0, s1), off in zip(segments, offsets):
+            lo, hi = max(row[0], s0), min(row[1], s1)
+            if lo < hi:
+                out.append((lo - s0 + off, hi - s0 + off, float(row[2])))
+    return sorted(out)
+
+
+def _camera_cx(t_pre: float, cams: list[tuple[float, float, float]], default: float) -> tuple[float, bool]:
+    for t0, t1, cx in cams:
+        if t0 <= t_pre < t1:
+            return cx, True
+    return default, False
+
+
 def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], offsets: list[float], fps: float,
                  src_w: float, janela_px: float, default_cx: float, p: dict,
-                 cuts_by_seg: list[list[float]]) -> dict:
+                 cuts_by_seg: list[list[float]], cameras_pre: list[tuple[float, float, float]] | None = None) -> dict:
     """detect_rows[i] = {"t": [...], "faces": [[{score,nx,w}...], ...]} do segmento i (tempos da ORIGEM). Pura: sem I/O.
+    `cameras_pre` (janelas de câmera na linha concatenada) valem nos blocos sem rosto/multirosto; sem janela, `default_cx`.
     -> {chaves [[t_concat, cx]], blocos, metricas, avisos}."""
+    cams = cameras_pre or []
     lo, hi = janela_px / 2, src_w - janela_px / 2
     keys: list[list[float]] = []
     blocos: list[dict] = []
@@ -188,14 +208,17 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
         nx = np.array([f["nx"] if f else np.nan for f in chosen], dtype=float)
         jumps = [i for i in range(1, len(nx)) if not np.isnan(nx[i]) and not np.isnan(nx[i - 1])
                  and abs(nx[i] - nx[i - 1]) > float(p["salto_frac"]) * src_w]
-        for a, b in split_blocks(list(ts), cuts, jumps):
+        blocks_seg = split_blocks(list(ts), cuts, jumps)
+        for a, b in blocks_seg:
             bt, bx = ts[a:b], nx[a:b]
             det = float(np.mean(~np.isnan(bx)))
             t_end = min(float(bt[-1]) + 1.0 / fps, s1)
             if det < 0.5 or (multi > 0.3 and p["multirosto"] == "camera"):
                 origem = "camera" if multi > 0.3 else "padrao"
-                traj = np.full(len(bt), np.clip(default_cx, lo, hi))
-                avisos.append(f"tracking_{'multirosto' if multi > 0.3 else 'sem_rosto'}: bloco {bt[0]:.2f}-{t_end:.2f}s fica em cx={default_cx:g}")
+                pairs = [_camera_cx(off + float(t) - s0, cams, default_cx) for t in bt]
+                traj = np.clip(np.array([c for c, _ in pairs]), lo, hi)
+                fonte = "da câmera" if any(h for _, h in pairs) else "padrão"
+                avisos.append(f"tracking_{'multirosto' if multi > 0.3 else 'sem_rosto'}: bloco {bt[0]:.2f}-{t_end:.2f}s fica em cx={float(traj[0]):g} ({fonte})")
             else:
                 origem = "rosto"
                 traj, faltam = smooth_block(bx, fps, p, lo, hi)
@@ -203,7 +226,10 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
                     avisos.append(f"tracking_buraco: {faltam} frame(s) sem rosto em {bt[0]:.2f}-{t_end:.2f}s seguraram o vizinho")
                 if np.any((bx < lo) | (bx > hi)):
                     avisos.append(f"tracking_borda: nariz fora da janela de recorte em {bt[0]:.2f}-{t_end:.2f}s (quadro encosta na borda)")
-            if t_end - bt[0] < 0.2:
+            borda = a == 0 or b == len(ts)
+            if borda and len(blocks_seg) > 1 and t_end - bt[0] < float(p["min_bloco_s"]):
+                avisos.append(f"tracking_plano_relampago: {bt[0]:.2f}-{t_end:.2f}s ({t_end - bt[0]:.2f}s) na borda do trecho: sobra de outro plano? recue o {'início' if a == 0 else 'fim'} do trecho")
+            elif t_end - bt[0] < 0.2:
                 avisos.append(f"tracking_bloco_curto: {bt[0]:.2f}-{t_end:.2f}s ({t_end - bt[0]:.2f}s): flash de plano?")
             kept = rdp(bt, traj, float(p["rdp_eps_px"]))
             for i in kept:
@@ -301,8 +327,9 @@ def track_for_clip(c, spec: dict, recipe: dict, src: Path, tl, out_json: Path, f
     cv = recipe["canvas"]
     janela = pr["h"] * cv["w"] / cv["h"]
     default_cx = float(recipe.get("framing", {}).get("default_cx", pr["w"] / 2))
+    cams = spec.get("cameras", [])
     chave = hashlib.sha1(json.dumps([_cache_key(src, segs, p["detector"]), p, [round(float(x), 3) for s in segs for x in s],
-                                     SCHEMA], sort_keys=True).encode()).hexdigest()
+                                     cams, default_cx, SCHEMA], sort_keys=True).encode()).hexdigest()
     if not force and out_json.exists():
         try:
             old = read_json(out_json)
@@ -322,7 +349,8 @@ def track_for_clip(c, spec: dict, recipe: dict, src: Path, tl, out_json: Path, f
         cache.mkdir(parents=True, exist_ok=True)
         write_json(raw_f, det)
     cuts = scene_cuts_for(src, segs, float(p["corte_scene"]))
-    res = compute_keys(det, segs, tl.offsets, pr["fps"], float(pr["w"]), janela, default_cx, p, cuts)
+    res = compute_keys(det, segs, tl.offsets, pr["fps"], float(pr["w"]), janela, default_cx, p, cuts,
+                       cameras_pre=cameras_to_pre(cams, segs, tl.offsets))
     doc = {"schema": SCHEMA, "clip": spec.get("id", ""), "receita": recipe.get("name", ""), "fonte": str(src),
            "fonte_w": pr["w"], "fps_fonte": round(pr["fps"], 3), "janela_px": round(janela, 2), "detector": p["detector"],
            "modelo": "blaze_face_full_range.tflite", "params": p, "chave": chave, "trechos": [list(s) for s in segs], **res}

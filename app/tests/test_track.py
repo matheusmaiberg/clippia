@@ -73,11 +73,29 @@ class Blocos(unittest.TestCase):
         kt = [k for k in r["chaves"] if abs(k[0] - 2.0) < 0.05]
         self.assertTrue(any(abs(k[1] - 600) < 1 for k in kt) and any(abs(k[1] - 1200) < 1 for k in kt))
 
-    def test_sem_rosto_cai_no_cx_da_camera_com_aviso(self):
+    def test_sem_rosto_sem_camera_cai_no_cx_padrao_com_aviso(self):
         r = self._run([None] * 48)
         self.assertEqual(r["blocos"][0]["origem"], "padrao")
-        self.assertTrue(any("tracking_sem_rosto" in a for a in r["avisos"]))
+        self.assertTrue(any("tracking_sem_rosto" in a and "(padrão)" in a for a in r["avisos"]))
         self.assertTrue(all(abs(k[1] - 960) < 1 for k in r["chaves"]))
+
+    def test_sem_rosto_usa_o_cx_da_janela_de_camera(self):
+        seg = self._seg([None] * 48)
+        cams = T.cameras_to_pre([[10.0, 12.0, 1300.0]], [(10.0, 12.0)], [0.0])
+        r = T.compute_keys([seg], [(10.0, 12.0)], [0.0], FPS, 1920.0, 607.5, 960.0, P, [[]], cameras_pre=cams)
+        self.assertTrue(all(abs(k[1] - 1300) < 1 for k in r["chaves"]))
+        self.assertTrue(any("(da câmera)" in a for a in r["avisos"]))
+
+    def test_cameras_to_pre_converte_para_a_linha_concatenada(self):
+        out = T.cameras_to_pre([[20.0, 24.0, 1000.0]], [(10.0, 14.0), (20.0, 26.0)], [0.0, 4.0])
+        self.assertEqual(out, [(4.0, 8.0, 1000.0)])
+
+    def test_plano_relampago_na_borda_do_trecho(self):
+        xs = [800.0] * 96 + [1200.0] * 6                    # 0,25 s do outro plano colado no fim
+        seg = self._seg(xs)
+        corte = 10.0 + 96 / FPS
+        r = T.compute_keys([seg], [(10.0, 10.0 + len(xs) / FPS)], [0.0], FPS, 1920.0, 607.5, 960.0, P, [[corte]])
+        self.assertTrue(any("tracking_plano_relampago" in a for a in r["avisos"]))
 
     def test_borda_clampa_na_janela(self):
         r = self._run([100.0] * 48)

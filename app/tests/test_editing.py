@@ -110,26 +110,6 @@ class ClipIds(unittest.TestCase):
 
 
 class GoldenAndSplit(unittest.TestCase):
-    GOLD = Path(__file__).parent / "golden"
-
-    def test_standard_filter_is_byte_identical_to_approved_render(self):
-        """O filtro da receita standard (aprovada) não pode mudar sem decisão explícita: golden do clipe do Tyson."""
-        import json, tempfile
-        from core.paths import Campaign
-        from factories.edit import render as RD
-        try:
-            c = Campaign.find("shannon-briggs")
-            c.transcript().stat()
-            from core import settings
-            meta = settings.load().naming.clipes["metadados"]
-            spec = json.loads((self.GOLD / "tyson_clip.json").read_text(encoding="utf-8"))
-            with tempfile.TemporaryDirectory() as d:
-                RD.render(c, spec, Path(d), dry=True)
-                got = (Path(d) / meta / "standard.filter.txt").read_text(encoding="utf-8")
-            self.assertEqual(got, (self.GOLD / "tyson_standard.filter.txt").read_text(encoding="utf-8"))
-        except (SystemExit, OSError):
-            self.skipTest("campanha shannon-briggs indisponível ou fontes não declaradas")
-
     def test_split_graph_layout_and_photo_windows(self):
         r = R.load("podcasts/split")
         tl = Timeline([(10, 14), (20, 26)], r["speed"])

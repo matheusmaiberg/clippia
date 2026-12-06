@@ -26,72 +26,76 @@ from . import advanced, captions, cards as cards_mod, compliance, graph, post, r
 from .timeline import Timeline
 
 
-def _loudnorm_two_pass(plan: "graph.Plan", recipe: dict, fonts: Path, mp4: Path) -> dict | None:
-    """Roda loudnorm em 2 passadas se receita tem audio.loudnorm.
-    
-    Passada 1: analisa apenas áudio (sem vídeo, -vn -f null -) e extrai measured_*.
-    Passada 2: render completo com measured_* + linear=true.
-    
-    Retorna dict com measured_* se sucesso, None se falhar (fallback para 1 passada).
-    """
-    ln = recipe.get("audio", {}).get("loudnorm")
-    if not ln:
-        return None  # não tem loudnorm, render normal
-    
-    # Verificar se o filtro atual usa loudnorm (label [aln])
-    if "[aln]" not in plan.filter:
+TP_LIMIT = -1.0           # teto de pico verdadeiro do MP4 entregue (o AAC depois do loudnorm pode passar ~0,1 dB do TP do filtro)
+LN_KEYS = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+
+
+def parse_loudnorm_json(stderr: str) -> dict | None:
+    """O loudnorm imprime o JSON em VÁRIAS linhas (`{` ... `}`) no stderr: pega o último bloco e valida as chaves. `-inf` (silêncio) = inválido."""
+    lines = stderr.splitlines()
+    ends = [i for i, ln in enumerate(lines) if ln.strip() == "}"]
+    if not ends:
         return None
-    
-    # Passada 1: análise apenas áudio
-    # Substituir [aln] por [aout] para captura, remover mapeamento de vídeo
-    analysis_filter = plan.filter.replace("[aln]", "[aout]")
-    
-    analysis_cmd = ["ffmpeg", "-hide_banner", "-vn"] + plan.inputs + \
-                   ["-filter_complex", analysis_filter,
-                    "-map", "[aout]", "-f", "null", "-"]
-    
-    logevt.step("loudnorm passada 1: análise", target=mp4.name)
-    
+    end = ends[-1]
+    start = max((i for i in range(end) if lines[i].strip() == "{"), default=None)
+    if start is None:
+        return None
     try:
-        result = subprocess.run(analysis_cmd, cwd=str(fonts), capture_output=True, text=True, timeout=300)
+        m = json.loads("\n".join(lines[start:end + 1]))
+        vals = {k: float(m[k]) for k in LN_KEYS}
+    except (json.JSONDecodeError, KeyError, ValueError, TypeError):
+        return None
+    if any(v != v or abs(v) == float("inf") for v in vals.values()):
+        return None
+    return {k: m[k] for k in LN_KEYS}
+
+
+def measure_loudness(recipe: dict, tl, src: Path, sfx: list[dict], music: dict | None, fonts: Path, rn: str,
+                     timeout: float = 120.0) -> tuple[dict | None, str]:
+    """Passada 1 do loudnorm: grafo SÓ de áudio (`graph.audio_plan`), por arquivo, mede sem escrever. -> (medidas, "") ou (None, motivo).
+    Falha NUNCA é calada: o chamador registra o motivo e avisa; o render segue com 1 passada."""
+    if not recipe.get("audio", {}).get("loudnorm"):
+        return None, ""
+    ap = graph.audio_plan(recipe, tl, src, sfx, music)
+    fname = f"{rn}.loudnorm-analise.filter.txt"
+    write_text(fonts / fname, ap.filter)
+    cmd = ["ffmpeg", "-hide_banner", "-nostats"]
+    for a in ap.inputs:
+        cmd += a
+    cmd += ["-/filter_complex", fname, "-map", ap.audio_label, "-f", "null", "-"]
+    logevt.step("loudnorm passada 1: análise", target=rn)
+    try:
+        r = subprocess.run(cmd, cwd=str(fonts), capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        logevt.warn("loudnorm análise timeout", codigo="ln_timeout", target=mp4.name)
-        return None
-    except Exception as e:
-        logevt.warn("loudnorm análise falhou", codigo="ln_analysis_error", erro=str(e)[:200], target=mp4.name)
-        return None
-    
-    # Extrair JSON do stderr (última linha com {)
-    stderr = result.stderr
-    json_line = None
-    for line in reversed(stderr.splitlines()):
-        line = line.strip()
-        if line.startswith("{") and line.endswith("}"):
-            json_line = line
-            break
-    
-    if not json_line:
-        logevt.warn("loudnorm análise: JSON não encontrado no stderr", codigo="ln_no_json", target=mp4.name)
-        return None
-    
+        return None, f"timeout de {timeout:.0f}s na análise"
+    except OSError as e:
+        return None, f"ffmpeg não executou: {e}"
+    if r.returncode != 0:
+        return None, f"ffmpeg saiu com código {r.returncode} na análise"
+    m = parse_loudnorm_json(r.stderr)
+    if m is None:
+        return None, "JSON do loudnorm ausente ou inválido (silêncio?)"
+    logevt.step("loudnorm passada 1: OK", input_i=m["input_i"], input_tp=m["input_tp"], target_offset=m["target_offset"])
+    return m, ""
+
+
+def verify_loudness(mp4: Path, ln: dict, tol_lufs: float = 0.3) -> dict:
+    """Mede o MP4 entregue (ebur128 com pico). -> {lufs_i, tp, ok, aviso?}. Quando o linear não fecha (pico), o loudnorm volta ao modo dinâmico: aqui se vê."""
     try:
-        measured = json.loads(json_line)
-    except json.JSONDecodeError:
-        logevt.warn("loudnorm análise: JSON inválido", codigo="ln_bad_json", target=mp4.name)
-        return None
-    
-    # Validar chaves esperadas
-    required = ["input_i", "input_tp", "input_lra", "input_thresh", "target_offset"]
-    for k in required:
-        if k not in measured:
-            logevt.warn(f"loudnorm análise: chave ausente {k}", codigo="ln_missing_key", target=mp4.name)
-            return None
-    
-    logevt.step("loudnorm passada 1: OK", 
-                input_i=measured["input_i"], input_tp=measured["input_tp"],
-                input_lra=measured["input_lra"], target_offset=measured["target_offset"])
-    
-    return measured
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(mp4), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
+                           capture_output=True, text=True, timeout=120)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return {"ok": None, "aviso": f"verificação de volume falhou: {e}"}
+    tail = r.stderr[r.stderr.rfind("Summary:"):]
+    mi = re.search(r"I:\s+(-?[\d.]+) LUFS", tail)
+    mp = re.search(r"Peak:\s+(-?[\d.]+) dBFS", tail)
+    if not mi:
+        return {"ok": None, "aviso": "verificação de volume: saída do ebur128 não reconhecida"}
+    out = {"lufs_i": float(mi.group(1)), "tp": float(mp.group(1)) if mp else None}
+    out["ok"] = abs(out["lufs_i"] - float(ln["I"])) <= tol_lufs and (out["tp"] is None or out["tp"] <= TP_LIMIT)
+    if not out["ok"]:
+        out["aviso"] = f"[lufs_fora_do_alvo] {out['lufs_i']} LUFS / {out['tp']} dBTP (alvo {ln['I']} ±{tol_lufs}, TP ≤ {TP_LIMIT})"
+    return out
 
 
 def next_clip_id(c: Campaign) -> str:
@@ -684,64 +688,56 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
             f"mas a fonte fornecida é vertical (9:16, {pr['w']}x{pr['h']}). "
             f"Use uma receita vertical (ex.: podcasts/simple-title ou simples)."
         )
-    plan = graph.build(recipe, spec, tl, src, ass_name, wm, pops, sfx, spec.get("cameras", []), photos, vclips, ovl,
-                       src_w=pr["w"], src_h=pr["h"], broll=broll, music=music, track=trk)
-    write_text(fonts / f"{rn}.filter.txt", plan.filter)
+    def make_plan(measured: dict | None = None) -> "graph.Plan":
+        return graph.build(recipe, spec, tl, src, ass_name, wm, pops, sfx, spec.get("cameras", []), photos, vclips, ovl,
+                           src_w=pr["w"], src_h=pr["h"], broll=broll, music=music, track=trk, loudnorm_measured=measured)
+
+    plan = make_plan()
+    write_text(fonts / f"{rn}.filter.txt", plan.filter)                          # plano de 1 passada: determinístico (é o que os snapshots comparam)
     write_json(fonts / ("clip.json" if not version else f"clip-{version}.json"), spec, indent=1)
     write_json(fonts / f"{rn}.clip.json", spec, indent=1)                      # o conteúdo EXATO desta saída (versões de receitas diferentes não se sobrescrevem)
     write_json(fonts / f"{rn}.recipe.json", recipe, indent=1)
 
     enc, mp4 = recipe["encode"], (out_dir / f"{rn}.mp4").resolve()
-    
-    # 2-pass loudnorm se habilitado na receita
     ln = recipe.get("audio", {}).get("loudnorm")
-    measured = None
-    if ln and "[aln]" in plan.filter:
-        measured = _loudnorm_two_pass(plan, recipe, fonts, mp4)
-        if measured:
-            # Modificar filtro para usar measured_* + linear=true
-            # O filtro original tem prefixo do label de áudio (ex: [am0]loudnorm=...)
-            # Procurar e substituir o trecho loudnorm...[aln]
-            old_pattern = rf"(\[[a-z0-9]+\])loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']},aresample=48000\[aln\]"
-            ln_filter = (f"loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']}"
-                         f":measured_I={measured['input_i']}"
-                         f":measured_TP={measured['input_tp']}"
-                         f":measured_LRA={measured['input_lra']}"
-                         f":measured_thresh={measured['input_thresh']}"
-                         f":offset={measured['target_offset']}"
-                         f":linear=true:print_format=summary,aresample=48000[aln]")
-            new_filter = re.sub(old_pattern, rf"\1{ln_filter}", plan.filter)
-            if new_filter != plan.filter:
-                plan.filter = new_filter
-                logevt.step("loudnorm 2 passadas: filtro atualizado", target=mp4.name)
-            else:
-                logevt.warn("loudnorm: padrão não encontrado no filtro, fallback 1 passada", codigo="ln_pattern_miss", target=mp4.name)
-                measured = None
-        else:
-            logevt.warn("loudnorm: fallback para 1 passada", codigo="ln_fallback", target=mp4.name)
-    
-    # Re-escrever filtro se foi modificado
-    write_text(fonts / f"{rn}.filter.txt", plan.filter)
-    
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y"]
-    for a in plan.inputs:
-        cmd += a
-    cmd += ["-/filter_complex", f"{rn}.filter.txt",                    # filtro por ARQUIVO (cwd=_fontes): a linha de comando do Windows estoura em ~32 mil caracteres
-            "-map", "[v]", "-map", plan.audio_label, "-c:v", "libx264",
-            "-preset", enc["preset"], "-crf", str(enc["crf"]), "-pix_fmt", "yuv420p", "-r", str(recipe["canvas"]["fps"]),
-            "-c:a", "aac", "-b:a", enc["audio_bitrate"], "-movflags", "+faststart", str(mp4)]
     info = {"photos": [(round(p["start"], 2), round(p["end"], 2), Path(p["file"]).name) for p in photos], "recipe": rname_full, "mp4": str(mp4), "final_dur": tl.final_dur, "warnings": warns, "pops": len(pops),
             "videos": [(round(v["start"], 2), round(v["end"], 2), v["src_start"], v["src_end"]) for v in vclips],
             "cards": [(round(c["start"], 2), round(c["end"], 2), c["kind"], c["title"] or c["eyebrow"]) for c in cs], "overlay": ometa}
     logevt.step("grafo pronto", receita=rname_full, dur_s=round(tl.final_dur, 2),
                 trechos=len(segs), videos=len(vclips), overlay=bool(ovl), seco=bool(dry))
-    if dry:
+    if dry:                                                                    # dry-run não mede nada (a análise decodifica áudio da fonte)
         return info
+    filter_name, measured = f"{rn}.filter.txt", None
+    if ln:                                                                     # loudnorm de 2 passadas: mede só o áudio e re-monta o filtro com measured_* (linear)
+        measured, motivo = measure_loudness(recipe, tl, src, sfx, music, fonts, rn)
+        if measured:
+            plan = make_plan(measured)
+            filter_name = f"{rn}.filter.final.txt"
+            write_text(fonts / filter_name, plan.filter)
+            write_json(fonts / f"{rn}.loudnorm.json", {"medido": measured, "alvo": ln}, indent=1)
+            logevt.step("loudnorm 2 passadas: filtro final", target=mp4.name)
+        else:
+            warns.append(f"[ln_fallback] loudnorm em 1 passada: {motivo}")
+            logevt.warn("loudnorm: fallback para 1 passada", codigo="ln_fallback", motivo=motivo, target=mp4.name)
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y"]
+    for a in plan.inputs:
+        cmd += a
+    cmd += ["-/filter_complex", filter_name,                                   # filtro por ARQUIVO (cwd=_fontes): a linha de comando do Windows estoura em ~32 mil caracteres
+            "-map", "[v]", "-map", plan.audio_label, "-c:v", "libx264",
+            "-preset", enc["preset"], "-crf", str(enc["crf"]), "-pix_fmt", "yuv420p", "-r", str(recipe["canvas"]["fps"]),
+            "-c:a", "aac", "-b:a", enc["audio_bitrate"], "-movflags", "+faststart", str(mp4)]
     t0 = time.perf_counter()
     rc = subprocess.call(cmd, cwd=str(fonts))
     if rc != 0:
         raise SystemExit(f"ffmpeg saiu com código {rc}")
     logevt.artifact(mp4, wall_s=round(time.perf_counter() - t0, 1))
+    if ln:                                                                     # confere o que saiu (o linear volta ao dinâmico se o pico não deixa fechar)
+        vl = verify_loudness(mp4, ln)
+        write_json(fonts / f"{rn}.loudnorm.json", {"medido": measured, "alvo": ln, "entregue": vl}, indent=1)
+        info["loudnorm"] = vl
+        if vl.get("aviso"):
+            warns.append(vl["aviso"])
+            logevt.warn("volume fora do alvo", codigo="lufs_fora_do_alvo", **{k: vl.get(k) for k in ("lufs_i", "tp")})
     cred = credits_for([Path(p["file"]) for p in pops] + [Path(p["file"]) for p in photos])
     if vsrc.get("credit"):
         cred.append(f"Video: {vsrc['credit']}")
