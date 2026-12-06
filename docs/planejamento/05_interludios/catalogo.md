@@ -2,13 +2,13 @@
 
 Cinco tipos novos, escritos à mão (sem IA), em `app/factories/motion/catalog/`, montados com as peças polidas do nível avançado (`motion/elements.py`: folha rasgada, etiqueta, carimbo, fita, risco de caneta, `on2`) por meio do kit `catalog/_papel.py`. A placa tem papel com textura, faixa kraft em cima (atrás da marca d'água, tom médio) e outra embaixo. O texto próprio fica em y 300-1160 e 1475-1860, e a faixa da legenda (1180-1460) fica livre. Contrato `interludes/1`, receita `podcasts/standard-interludes` (até 2,5 s cada, até 30% do clipe, podcast visível em pelo menos 60%, gancho e payoff protegidos).
 
-| tipo | quando usar | params | sons |
-|---|---|---|---|
-| `stat-counter` (1,4-2,5 s) | a fala cita um NÚMERO que importa e o salto conta a história (idade, KOs, anos) | `from`, `to` (0-9999, diferentes), `label` <= 24, `unit` <= 14, `stamp` <= 14 | tape_rip, slot_tick por passo, pop no pouso, marker no risco, thud no carimbo |
-| `quote-torn` (1,4-2,5 s) | frase curta e forte que é o coração do momento; o espectador precisa LER | `quote` <= 60, `quote_say` (fala literal, obrigatória), `speaker` <= 24, `accent` (trecho da citação) | tape_rip, marker no marca-texto, whoosh da ficha, paper_slide na saída |
-| `photo-collage` (1,4-2,5 s) | dizer QUEM é a pessoa ou dar respiro de colagem num momento de orgulho | `photo_say` (frase literal; o quadro sai dela) ou `t_src`; `ref` (face_box de cameras.json) ou `crop`; `label` <= 24, `sub` <= 30, `side` esq/dir, `rot` <= 6 | tape_rip, paper_slide, whoosh da etiqueta |
-| `headline-stack` (1,6-2,5 s) | a fala enumera passos ("give it a shot" / "back in the gym" / "looking to fight") | `lines` 2-4 {`text` <= 28, `say`?}, `kicker` <= 20 | tape_rip, pop por linha, thud na última |
-| `timeline-ruler` (1,5-2,5 s) | a fala compara DOIS momentos no tempo e a distância é o espanto | `from`, `to` (4 a 400 de diferença), `start`, `end`, `marks` até 4 {at, label <= 12}, `label` <= 24, `stamp` <= 12 | marker no traço, pop por marca, slot_tick no marcador, thud no carimbo |
+| tipo | quando usar | params | sons | contrato |
+|---|---|---|---|---|
+| [`stat-counter`](tipos/stat-counter.md) (1,4-2,5 s) | a fala cita um NÚMERO que importa e o salto conta a história (idade, KOs, anos) | `from`, `to` (0-9999, diferentes), `label` <= 24, `unit` <= 14, `stamp` <= 14 | tape_rip, slot_tick por passo, pop no pouso, marker no risco, thud no carimbo | `interludes/1` item type `stat-counter@1` |
+| [`quote-torn`](tipos/quote-torn.md) (1,4-2,5 s) | frase curta e forte que é o coração do momento; o espectador precisa LER | `quote` <= 60, `quote_say` (fala literal, obrigatória), `speaker` <= 24, `accent` (trecho da citação) | tape_rip, marker no marca-texto, whoosh da ficha, paper_slide na saída | `interludes/1` item type `quote-torn@1` |
+| [`photo-collage`](tipos/photo-collage.md) (1,4-2,5 s) | dizer QUEM é a pessoa ou dar respiro de colagem num momento de orgulho | `photo_say` (frase literal; o quadro sai dela) ou `t_src`; `ref` (face_box de cameras.json) ou `crop`; `label` <= 24, `sub` <= 30, `side` esq/dir, `rot` <= 6 | tape_rip, paper_slide, whoosh da etiqueta | `interludes/1` item type `photo-collage@1` |
+| [`headline-stack`](tipos/headline-stack.md) (1,6-2,5 s) | a fala enumera passos ("give it a shot" / "back in the gym" / "looking to fight") | `lines` 2-4 {`text` <= 28, `say`?}, `kicker` <= 20 | tape_rip, pop por linha, thud na última | `interludes/1` item type `headline-stack@1` |
+| [`timeline-ruler`](tipos/timeline-ruler.md) (1,5-2,5 s) | a fala compara DOIS momentos no tempo e a distância é o espanto | `from`, `to` (4 a 400 de diferença), `start`, `end`, `marks` até 4 {at, label <= 12}, `label` <= 24, `stamp` <= 12 | marker no traço, pop por marca, slot_tick no marcador, thud no carimbo | `interludes/1` item type `timeline-ruler@1` |
 
 ## Regras que o código confere (pré-voo; ERRO bloqueia)
 - Texto de tela: A-Z/0-9/pontuação (`rotulo_nao_ingles`), sem marca/IA/japonês (`compliance.text_findings` com as marcas da campanha), limites de tamanho (`texto_longo`) e faixas (`interludio_param`).

@@ -18,7 +18,7 @@
     "<campanha>/cuts/C##/_fontes/clip-adv-swarm.json (+ .md): clip.json com visual_plan/1 (visual_planner)",
     "<campanha>/runs/<data>_swarm/{RESULTADO.md,resultado.json,make/<C##>.json} (swarm-make)",
     "<campanha>/cuts/C##/_fontes/clip-i-swarm.json + <campanha>/runs/<data>_swarm/interludes_swarm.json (swarm-interludes: tipos novos interlude-template/1 em motion/catalog_ai/)",
-    "docs/planejamento/benchmark-swarm.md"
+    "docs/planejamento/06_swarm/benchmark-swarm.md"
   ],
   "versao": "1",
   "comandos": [

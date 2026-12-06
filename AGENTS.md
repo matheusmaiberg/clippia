@@ -8,7 +8,7 @@ Use `.claude/skills/clippia/SKILL.md`. Todo comando da ferramenta é `clippia <c
 
 ## 1. Antes de agir
 - `documentos/REGRAS.md` e `documentos/fontes.yaml` da campanha em foco mandam sobre tudo (`campanha.json`/`exclusoes.json` ficam em `.clippia/`); cada campanha é independente (hashtags, marcas, logo, câmeras, falantes). Campanhas: `shannon-briggs`, `financial-audit`, `puffco`. Regras comuns: sem vídeo/imagem/voz gerados por IA, sem imagem negativa do convidado, texto de tela em inglês.
-- Fonte do fluxo: `docs/planejamento/automacoes/01-extracao-cuts.md` (e `02-exportacao-editores.md`).
+- Fonte do fluxo: `docs/planejamento/01_extracao/01-extracao-cuts.md` (e `docs/planejamento/02_exportacao/02-exportacao-editores.md`).
 - Se `graphify-out/graph.json` existe, rodar `graphify query "<pergunta>"` antes de buscar em arquivos.
 
 ## 2. Onde as coisas moram
@@ -34,7 +34,7 @@ Use `.claude/skills/clippia/SKILL.md`. Todo comando da ferramenta é `clippia <c
 - Único destino de clipe é `cortes/C##/` (nomes e pastas vêm de `settings/*.yaml`); fontes vêm de `documentos/fontes.yaml`, nunca da raiz. Nada é escrito em `bruto/`.
 - Padrão: `split`; `standard` só se o pré-voo permitir. `clip-score` depois do render. Todas as receitas normalizam para -14 LUFS.
 - Sem marca escrita na tela (`docs/estilo/marcas_bloqueadas.json`), sem IA e sem japonês no texto. Famoso nomeado pela primeira vez ganha foto na tela.
-- Receitas especiais (`advanced-papel`, `standard-interludes`, `standard-cards`, `split-cards`, `split-video`), catálogo de interlúdios e regras de anúncio do patrocinador: `app/ARCHITECTURE.md` e `docs/planejamento/catalogo-interludios-v2.md`. Lab não postar sem avaliação da Reach.
+- Receitas especiais (`advanced-papel`, `standard-interludes`, `standard-cards`, `split-cards`, `split-video`), catálogo de interlúdios e regras de anúncio do patrocinador: `app/ARCHITECTURE.md` e `docs/planejamento/05_interludios/catalogo.md`. Lab não postar sem avaliação da Reach.
 - Corte estendido (≥4 trechos e ≥40 s) sem `phases` dá ERRO `fases_obrigatorias`; `sem_janela_camera` é AVISO. `--preflight-only` ainda sai com exit 0 mesmo havendo ERRO: leia o arquivo, não o código de saída.
 
 ## 6. Como trabalhar
@@ -48,4 +48,4 @@ Use `.claude/skills/clippia/SKILL.md`. Todo comando da ferramenta é `clippia <c
 - Sem atempo; uma passada de transcrição com palavras; pivô é JSON próprio (EDL/CSV não são); LosslessCut é o primeiro editor, CapCut só por último e com versão congelada.
 - Principal conversa/executa/escreve em `app/`; revisor (Opus, só leitura) valida estratégia antes de mudanças grandes; subagentes de exploração só leem (incluir a regra do graphify no prompt).
 
-Pendências históricas (não são instruções ativas): `docs/planejamento/pendencias-historicas.md`.
+Pendências históricas (não são instruções ativas): `docs/planejamento/_archive/pendencias-historicas.md`.

@@ -2,7 +2,7 @@
   "schema": "recipe/1",
   "name": "podcasts/advanced-papel",
   "version": 1,
-  "descricao": "Nível AVANÇADO (plano docs/planejamento/plano-avancado-clipe.md): podcast em cima, mesa de papel animada embaixo e elementos por cima, desenhados em código no HyperFrames (estilo papel-meio-tom), compostos pelo ffmpeg abaixo da marca d'água/legenda e antes do loudnorm. Sem imagem/voz/vídeo gerados por IA. Laboratório até a Reach responder (regra 11).",
+  "descricao": "Nível AVANÇADO (plano docs/planejamento/07_avancado/plano-avancado-clipe.md): podcast em cima, mesa de papel animada embaixo e elementos por cima, desenhados em código no HyperFrames (estilo papel-meio-tom), compostos pelo ffmpeg abaixo da marca d'água/legenda e antes do loudnorm. Sem imagem/voz/vídeo gerados por IA. Laboratório até a Reach responder (regra 11).",
   "canvas": {
     "w": 1080,
     "h": 1920,

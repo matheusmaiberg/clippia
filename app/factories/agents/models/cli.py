@@ -1,9 +1,9 @@
-"""Comandos da factory models (infra de IA, OpenRouter, SÓ modelos gratuitos): llm-models-refresh, llm-ping, prompts-check, llm-budget, llm-task-smoke.
+"""Comandos da factory models (infra de IA, OpenRouter + NVIDIA direto): llm-models-refresh, llm-ping, prompts-check, llm-budget, llm-task-smoke.
 
-  clippia llm-models-refresh      # baixa o catálogo público, grava cache + docs/planejamento/openrouter-modelos-free.md
-  clippia llm-ping [--model ID]   # UMA chamada mínima ao vivo
-  clippia llm-task-smoke          # trecho real de 60 s -> JSON (tópico + 3 palavras-chave), com cache
-A chave (OPENROUTER_API_KEY) vem do ambiente ou do .env; NUNCA é impressa (toda saída passa por mask).
+  clippia llm-models-refresh [--provider openrouter|nvidia]  # baixa catálogo, grava cache
+  clippia llm-ping [--model ID] [--provider openrouter|nvidia]  # UMA chamada mínima ao vivo
+  clippia llm-task-smoke [--provider openrouter|nvidia]      # trecho real de 60 s -> JSON, com cache
+A chave (OPENROUTER_API_KEY ou NVIDIA_API_KEY) vem do ambiente ou do .env; NUNCA é impressa (toda saída passa por mask).
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from core import cliargs
 from core.paths import PROJECT_ROOT, Campaign
 
 ENV_PATH = PROJECT_ROOT / ".env"
-DOC_PATH = PROJECT_ROOT / "docs" / "planejamento" / "openrouter-modelos-free.md"
+DOC_PATH = PROJECT_ROOT / "docs" / "planejamento" / "06_swarm" / "openrouter-modelos-free.md"
 
 
 def _setup(a, need_catalog: bool = True):
@@ -23,15 +23,29 @@ def _setup(a, need_catalog: bool = True):
     from core.llm_budget import Budget
     c = Campaign.find(a.campaign)
     cache = c.cache_dir / "llm"
-    catalog = llm_catalog.load(cache)
-    if need_catalog and not catalog:
-        raise SystemExit("catálogo em cache ausente: rode `clippia llm-models-refresh` primeiro")
-    key = llm_client.get_setting("OPENROUTER_API_KEY", env_path=ENV_PATH)
+    provider = getattr(a, "provider", "openrouter")
+    
+    if provider == "nvidia":
+        catalog = llm_catalog.load_nvidia(cache)
+        if need_catalog and not catalog:
+            raise SystemExit("catálogo NVIDIA em cache ausente: rode `clippia llm-models-refresh --provider nvidia` primeiro")
+        key = llm_client.get_setting("NVIDIA_API_KEY", env_path=ENV_PATH)
+        base_url = llm_client.get_setting("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1", ENV_PATH)
+        app_title = llm_client.get_setting("NVIDIA_APP_TITLE", "clipping-pipeline", ENV_PATH)
+        data_collection = "allow"
+    else:
+        catalog = llm_catalog.load(cache)
+        if need_catalog and not catalog:
+            raise SystemExit("catálogo em cache ausente: rode `clippia llm-models-refresh` primeiro")
+        key = llm_client.get_setting("OPENROUTER_API_KEY", env_path=ENV_PATH)
+        base_url = llm_client.get_setting("OPENROUTER_BASE_URL", llm_client.DEFAULT_BASE, ENV_PATH)
+        app_title = llm_client.get_setting("OPENROUTER_APP_TITLE", "clipping-pipeline", ENV_PATH)
+        data_collection = llm_client.get_setting("OPENROUTER_DATA_COLLECTION", "deny", ENV_PATH)
+    
     budget = Budget(cache, session_limit=getattr(a, "session_limit", 150))
     client = llm_client.LLMClient(
-        cache, catalog, api_key=key, base_url=llm_client.get_setting("OPENROUTER_BASE_URL", llm_client.DEFAULT_BASE, ENV_PATH),
-        app_title=llm_client.get_setting("OPENROUTER_APP_TITLE", "clipping-pipeline", ENV_PATH), budget=budget,
-        data_collection=llm_client.get_setting("OPENROUTER_DATA_COLLECTION", "deny", ENV_PATH))
+        cache, catalog, api_key=key, base_url=base_url,
+        app_title=app_title, budget=budget, data_collection=data_collection, only_free=(provider == "openrouter"))
     return c, cache, catalog, client, key
 
 
@@ -66,18 +80,39 @@ def cmd_refresh(a) -> None:
     from core.atomicio import write_text
     from core.llm_client import default_transport
     c = Campaign.find(a.campaign)
+    provider = getattr(a, "provider", "openrouter")
+    
     try:
-        catalog = llm_catalog.fetch(default_transport)
+        if provider == "nvidia":
+            catalog = llm_catalog.fetch_nvidia(default_transport)
+            doc_path = PROJECT_ROOT / "docs" / "planejamento" / "06_swarm" / "nvidia-modelos.md"
+            save_func = llm_catalog.nvidia_save
+        else:
+            catalog = llm_catalog.fetch(default_transport)
+            doc_path = DOC_PATH
+            save_func = llm_catalog.save
     except Exception as e:
         _fail(e, "")
+    
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    llm_catalog.save(c.cache_dir / "llm", catalog, now)
-    write_text(DOC_PATH, render_models_doc(catalog, now))
-    free = llm_catalog.free_models(catalog)
-    print(f"catálogo: {len(catalog)} modelos; gratuitos usáveis: {len(free)}")
-    for e in free:
-        print(f"  {e['id']}  ctx={e.get('context_length')}  [{_caps(e)}]")
-    print(f"gravado: {llm_catalog.path_for(c.cache_dir / 'llm')}\n         {DOC_PATH}")
+    save_func(c.cache_dir / "llm", catalog, now)
+    
+    if provider == "openrouter":
+        write_text(doc_path, render_models_doc(catalog, now))
+        free = llm_catalog.free_models(catalog)
+        print(f"catálogo: {len(catalog)} modelos; gratuitos usáveis: {len(free)}")
+        for e in free:
+            print(f"  {e['id']}  ctx={e.get('context_length')}  [{_caps(e)}]")
+    else:
+        # NVIDIA: mostra todos os modelos do catálogo embutido
+        print(f"catálogo NVIDIA: {len(catalog)} modelos")
+        for e in catalog.values():
+            ctx = e.get('context_length', '?')
+            caps = _caps(e)
+            pricing = e.get('pricing', {})
+            print(f"  {e['id']}  ctx={ctx}  [{caps}]  pricing={pricing}")
+    
+    print(f"gravado: {llm_catalog.path_for(c.cache_dir / 'llm') if provider == 'openrouter' else llm_catalog.nvidia_path_for(c.cache_dir / 'llm')}\n         {doc_path}")
 
 
 def cmd_ping(a) -> None:
@@ -168,18 +203,31 @@ def cmd_smoke(a) -> None:
 
 
 def register(sub) -> None:
-    sp = sub.add_parser("llm-models-refresh", help="baixa o catálogo público do OpenRouter e lista os modelos gratuitos (sem chave)")
-    sp.add_argument("--campaign", default=cliargs.DEFAULT_CAMPAIGN); sp.set_defaults(fn=cmd_refresh)
-    sp = sub.add_parser("llm-ping", help="UMA chamada mínima ao vivo a um modelo gratuito (mostra ok/latência/tokens; nunca a chave)")
-    sp.add_argument("--campaign", default=cliargs.DEFAULT_CAMPAIGN); sp.add_argument("--model", default="")
-    sp.add_argument("--session-limit", type=int, default=150); sp.set_defaults(fn=cmd_ping)
+    sp = sub.add_parser("llm-models-refresh", help="baixa o catálogo público (OpenRouter ou NVIDIA direto) e lista os modelos")
+    sp.add_argument("--campaign", default=cliargs.DEFAULT_CAMPAIGN)
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter", help="provedor: openrouter (gratuito) ou nvidia (direto, pago)")
+    sp.set_defaults(fn=cmd_refresh)
+    
+    sp = sub.add_parser("llm-ping", help="UMA chamada mínima ao vivo a um modelo (mostra ok/latência/tokens; nunca a chave)")
+    sp.add_argument("--campaign", default=cliargs.DEFAULT_CAMPAIGN)
+    sp.add_argument("--model", default="")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter")
+    sp.add_argument("--session-limit", type=int, default=150)
+    sp.set_defaults(fn=cmd_ping)
+    
     sp = sub.add_parser("prompts-check", help="valida frontmatter/índice dos prompts e procura prompt embutido em código")
     sp.set_defaults(fn=cmd_prompts_check)
+    
     sp = sub.add_parser("llm-budget", help="requisições gastas hoje e na sessão")
-    sp.add_argument("--campaign", default=cliargs.DEFAULT_CAMPAIGN); sp.add_argument("--session-limit", type=int, default=150)
+    sp.add_argument("--campaign", default=cliargs.DEFAULT_CAMPAIGN)
+    sp.add_argument("--session-limit", type=int, default=150)
     sp.set_defaults(fn=cmd_budget)
-    sp = sub.add_parser("llm-task-smoke", help="trecho real de 60 s -> JSON (tópico + 3 palavras-chave) via modelo gratuito, com cache")
+    
+    sp = sub.add_parser("llm-task-smoke", help="trecho real de 60 s -> JSON (tópico + 3 palavras-chave) via modelo, com cache")
     cliargs.add_campaign_args(sp)
-    sp.add_argument("--start", type=float, default=600.0); sp.add_argument("--dur", type=float, default=60.0)
-    sp.add_argument("--model", default=""); sp.add_argument("--session-limit", type=int, default=150)
+    sp.add_argument("--start", type=float, default=600.0)
+    sp.add_argument("--dur", type=float, default=60.0)
+    sp.add_argument("--model", default="")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="openrouter")
+    sp.add_argument("--session-limit", type=int, default=150)
     sp.set_defaults(fn=cmd_smoke)

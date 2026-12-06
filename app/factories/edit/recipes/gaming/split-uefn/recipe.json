@@ -135,5 +135,55 @@
     "auto_photos": false,
     "max_hold_s": 8.0,
     "fallback_q": []
-  }
+  },
+  "steps": [
+    {
+      "name": "cut_segments",
+      "type": "cut",
+      "engine": "ffmpeg-skill",
+      "params": { "pad_start_s": 0.08, "pad_end_s": 0.15, "snap": "silence" }
+    },
+    {
+      "name": "speed_adjust",
+      "type": "speed",
+      "engine": "ffmpeg-skill",
+      "params": { "factor": 1.15 }
+    },
+    {
+      "name": "crop_webcam_gameplay",
+      "type": "fit",
+      "engine": "internal",
+      "params": { "webcam_roi": [0.75, 0.0, 1.0, 1.0], "face_detect": "mediapipe", "face_offset_x": 36, "face_offset_y": 20, "track_y": true, "default_cx": 1155, "anchor_y_src": 320, "src_h": 720 }
+    },
+    {
+      "name": "compose_split_layout",
+      "type": "overlay",
+      "engine": "internal",
+      "params": { "layout": "split-video", "video_h": 858, "scale": 4.0, "anchor_y_src": 320, "bg": "0x101010", "work_fps": 60, "lead_s": 0.1, "min_clip_s": 2.5, "max_clip_s": 8.0, "max_clips": 8, "aspect_tol": 0.03, "max_upscale": 2.0, "bottom_crop": [720, 708, 320, 12] }
+    },
+    {
+      "name": "add_title_overlay",
+      "type": "advanced",
+      "engine": "hyperframes",
+      "params": { "pack": "uefn-title", "workers": 2, "timeout_s": 900 }
+    },
+    {
+      "name": "burn_captions",
+      "type": "caption",
+      "engine": "ffmpeg-skill",
+      "params": { "enabled": false, "font": "Arial Black", "size": 96, "margin_v": 520, "outline": 8, "shadow": 2, "words_per_group": 2, "max_chars": 16, "highlight": true, "animate": "pop", "karaoke": true, "min_event_s": 0.08, "hold_after_s": 0.6, "align": 5, "margin_r": 120 }
+    },
+    {
+      "name": "audio_normalize",
+      "type": "loudness",
+      "engine": "ffmpeg-skill",
+      "params": { "target": -14, "tp": -1.5, "lra": 11, "edge_fade_s": 0.015 }
+    },
+    {
+      "name": "encode_final",
+      "type": "render",
+      "engine": "ffmpeg-skill",
+      "params": { "preset": "veryfast", "crf": 20, "audio_bitrate": "160k" }
+    }
+  ]
 }

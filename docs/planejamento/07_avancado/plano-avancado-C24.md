@@ -1,3 +1,9 @@
+---
+role: Product
+schema: advanced/1
+version: 1
+source: docs/planejamento/07_avancado/plano-avancado-C24.md
+---
 # Plano avançado C24: "comeback at 54" (`advanced-papel`, LAB)
 
 Spec: `Campanhas/podcast/double-coverage/campanhas/shannon-briggs/cuts/C24/_fontes/clip-adv.json` (cópia do `clip-ai-draft.json` + `visual_plan/1`).
