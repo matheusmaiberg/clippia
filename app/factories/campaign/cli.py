@@ -63,8 +63,6 @@ def register(sub: argparse._SubParsersAction) -> None:
     p_missing.set_defaults(fn=cmd_missing)
 
 
-# --- Implementações placeholder (fase CMP-1B implementará) ---
-
 def _get_campaign(campaign_name: str):
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -183,16 +181,112 @@ def cmd_summary(a) -> None:
     from .tracking import TrackingFile
     tf = TrackingFile(c)
     tf.load()
+
+    # Totais por plataforma
+    platform_totals: dict[str, dict] = {}
+    total_clips = len(tf.data.clips)
+    clips_with_posts = 0
+    total_views = 0
+    total_earnings = 0.0
+
+    for clip in tf.data.clips:
+        clip_has_posted = False
+        for pub in clip.publicacoes:
+            if pub.status in ("posted", "scheduled"):
+                clip_has_posted = True
+                p = platform_totals.setdefault(pub.plataforma, {"views": 0, "earnings": 0.0, "posts": 0})
+                p["views"] += pub.views
+                p["earnings"] += pub.earnings
+                p["posts"] += 1
+                total_views += pub.views
+                total_earnings += pub.earnings
+        if clip_has_posted:
+            clips_with_posts += 1
+
+    # Melhor plataforma (por earnings, depois views)
+    best_platform = ""
+    best_earnings = -1.0
+    best_views = -1
+    for platform, totals in platform_totals.items():
+        if totals["earnings"] > best_earnings or (totals["earnings"] == best_earnings and totals["views"] > best_views):
+            best_earnings = totals["earnings"]
+            best_views = totals["views"]
+            best_platform = platform
+
     print(f"=== Resumo da campanha: {c.name} ===")
+    print(f"Total de clipes: {total_clips}")
+    print(f"Clipe(s) com postagem: {clips_with_posts}")
+    print(f"Total de views: {total_views:,}")
+    print(f"Total de earnings: ${total_earnings:.2f}")
+    if best_platform:
+        print(f"Melhor plataforma: {best_platform} (${best_earnings:.2f}, {best_views:,} views)")
+
+    print("\n--- Por plataforma ---")
+    for platform in ("tiktok", "instagram", "youtube", "x", "facebook"):
+        if platform in platform_totals:
+            t = platform_totals[platform]
+            print(f"  {platform:12} posts={t['posts']:>3} views={t['views']:>10,} earnings=${t['earnings']:>8.2f}")
+        else:
+            print(f"  {platform:12} posts=  0 views=          0 earnings=$      0.00")
+
+    print("\n--- Detalhe por clipe ---")
     for clip in tf.data.clips:
         print(f"\n{clip.clip_id} — {clip.titulo}")
+        if not clip.publicacoes:
+            print("  (sem publicações)")
         for pub in clip.publicacoes:
             print(f"  {pub.plataforma:12} {pub.status:10} views={pub.views:>8} earnings={pub.earnings:>7.2f} seq={pub.seq}")
 
 
 def cmd_ics(a) -> None:
-    raise SystemExit("ICS generator será implementado na fase CMP-1C")
+    c = _get_campaign(a.campaign)
+    from .tracking import TrackingFile
+    from .ics_generator import generate_ics
+    from core import atomicio
+
+    tf = TrackingFile(c)
+    tf.load()
+
+    ics_content = generate_ics(tf.data, c.name)
+
+    output_path = Path(a.output)
+    if output_path == Path("campaign.ics"):
+        # Default: salvar na pasta documentos da campanha
+        output_path = c.documentos / "campaign.ics"
+
+    atomicio.write_text(output_path, ics_content)
+    print(f"ICS gerado: {output_path}")
 
 
 def cmd_missing(a) -> None:
-    raise SystemExit("Missing scanner será implementado na fase CMP-1C")
+    c = _get_campaign(a.campaign)
+    from .tracking import TrackingFile
+    from .clip_registry import scan_cortes
+
+    tf = TrackingFile(c)
+    tf.load()
+
+    all_clips = scan_cortes(c)
+    platform = a.platform
+
+    # Clipes que têm publicação nessa plataforma com status posted/scheduled
+    clips_with_platform = set()
+    for clip in tf.data.clips:
+        for pub in clip.publicacoes:
+            if pub.plataforma == platform and pub.status in ("posted", "scheduled"):
+                clips_with_platform.add(clip.clip_id)
+                break
+
+    missing = [clip_id for clip_id in all_clips if clip_id not in clips_with_platform]
+
+    print(f"=== Clipes sem postagem em {platform} ({c.name}) ===")
+    print(f"Total de clipes em cortes/: {len(all_clips)}")
+    print(f"Clipe(s) já postados: {len(clips_with_platform)}")
+    print(f"Clipe(s) faltando: {len(missing)}")
+
+    if missing:
+        print("\nFaltando:")
+        for clip_id in missing:
+            print(f"  {clip_id}")
+    else:
+        print("\nTodos os clipes já têm postagem nesta plataforma.")
