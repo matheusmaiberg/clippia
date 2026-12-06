@@ -34,7 +34,11 @@
     "enabled": false
   },
   "watermark": {
-    "file": "{identity}/logo_topo-esquerdo_1080x1920.png"
+    "file": "{identity}/logo-alpha.png",
+    "position": "bottom-center",
+    "width": 318,
+    "margin_bottom": 160,
+    "crop_alpha": true
   },
   "sfx": [
     {
@@ -87,8 +91,7 @@
   },
   "post": {
     "title_max": 100,
-    "base_tags": [
-    ]
+    "base_tags": []
   },
   "layout": {
     "type": "standard"

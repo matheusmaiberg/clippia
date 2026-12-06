@@ -319,8 +319,13 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
         last = "bgo"
     if watermark:
         inputs.append(["-i", str(watermark)])
-        fg.append(f"[{idx}:v]scale={W}:{H},format=rgba[wm]")
-        fg.append(f"[{last}][wm]overlay=0:0:format=auto[o1]")
+        wmc = recipe.get("watermark", {})
+        if wmc.get("position") == "bottom-center":        # logo pequeno (PNG com alfa) no centro, embaixo; sem `position` = PNG de tela cheia 1080x1920 (histórico)
+            fg.append(f"[{idx}:v]scale={int(wmc['width'])}:-1,format=rgba[wm]")
+            fg.append(f"[{last}][wm]overlay=x='(main_w-overlay_w)/2':y='main_h-overlay_h-{int(wmc.get('margin_bottom', 0))}':format=auto[o1]")
+        else:
+            fg.append(f"[{idx}:v]scale={W}:{H},format=rgba[wm]")
+            fg.append(f"[{last}][wm]overlay=0:0:format=auto[o1]")
         last, idx = "o1", idx + 1
     inputs += photo_inputs + broll_inputs
     idx += len(photo_inputs) + len(broll_inputs)

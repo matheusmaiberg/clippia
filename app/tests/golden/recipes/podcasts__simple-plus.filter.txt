@@ -6,8 +6,8 @@
 [cv]scale=w='trunc(1920*1920/1080*1/2)*2':h='trunc(1920*1/2)*2':eval=frame,crop=1080:1920:x='clip((if(lt(t,4),900+(50)*clip((t-0)/4,0,1),1100+(-50)*clip((t-4)/6,0,1)))*iw/1920-540,0,iw-1080)':y='(ih-1920)/2',setsar=1[bg];
 [3:v]trim=duration=2.0000,scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1,fps=30.000000,setpts=PTS-STARTPTS+2.0000/TB[br0];
 [bg][br0]overlay=x='W*pow(1-clip((t-2.0000)/0.1200,0,1),2)':y=0:enable='between(t,2.0000,4.0000)':eof_action=pass:format=auto[bo0];
-[2:v]scale=1080:1920,format=rgba[wm];
-[bo0][wm]overlay=0:0:format=auto[o1];
+[2:v]scale=318:-1,format=rgba[wm];
+[bo0][wm]overlay=x='(main_w-overlay_w)/2':y='main_h-overlay_h-160':format=auto[o1];
 [o1]ass=x.ass[v];
 [4:a]atrim=start=1.0,asetpts=PTS-STARTPTS,volume=0.6,adelay=0|0[sx0];
 [ca][sx0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[am0];

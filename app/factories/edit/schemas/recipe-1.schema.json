@@ -417,6 +417,21 @@
       "string",
       "null"
      ]
+    },
+    "position": {
+     "enum": [
+      "bottom-center"
+     ]
+    },
+    "width": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "margin_bottom": {
+     "type": "number"
+    },
+    "crop_alpha": {
+     "type": "boolean"
     }
    },
    "required": [

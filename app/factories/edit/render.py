@@ -516,6 +516,17 @@ def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, fonts: P
     return doc["chaves"], [f"[{a.split(':')[0]}] {a.split(':', 1)[1].strip()}" if ":" in a else a for a in doc.get("avisos", [])]
 
 
+def trim_alpha(src: Path, dst: Path) -> Path:
+    """Recorta o PNG pelo retângulo do canal alfa (sem margem transparente). Derivado: vai para _fontes, o original em identidade/ não é tocado."""
+    from PIL import Image
+    im = Image.open(src).convert("RGBA")
+    box = im.getchannel("A").getbbox()
+    if box is None:
+        raise SystemExit(f"logo sem pixels visíveis (alfa vazio): {src}")
+    im.crop(box).save(dst)
+    return dst
+
+
 def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign) -> tuple[list[dict], dict | None, list[str]]:
     """B-roll (`spec.broll`) e trilha (`spec.music`): só valem se a receita liga (`broll.enabled` / `music.enabled`); senão viram aviso e são ignorados.
     Arquivos de B-roll e trilha são externos (nunca gerados por IA); caminhos aceitam {assets}/{identity} ou absolutos."""
@@ -594,6 +605,8 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
         raise SystemExit(f"marca d'água ausente ({wm_path}): a campanha reprova clipe sem ela")
     else:
         wm = wm_path
+        if recipe["watermark"].get("crop_alpha"):                         # corta a margem transparente do logo (o enquadramento do PNG não vira área vazia na tela)
+            wm = trim_alpha(wm_path, fonts / f"{rn}.logo.png")
     sfx = [{**s, "file": str(recipe_mod.resolve_path(s["file"], c))} for s in spec.get("sfx", recipe["sfx"])]
     for s in sfx:
         if not Path(s["file"]).exists():
