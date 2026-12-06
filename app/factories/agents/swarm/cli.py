@@ -3,55 +3,162 @@
   clippia swarm-run [--provider openrouter|nvidia] [--until FASE] [--new] [--session-limit N]   # roda o grafo
   clippia swarm-status
   clippia swarm-approve critic [--ids k001,k004]
-  clippia swarm-visual [--provider openrouter|nvidia] --video <mp4> [--frames 10]
-  clippia swarm-benchmark
-  clippia swarm-visual-plan [--provider openrouter|nvidia] --campaign C --clip C24 [--candidates 3]
-  clippia swarm-interludes [--provider openrouter|nvidia] --campaign C --clip C24 [--candidates 3] [--new-types 3] [--render]
-  clippia swarm-make [--provider openrouter|nvidia] --campaign C [--ids k001,k003 | --clips C24,C25] [--recipe R] [--render] [--visual]
-Fases após o portão rodam em modo PROVISÓRIO sem aprovação; `swarm-run --with visual_check` inclui a visão (opcional).
+  clippia swarm-visual --video <mp4> [--frames 10]     # conferência VISUAL (quadros JPEG, modelo com visão); 1 requisição
+  clippia swarm-benchmark                                # mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs
+  clippia swarm-visual-plan --campaign C --clip C24 [--candidates 3]   # plano visual do nível avançado (visual_planner) -> <campanha>/cortes/C24/<metadados>/clip-adv-swarm.json + .md
+  clippia swarm-interludes --campaign C --clip C24 [--candidates 3] [--new-types 3] [--render]   # interlúdios com tipos NOVOS criados por IA (interlude-template/1) -> clip-i-swarm.json + interludes_swarm.json
+  clippia swarm-make --campaign C [--ids k001,k003 | --clips C24,C25] [--recipe R] [--render] [--visual]   # fit -> creator -> visual_planner -> pré-voo -> render -> score -> visão; resumo em runs/<run>/RESULTADO.md
+  clippia swarm-doctor --campaign C                    # valida chaves, campanha, episódios, budget, modelos (0 requisição)
+Fases após o portão (fit -> creator -> rules_reviewer) rodam em modo PROVISÓRIO sem aprovação; `swarm-run --with visual_check` inclui a visão (opcional).
 Saída final: <campanha>/runs/<data>_swarm/moments.json (moments/1), consumível por `clip --run <data>_swarm --moment m001`.
 """
 from __future__ import annotations
 
+import os
 import sys
 
 from core import cliargs
 from core.paths import Campaign
 from core.policy import FilePolicy, resolve_t_min
+from core import sources
+
+# Exit codes granulares (REQ-EXT-01, REQ-EXT-02)
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_HUMAN_GATE = 2
+EXIT_BUDGET = 3
+EXIT_VALIDATION = 4
+EXIT_AUTH = 5
 
 
-def _fail(e: Exception, key: str) -> None:
+def _fail(e: Exception, key: str) -> int:
+    """Retorna o código de saída apropriado baseado no tipo de exceção."""
     from core.llm_client import mask
-    print(f"ERRO: {type(e).__name__}: {mask(e, key)}", file=sys.stderr)
-    raise SystemExit(1)
+    from core.llm_budget import BudgetExceeded
+    from core.llm_client import NotFreeModel, LLMHTTPError, LLMError
+
+    msg = f"ERRO: {type(e).__name__}: {mask(e, key)}"
+    print(msg, file=sys.stderr)
+
+    if isinstance(e, BudgetExceeded):
+        return EXIT_BUDGET
+    if isinstance(e, LLMHTTPError):
+        if e.status in (401, 403):
+            return EXIT_AUTH
+        return EXIT_ERROR
+    if isinstance(e, (NotFreeModel, LLMError)):
+        return EXIT_ERROR
+    if isinstance(e, SystemExit):
+        raise
+    # Validação (SystemExit com mensagem de validação) -> EXIT_VALIDATION
+    return EXIT_VALIDATION
+
+
+def _validate_early(c: Campaign, episode: str, session_limit: int) -> int | None:
+    """Validações antes de qualquer rede (REQ-VAL-01, REQ-VAL-04).
+    Retorna código de saída se houver erro, None se OK."""
+    # 1. Se campanha tem 2+ lives em fontes.yaml -> --episode obrigatório
+    fontes_ids = sources.ids(c)
+    if len(fontes_ids) > 1 and episode == cliargs.DEFAULT_EPISODE:
+        print(f"ERRO: {len(fontes_ids)} lives nesta campanha; --episode é obrigatório. Opções: {', '.join(fontes_ids)}", file=sys.stderr)
+        return EXIT_VALIDATION
+
+    # 2. Verificar API key (OPENROUTER_API_KEY ou NVIDIA_API_KEY)
+    # Usa PROJECT_ROOT (raiz do projeto clippia) onde fica o .env, não a raiz da campanha
+    from core.paths import PROJECT_ROOT
+    env_path = PROJECT_ROOT / ".env" if (PROJECT_ROOT / ".env").exists() else None
+    from core.llm_client import get_setting
+    openrouter_key = get_setting("OPENROUTER_API_KEY", env_path=env_path)
+    nvidia_key = get_setting("NVIDIA_API_KEY", env_path=env_path)
+    if not openrouter_key and not nvidia_key:
+        print("ERRO: OPENROUTER_API_KEY ou NVIDIA_API_KEY ausente (variável de ambiente ou .env na raiz do projeto)", file=sys.stderr)
+        return EXIT_AUTH
+
+    # 3. Campaign.find já falha se matching retorna >1 campanha (validado no find)
+    # 4. --campaign e --run: já validados em Campaign.find e runner.validate_run
+
+    return None
 
 
 def _make_client(c, a):
     from core.llm_setup import make_client
-    return make_client(c, a.session_limit, provider=getattr(a, "provider", "nvidia"))
+    return make_client(c, a.session_limit, provider=getattr(a, "provider", "") or "nvidia")
 
 
 def cmd_run(a) -> None:
     from factories.agents.models import router
     from . import runner
+    from core import log as clog
     c = Campaign.find(a.campaign)
+    
+    # Early validation (REQ-VAL-01, REQ-VAL-04)
+    exit_code = _validate_early(c, a.episode, a.session_limit)
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    
     graph = runner.load_graph()
     run = runner.find_run(c, a.run, a.new)
     client, catalog, key = _make_client(c, a)
-    print(f"run: {run.name} | provedor: {getattr(a, 'provider', 'nvidia')} | sessão: limite {a.session_limit} requisições | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
+    prov = getattr(a, "provider", "") or "nvidia"
+    print(f"run: {run.name} | provedor: {prov} | sessão: limite {a.session_limit} requisições | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
+
+    # Log inicial estruturado
+    clog.step("swarm-run iniciado", campanha=c.name, run=run.name, episode=a.episode,
+              session_limit=a.session_limit, budget_today=f"{client.budget.used_today()}/{client.budget.daily_limit}",
+              provider=prov)
+    clog.metric("swarm_session_limit", a.session_limit, campaign=c.name, run=run.name)
+    clog.metric("swarm_budget_used_today", client.budget.used_today(), campaign=c.name, run=run.name)
+    clog.metric("swarm_budget_daily_limit", client.budget.daily_limit, campaign=c.name, run=run.name)
+
     t_min = resolve_t_min(getattr(a, "t_min", None), FilePolicy().load(c))
+    with_stories = getattr(a, "with_stories", False)
+    with_optional = tuple(x for x in a.with_.split(',') if x)
+    until = a.until
+    
+    # Log config
+    phase_names = [p["id"] for p in graph["phases"]]
+    clog.info("configuração swarm", phases=len(phase_names), until=until or "fim", 
+              with_optional=with_optional or "nenhuma", with_stories=with_stories, t_min=t_min)
+    
     try:
-        res = runner.run_graph(c, a.episode, run, graph, client, catalog, router.load_routing(), a.until, with_optional=tuple(x for x in a.with_.split(',') if x), t_min=t_min)
+        res = runner.run_graph(c, a.episode, run, graph, client, catalog, router.load_routing(), until, 
+                               with_optional=with_optional, 
+                               t_min=t_min, with_stories=with_stories)
     except SystemExit:
         raise
     except Exception as e:
-        _fail(e, key)
-    print(f"requisições gastas nesta execução: {res['requests']} | parou em: {res['stopped'] or 'fim do grafo'}")
+        exit_code = _fail(e, key)
+        raise SystemExit(exit_code)
+    
+    # Log final estruturado
+    clog.step("swarm-run finalizado", run=run.name, requests=res['requests'], 
+              stopped=res['stopped'] or "fim do grafo", exit_code=res.get('exit_code', 0))
+    clog.metric("swarm_total_requests", res['requests'], campaign=c.name, run=run.name)
+    if res.get('exit_code'):
+        clog.metric("swarm_exit_code", res['exit_code'], campaign=c.name, run=run.name)
+    
+    # Summary table
+    print(f"\n{'─'*60}")
+    print(f"SWARM-RUN SUMMARY")
+    print(f"{'─'*60}")
+    print(f"Run:           {run.name}")
+    print(f"Campanha:      {c.name}")
+    print(f"Episódio:      {a.episode}")
+    print(f"Requisições:   {res['requests']}")
+    print(f"Parou em:      {res['stopped'] or 'fim do grafo'}")
+    print(f"Exit code:     {res.get('exit_code', 0)}")
+    print(f"{'─'*60}")
 
 
 def cmd_status(a) -> None:
     from . import runner
     c = Campaign.find(a.campaign)
+    
+    # Early validation for status (no network, but campaign validation)
+    exit_code = _validate_early(c, a.episode, a.session_limit if hasattr(a, 'session_limit') else 150)
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    
     graph = runner.load_graph()
     run = runner.find_run(c, a.run)
     print(f"run: {run.name}")
@@ -67,6 +174,12 @@ def cmd_status(a) -> None:
 def cmd_approve(a) -> None:
     from . import runner
     c = Campaign.find(a.campaign)
+    
+    # Early validation
+    exit_code = _validate_early(c, a.episode if hasattr(a, 'episode') else cliargs.DEFAULT_EPISODE, a.session_limit if hasattr(a, 'session_limit') else 150)
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    
     graph = runner.load_graph()
     p = next((x for x in graph["phases"] if x["id"] == a.phase), None)
     if p is None or not p.get("gate"):
@@ -79,6 +192,12 @@ def cmd_approve(a) -> None:
         if bad:
             raise SystemExit(f"ids inexistentes {bad}; válidos: {valid}")
     ap = runner.write_approval(run, a.phase, ids)
+    
+    # Invalida fases com soft_gate que dependem deste portão
+    invalidated = runner.invalidate_soft_gate_dependents(c, run, a.phase)
+    if invalidated:
+        print(f"fases invalidadas (soft_gate depende de {a.phase}): {', '.join(invalidated)} — serão re-executadas no próximo swarm-run")
+    
     print(f"portão {a.phase} aprovado em {run.name}: {ap['ids'] or 'todos com veredito aprovado/ajustar'}\nagora: clippia swarm-run")
 
 
@@ -93,6 +212,12 @@ def cmd_visual(a) -> None:
     from .agentes import visual_check
     from .agentes.common import Ctx
     c = Campaign.find(a.campaign)
+    
+    # Early validation
+    exit_code = _validate_early(c, a.episode, a.session_limit)
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    
     mp4 = Path(a.video) if a.video else c.cortes / "C14" / "standard-interludes-b.mp4"
     if not mp4.exists():
         raise SystemExit(f"MP4 não existe: {mp4} (a conferência visual só roda sobre um clipe JÁ renderizado)")
@@ -105,7 +230,8 @@ def cmd_visual(a) -> None:
     except SystemExit:
         raise
     except Exception as e:
-        _fail(e, key)
+        exit_code = _fail(e, key)
+        raise SystemExit(exit_code)
     out = run / f"visual_check_{mp4.parent.name}_{mp4.stem}.json"
     write_json(out, doc, indent=1)
     o = doc["overall"]
@@ -134,16 +260,23 @@ def cmd_benchmark(a) -> None:
 def cmd_visual_plan(a) -> None:
     from . import make, runner
     c = Campaign.find(a.campaign)
+    
+    # Early validation
+    exit_code = _validate_early(c, a.episode, a.session_limit)
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    
     run = runner.find_run(c, a.run)
     client, catalog, key = _make_client(c, a)
     ctx = make.make_ctx(c, client, catalog, run, a.episode)
-    print(f"{a.clip}: visual_planner | run {run.name} | provedor: {getattr(a, 'provider', 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
+    print(f"{a.clip}: visual_planner | run {run.name} | provedor: {(getattr(a, 'provider', '') or 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
     try:
         r = make.write_plan(c, ctx, a.clip, a.candidates, run=run)
     except SystemExit:
         raise
     except Exception as e:
-        _fail(e, key)
+        exit_code = _fail(e, key)
+        raise SystemExit(exit_code)
     st = r["stats"]
     print(f"escolhido: {r['chosen']['model']} | {st['n_itens']} itens, {len(st['elementos'])} elementos, buraco máx. {st['max_gap_s']} s, {r['erros']} erro(s) | requisições: {r['requests']}\n-> {r['spec']}\n-> {r['md']}")
 
@@ -153,10 +286,16 @@ def cmd_interludes(a) -> None:
     from . import make, runner
     from .agentes import interlude_designer as ID
     c = Campaign.find(a.campaign)
+    
+    # Early validation
+    exit_code = _validate_early(c, a.episode, a.session_limit)
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    
     run = runner.find_run(c, a.run)
     client, catalog, key = _make_client(c, a)
     ctx = make.make_ctx(c, client, catalog, run, a.episode)
-    print(f"swarm-interludes {a.clip} | run {run.name} | provedor: {getattr(a, 'provider', 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
+    print(f"swarm-interludes {a.clip} | run {run.name} | provedor: {(getattr(a, 'provider', '') or 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
     try:
         doc = ID.run_clip(ctx, a.clip, candidates=a.candidates, new_types=a.new_types, run_dir=run, log=lambda *x: print(*x, flush=True))
         if a.render and doc["montagem"]["ok"]:
@@ -167,7 +306,8 @@ def cmd_interludes(a) -> None:
     except SystemExit:
         raise
     except Exception as e:
-        _fail(e, key)
+        exit_code = _fail(e, key)
+        raise SystemExit(exit_code)
     m = doc["montagem"]
     print(f"requisições: {doc['requisicoes_total']} | por fase {doc['requisicoes_por_fase']} | tipos aceitos {[n for n, t in doc['tipos_novos'].items() if t['aceito']]} | recusados {[n for n, t in doc['tipos_novos'].items() if not t['aceito']]} | "
           f"pré-voo ok: {m['ok']}", flush=True)
@@ -183,11 +323,17 @@ def cmd_make_mass(a) -> None:
     from core.llm_client import mask
     from . import make, runner
     c = Campaign.find(a.campaign)
+    
+    # Early validation
+    exit_code = _validate_early(c, a.episode, a.session_limit)
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    
     runner.validate_run(a.run)
     run = (c.runs / a.run) if a.run else c.runs / f"{datetime.now():%Y%m%d}_make"
     run.mkdir(parents=True, exist_ok=True)
     client, catalog, key = _make_client(c, a)
-    print(f"swarm-make (massa) | run {run.name} | provedor: {getattr(a, 'provider', 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
+    print(f"swarm-make (massa) | run {run.name} | provedor: {(getattr(a, 'provider', '') or 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
     ctx = make.make_ctx(c, client, catalog, run, a.episode)
     results = []
     for cid in [x.strip() for x in a.clips.split(",") if x.strip()]:
@@ -208,15 +354,22 @@ def cmd_make(a) -> None:
         return cmd_make_mass(a)
     from . import make, runner
     c = Campaign.find(a.campaign)
+    
+    # Early validation
+    exit_code = _validate_early(c, a.episode, a.session_limit)
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    
     run = runner.find_run(c, a.run, a.new)
     client, catalog, key = _make_client(c, a)
-    print(f"swarm-make | run {run.name} | provedor: {getattr(a, 'provider', 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
+    print(f"swarm-make | run {run.name} | provedor: {(getattr(a, 'provider', '') or 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
     try:
         items, skipped = make.work_items(c, a, run, client, catalog)
     except SystemExit:
         raise
     except Exception as e:
-        _fail(e, key)
+        exit_code = _fail(e, key)
+        raise SystemExit(exit_code)
     ctx = make.make_ctx(c, client, catalog, run, a.episode)
     results = list(skipped)
     for it in items:
@@ -237,6 +390,12 @@ def cmd_post(a) -> None:
     """swarm-post: só o pacote de postagem (SEO) de um clipe existente (arquivo novo: postpack.py)."""
     from . import postpack, runner
     c = Campaign.find(a.campaign)
+    
+    # Early validation
+    exit_code = _validate_early(c, a.episode, a.session_limit)
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    
     run = runner.find_run(c, a.run)
     client, catalog, key = _make_client(c, a)
     try:
@@ -244,64 +403,282 @@ def cmd_post(a) -> None:
     except SystemExit:
         raise
     except Exception as e:
-        _fail(e, key)
+        exit_code = _fail(e, key)
+        raise SystemExit(exit_code)
     print(f"{a.clip}: título {r['titles'][:1]} | keywords aceitas {len(r['keywords'])} | descartes {len(r['descartes'])} | requisições: {r['requisicoes_nesta_execucao']}\n-> {r['md']}")
 
 
-def register(sub) -> None:
-    sp = sub.add_parser("swarm-post", help="gera/regera SÓ o pacote de postagem (SEO: títulos, legenda, descrição do YouTube, keywords) de um clipe -> cuts/C##/<receita>.post.md")
-    cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True, help="id do clipe (ex.: C24)")
-    sp.add_argument("--spec", default="", help="clip json em _fontes/ sem .json (padrão: clip-ai-draft, senão clip)"); sp.add_argument("--regen", action="store_true", help="refaz mesmo com pacote existente")
-    sp.add_argument("--run", default=""); sp.add_argument("--session-limit", type=int, default=30)
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
-    sp.set_defaults(fn=cmd_post)
+def cmd_doctor(a) -> None:
+    """swarm-doctor: valida chaves, campanha, episódios, budget, modelos (0 requisição) - REQ-VAL-03."""
+    from core.llm_setup import make_client
+    from core.llm_catalog import load as load_catalog, load_nvidia
+    from core.llm_budget import Budget
+    from core.paths import PROJECT_ROOT
+    c = Campaign.find(a.campaign)
     
-    sp = sub.add_parser("swarm-run", help="roda o grafo do swarm (retomável) até o portão humano")
+    print(f"=== swarm-doctor para campanha: {c.name} ===")
+    all_ok = True
+    
+    # 1. Verificar API key do provedor escolhido (nvidia por padrão)
+    prov = getattr(a, "provider", "") or "nvidia"
+    env_path = PROJECT_ROOT / ".env" if (PROJECT_ROOT / ".env").exists() else None
+    from core.llm_client import get_setting
+    key_name = "NVIDIA_API_KEY" if prov == "nvidia" else "OPENROUTER_API_KEY"
+    has_key = bool(get_setting(key_name, env_path=env_path))
+    print(f"  Provedor: {prov}")
+    if has_key:
+        print(f"✓ {key_name} presente")
+    else:
+        print(f"✗ ERRO: {key_name} ausente (provedor {prov})")
+        all_ok = False
+
+    # 2. Verificar campanha (episódios/fontes)
+    fontes_ids = sources.ids(c)
+    print(f"  Fontes declaradas: {', '.join(fontes_ids) if fontes_ids else 'nenhuma'}")
+    if len(fontes_ids) > 1:
+        print(f"  ⚠ {len(fontes_ids)} lives - --episode obrigatório (opções: {', '.join(fontes_ids)})")
+    elif len(fontes_ids) == 1:
+        print(f"  ✓ 1 live - --episode opcional (padrão: {fontes_ids[0]})")
+    else:
+        print("  ✗ ERRO: nenhuma live declarada em fontes.yaml")
+        all_ok = False
+    
+    # 3. Verificar budget (cache) - REQ-BGT-03: budget isolado por campanha
+    cache = c.cache_dir / "llm"
+    budget = Budget(cache, campaign=c.name, session_limit=a.session_limit)
+    used_today = budget.used_today()
+    daily_limit = budget.daily_limit
+    print(f"  Budget: {used_today}/{daily_limit} requisições hoje")
+    if used_today >= daily_limit:
+        print(f"  ✗ ERRO: budget diário esgotado ({used_today}/{daily_limit})")
+        all_ok = False
+    else:
+        print(f"  ✓ Budget OK ({daily_limit - used_today} requisições disponíveis)")
+    
+    # 4. Verificar catálogo de modelos
+    catalog = (load_nvidia if prov == "nvidia" else load_catalog)(cache)
+    if not catalog:
+        print(f"  ✗ ERRO: catálogo em cache ausente (rode `clippia llm-models-refresh --provider {prov}`)")
+        all_ok = False
+    elif prov == "nvidia":
+        print(f"  ✓ Catálogo NVIDIA carregado: {len(catalog)} modelos")
+    else:
+        free_models = [m for m, e in catalog.items() if e.get("pricing", {}).get("prompt", 1) == 0 and e.get("pricing", {}).get("completion", 1) == 0 and m.endswith(":free")]
+        print(f"  ✓ Catálogo carregado: {len(catalog)} modelos ({len(free_models)} gratuitos)")
+        if not free_models:
+            print("  ⚠ Nenhum modelo gratuito disponível")
+            all_ok = False
+
+    # 5. Verificar se consegue criar cliente (sem gastar budget)
+    if has_key:
+        try:
+            client, _, _ = make_client(c, a.session_limit, provider=prov)
+            print("  ✓ Cliente LLM criado com sucesso")
+        except SystemExit as e:
+            print(f"  ✗ ERRO ao criar cliente: {e}")
+            all_ok = False
+        except Exception as e:
+            print(f"  ✗ ERRO ao criar cliente: {type(e).__name__}: {e}")
+            all_ok = False
+
+    # 6. Verificar run directory
+    from . import runner
+    try:
+        run = runner.find_run(c, a.run, a.new)
+        print(f"  ✓ Run directory: {run}")
+    except SystemExit as e:
+        print(f"  ✗ ERRO no run: {e}")
+        all_ok = False
+    
+    print(f"\n=== Resultado: {'OK' if all_ok else 'FALHOU'} ===")
+    raise SystemExit(EXIT_OK if all_ok else EXIT_VALIDATION)
+
+
+def register(sub) -> None:
+    # ========================================================================
+    # REQ-CLI-01: CLI Unificada `clippia swarm <subcomando>`
+    # Parser pai com flags globais compartilhadas por todos os subcomandos
+    # Nota: argparse exige que flags do parser pai venham ANTES do subcomando.
+    # Para permitir também depois do subcomando, duplicamos as flags em cada subparser.
+    # O parser pai NÃO tem --campaign required (senão falha quando subcommand vem antes).
+    # A validação de required é feita nos subparsers individuais.
+    # Evita duplicar --session-limit onde subcomando já define o seu.
+    # ========================================================================
+    def _add_global_args(parser, required_campaign=True, add_session_limit=True):
+        """Adiciona flags globais do swarm a um subparser."""
+        parser.add_argument("--campaign", required=required_campaign, help="apelido da campanha (ex.: shannon-briggs, financial-audit, puffco)")
+        parser.add_argument("--run", default="", help="pasta runs/<...>_swarm (padrão: a mais recente)")
+        parser.add_argument("--new", action="store_true", help="começa um run novo (onde aplicável)")
+        parser.add_argument("--provider", default="nvidia", choices=["openrouter", "nvidia"], help="provedor LLM (padrão: nvidia; openrouter = só modelos :free)")
+        if add_session_limit:
+            parser.add_argument("--session-limit", type=int, default=150, help="limite de requisições nesta sessão")
+        parser.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml)")
+        parser.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
+    
+    swarm_parser = sub.add_parser("swarm", help="swarm de IA (OpenRouter free): orquestra fases, portões, visual planner, interlúdios, make, post, doctor")
+    # Parser pai: flags OPCIONAIS (required=False) para não bloquear quando subcommand vem antes
+    _add_global_args(swarm_parser, required_campaign=False)
+    
+    swarm_sub = swarm_parser.add_subparsers(dest="swarm_cmd", required=True, help="subcomando do swarm")
+    
+    # swarm run
+    sp_run = swarm_sub.add_parser("run", help="roda o grafo do swarm (retomável) até o portão humano")
+    _add_global_args(sp_run, required_campaign=True)
+    sp_run.add_argument("--until", default="", help="para depois desta fase")
+    sp_run.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
+    sp_run.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
+    sp_run.set_defaults(fn=cmd_run)
+    
+    # swarm status
+    sp_status = swarm_sub.add_parser("status", help="estado de cada fase do run do swarm")
+    _add_global_args(sp_status, required_campaign=True)
+    sp_status.set_defaults(fn=cmd_status)
+    
+    # swarm approve
+    sp_approve = swarm_sub.add_parser("approve", help="aprova um portão humano do swarm (--ids para escolher candidatos)")
+    _add_global_args(sp_approve, required_campaign=True)
+    sp_approve.add_argument("phase"); sp_approve.add_argument("--ids", default="")
+    sp_approve.set_defaults(fn=cmd_approve)
+    
+    # swarm visual
+    sp_visual = swarm_sub.add_parser("visual", help="conferência visual de um MP4 renderizado (quadros JPEG a um modelo free com visão; 1 requisição)")
+    _add_global_args(sp_visual, required_campaign=True, add_session_limit=False)
+    sp_visual.add_argument("--video", default="", help="MP4 (padrão: cuts/C14/standard-interludes-b.mp4)")
+    sp_visual.add_argument("--frames", type=int, default=10)
+    sp_visual.add_argument("--session-limit", type=int, default=20)
+    sp_visual.set_defaults(fn=cmd_visual)
+    
+    # swarm benchmark
+    sp_benchmark = swarm_sub.add_parser("benchmark", help="mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs/planejamento/benchmark-swarm.md")
+    _add_global_args(sp_benchmark, required_campaign=True)
+    sp_benchmark.set_defaults(fn=cmd_benchmark)
+    
+    # swarm visual-plan
+    sp_visual_plan = swarm_sub.add_parser("visual-plan", help="plano visual (visual_plan/1) do nível avançado escrito por modelos free e validado pelo código -> cortes/C##/<metadados>/clip-adv-swarm.json")
+    _add_global_args(sp_visual_plan, required_campaign=True, add_session_limit=False)
+    sp_visual_plan.add_argument("--clip", required=True, help="id do clipe (ex.: C24); lê <metadados>/clip-ai-draft.json ou clip.json")
+    sp_visual_plan.add_argument("--candidates", type=int, default=1, help="N planos com N modelos diferentes; escolhe pela pontuação do código")
+    sp_visual_plan.add_argument("--session-limit", type=int, default=300)
+    sp_visual_plan.set_defaults(fn=cmd_visual_plan)
+    
+    # swarm interludes
+    sp_interludes = swarm_sub.add_parser("interludes", help="interlúdios de motion de um clipe com TIPOS NOVOS de animação criados por modelos free (planejador + designer best-of-3 + crítica de visão) -> clip-i-swarm.json + runs/<run>/interludes_swarm.json")
+    _add_global_args(sp_interludes, required_campaign=True, add_session_limit=False)
+    sp_interludes.add_argument("--clip", required=True)
+    sp_interludes.add_argument("--candidates", type=int, default=3, help="planos candidatos (modelos diferentes)")
+    sp_interludes.add_argument("--new-types", type=int, default=0, help="tipos novos de animação a pedir/criar")
+    sp_interludes.add_argument("--render", action="store_true", help="se o pré-voo passar sem ERRO, renderiza cuts/C##/standard-interludes-<version>.mp4 + clip-score + miniaturas/visão")
+    sp_interludes.add_argument("--version", default="c")
+    sp_interludes.add_argument("--session-limit", type=int, default=300)
+    sp_interludes.set_defaults(fn=cmd_interludes)
+    
+    # swarm make
+    sp_make = swarm_sub.add_parser("make", help="por clipe: fit -> creator -> visual_planner -> pré-voo -> (--render) render -> clip-score -> (--visual) visão; resumo em runs/<run>/RESULTADO.md")
+    _add_global_args(sp_make, required_campaign=True, add_session_limit=False)
+    sp_make.add_argument("--ids", default="", help="candidatos do critic (k001,k003): usa os rascunhos do creator")
+    sp_make.add_argument("--clips", default="", help="clipes já existentes em cuts/ (C24,C25)")
+    sp_make.add_argument("--recipe", default="", help="receita (padrão: a do rascunho; podcasts/advanced-papel aciona o visual_planner)")
+    sp_make.add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO (local, sem tokens)")
+    sp_make.add_argument("--visual", action="store_true", help="conferência por quadros (modelo free com visão; 1 requisição por clipe renderizado)")
+    sp_make.add_argument("--version", default="", help="letra da versão do MP4 (padrão: s)")
+    sp_make.add_argument("--candidates", type=int, default=1)
+    sp_make.add_argument("--session-limit", type=int, default=300)
+    sp_make.add_argument("--recipes", default="", help="rodada em massa (use com --clips e --render): standard,standard-interludes -> MP4s novos + post.md + sheet")
+    sp_make.add_argument("--post", action="store_true", default=True, help="gera post.md se não existir")
+    sp_make.set_defaults(fn=cmd_make)
+    
+    # swarm post
+    sp_post = swarm_sub.add_parser("post", help="gera/regera SÓ o pacote de postagem (SEO: títulos, legenda, descrição do YouTube, keywords) de um clipe -> cuts/C##/<receita>.post.md")
+    _add_global_args(sp_post, required_campaign=True, add_session_limit=False)
+    sp_post.add_argument("--clip", required=True, help="id do clipe (ex.: C24)")
+    sp_post.add_argument("--spec", default="", help="clip json em _fontes/ sem .json (padrão: clip-ai-draft, senão clip)")
+    sp_post.add_argument("--regen", action="store_true", help="refaz mesmo com pacote existente")
+    sp_post.add_argument("--session-limit", type=int, default=30)
+    sp_post.set_defaults(fn=cmd_post)
+    
+    # swarm doctor
+    sp_doctor = swarm_sub.add_parser("doctor", help="valida chaves, campanha, episódios, budget, modelos (0 requisição)")
+    _add_global_args(sp_doctor, required_campaign=True, add_session_limit=False)
+    sp_doctor.add_argument("--session-limit", type=int, default=150)
+    sp_doctor.set_defaults(fn=cmd_doctor)
+    
+    # ========================================================================
+    # COMPATIBILIDADE: mantém os comandos antigos swarm-* como aliases
+    # (para não quebrar scripts existentes)
+    # ========================================================================
+    def _wrap_old(cmd_name, new_fn):
+        """Wrapper que traduz args antigos para a nova estrutura."""
+        def wrapper(a):
+            # Converte args do formato antigo para o novo
+            a.campaign = getattr(a, 'campaign', None) or getattr(a, 'campaign', '')
+            return new_fn(a)
+        return wrapper
+    
+    # swarm-run (alias)
+    sp = sub.add_parser("swarm-run", help="[DEPRECADO] Use 'clippia swarm run' — roda o grafo do swarm (retomável) até o portão humano")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
     cliargs.add_campaign_args(sp)
     sp.add_argument("--run", default="", help="pasta runs/<...>_swarm (padrão: a mais recente)"); sp.add_argument("--new", action="store_true", help="começa um run novo")
     sp.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
     sp.add_argument("--until", default="", help="para depois desta fase"); sp.add_argument("--session-limit", type=int, default=150)
     sp.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
+    sp.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
     sp.set_defaults(fn=cmd_run)
     
-    sp = sub.add_parser("swarm-status", help="estado de cada fase do run do swarm")
+    # swarm-status (alias)
+    sp = sub.add_parser("swarm-status", help="[DEPRECADO] Use 'clippia swarm status' — estado de cada fase do run do swarm")
     cliargs.add_campaign_args(sp); sp.add_argument("--run", default=""); sp.set_defaults(fn=cmd_status)
     
-    sp = sub.add_parser("swarm-approve", help="aprova um portão humano do swarm (--ids para escolher candidatos)")
+    # swarm-approve (alias)
+    sp = sub.add_parser("swarm-approve", help="[DEPRECADO] Use 'clippia swarm approve' — aprova um portão humano do swarm (--ids para escolher candidatos)")
     cliargs.add_campaign_args(sp); sp.add_argument("phase"); sp.add_argument("--ids", default=""); sp.add_argument("--run", default="")
     sp.set_defaults(fn=cmd_approve)
     
-    sp = sub.add_parser("swarm-visual", help="conferência visual de um MP4 renderizado (quadros JPEG a um modelo free com visão; 1 requisição)")
+    # swarm-visual (alias)
+    sp = sub.add_parser("swarm-visual", help="[DEPRECADO] Use 'clippia swarm visual' — conferência visual de um MP4 renderizado")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
     cliargs.add_campaign_args(sp); sp.add_argument("--video", default="", help="MP4 (padrão: cuts/C14/standard-interludes-b.mp4)"); sp.add_argument("--frames", type=int, default=10)
-    sp.add_argument("--run", default=""); sp.add_argument("--session-limit", type=int, default=20)
+    sp.add_argument("--run", default=""); sp.add_argument("--session-limit", type=int, default=20); sp.set_defaults(fn=cmd_visual)
+    
+    # swarm-benchmark (alias)
+    sp = sub.add_parser("swarm-benchmark", help="[DEPRECADO] Use 'clippia swarm benchmark' — mede o swarm contra prata/rótulos (0 requisição)")
+    cliargs.add_campaign_args(sp); sp.add_argument("--run", default=""); sp.add_argument("--t-min", type=float, default=None); sp.set_defaults(fn=cmd_benchmark)
+    
+    # swarm-visual-plan (alias)
+    sp = sub.add_parser("swarm-visual-plan", help="[DEPRECADO] Use 'clippia swarm visual-plan' — plano visual do nível avançado")
     sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
-    sp.set_defaults(fn=cmd_visual)
+    cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True); sp.add_argument("--candidates", type=int, default=1)
+    sp.add_argument("--run", default=""); sp.add_argument("--session-limit", type=int, default=300); sp.set_defaults(fn=cmd_visual_plan)
     
-    sp = sub.add_parser("swarm-benchmark", help="mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs/planejamento/benchmark-swarm.md")
-    cliargs.add_campaign_args(sp); sp.add_argument("--run", default=""); sp.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)"); sp.set_defaults(fn=cmd_benchmark)
-    
-    sp = sub.add_parser("swarm-visual-plan", help="plano visual (visual_plan/1) do nível avançado escrito por modelos free e validado pelo código -> cortes/C##/<metadados>/clip-adv-swarm.json")
-    cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True, help="id do clipe (ex.: C24); lê <metadados>/clip-ai-draft.json ou clip.json")
-    sp.add_argument("--candidates", type=int, default=1, help="N planos com N modelos diferentes; escolhe pela pontuação do código")
-    sp.add_argument("--run", default="")
+    # swarm-interludes (alias)
+    sp = sub.add_parser("swarm-interludes", help="[DEPRECADO] Use 'clippia swarm interludes' — interlúdios com tipos novos")
     sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
-    sp.add_argument("--session-limit", type=int, default=300); sp.set_defaults(fn=cmd_visual_plan)
-    
-    sp = sub.add_parser("swarm-interludes", help="interlúdios de motion de um clipe com TIPOS NOVOS de animação criados por modelos free (planejador + designer best-of-3 + crítica de visão) -> clip-i-swarm.json + runs/<run>/interludes_swarm.json")
     cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True); sp.add_argument("--run", default="")
-    sp.add_argument("--candidates", type=int, default=3, help="planos candidatos (modelos diferentes)"); sp.add_argument("--new-types", type=int, default=0, help="tipos novos de animação a pedir/criar")
-    sp.add_argument("--render", action="store_true", help="se o pré-voo passar sem ERRO, renderiza cuts/C##/standard-interludes-<version>.mp4 + clip-score + miniaturas/visão"); sp.add_argument("--version", default="c")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
+    sp.add_argument("--candidates", type=int, default=3); sp.add_argument("--new-types", type=int, default=0)
+    sp.add_argument("--render", action="store_true"); sp.add_argument("--version", default="c")
     sp.add_argument("--session-limit", type=int, default=300); sp.set_defaults(fn=cmd_interludes)
     
-    sp = sub.add_parser("swarm-make", help="por clipe: fit -> creator -> visual_planner -> pré-voo -> (--render) render -> clip-score -> (--visual) visão; resumo em runs/<run>/RESULTADO.md")
-    cliargs.add_campaign_args(sp); sp.add_argument("--run", default=""); sp.add_argument("--new", action="store_true")
-    sp.add_argument("--ids", default="", help="candidatos do critic (k001,k003): usa os rascunhos do creator"); sp.add_argument("--clips", default="", help="clipes já existentes em cuts/ (C24,C25)")
-    sp.add_argument("--recipe", default="", help="receita (padrão: a do rascunho; podcasts/advanced-papel aciona o visual_planner)")
-    sp.add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO (local, sem tokens)"); sp.add_argument("--visual", action="store_true", help="conferência por quadros (modelo free com visão; 1 requisição por clipe renderizado)")
-    sp.add_argument("--version", default="", help="letra da versão do MP4 (padrão: s)"); sp.add_argument("--candidates", type=int, default=1)
+    # swarm-make (alias)
+    sp = sub.add_parser("swarm-make", help="[DEPRECADO] Use 'clippia swarm make' — pipeline completo por clipe")
     sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
-    sp.add_argument("--session-limit", type=int, default=300); sp.set_defaults(fn=cmd_make)
-    sp.add_argument("--recipes", default="", help="rodada em massa (use com --clips e --render): standard,standard-interludes -> MP4s novos + post.md + sheet")
-    sp.add_argument("--post", action="store_true", default=True, help="gera post.md se não existir")
+    cliargs.add_campaign_args(sp); sp.add_argument("--run", default=""); sp.add_argument("--new", action="store_true")
+    sp.add_argument("--ids", default=""); sp.add_argument("--clips", default="")
+    sp.add_argument("--recipe", default=""); sp.add_argument("--render", action="store_true"); sp.add_argument("--visual", action="store_true")
+    sp.add_argument("--version", default=""); sp.add_argument("--candidates", type=int, default=1)
+    sp.add_argument("--session-limit", type=int, default=300)
+    sp.add_argument("--recipes", default=""); sp.add_argument("--post", action="store_true", default=True)
+    sp.set_defaults(fn=cmd_make)
+    
+    # swarm-post (alias)
+    sp = sub.add_parser("swarm-post", help="[DEPRECADO] Use 'clippia swarm post' — pacote de postagem (SEO) de um clipe")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
+    cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True)
+    sp.add_argument("--spec", default=""); sp.add_argument("--regen", action="store_true")
+    sp.add_argument("--run", default=""); sp.add_argument("--session-limit", type=int, default=30); sp.set_defaults(fn=cmd_post)
+    
+    # swarm-doctor (alias)
+    sp = sub.add_parser("swarm-doctor", help="[DEPRECADO] Use 'clippia swarm doctor' — valida chaves, campanha, budget, modelos")
+    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
+    cliargs.add_campaign_args(sp)
+    sp.add_argument("--run", default=""); sp.add_argument("--new", action="store_true")
+    sp.add_argument("--session-limit", type=int, default=150); sp.set_defaults(fn=cmd_doctor)

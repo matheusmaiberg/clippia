@@ -248,6 +248,10 @@ def names_from_map(mp: dict | None) -> list[str]:
 
 def run(ctx: Ctx) -> dict:
     """Fase `fit` (após o portão do critic): reajusta a lista de trabalho (aprovado/ajustar, ou os ids aprovados) que ainda estiver fora da janela."""
+    import time
+    from core import log as clog
+    clog.step("iniciando fit")
+    t0 = time.perf_counter()
     from .common import selected
     crit = ctx.inputs["critic"]
     sel, provisional = selected(crit, ctx.approvals.get("critic"))
@@ -276,4 +280,7 @@ def run(ctx: Ctx) -> dict:
             c2["retention"] = {**(c.get("retention") or {}), **retention.retention(ctx.idx, m2, words, {**retention.DEFAULT_CFG, **(ctx.params.get("retention") or {})}), "recalculada_pelo_fit": True}
             c2["dur"] = m2["dur"]
         out.append(c2)
+    dt = time.perf_counter() - t0
+    clog.step(f"fit concluído: {len(sel)} entradas, {len(out)} saídas, {sum(1 for r in rep if r.get('estado') == 'ajustado')} ajustados")
+    clog.metric("phase_duration_s", round(dt, 3), phase="fit", entrada=len(sel), saida=len(out))
     return {"schema": "fit/1", "provisional": provisional, "n_entrada": len(sel), "n_saida": len(out), "relatorio": rep, "candidates": out}

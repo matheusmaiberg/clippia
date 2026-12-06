@@ -16,8 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-SCHEMA_UNITS = "units/1"
-SCHEMA_MOMENTS = "moments/1"
+from core.schemas import SCHEMA_MOMENTS, SCHEMA_UNITS, check_schema
 DUR_MIN, DUR_MAX = 25.0, 60.0          # janela de duração tocada dos clipes; 60 s tem PRIORIDADE (retenção alta perto de 1 min)
 
 
@@ -63,8 +62,7 @@ class UnitIndex:
 
     @classmethod
     def from_doc(cls, doc: dict[str, Any]) -> "UnitIndex":
-        if doc.get("schema") != SCHEMA_UNITS:
-            raise ValueError(f"schema inesperado: {doc.get('schema')!r}")
+        check_schema(doc, SCHEMA_UNITS, "doc de unidades")
         return cls([Unit(**u) for u in doc["units"]])
 
     def __len__(self) -> int:
@@ -207,8 +205,10 @@ def validate_moment(m: dict, idx: UnitIndex, min_dur: float, max_dur: float, hoo
 
 def validate_moments_doc(doc: dict, idx: UnitIndex, min_dur: float = DUR_MIN, max_dur: float = DUR_MAX, hook_max: float = HOOK_MAX_S) -> list[str]:
     errs: list[str] = []
-    if doc.get("schema") != SCHEMA_MOMENTS:
-        errs.append(f"schema {doc.get('schema')!r}")
+    try:
+        check_schema(doc, SCHEMA_MOMENTS, "doc de momentos")
+    except ValueError as e:
+        errs.append(str(e))
     seen: set[str] = set()
     for m in doc.get("moments", []):
         if m.get("id") in seen:

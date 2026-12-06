@@ -1,10 +1,9 @@
-"""Agente episode_map v2: o episódio INTEIRO numa chamada (capacidade `episode_map` do roteador) -> mapa + FICHAS de história.
+"""Agente episode_map v3: o episódio INTEIRO numa chamada (capacidade `episode_map` do roteador) -> mapa + FICHAS de história.
 
-Saída (episode_map/2): chapters, people, brands, tone, stories (fichas: narrador, referentes, contexto que falta, ganchos por ID, payoff, riscos),
-`candidates` (derivado das fichas: faixas amplas, para o `in_map` do finder). O código CONFERE o mapa sem LLM:
-IDs existentes/dentro da faixa; nome de cada pessoa aparece na unidade `first_uid` (senão corrige ou zera); `narrator` x câmera ativa
-(`speakers.py`, caso do cachorro do Logan: quem conta é o Zach); ganchos faltantes são preenchidos pelo código (frase forte e curta).
-O mapa é o contexto FIXO de todas as tarefas seguintes (`brief`).
+Saída (episode_map/3): chapters, people, brands, tone, candidates (SEMPRE).
+`stories` (fichas: narrador, referentes, contexto que falta, ganchos por ID, payoff, riscos) é OPCIONAL — controlado por parâmetro `with_stories` (padrão: False).
+O código CONFERE o mapa sem LLM: IDs existentes/dentro da faixa; nome de cada pessoa aparece na unidade `first_uid` (senão corrige ou zera); `narrator` x câmera ativa (`speakers.py`); ganchos faltantes são preenchidos pelo código. O mapa é o contexto FIXO de todas as tarefas seguintes (`brief`).
+REQ-EPM-01: Output minimalista por padrão; stories só se pedido.
 """
 from __future__ import annotations
 
@@ -15,7 +14,7 @@ from core.contracts import HOOK_MAX_S, STORY_MAX_S
 from . import evidence, retention, speakers
 from .common import RISK_CODES, Ctx, uid_ok
 
-VERSION = "3"
+VERSION = "4"
 PROMPTS = ["episode_map", "dur_rule"]
 STORY_CAP_S = STORY_MAX_S - 10.0       # ficha acima disto é cortada pelo código (o finder copiava a faixa da ficha e estourava a regra de 120 s entre as pontas)
 STORY_TAIL = 2                         # unidades depois do payoff que a ficha cortada ainda leva
@@ -119,13 +118,23 @@ def _fix_people(idx, people: list[dict]) -> tuple[list[dict], int]:
 
 
 def run(ctx: Ctx) -> dict:
+    """REQ-EPM-01: Output minimalista por padrão.
+    with_stories = ctx.params.get("with_stories", False) controla se inclui `stories` completo.
+    """
+    import time
+    from core import log as clog
+    clog.step("iniciando episode_map")
+    t0 = time.perf_counter()
     t_min = ctx.params["t_min"]
+    with_stories = ctx.params.get("with_stories", False)
     excl = blocked_ranges(ctx)
     res = ctx.ask("episode_map", "episode_map", f"# Entrada: {len(ctx.idx)} unidades\n\n{evidence.LEGENDA}\n\n" + units_text(ctx) + "\n", check(ctx.idx), T_MIN=f"{t_min:g}", task="episode_map")
     d, idx = res.data, ctx.idx
     stats = {"fichas_cortadas_110s": 0, "fichas_aparadas_regiao_bloqueada": 0, "fichas_invalidas": 0, "ganchos_invalidos": 0, "ganchos_por_codigo": 0, "payoff_invalido": 0, "risco_codigo_desconhecido": 0}
     stories = []
-    for x in d.get("stories") or []:
+    # Processa stories (sempre vêm do LLM v3); candidates são derivados delas
+    raw_stories = d.get("stories") or []
+    for x in raw_stories:
         if not (isinstance(x, dict) and _span_ok(idx, x.get("u_start"), x.get("u_end"))):
             stats["fichas_invalidas"] += 1
             continue
@@ -164,24 +173,34 @@ def run(ctx: Ctx) -> dict:
                         "narrator": str(x.get("narrator", ""))[:60], "referents": refs, "context_missing": str(x.get("context_missing", ""))[:300],
                         "hook_options": hooks[:3], "hook_words": x.get("hook_words") if isinstance(x.get("hook_words"), list) else None,
                         "hook_source": src, "payoff_uid": pay, "risks": risks})
-    # conferência do narrador x câmera (código; 0 requisição)
-    aliases = dict(ctx.params.get("speaker_aliases") or {})                  # por campanha (campanha.json -> speaker_aliases)
-    samples = {s["id"]: speakers.sample_uids(idx, s["u_start"], s["u_end"]) for s in stories}
-    track = speakers.speaker_track(ctx.c, idx, ctx.units_key, [u for v in samples.values() for u in v], episode=ctx.episode) if ctx.params.get("check_speakers", True) else {}
-    stats.update(narradores_inconsistentes=0, narradores_nao_verificados=0)
-    for s in stories:
-        s["narrator_check"] = speakers.check_narrator(idx, track, samples[s["id"]], s["narrator"], aliases)
-        st = s["narrator_check"]["status"]
-        stats["narradores_inconsistentes"] += st == "inconsistente"
-        stats["narradores_nao_verificados"] += st == "nao_verificado"
+    # conferência do narrador x câmera (código; 0 requisição) - só se with_stories
+    aliases = dict(ctx.params.get("speaker_aliases") or {})
+    track = {}
+    if with_stories and stories:
+        samples = {s["id"]: speakers.sample_uids(idx, s["u_start"], s["u_end"]) for s in stories}
+        track = speakers.speaker_track(ctx.c, idx, ctx.units_key, [u for v in samples.values() for u in v], episode=ctx.episode) if ctx.params.get("check_speakers", True) else {}
+        stats.update(narradores_inconsistentes=0, narradores_nao_verificados=0)
+        for s in stories:
+            s["narrator_check"] = speakers.check_narrator(idx, track, samples[s["id"]], s["narrator"], aliases)
+            st = s["narrator_check"]["status"]
+            stats["narradores_inconsistentes"] += st == "inconsistente"
+            stats["narradores_nao_verificados"] += st == "nao_verificado"
     people = [{"name": str(p["name"]), "role": str(p.get("role", "other")), "first_uid": p.get("first_uid") if uid_ok(idx, p.get("first_uid")) else None,
                "notes": str(p.get("notes", ""))[:300]} for p in d.get("people") or [] if isinstance(p, dict) and p.get("name")]
     people, stats["pessoas_first_uid_corrigido"] = _fix_people(idx, people)
     brands = [{"name": str(b["name"]), "first_uid": b.get("first_uid") if uid_ok(idx, b.get("first_uid")) else None}
               for b in d.get("brands") or [] if isinstance(b, dict) and b.get("name")]
-    cands = [{"u_start": s["u_start"], "u_end": s["u_end"], "why": s["why"], "kind": s["kind"]} for s in stories]
-    return {"schema": "episode_map/2", "chapters": d["chapters"], "people": people, "brands": brands, "tone": str(d.get("tone", "")),
-            "stories": stories, "candidates": cands, "descartes": stats, "camera_checada": bool(track)}
+    # candidates: se tem stories, deriva delas; senão usa candidates do LLM (d.get("candidates"))
+    if stories:
+        cands = [{"u_start": s["u_start"], "u_end": s["u_end"], "why": s["why"], "kind": s["kind"]} for s in stories]
+    dt = time.perf_counter() - t0
+    clog.step(f"episode_map concluído: {len(stories)} histórias, {len(cands)} candidatos (with_stories={with_stories})")
+    clog.metric("phase_duration_s", round(dt, 3), phase="episode_map", stories=len(stories), candidates=len(cands))
+    out = {"schema": "episode_map/3", "chapters": d["chapters"], "people": people, "brands": brands, "tone": str(d.get("tone", "")),
+           "candidates": cands, "descartes": stats, "camera_checada": bool(track)}
+    if with_stories:
+        out["stories"] = stories
+    return out
 
 
 def _story_line(s: dict) -> str:

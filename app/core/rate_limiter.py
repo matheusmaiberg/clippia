@@ -59,29 +59,29 @@ class RateLimiter:
         self._tokens = 0            # tokens disponíveis
         self._refill_at = 0.0       # timestamp Unix quando bucket refaz
         self._waiting = False       # se está aguardando refill
+        self._known = False         # só limita depois de ver headers válidos (sem headers = sem informação, não trava)
 
     def before_request(self) -> None:
-        """Chama antes de cada request HTTP. Bloqueia se quota esgotada."""
+        """Chama antes de cada request HTTP. Bloqueia se a quota (informada pelos headers) estiver no limiar."""
         with self._lock:
+            if not self._known:
+                return
             now = time.time()
 
             # Se já passou do refill, resetar bucket
-            if now >= self._refill_at and self._capacity > 0:
+            if now >= self._refill_at:
                 self._tokens = self._capacity
                 self._waiting = False
 
-            # Se sem tokens, esperar até refill
-            if self._tokens <= 0:
+            # Quota no limiar: esperar até o refill
+            if self._tokens <= self.threshold:
                 self._waiting = True
                 wait_time = max(0.0, self._refill_at - now)
                 if wait_time > 0:
-                    wait_time += random.uniform(self.jitter_min, self.jitter_max)
-                    self._sleep(wait_time)
-                # Após sleep, refill
+                    self._sleep(wait_time + random.uniform(self.jitter_min, self.jitter_max))
                 self._tokens = self._capacity
                 self._waiting = False
 
-            # Consumir 1 token
             self._tokens -= 1
 
     def after_response(self, headers: dict) -> None:
@@ -102,11 +102,9 @@ class RateLimiter:
             # Parse reset (pode ser timestamp Unix ou segundos relativos)
             reset_in = self._parse_reset(headers.get("x-ratelimit-reset"))
 
-            # Se headers inválidos/ausentes -> fallback conservador
+            # Headers ausentes/inválidos: sem informação -> não limita (o retry/backoff de 429 do cliente cobre)
             if remaining < 0 or reset_in <= 0:
-                self._capacity = 0
-                self._tokens = 0
-                self._refill_at = now + 60.0  # 60s default
+                self._known = False
                 return
 
             # Atualizar bucket
@@ -114,12 +112,12 @@ class RateLimiter:
             self._tokens = remaining
             self._refill_at = now + reset_in
             self._waiting = False
+            self._known = True
 
     def _parse_reset(self, value: Optional[str]) -> float:
         """Parseia x-ratelimit-reset: timestamp Unix (ex: 1733500800) OU segundos relativos (ex: 45).
         
-        Heurística: se valor > 1e10 (ano ~2286), assume timestamp Unix.
-        Caso contrário, assume segundos relativos.
+        Heurística: valor > 1e9 = timestamp Unix (ou ms se > 1e12); senão segundos relativos.
         """
         if not value:
             return 60.0  # fallback
@@ -129,10 +127,8 @@ class RateLimiter:
         except (ValueError, TypeError):
             return 60.0
 
-        # Timestamp Unix típico > 1_000_000_000 (ano 2001) e < 10_000_000_000 (ano 2286)
-        # Se > 1e10, provavelmente já em milissegundos ou formato inválido -> tratar como relativo
-        if v > 1e10:
-            # Pode ser milissegundos desde epoch
+        # > 1e9 = timestamp Unix (s); > 1e12 = milissegundos; abaixo disso, segundos relativos
+        if v > 1e9:
             if v > 1e12:
                 v = v / 1000.0
             return max(0.0, v - time.time())
@@ -166,6 +162,7 @@ class RateLimiter:
             self._tokens = 0
             self._refill_at = 0.0
             self._waiting = False
+            self._known = False
 
 
 class NVIDIARateLimiter(RateLimiter):

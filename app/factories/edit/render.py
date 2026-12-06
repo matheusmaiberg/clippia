@@ -9,6 +9,7 @@ Nunca escreve na pasta bruto/.
 """
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -23,6 +24,74 @@ from core.settings import load as settings
 
 from . import advanced, captions, cards as cards_mod, compliance, graph, post, recipe as recipe_mod, resolve, scorecard, sfx_bus, title_overlay
 from .timeline import Timeline
+
+
+def _loudnorm_two_pass(plan: "graph.Plan", recipe: dict, fonts: Path, mp4: Path) -> dict | None:
+    """Roda loudnorm em 2 passadas se receita tem audio.loudnorm.
+    
+    Passada 1: analisa apenas áudio (sem vídeo, -vn -f null -) e extrai measured_*.
+    Passada 2: render completo com measured_* + linear=true.
+    
+    Retorna dict com measured_* se sucesso, None se falhar (fallback para 1 passada).
+    """
+    ln = recipe.get("audio", {}).get("loudnorm")
+    if not ln:
+        return None  # não tem loudnorm, render normal
+    
+    # Verificar se o filtro atual usa loudnorm (label [aln])
+    if "[aln]" not in plan.filter:
+        return None
+    
+    # Passada 1: análise apenas áudio
+    # Substituir [aln] por [aout] para captura, remover mapeamento de vídeo
+    analysis_filter = plan.filter.replace("[aln]", "[aout]")
+    
+    analysis_cmd = ["ffmpeg", "-hide_banner", "-vn"] + plan.inputs + \
+                   ["-filter_complex", analysis_filter,
+                    "-map", "[aout]", "-f", "null", "-"]
+    
+    logevt.step("loudnorm passada 1: análise", target=mp4.name)
+    
+    try:
+        result = subprocess.run(analysis_cmd, cwd=str(fonts), capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        logevt.warn("loudnorm análise timeout", codigo="ln_timeout", target=mp4.name)
+        return None
+    except Exception as e:
+        logevt.warn("loudnorm análise falhou", codigo="ln_analysis_error", erro=str(e)[:200], target=mp4.name)
+        return None
+    
+    # Extrair JSON do stderr (última linha com {)
+    stderr = result.stderr
+    json_line = None
+    for line in reversed(stderr.splitlines()):
+        line = line.strip()
+        if line.startswith("{") and line.endswith("}"):
+            json_line = line
+            break
+    
+    if not json_line:
+        logevt.warn("loudnorm análise: JSON não encontrado no stderr", codigo="ln_no_json", target=mp4.name)
+        return None
+    
+    try:
+        measured = json.loads(json_line)
+    except json.JSONDecodeError:
+        logevt.warn("loudnorm análise: JSON inválido", codigo="ln_bad_json", target=mp4.name)
+        return None
+    
+    # Validar chaves esperadas
+    required = ["input_i", "input_tp", "input_lra", "input_thresh", "target_offset"]
+    for k in required:
+        if k not in measured:
+            logevt.warn(f"loudnorm análise: chave ausente {k}", codigo="ln_missing_key", target=mp4.name)
+            return None
+    
+    logevt.step("loudnorm passada 1: OK", 
+                input_i=measured["input_i"], input_tp=measured["input_tp"],
+                input_lra=measured["input_lra"], target_offset=measured["target_offset"])
+    
+    return measured
 
 
 def next_clip_id(c: Campaign) -> str:
@@ -566,6 +635,37 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     write_json(fonts / f"{rn}.recipe.json", recipe, indent=1)
 
     enc, mp4 = recipe["encode"], (out_dir / f"{rn}.mp4").resolve()
+    
+    # 2-pass loudnorm se habilitado na receita
+    ln = recipe.get("audio", {}).get("loudnorm")
+    measured = None
+    if ln and "[aln]" in plan.filter:
+        measured = _loudnorm_two_pass(plan, recipe, fonts, mp4)
+        if measured:
+            # Modificar filtro para usar measured_* + linear=true
+            # O filtro original tem prefixo do label de áudio (ex: [am0]loudnorm=...)
+            # Procurar e substituir o trecho loudnorm...[aln]
+            old_pattern = rf"(\[[a-z0-9]+\])loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']},aresample=48000\[aln\]"
+            ln_filter = (f"loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']}"
+                         f":measured_I={measured['input_i']}"
+                         f":measured_TP={measured['input_tp']}"
+                         f":measured_LRA={measured['input_lra']}"
+                         f":measured_thresh={measured['input_thresh']}"
+                         f":offset={measured['target_offset']}"
+                         f":linear=true:print_format=summary,aresample=48000[aln]")
+            new_filter = re.sub(old_pattern, rf"\1{ln_filter}", plan.filter)
+            if new_filter != plan.filter:
+                plan.filter = new_filter
+                logevt.step("loudnorm 2 passadas: filtro atualizado", target=mp4.name)
+            else:
+                logevt.warn("loudnorm: padrão não encontrado no filtro, fallback 1 passada", codigo="ln_pattern_miss", target=mp4.name)
+                measured = None
+        else:
+            logevt.warn("loudnorm: fallback para 1 passada", codigo="ln_fallback", target=mp4.name)
+    
+    # Re-escrever filtro se foi modificado
+    write_text(fonts / f"{rn}.filter.txt", plan.filter)
+    
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y"]
     for a in plan.inputs:
         cmd += a

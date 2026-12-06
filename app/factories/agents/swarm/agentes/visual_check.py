@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from .common import Ctx
+from core import log as clog
 
 VERSION = "1"
 PROMPTS = ["visual_check"]
@@ -24,7 +25,8 @@ def duration(mp4: Path) -> float:
 
 
 def extract_frames(mp4: Path, n: int = 10, width: int = 540) -> list[tuple[float, bytes]]:
-    """n quadros JPEG pequenos em instantes uniformes (centro de cada fatia). Só imagem; nada de áudio/vídeo sai daqui."""
+    """n quadros JPEG pequenos em instantes uniformes (centro de cada fatia). Só imagem; nada de áudio/vídeo sai daqui.
+    REQ-LOG-05: em falha de extração, loga erro com codigo="ffmpeg_extract_failed" e continua (pula o quadro)."""
     d = duration(mp4)
     out = []
     for k in range(n):
@@ -32,7 +34,8 @@ def extract_frames(mp4: Path, n: int = 10, width: int = 540) -> list[tuple[float
         p = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t}", "-i", str(mp4), "-frames:v", "1", "-vf", f"scale={width}:-2", "-q:v", "5", "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
                            capture_output=True, timeout=120)
         if p.returncode != 0 or not p.stdout:
-            raise RuntimeError(f"ffmpeg não extraiu o quadro de {t}s: {p.stderr[-200:]!r}")
+            clog.error(f"ffmpeg não extraiu o quadro de {t}s: {p.stderr[-200:]!r}", codigo="ffmpeg_extract_failed", video=str(mp4), frame_index=k, timestamp=t)
+            continue
         out.append((t, p.stdout))
     return out
 
@@ -72,7 +75,16 @@ def check_video(ctx: Ctx, mp4: Path, n: int = 10) -> dict:
 
 
 def run(ctx: Ctx) -> dict:
+    import time
+    from core import log as clog
+    clog.step("iniciando visual_check")
+    t0 = time.perf_counter()
     crt = ctx.inputs["creator"]
+    
+    # Carregar resultados do compliance_check para correlação
+    compliance_data = ctx.inputs.get("compliance_check", {})
+    compliance_by_id = {c["id"]: c for c in compliance_data.get("candidates", [])}
+    
     vids = []
     for d in crt.get("drafts", []):
         folder = ctx.c.cortes / d["segment_id"]
@@ -81,6 +93,50 @@ def run(ctx: Ctx) -> dict:
             vids.append((d["id"], mp4s[-1]))
     if ctx.params.get("videos"):
         vids = [(f"v{k}", Path(p)) for k, p in enumerate(ctx.params["videos"], 1)]
-    checks = [{"id": i, **check_video(ctx, p, int(ctx.params.get("frames", 10)))} for i, p in vids]
+    
+    checks = []
+    for i, (cand_id, mp4) in enumerate(vids):
+        vc = check_video(ctx, mp4, int(ctx.params.get("frames", 10)))
+        vc["id"] = i
+        # Adicionar referência ao compliance_check do momento correspondente
+        comp = compliance_by_id.get(cand_id, {})
+        if comp:
+            vc["compliance_moment"] = {
+                "erros": comp.get("erros", []),
+                "avisos": comp.get("avisos", []),
+                "tem_erro": comp.get("tem_erro", False),
+            }
+            # Correlacionar achados de visão com compliance_check
+            vc["correlacao"] = _correlate_findings(vc.get("achados", []), comp)
+        checks.append(vc)
+    
+    dt = time.perf_counter() - t0
+    clog.step(f"visual_check concluído: {len(checks)} vídeos conferidos")
+    clog.metric("phase_duration_s", round(dt, 3), phase="visual_check", videos=len(checks))
     return {"schema": "visual_check_phase/1", "n_videos": len(checks), "checks": checks,
             "pulado": [] if checks else ["nenhum MP4 renderizado standard-interludes-*.mp4 nas pastas dos rascunhos"]}
+
+
+def _correlate_findings(vc_achados: list[dict], comp: dict) -> list[dict]:
+    """Correlaciona achados de visão com compliance_check de texto."""
+    out = []
+    comp_codes = {f["code"] for f in comp.get("erros", []) + comp.get("avisos", [])}
+    
+    # Mapear códigos de visão para códigos de compliance
+    mapping = {
+        "texto_nao_ingles": ["japones", "menciona_ia"],  # compliance_check pega japonês/IA no texto
+        "logo_de_terceiros": ["marca_no_texto", "logo_no_quadro"],  # compliance_check pega marca no texto/logo no quadro
+        "marca_dagua_ausente": [],  # só visual
+        "cobre_rosto_ou_marca": [],  # só visual
+    }
+    
+    for vc in vc_achados:
+        vc_code = vc.get("code", "")
+        related = mapping.get(vc_code, [])
+        found_in_comp = [c for c in related if c in comp_codes]
+        if found_in_comp:
+            out.append({"visual_code": vc_code, "compliance_codes": found_in_comp, "detail": f"Visão confirmou: {vc['detail']}; compliance_check já tinha: {', '.join(found_in_comp)}"})
+        elif vc_code in ("texto_nao_ingles", "logo_de_terceiros"):
+            # Achado de visão sem correspondência no compliance_check = novo achado
+            out.append({"visual_code": vc_code, "compliance_codes": [], "detail": f"Novo achado visual (não estava no compliance_check): {vc['detail']}"})
+    return out

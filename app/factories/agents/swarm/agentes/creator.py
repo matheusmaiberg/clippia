@@ -11,6 +11,7 @@ Saída: creator.json (creator/1) + o rascunho. Texto sugerido por LLM e validado
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -24,7 +25,7 @@ from core.paths import PROJECT_ROOT
 from core.settings import load as settings
 
 from factories.edit import cards as cards_mod
-from factories.edit import compliance
+from core import compliance
 
 from . import episode_map, fit, seo
 from .common import Ctx, script_lines, selected
@@ -43,10 +44,11 @@ TYPES = tuple(LIM)
 class Env:
     """Trechos de origem do clipe (como o `clip` os monta), linha do tempo e palavras tocadas. full=True aplica câmera e snap de emenda (rascunho)."""
 
-    def __init__(self, ctx: Ctx, m: dict, recipe: dict, full: bool = False):
+    def __init__(self, ctx: Ctx, m: dict, recipe: dict, full: bool = False, episode_map: dict | None = None):
         from factories.edit import camera, render as RD, resolve as RS, scorecard
         from factories.edit.timeline import Timeline
         self.c, self.idx, self.words, self.recipe, self.m = ctx.c, ctx.idx, ctx.words(), recipe, m
+        self.episode_map = episode_map  # Para desambiguação de pronomes
         self.consertos: list[dict] = []                 # cada conserto de código (cartão/interlúdio) é registrado aqui
         cr = recipe["cut_rules"]
         if m.get("parts"):
@@ -401,6 +403,63 @@ def evidence_for(ctx: Ctx, env: Env, mp: dict | None) -> set[str]:
     return seo.evidence_tokens(env.played, seo.stories_overlapping(env.idx, (mp or {}).get("stories") or [], t0, t1), mp, campaign_cfg.load(env.c), t0, t1, env.idx)
 
 
+def _disambiguate_pronouns(text: str, env: Env, field_name: str) -> tuple[str, list[dict]]:
+    """Substitui pronomes ambíguos (he/him/his) por nomes explícitos baseado no contexto do momento.
+    Retorna (texto_corrigido, lista_de_conserto)."""
+    import re
+    consertos = []
+    if not text:
+        return text, consertos
+    
+    # Carrega referentes do episode_map se disponível
+    mp = getattr(env, 'episode_map', None)
+    referents = {}
+    if mp and mp.get("stories"):
+        for s in mp["stories"]:
+            for r in s.get("referents") or []:
+                pid = r.get("refers_to")
+                pron = r.get("pronoun")
+                if pid and pron:
+                    referents[pron.lower()] = pid
+    
+    # Também usa people do mapa
+    people_list = mp.get("people") if mp else []
+    for p in people_list:
+        name = p.get("name")
+        if name:
+            # Mapeia pronomes comuns para o nome
+            referents.setdefault("he", name)
+            referents.setdefault("him", name)
+            referents.setdefault("his", name)
+            referents.setdefault("she", name)
+            referents.setdefault("her", name)
+            referents.setdefault("hers", name)
+    
+    # Se não há referentes, não faz nada
+    if not referents:
+        return text, consertos
+    
+    # Pronomes de 3a pessoa que podem ser ambíguos
+    pronouns_3rd = {"he", "him", "his", "she", "her", "hers"}
+    
+    def replace_pronoun(match):
+        pron = match.group(0).lower()
+        if pron in referents:
+            replacement = referents[pron]
+            consertos.append({"campo": field_name, "conserto": f"pronome '{pron}' -> '{replacement}'"})
+            # Mantém capitalização original
+            if match.group(0)[0].isupper():
+                return replacement.capitalize()
+            return replacement
+        return match.group(0)
+    
+    # Substitui pronomes isolados (com word boundaries)
+    pattern = r'\b(' + '|'.join(re.escape(p) for p in pronouns_3rd) + r')\b'
+    result = re.sub(pattern, replace_pronoun, text, flags=re.IGNORECASE)
+    
+    return result, consertos
+
+
 def clean_package(raw: dict, env: Env, ev: set[str] | None = None) -> dict:
     """`ev` = evidência das keywords (evidence_for); sem ela as keywords não são validadas contra o roteiro e TODAS são descartadas (nunca aceitar sem prova)."""
     global _CAMPAIGN
@@ -411,10 +470,20 @@ def clean_package(raw: dict, env: Env, ev: set[str] | None = None) -> dict:
     from core import campaign_cfg
     cfg = campaign_cfg.load(env.c)
     sg = seo.clean_seo({**raw, "hashtags": raw.get("hashtags") or raw.get("tags")}, cfg, ev or set(), _base_tags(), set()); drops += sg["descartes"]
-    desc, d = clean_desc(raw.get("description") or re.sub(r"[^\x20-\x7e]", "", re.sub(r"#\w+", "", sg["caption_short"])).strip()); drops += d      # `description` curta (compat com ai_draft/visual_planner)
+    desc, d = clean_desc(raw.get("description") or re.sub(r"[^\x20-\x7e]", "", re.sub(r"#\w+", "", sg["caption_short"])).strip()); drops += d
     tags, d = clean_tags(raw.get("tags") or raw.get("hashtags")); drops += d
     cta, d = clean_cta(raw.get("cta_question")); drops += d
     hook, d = clean_hook(raw.get("hook_text")); drops += d
+    
+    # Auto-fix pronomes ambíguos no hook_text (texto de tela)
+    if hook:
+        fixed_hook = []
+        for h in hook:
+            fixed_h, cons = _disambiguate_pronouns(h, env, "hook_text")
+            fixed_hook.append(fixed_h)
+            env.consertos.extend(cons)
+        hook = fixed_hook
+    
     cards, d = clean_cards(raw.get("cards"), env); drops += d
     inter, d = clean_interludes(raw.get("interludes"), env); drops += d
     ok = bool(titles and hook and cta)
@@ -424,18 +493,81 @@ def clean_package(raw: dict, env: Env, ev: set[str] | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- rascunho clip.json + pré-voo
+
+def _moment_hash(m: dict) -> str:
+    """REQ-CID-01: Hash SHA1 dos dados do momento (start, end, parts, hook, title, reason, category, dur).
+    Usado como parte da chave em creator_ids.json para garantir que o mesmo momento sempre mapeia para o mesmo C##."""
+    # Normaliza os campos relevantes do momento
+    data = {
+        "start": m.get("start"),
+        "end": m.get("end"),
+        "parts": m.get("parts"),
+        "hook": m.get("hook"),
+        "title": m.get("title"),
+        "reason": m.get("reason"),
+        "category": m.get("category"),
+        "dur": m.get("dur"),
+    }
+    # Serializa de forma determinística
+    import json
+    serialized = json.dumps(data, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha1(serialized.encode("utf-8")).hexdigest()[:16]
+
+
 def segment_id(c, m: dict, taken: set[str], reg_path: Path | None = None, key: str = "") -> str:
     """C## do segmento: o do julgamento cego que cobre o momento (mesmo critério da prata); senão o próximo livre (sem colidir com `taken`).
-    ESTÁVEL: o id escolhido para o candidato fica em `creator_ids.json` do run e é reutilizado (re-rodar não cria pasta nova em cuts/)."""
+    ESTÁVEL: o id escolhido para o candidato fica em `creator_ids.json` do run e é reutilizado (re-rodar não cria pasta nova em cuts/).
+    REQ-CID-01: Chave = `f"{cand_id}:{moment_hash}"`; valida se momento bate; se não, aloca novo C##."""
     from core.atomicio import read_json
     reg = read_json(reg_path) if reg_path and reg_path.exists() else {}
-    if key in reg and reg[key] not in taken:
-        return reg[key]
+    
+    # REQ-CID-01: Usa hash do momento como parte da chave
+    moment_h = _moment_hash(m)
+    full_key = f"{key}:{moment_h}" if key else moment_h
+    
+    if full_key in reg and reg[full_key] not in taken:
+        cid = reg[full_key]
+        # Valida se o momento ainda bate (proteção contra mudança de dados)
+        if _moment_matches(c, m, cid):
+            return cid
+        # Se não bate, invalida a entrada e continua para alocar novo
+        del reg[full_key]
+    
     cid = _new_segment_id(c, m, taken)
     if reg_path is not None:
-        reg[key] = cid
+        reg[full_key] = cid
         write_json(reg_path, reg, indent=1)
     return cid
+
+
+def _moment_matches(c, m: dict, cid: str) -> bool:
+    """Verifica se o momento `m` corresponde ao clipe `cid` existente (mesmo critério da prata)."""
+    from core.atomicio import read_json
+    from factories.eval import metrics
+    from factories.edit import render as RD
+    
+    # Tenta ler o clip.json existente para comparar
+    clip_dir = c.cortes / cid
+    for meta_name in (RD.next_clip_id.__self__.naming.clipes["metadados"] if hasattr(RD.next_clip_id, '__self__') else "_fontes",
+                      settings().naming.clipes["metadados"]):
+        spec_path = clip_dir / meta_name / "clip.json"
+        if spec_path.exists():
+            try:
+                spec = read_json(spec_path)
+                segs = spec.get("segments", [])
+                if segs:
+                    start = segs[0][0]
+                    end = segs[-1][1]
+                    return metrics.matches((start, end), (m["start"], m["end"]))
+            except Exception:
+                pass
+    
+    # Fallback: compara com julgamento cego
+    for k in sorted(c.runs.glob("blind_*/chave.json")):
+        for iid, it in read_json(k)["itens"].items():
+            if iid == cid and metrics.matches((it["start"], it["end"]), (m["start"], m["end"])):
+                return True
+    return False
 
 
 def _new_segment_id(c, m: dict, taken: set[str]) -> str:
@@ -501,7 +633,7 @@ def campaign_brief(c) -> str:
                       f"episodio_url: {cfg.get('episodio_url') or '(sem URL: não escreva nenhuma URL)'}"]) + "\n"
 
 
-def dossier(ctx: Ctx, cand: dict, stories: list[dict]) -> str:
+def dossier(ctx: Ctx, cand: dict, stories: list[dict], compliance: dict | None = None) -> str:
     m, idx = cand["moment"], ctx.idx
     ks = [k for p in m["parts"] for k in part_indices(idx, p)] if m.get("parts") else list(range(*[idx.pos[m["u_start"]], idx.pos[m["u_end"]] + 1]))
     lo, hi = min(ks), max(ks)
@@ -510,7 +642,15 @@ def dossier(ctx: Ctx, cand: dict, stories: list[dict]) -> str:
          f"hook falado: «{m['hook']}» | título de trabalho do finder: {m.get('title', '-')} | motivo: {m.get('reason', '')}",
          "ficha(s) da história:"] + [f"  {f}" for f in fichas or ["  (sem ficha)"]]
     L += [f"riscos já apontados pelo crítico: {[(r['code'], r['detail'][:90]) for r in cand.get('risks', [])] or 'nenhum'}",
-          f"ajuste pedido pelo crítico: {cand.get('adjust') or '-'}", "ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m)]
+          f"ajuste pedido pelo crítico: {cand.get('adjust') or '-'}"]
+    if compliance:
+        erros = compliance.get("erros", [])
+        avisos = compliance.get("avisos", [])
+        if erros:
+            L.append(f"compliance_check ERROS (não renderizar sem resolver): {[(e['code'], e['msg'][:90]) for e in erros]}")
+        if avisos:
+            L.append(f"compliance_check AVISOS: {[(a['code'], a['msg'][:90]) for a in avisos]}")
+    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m)]
     return "\n".join(L)
 
 
@@ -529,22 +669,38 @@ def rank_key(c: dict, pk: dict) -> tuple:
 
 
 def run(ctx: Ctx) -> dict:
+    import time
+    from core import log as clog
+    clog.step("iniciando creator")
+    t0 = time.perf_counter()
     from factories.edit import recipe as R
     fitd = ctx.inputs["fit"]
     cands = fitd["candidates"]
     mp = ctx.inputs["episode_map"]
     recipe = R.load(RECIPE)
+    
+    # Carregar resultados do compliance_check
+    compliance_data = ctx.inputs.get("compliance_check", {})
+    compliance_by_id = {c["id"]: c for c in compliance_data.get("candidates", [])}
+    
     if not cands:
         return {"schema": "creator/1", "provisional": fitd["provisional"], "packages": [], "drafts": [], "n_requisicao_ia": 0}
     ids = [c["id"] for c in cands]
     head = campaign_brief(ctx.c) + "\n" + episode_map.brief(mp) + "\n"
-    user = head + "\n# Candidatos\n\n" + "\n\n".join(dossier(ctx, c, mp.get("stories") or []) for c in cands) + "\n"
+    user = head + "\n# Candidatos\n\n" + "\n\n".join(dossier(ctx, c, mp.get("stories") or [], compliance_by_id.get(c["id"])) for c in cands) + "\n"
     res = ctx.ask("creator", "creator", user, _validate(ids), task="pacotes")
     raw = {x["id"]: x for x in res.data["packages"] if isinstance(x, dict) and x.get("id") in ids}
     out, envs = [], {}
     for c in cands:
-        env = Env(ctx, c["moment"], recipe)
+        env = Env(ctx, c["moment"], recipe, episode_map=mp)
         pk = clean_package(raw.get(c["id"], {}), env, evidence_for(ctx, env, mp))
+        # Adicionar achados de compliance do momento
+        comp = compliance_by_id.get(c["id"], {})
+        pk["compliance_moment"] = {
+            "erros": comp.get("erros", []),
+            "avisos": comp.get("avisos", []),
+            "tem_erro": comp.get("tem_erro", False),
+        }
         out.append({"id": c["id"], "verdict": c["verdict"], "dur": c["moment"].get("dur"), **pk, "draft": None})
         envs[c["id"]] = env
     # rascunhos: os melhores com pacote completo e pré-voo SEM ERRO (tenta o próximo da fila quando um reprova)
@@ -555,7 +711,7 @@ def run(ctx: Ctx) -> dict:
         if len(drafts) >= want:
             break
         cand = byid[p["id"]]
-        env = Env(ctx, cand["moment"], recipe, full=True)
+        env = Env(ctx, cand["moment"], recipe, full=True, episode_map=mp)
         pk = clean_package({"titles": p["titles"], "description": p["description"], "tags": p["tags"], "cta_question": p["cta_question"], "hook_text": p["hook_text"],
                             "caption_short": p.get("caption_short"), "youtube_description": p.get("youtube_description"), "keywords": p.get("keywords"), "hashtags": p.get("hashtags"),
                             "cards": p["cards"], "interludes": [{"type": i["type"].split("@")[0], "start_say": i["start"]["say"], "end_say": i["end"].get("say"), "dur_s": i["end"].get("dur_s"),
@@ -576,5 +732,8 @@ def run(ctx: Ctx) -> dict:
         p["cards_final"], p["interludes_final"] = pk["cards"], pk["interludes"]
         if ok:
             drafts.append({"id": p["id"], "segment_id": cid, "spec": str(spec_path), "preflight_md": pf["preflight_md"], "avisos": pf["avisos"]})
+    dt = time.perf_counter() - t0
+    clog.step(f"creator concluído: {len(cands)} candidatos, {len(queue)} pacotes completos, {len(drafts)} rascunhos OK")
+    clog.metric("phase_duration_s", round(dt, 3), phase="creator", candidatos=len(cands), pacotes=len(queue), rascunhos=len(drafts))
     return {"schema": "creator/1", "provisional": fitd["provisional"], "model": res.model, "n_candidatos": len(cands), "n_pacotes_completos": len(queue),
             "n_rascunhos_ok": len(drafts), "packages": out, "drafts": drafts}

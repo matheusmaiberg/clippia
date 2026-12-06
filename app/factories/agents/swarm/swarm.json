@@ -35,7 +35,10 @@
    "id": "episode_map",
    "agent": "episode_map",
    "capability": "episode_map",
-   "inputs": []
+   "inputs": [],
+   "params": {
+    "with_stories": true
+   }
   },
   {
    "id": "moment_finder",
@@ -80,12 +83,23 @@
    ]
   },
   {
+   "id": "compliance_check",
+   "agent": "compliance_check",
+   "capability": null,
+   "inputs": [
+    "episode_map",
+    "fit",
+    "moment_finder"
+   ]
+  },
+  {
    "id": "creator",
    "agent": "creator",
    "capability": "creator",
    "inputs": [
     "episode_map",
-    "fit"
+    "fit",
+    "compliance_check"
    ]
   },
   {
@@ -95,6 +109,7 @@
    "inputs": [
     "episode_map",
     "fit",
+    "compliance_check",
     "creator"
    ]
   },
@@ -103,7 +118,8 @@
    "agent": "visual_check",
    "capability": "vision_check",
    "inputs": [
-    "creator"
+    "creator",
+    "compliance_check"
    ],
    "optional": true
   },

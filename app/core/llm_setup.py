@@ -12,6 +12,7 @@ def make_client(c: Campaign, session_limit: int = 150, timeout: float = 300.0, p
     """-> (client, catalog, key). Catálogo ausente = erro claro (rode `llm-models-refresh`).
     
     provider: "nvidia" (padrão, API direta build.nvidia.com) ou "openrouter" (modelos :free)
+    Budget isolado por campanha (REQ-BGT-03): cache_llm/<campanha>/budget.json.
     rate_limit_*: configurações do rate limiter (só aplicado para provider="nvidia")
     """
     from . import llm_catalog, llm_client
@@ -50,7 +51,7 @@ def make_client(c: Campaign, session_limit: int = 150, timeout: float = 300.0, p
     
     client = llm_client.LLMClient(
         cache, catalog, api_key=key, base_url=base_url,
-        app_title=app_title, budget=Budget(cache, session_limit=session_limit),
+        app_title=app_title, budget=Budget(cache, campaign=c.name, session_limit=session_limit),
         data_collection=data_collection, timeout=timeout, only_free=(provider == "openrouter"), provider=provider,
         rate_limiter=rate_limiter)
     return client, catalog, key

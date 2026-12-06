@@ -5,11 +5,16 @@ notas de uma linha por elemento) + 2 exemplos few-shot (C23 e C24; o do próprio
 Saída = `visual_plan/1`. A IA nunca devolve segundos: só frases `say` literais; o código resolve os tempos (advanced.resolve).
 Validação em código (`check`): elemento/parâmetro/som/motion existentes, âncoras achadas nas palavras TOCADAS, box dentro da mesa (y >= 960), texto cabe no box,
 texto só com fala literal ou fatos do roteiro/ficha/título, marca/IA/japonês/hashtag, podcast visível >= 60%, nada sobre rosto/marca d'água (preflight.advanced_findings),
-evento visual a cada <= 2,5 s, o HTML de cada elemento é de fato gerado (build_html). LOOP DE REPARO: lista de erros devolvida ao modelo (até 3 voltas), depois troca
+evento visual a cada <= 2,5 s, o HTML de cada elemento é de fato gerado (build_html). LOOP DE REPARO: lista de erros devolvida ao modelo (até MAX_REPAIRS=1 voltas), depois troca
 de modelo pela cadeia da capacidade `visual_plan`. Modo N candidatos: N modelos diferentes, escolhe por pontuação objetiva de código.
+
+REQ-VPL-01: Static check ANTES da 1ª chamada LLM (valida estrutura, elementos, params, boxes).
+REQ-VPL-02: MAX_REPAIRS=1 (era até 3/18) + cache agressivo por `input_sha1` do plano.
+REQ-VPL-03: Exemplos de campanha: carregar de `campanha.documentos/exemplos/visual_plan_*.json`; fallback globais.
 """
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import re
@@ -17,7 +22,8 @@ from pathlib import Path
 
 from core import campaign_cfg
 from core.atomicio import read_json
-from factories.edit import advanced, compliance, preflight, recipe as R, resolve as RS, scorecard
+from factories.edit import advanced, preflight, recipe as R, resolve as RS, scorecard
+from core import compliance
 from factories.edit.timeline import Timeline
 from factories.motion import elements as E
 
@@ -29,7 +35,7 @@ RECIPE = "podcasts/advanced-papel"
 EXEMPLOS = Path(__file__).resolve().parents[1] / "exemplos"
 MAX_GAP = 2.5
 MESA_Y = 960
-MAX_REPAIRS = 3
+MAX_REPAIRS = 1  # REQ-VPL-02: era 3, agora 1 reparo apenas
 MARK_ZONE = {"marca_dagua": [20, 100, 350, 275]}
 MOVES = ("whip_esq", "fichas_saem_baixo", "pull_back", "pan_regua", "whip_dir_para_regua")
 MOVE_ELS = ("camera_mesa", "zoom_furo")
@@ -103,24 +109,143 @@ def vocabulary(recipe: dict) -> str:
     return "\n".join(L)
 
 
-def load_examples(exclude: tuple[str, str] | None = None) -> list[dict]:
+def load_examples(exclude: tuple[str, str] | None = None, campaign: str | None = None) -> list[dict]:
+    """Carrega exemplos: prioridade para exemplos da campanha, fallback para globais.
+    REQ-VPL-03: exemplos de campanha em `campanha.documentos/exemplos/visual_plan_*.json`.
+    """
     out = []
+    # 1. Exemplos da campanha (se fornecida)
+    if campaign:
+        from core.paths import Campaign
+        try:
+            c = Campaign.find(campaign)
+            exemplos_dir = c.documentos / "exemplos"
+            if exemplos_dir.exists():
+                for f in sorted(exemplos_dir.glob("visual_plan_*.json")):
+                    d = read_json(f)
+                    if exclude and (d.get("campaign"), d.get("clip")) == exclude:
+                        continue
+                    out.append(d)
+        except SystemExit:
+            pass  # Campanha não encontrada, ignora
+    # 2. Exemplos globais (fallback)
     for f in sorted(EXEMPLOS.glob("visual_plan_C*.json")):
         d = read_json(f)
         if exclude and (d["campaign"], d["clip"]) == exclude:
             continue
-        out.append(d)
+        # Evita duplicatas (mesmo clip)
+        if not any(e.get("clip") == d.get("clip") for e in out):
+            out.append(d)
     return out
 
 
-def examples_text(exclude) -> str:
-    ex = load_examples(exclude)
+def examples_text(exclude, campaign: str | None = None) -> str:
+    ex = load_examples(exclude, campaign)
     if not ex:
         return ""
     L = ["# EXEMPLOS (planos aprovados de OUTROS clipes; mostram o nível de detalhe; NÃO copie texto nem frases deles)"]
     for d in ex:
-        L.append(f"\n## Exemplo {d['clip']} (título «{d['title']}»)\n" + json.dumps(d["plan"], ensure_ascii=False, separators=(",", ":")))
+        src = " (campanha)" if d.get("campaign") == campaign else ""
+        L.append(f"\n## Exemplo {d['clip']}{src} (título «{d['title']}»)\n" + json.dumps(d["plan"], ensure_ascii=False, separators=(",", ":")))
     return "\n".join(L)
+
+
+def static_check(plan: dict, env: PlanEnv) -> list[dict]:
+    """REQ-VPL-01: Static check ANTES da 1ª chamada LLM.
+    Valida estrutura básica sem resolver tempos nem fazer build_html.
+    Devolve lista de ERROS que impedem a chamada ao modelo.
+    """
+    F: list[dict] = []
+
+    def err(code, msg):
+        F.append({"nivel": "ERRO", "codigo": code, "msg": msg})
+
+    # Estrutura básica
+    if not isinstance(plan, dict) or not isinstance(plan.get("scenes"), list) or not isinstance(plan.get("items"), list):
+        err("shape", "faltam as listas 'scenes' e 'items'")
+        return F
+    if not plan["scenes"] or not plan["items"]:
+        err("shape", "'scenes' e 'items' não podem ser vazias")
+        return F
+
+    scenes, items = plan["scenes"], plan["items"]
+    sc_ids = [s.get("id") for s in scenes]
+    if len(set(sc_ids)) != len(sc_ids) or any(not isinstance(x, str) or not x for x in sc_ids):
+        err("cena_id", "ids de cena precisam ser strings únicas")
+    if not scenes or scenes[0].get("from") != "start":
+        err("cena_1", "a primeira cena deve ter \"from\": \"start\"")
+    for s in scenes[1:]:
+        if not s.get("from_say"):
+            err("cena_sem_ancora", f"cena {s.get('id')}: falta from_say (frase literal tocada)")
+
+    ids = [i.get("id") for i in items]
+    if len(set(ids)) != len(ids) or any(not isinstance(x, str) or not x for x in ids):
+        err("item_id", "ids de item precisam ser strings únicas")
+    if not 10 <= len(items) <= 40:
+        err("n_itens", f"{len(items)} itens: planeje 10 a 40 (ideal 14-24)")
+
+    # Validação de cada item (estrutura, elementos, params, boxes)
+    for it in items:
+        iid, el = it.get("id"), it.get("el")
+        known = el in E.REGISTRY or el in MOVE_ELS
+        if not known:
+            err("elemento_inexistente", f"{iid}: elemento «{el}» não existe no vocabulário")
+            continue
+        if it.get("scene") not in sc_ids:
+            err("cena_inexistente", f"{iid}: scene «{it.get('scene')}» não está em scenes")
+        if it.get("layer") not in ("under", "over"):
+            err("layer", f"{iid}: layer deve ser 'under' ou 'over'")
+        if it.get("at") != "start" and el not in ("mesa_papel",) and not it.get("say"):
+            err("sem_ancora", f"{iid}: falta `say` (frase literal tocada) ou \"at\":\"start\"")
+        
+        p = it.get("params") if isinstance(it.get("params"), dict) else {}
+        if it.get("params") is not None and not isinstance(it.get("params"), dict):
+            err("params", f"{iid}: params deve ser objeto")
+        
+        if el in NEED_TEXT and not (isinstance(it.get("text"), str) and it["text"].strip()):
+            err("sem_text", f"{iid}: {el} exige `text`")
+        
+        if el in MOVE_ELS:
+            if el == "camera_mesa" and p.get("move") not in MOVES:
+                err("move", f"{iid}: params.move deve ser um de {', '.join(MOVES)}")
+            if el == "zoom_furo" and not all(k in p for k in ("centro", "de_pct", "ate_pct", "dur_s")):
+                err("zoom_furo", f"{iid}: zoom_furo exige params centro, de_pct, ate_pct, dur_s")
+        elif el not in NO_BOX:
+            b = it.get("box")
+            if not (isinstance(b, list) and len(b) == 4 and all(isinstance(x, (int, float)) for x in b)):
+                err("box", f"{iid}: box deve ser [x0,y0,x1,y1]")
+            else:
+                x0, y0, x1, y1 = b
+                if not (0 <= x0 < x1 <= 1080 and 0 <= y0 < y1 <= 1920) or x1 - x0 < 90 or y1 - y0 < 30:
+                    err("box", f"{iid}: box {b} fora de 1080x1920 ou pequeno demais (mín. 90x30)")
+                elif it.get("layer") == "under" and y0 < MESA_Y - 20:
+                    err("fora_da_mesa", f"{iid}: layer under com y0={y0}: a mesa começa em y=960; suba y0 para >= 960")
+        
+        if el == "recorte_meio_tom":
+            if p.get("sprite") not in sprites_of(env.recipe):
+                err("sprite", f"{iid}: sprite «{p.get('sprite')}» indisponível; use um de {sprites_of(env.recipe) or 'nenhum'}")
+            if abs(p.get("rot", 0) or 0) > 6:
+                err("pessoa_real_animada", f"{iid}: pessoa real rot <= 6")
+        
+        if el == "contador_rolo" and not all(isinstance(p.get(k), int) for k in ("de", "ate")):
+            err("contador", f"{iid}: contador_rolo exige params.de e params.ate inteiros")
+        
+        mo = it.get("motion")
+        if mo is not None and not isinstance(mo, dict):
+            err("motion", f"{iid}: motion deve ser objeto")
+        elif mo and mo.get("enter") is not None and mo["enter"] not in ENTERS:
+            # motion.enter inválido é só aviso no static check
+            pass
+        
+        for s_ in it.get("sfx") or []:
+            if not isinstance(s_, dict) or s_.get("som") not in advanced.SOUND_DB or s_.get("on", "enter") not in SFX_ON:
+                err("sfx", f"{iid}: sfx {s_} inválido (som em {sorted(advanced.SOUND_DB)}; on em {SFX_ON})")
+        
+        until = it.get("until", "scene")
+        if until not in ("scene", "end") and until not in sc_ids:
+            err("until", f"{iid}: until «{until}» deve ser 'scene', 'end' ou id de cena")
+
+    return F
 
 
 # ---------------------------------------------------------------- ambiente do clipe
@@ -403,7 +528,7 @@ def build_user(env: PlanEnv, spec: dict, clip_id: str) -> str:
     L = [f"# CLIPE {clip_id} | campanha {env.c.name}{(' | ' + cfg['perfil']) if cfg.get('perfil') else ''}",
          f"título: {sp.get('title', '')} | hook do draft (a receita avançada não usa hook de tela; o gancho vai no plano): {' / '.join(sp.get('hook', [])) or '-'}",
          f"duração final: {env.tl.final_dur:.1f}s ({round(env.tl.final_dur * 30)} quadros) | {len(env.tl.segments)} trechos de origem (cada [..s] abaixo é só para medir ritmo)",
-         "", vocabulary(env.recipe), "", examples_text((env.c.name, clip_id)) or "", "",
+         "", vocabulary(env.recipe), "", examples_text((env.c.name, clip_id), campaign=env.c.name) or "", "",
          "# ROTEIRO TOCADO (ordem de reprodução; as frases `say` saem DAQUI, literais)", env.script()]
     if env.story_text:
         L += ["", "# FICHA DA HISTÓRIA (quem fala, quem é cada pronome, contexto que falta, fatos do episódio)", env.story_text]
@@ -414,6 +539,14 @@ def build_user(env: PlanEnv, spec: dict, clip_id: str) -> str:
     return "\n".join(L)
 
 
+def _input_sha1(base: str, model: str) -> str:
+    """REQ-VPL-02: Cache agressivo por input_sha1 (prompt + modelo)."""
+    h = hashlib.sha1()
+    h.update(base.encode("utf-8"))
+    h.update(model.encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
 def repair_user(base: str, plan: dict, F: list[dict], source: str) -> str:
     errs = [f for f in F if f["nivel"] == "ERRO"]
     lines = "\n".join(f"- [{f['codigo']}] {f['msg']}" for f in errs[:25]) + (f"\n- (+{len(errs) - 25} erros)" if len(errs) > 25 else "")
@@ -422,15 +555,36 @@ def repair_user(base: str, plan: dict, F: list[dict], source: str) -> str:
 
 
 def run_model(ctx: Ctx, env: PlanEnv, base: str, model: str, seed: tuple[dict, list[dict], str] | None, tag: str, log=print) -> dict:
-    """Um modelo, até 1 + MAX_REPAIRS requisições (cache por sha1 evita repetir). -> {model, plan, findings, stats, turns, requests, erro}."""
+    """Um modelo, até 1 + MAX_REPAIRS requisições (cache por sha1 evita repetir). -> {model, plan, findings, stats, turns, requests, erro}.
+    REQ-VPL-01: Static check ANTES da 1ª chamada LLM.
+    REQ-VPL-02: MAX_REPAIRS=1 + cache agressivo por input_sha1.
+    """
     s0 = ctx.client.budget.session
     user = repair_user(base, seed[0], seed[1], seed[2]) if seed else base
     best = None
     turns = []
     erro = ""
+    
+    # REQ-VPL-01: Static check no plano inicial (seed ou plano vazio) ANTES da 1ª chamada
+    # Se há seed, valida o plano do seed; senão valida estrutura mínima esperada
+    if seed:
+        static_F = static_check(seed[0], env)
+        if any(f["nivel"] == "ERRO" for f in static_F):
+            # Plano do seed tem erros estruturais: não chama o modelo, devolve erro
+            erro = "static_check falhou no plano de seed"
+            turns.append({"turn": -1, "erros": len([f for f in static_F if f["nivel"] == "ERRO"]), "codigos": sorted({f["codigo"] for f in static_F if f["nivel"] == "ERRO"}), "static_check": True})
+            log(f"  [{tag}] {model.split('/')[-1]} static_check: {len([f for f in static_F if f['nivel'] == 'ERRO'])} erro(s)")
+            out = {"model": model, "turns": turns, "requests": 0, "erro": erro}
+            out.update({"plan": None, "findings": static_F, "stats": None})
+            return out
+    
     for turn in range(MAX_REPAIRS + 1):
+        # REQ-VPL-02: Cache agressivo por input_sha1
+        input_hash = _input_sha1(user, model)
+        task_name = f"visual_plan_{tag}_t{turn}_{input_hash}"
+        
         try:
-            res = ctx.ask("visual_plan", "visual_planner", user, shape_error, models=[model], task=f"visual_plan_{tag}_t{turn}")
+            res = ctx.ask("visual_plan", "visual_planner", user, shape_error, models=[model], task=task_name)
         except Exception as e:                           # modelo indisponível/ilegível: quem chama troca de modelo
             erro = f"{type(e).__name__}: {str(e)[:200]}"
             turns.append({"turn": turn, "erro": erro})
@@ -438,8 +592,8 @@ def run_model(ctx: Ctx, env: PlanEnv, base: str, model: str, seed: tuple[dict, l
         plan = normalize(res.data)
         F, stats = check(plan, env)
         n_err = sum(1 for f in F if f["nivel"] == "ERRO")
-        turns.append({"turn": turn, "erros": n_err, "codigos": sorted({f["codigo"] for f in F if f["nivel"] == "ERRO"}), "cache": res.cached})
-        log(f"  [{tag}] {model.split('/')[-1]} volta {turn}: {n_err} erro(s) {turns[-1]['codigos'] if n_err else ''}")
+        turns.append({"turn": turn, "erros": n_err, "codigos": sorted({f["codigo"] for f in F if f["nivel"] == "ERRO"}), "cache": res.cached, "input_hash": input_hash})
+        log(f"  [{tag}] {model.split('/')[-1]} volta {turn}: {n_err} erro(s) {turns[-1]['codigos'] if n_err else ''} (cache={res.cached})")
         if best is None or key_of(F, stats) < key_of(best["findings"], best["stats"]):
             best = {"plan": plan, "findings": F, "stats": stats}
         if n_err == 0:

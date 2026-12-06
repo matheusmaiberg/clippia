@@ -22,7 +22,8 @@ from pathlib import Path
 from core.atomicio import read_json, write_json
 from core.paths import PROJECT_ROOT
 
-from factories.edit import compliance, people, recipe as R, scorecard
+from factories.edit import people, recipe as R, scorecard
+from core import compliance
 from factories.edit import render as RD
 from factories.edit.timeline import Timeline
 from factories.motion import ai_proof, ai_templates as AT, interludes as MI
@@ -660,6 +661,10 @@ def drop_items_by_errors(clean: dict, errs: list[str]) -> list[str]:
 
 def run_clip(ctx: Ctx, clip_id: str, *, candidates: int = 3, new_types: int = 3, run_dir: Path | None = None, log=print, draft_path: Path | None = None, out_name: str = OUT_NAME) -> dict:
     """O agente inteiro para um clipe. Grava tipos aceitos em catalog_ai/, o spec `clip-i-swarm.json` e o registro `interludes_swarm.json`. -> resumo."""
+    import time
+    from core import log as clog
+    clog.step("iniciando interlude_designer")
+    t0 = time.perf_counter()
     from .. import make
     c, run_dir = ctx.c, run_dir or ctx.run_dir
     t_start = datetime.now()
@@ -761,6 +766,9 @@ def run_clip(ctx: Ctx, clip_id: str, *, candidates: int = 3, new_types: int = 3,
                         "removidos": dropped_log, "preflight": pf, "ok": final_ok, "spec": str(make.fontes(c, clip_id) / f"{out_name}.json")},
            "chamadas": led.rows}
     write_json(run_dir / "interludes_swarm.json", doc, indent=1)
+    dt = time.perf_counter() - t0
+    clog.step(f"interlude_designer concluído: {clip_id} - {'OK' if final_ok else 'FALHOU'}")
+    clog.metric("phase_duration_s", round(dt, 3), phase="interlude_designer", clip=clip_id, ok=final_ok)
     return doc
 
 
