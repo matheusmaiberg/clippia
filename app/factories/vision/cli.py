@@ -5,6 +5,7 @@ Sem LLM, sem rede, sem gerar mídia — o modelo só devolve coordenadas. O `cli
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from core import log as logevt
 from core.atomicio import read_json, write_json
@@ -72,7 +73,52 @@ def cmd_faces(a) -> None:
     return {"clip": a.clip, "janelas": windows, "avisos": warns, "faceboxes": str(out)}
 
 
+def cmd_track(a) -> None:
+    """Trajetória do rosto (track/1) + gráfico e contact sheet. Não renderiza: o render recalcula/reaproveita o mesmo track.json."""
+    from factories.edit import recipe as R, render as RD
+    from factories.edit.timeline import Timeline
+    from core.naming import output_stem
+    from . import track as T
+
+    c = Campaign.find(a.campaign)
+    if not re.fullmatch(r"C\d+", str(a.clip)):
+        raise SystemExit(f"--clip deve ser um id C## (ex.: C01); veio {a.clip!r}")
+    out_dir = c.cortes / a.clip
+    metadados = out_dir / settings().naming.clipes["metadados"]
+    spec = read_json(metadados / "clip.json")
+    rname = a.recipe or spec["recipe"]
+    recipe = R.load(rname, spec.get("overrides"))
+    if not recipe.get("tracking", {}).get("enabled"):
+        raise SystemExit(f"receita {rname} não liga tracking (tracking.enabled)")
+    tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
+    src = RD.find_source(c, spec)
+    rn = output_stem(rname, "")
+    out = metadados / f"{rn}.track.json"
+    doc = T.track_for_clip(c, spec, recipe, src, tl, out, force=a.force)
+    segs = [tuple(s) for s in tl.segments]
+    cache = Path(c.cache_dir) / "track" / f"{T._cache_key(src, segs, doc['detector'])}.json"
+    T.plot(doc, read_json(cache), metadados / f"{rn}.track.png")
+    T.sheet(doc, src, metadados / f"{rn}.track-sheet.jpg")
+    m = doc["metricas"]
+    print(f"{a.clip}: {m['blocos']} blocos, {len(doc['chaves'])} chaves, detecção {m['deteccao']:.0%}, nariz no terço central {m['terco_central']:.0%}, "
+          f"vel p95 {m['vel_p95_px_fonte']} px/frame -> {out}")
+    for w in doc["avisos"]:
+        print("  aviso:", w)
+    logevt.step("track", clip=a.clip, blocos=m["blocos"], chaves=len(doc["chaves"]), avisos=len(doc["avisos"]))
+    return {"clip": a.clip, "metricas": m, "avisos": doc["avisos"], "track": str(out)}
+
+
 def register(sub) -> None:
+    sp = sub.add_parser("track", help="trajetória do rosto: o quadro segue a cabeça")
+    add_campaign_args(sp)
+    sp.set_defaults(fn=cmd_track)
+    sp.add_argument("--clip", required=True, help="id do clipe (C##)")
+    sp.add_argument("--recipe", default="", help="padrão: recipe do clip.json (precisa de tracking.enabled)")
+    sp.add_argument("--force", action="store_true", help="recalcula o track.json mesmo com chave igual (o cache bruto de detecção é mantido)")
+    _register_faces(sub)
+
+
+def _register_faces(sub) -> None:
     sp = sub.add_parser("faces", help="rastreia a webcam por detecção de rosto local (sem LLM)")
     add_campaign_args(sp)
     sp.set_defaults(fn=cmd_faces)

@@ -52,7 +52,10 @@ def faces(rgb: np.ndarray, min_score: float = MIN_SCORE) -> list[dict]:
             continue
         b = d.bounding_box
         x, y, w, h = float(b.origin_x), float(b.origin_y), float(b.width), float(b.height)
-        out.append({"x": x, "y": y, "w": w, "h": h, "cx": x + w / 2, "cy": y + h / 2, "score": score})
+        kp = d.keypoints                                 # normalizados; índice 2 = ponta do nariz (0/1 olhos, 3 boca, 4/5 orelhas)
+        nx = float(kp[2].x) * rgb.shape[1] if kp and len(kp) > 2 else x + w / 2
+        ny = float(kp[2].y) * rgb.shape[0] if kp and len(kp) > 2 else y + h / 2
+        out.append({"x": x, "y": y, "w": w, "h": h, "cx": x + w / 2, "cy": y + h / 2, "nx": nx, "ny": ny, "score": score})
     return out
 
 

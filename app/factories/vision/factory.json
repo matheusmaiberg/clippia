@@ -10,10 +10,12 @@
   ],
   "saidas": [
     "cuts/C##/_fontes/faceboxes.json",
+    "cortes/C##/_fontes/<receita>.track.json (+ .png e -sheet.jpg)",
     "clip.json.cameras (opcional, --write)"
   ],
   "versao": "1",
   "comandos": [
-    "faces"
+    "faces",
+    "track"
   ]
 }
