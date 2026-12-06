@@ -8,7 +8,7 @@ Use `.claude/skills/clippia/SKILL.md`. Todo comando da ferramenta é `clippia <c
 
 ## 1. Antes de agir
 - `documentos/REGRAS.md` e `documentos/fontes.yaml` da campanha em foco mandam sobre tudo (`campanha.json`/`exclusoes.json` ficam em `.clippia/`); cada campanha é independente (hashtags, marcas, logo, câmeras, falantes). Campanhas: `shannon-briggs`, `financial-audit`, `puffco`. Regras comuns: sem vídeo/imagem/voz gerados por IA, sem imagem negativa do convidado, texto de tela em inglês.
-- Fonte do fluxo: `docs/planejamento/01_extracao/01-extracao-cuts.md` (e `docs/planejamento/02_exportacao/02-exportacao-editores.md`).
+- Roteador de docs: `docs/planejamento/AGENTS.md` (tarefa → `CONTEXT.md`). Arquivo > 40 KB (incl. `app/ARCHITECTURE.md`) tem `.resumo.md`/índice: leia-o antes e abra o original só com offset/limit.
 - Se `graphify-out/graph.json` existe, rodar `graphify query "<pergunta>"` antes de buscar em arquivos.
 
 ## 2. Onde as coisas moram
@@ -34,7 +34,7 @@ Use `.claude/skills/clippia/SKILL.md`. Todo comando da ferramenta é `clippia <c
 - Único destino de clipe é `cortes/C##/` (nomes e pastas vêm de `settings/*.yaml`); fontes vêm de `documentos/fontes.yaml`, nunca da raiz. Nada é escrito em `bruto/`.
 - Padrão: `split`; `standard` só se o pré-voo permitir. `clip-score` depois do render. Todas as receitas normalizam para -14 LUFS.
 - Sem marca escrita na tela (`docs/estilo/marcas_bloqueadas.json`), sem IA e sem japonês no texto. Famoso nomeado pela primeira vez ganha foto na tela.
-- **Receitas de podcast: 3 raízes (`simple`, `interlude`, `split`) + variantes de 1 nível** (`simple/title`, `simple/plus`, `interlude/cards`, `interlude/plain`, `split/cards`, `split/video`, `split/papel`). Variante = mãe + o que declara (dicionário mescla, lista substitui; `remove` tira chaves). `clippia recipe` lista; `clippia recipe <nome>` mostra a receita resolvida. Nomes antigos (`simple-title`, `standard-interludes`, `standard`, `advanced-papel`...) continuam valendo (`core/naming.py::RECIPE_ALIASES`). Receitas especiais, catálogo de interlúdios e regras de anúncio do patrocinador: `app/ARCHITECTURE.md` e `docs/planejamento/05_interludios/catalogo.md`. Lab não postar sem avaliação da Reach.
+- **Receitas de podcast: 3 raízes (`simple`, `interlude`, `split`) + variantes de 1 nível** (`simple/title`, `simple/plus`, `interlude/cards`, `interlude/plain`, `split/cards`, `split/video`, `split/papel`). Variante = mãe + o que declara (dicionário mescla, lista substitui; `remove` tira chaves). Receita com `broll.enabled` (ex.: `simple/plus`) tem **trava de B-roll** no pré-voo: 0 B-roll no clip.json = ERRO `broll_obrigatorio`; menos de 1 a cada 15 s = AVISO `broll_densidade`; arquivos em `cortes/C##/assets/`. `clippia recipe` lista; `clippia recipe <nome>` mostra a receita resolvida. Nomes antigos (`simple-title`, `standard-interludes`, `standard`, `advanced-papel`...) continuam valendo (`core/naming.py::RECIPE_ALIASES`). Receitas especiais, catálogo de interlúdios e regras de anúncio do patrocinador: `app/ARCHITECTURE.md` e `docs/planejamento/05_interludios/catalogo.md`. Lab não postar sem avaliação da Reach.
 - Corte estendido (≥4 trechos e ≥40 s) sem `phases` dá ERRO `fases_obrigatorias`; `sem_janela_camera` é AVISO. `--preflight-only` ainda sai com exit 0 mesmo havendo ERRO: leia o arquivo, não o código de saída.
 
 ## 6. Como trabalhar

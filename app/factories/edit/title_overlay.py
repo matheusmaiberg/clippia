@@ -21,10 +21,10 @@ from core.atomicio import write_text
 from . import advanced
 
 HF_VERSION = advanced.HF_VERSION
-FONT_FILE = "ariblk.ttf"
+FONT_FILE = "ariblk.ttf"      # Arial Black: o Montserrat Alt1 tem E/R/A alternativos que leem mal em título (testado e descartado)
 VENDOR = advanced.VENDOR_GSAP
-CHROMA = "#D0FA58"          # medido no exemplo (208,250,88)
-TITLE_SIZE = 60
+TITLE_COLOR = "#FFFFFF"     # branco sobre a faixa preta: a legibilidade vem do contraste, não de contorno
+TITLE_SIZE = 62
 BAR_TOP = 650             # faixa preta atrás do texto
 BAR_HEIGHT = 170
 BAR_LEFT = 40
@@ -45,11 +45,11 @@ def build_html(lines: list[str], dur: float) -> str:
 <script src="assets/vendor/gsap.min.js"></script>
 <style>*{{margin:0;padding:0;box-sizing:border-box}}html,body{{width:1080px;height:1920px;overflow:hidden;background:transparent}}
 #root{{position:relative;width:1080px;height:1920px;background:transparent;overflow:hidden}}
-@font-face{{font-family:"ArialBlack";src:url("assets/fonts/{FONT_FILE}")}}
+@font-face{{font-family:"TitleFont";src:url("assets/fonts/{FONT_FILE}")}}
 .bar{{position:absolute;left:{BAR_LEFT}px;top:{BAR_TOP}px;width:{BAR_WIDTH}px;height:{BAR_HEIGHT}px;background:black;opacity:{BAR_OPACITY};z-index:1;border-radius:8px}}
 .title{{position:absolute;left:{BAR_LEFT}px;top:{BAR_TOP}px;width:{BAR_WIDTH}px;height:{BAR_HEIGHT}px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;z-index:2}}
 #title-in{{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%}}
-.ln{{width:100%;font-family:ArialBlack;font-size:{TITLE_SIZE}px;line-height:1.06;color:{CHROMA};white-space:nowrap;-webkit-text-stroke:2px #101010;paint-order:stroke fill;text-shadow:0 3px 0 rgba(0,0,0,.65)}}
+.ln{{width:100%;font-family:TitleFont;font-size:{TITLE_SIZE}px;line-height:1.06;color:{TITLE_COLOR};white-space:nowrap;letter-spacing:.01em}}
 </style></head><body>
 <div id="root" data-composition-id="main" data-start="0" data-duration="{d}" data-width="1080" data-height="1920"><div class="bar"></div><div class="clip title" id="title" data-start="0" data-duration="{d}" data-track-index="0" data-track-kind="graphics"><div id="title-in"><div class="ln" id="line1" data-var-text="titulo-linha-1">{a}</div><div class="ln" id="line2" data-var-text="titulo-linha-2">{b}</div></div></div></div>
 <script>

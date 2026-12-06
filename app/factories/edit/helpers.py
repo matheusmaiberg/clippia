@@ -52,6 +52,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     fs += chg_f + preflight.structural_findings(script, segs_t, words, tl.final_dur)
     fs += preflight.camera_findings(segs_t, spec.get("cameras", []), cams.exists())
     fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur)
+    fs += preflight.broll_findings(spec, recipe, tl.final_dur)
     wav = c.transcricao / "audio" / f"{spec.get('episode', 'episodio')}.wav"
     if wav.exists():
         from factories.edit import seams

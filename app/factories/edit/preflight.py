@@ -14,6 +14,7 @@ A parte que exige leitura (o espectador frio entende SOBRE QUEM/O QUÊ é? falta
 """
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -437,6 +438,25 @@ def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, f
             out.append({"nivel": "AVISO", "codigo": "sem_cold_open", "t": 0.0,
                         "msg": "os trechos seguem a ordem do podcast: nada foi puxado para abrir (cold open). A abertura é o setup, não o momento forte?"})
     return out
+
+
+BROLL_CADA_S = 15.0
+
+
+def broll_findings(spec: dict, recipe: dict, final_dur: float) -> list[dict]:
+    """Trava de B-roll: receita que liga `broll.enabled` exige ao menos 1 B-roll no clip.json (ERRO `broll_obrigatorio`) e recomenda 1 a cada
+    15 s do clipe final (AVISO `broll_densidade`). Receita sem broll ligado não é checada."""
+    if not recipe.get("broll", {}).get("enabled"):
+        return []
+    n = len(spec.get("broll") or [])
+    if n == 0:
+        return [{"nivel": "ERRO", "codigo": "broll_obrigatorio", "t": 0.0,
+                 "msg": f"a receita pede B-roll e o clip.json não tem nenhum: adicione ao menos 1 em `broll` (arquivo em cortes/C##/assets/); recomendado {max(1, math.ceil(final_dur / BROLL_CADA_S))} para {final_dur:.0f}s"}]
+    want = max(1, math.ceil(final_dur / BROLL_CADA_S))
+    if n < want:
+        return [{"nivel": "AVISO", "codigo": "broll_densidade", "t": 0.0,
+                 "msg": f"{n} B-roll(s) em {final_dur:.0f}s: o recomendado é 1 a cada {BROLL_CADA_S:.0f}s (mínimo {want})"}]
+    return []
 
 
 # ---------------------------------------------------------------- nível avançado (receita com overlay HyperFrames)
