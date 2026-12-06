@@ -11,6 +11,7 @@ Saída: creator.json (creator/1) + o rascunho. Texto sugerido por LLM e validado
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -424,18 +425,81 @@ def clean_package(raw: dict, env: Env, ev: set[str] | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- rascunho clip.json + pré-voo
+
+def _moment_hash(m: dict) -> str:
+    """REQ-CID-01: Hash SHA1 dos dados do momento (start, end, parts, hook, title, reason, category, dur).
+    Usado como parte da chave em creator_ids.json para garantir que o mesmo momento sempre mapeia para o mesmo C##."""
+    # Normaliza os campos relevantes do momento
+    data = {
+        "start": m.get("start"),
+        "end": m.get("end"),
+        "parts": m.get("parts"),
+        "hook": m.get("hook"),
+        "title": m.get("title"),
+        "reason": m.get("reason"),
+        "category": m.get("category"),
+        "dur": m.get("dur"),
+    }
+    # Serializa de forma determinística
+    import json
+    serialized = json.dumps(data, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha1(serialized.encode("utf-8")).hexdigest()[:16]
+
+
 def segment_id(c, m: dict, taken: set[str], reg_path: Path | None = None, key: str = "") -> str:
     """C## do segmento: o do julgamento cego que cobre o momento (mesmo critério da prata); senão o próximo livre (sem colidir com `taken`).
-    ESTÁVEL: o id escolhido para o candidato fica em `creator_ids.json` do run e é reutilizado (re-rodar não cria pasta nova em cuts/)."""
+    ESTÁVEL: o id escolhido para o candidato fica em `creator_ids.json` do run e é reutilizado (re-rodar não cria pasta nova em cuts/).
+    REQ-CID-01: Chave = `f"{cand_id}:{moment_hash}"`; valida se momento bate; se não, aloca novo C##."""
     from core.atomicio import read_json
     reg = read_json(reg_path) if reg_path and reg_path.exists() else {}
-    if key in reg and reg[key] not in taken:
-        return reg[key]
+    
+    # REQ-CID-01: Usa hash do momento como parte da chave
+    moment_h = _moment_hash(m)
+    full_key = f"{key}:{moment_h}" if key else moment_h
+    
+    if full_key in reg and reg[full_key] not in taken:
+        cid = reg[full_key]
+        # Valida se o momento ainda bate (proteção contra mudança de dados)
+        if _moment_matches(c, m, cid):
+            return cid
+        # Se não bate, invalida a entrada e continua para alocar novo
+        del reg[full_key]
+    
     cid = _new_segment_id(c, m, taken)
     if reg_path is not None:
-        reg[key] = cid
+        reg[full_key] = cid
         write_json(reg_path, reg, indent=1)
     return cid
+
+
+def _moment_matches(c, m: dict, cid: str) -> bool:
+    """Verifica se o momento `m` corresponde ao clipe `cid` existente (mesmo critério da prata)."""
+    from core.atomicio import read_json
+    from factories.eval import metrics
+    from factories.edit import render as RD
+    
+    # Tenta ler o clip.json existente para comparar
+    clip_dir = c.cortes / cid
+    for meta_name in (RD.next_clip_id.__self__.naming.clipes["metadados"] if hasattr(RD.next_clip_id, '__self__') else "_fontes",
+                      settings().naming.clipes["metadados"]):
+        spec_path = clip_dir / meta_name / "clip.json"
+        if spec_path.exists():
+            try:
+                spec = read_json(spec_path)
+                segs = spec.get("segments", [])
+                if segs:
+                    start = segs[0][0]
+                    end = segs[-1][1]
+                    return metrics.matches((start, end), (m["start"], m["end"]))
+            except Exception:
+                pass
+    
+    # Fallback: compara com julgamento cego
+    for k in sorted(c.runs.glob("blind_*/chave.json")):
+        for iid, it in read_json(k)["itens"].items():
+            if iid == cid and metrics.matches((it["start"], it["end"]), (m["start"], m["end"])):
+                return True
+    return False
 
 
 def _new_segment_id(c, m: dict, taken: set[str]) -> str:

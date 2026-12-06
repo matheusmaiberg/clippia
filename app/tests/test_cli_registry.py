@@ -18,7 +18,8 @@ COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind
                     "transcribe", "cutout", "words", "signals",
                     "llm-models-refresh", "llm-ping", "prompts-check", "llm-budget", "llm-task-smoke",
                     "swarm-run", "swarm-status", "swarm-approve", "swarm-visual", "swarm-benchmark", "swarm-visual-plan", "swarm-make", "swarm-post", "swarm-interludes", "swarm-doctor",
-                    "doctor", "status", "runs", "clip-audit", "faces"}
+                    "doctor", "status", "runs", "clip-audit", "faces",
+                    "swarm"}  # Novo comando unificado REQ-CLI-01
 
 
 def doc(nome, comandos):

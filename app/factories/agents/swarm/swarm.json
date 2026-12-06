@@ -35,7 +35,10 @@
    "id": "episode_map",
    "agent": "episode_map",
    "capability": "episode_map",
-   "inputs": []
+   "inputs": [],
+   "params": {
+    "with_stories": false
+   }
   },
   {
    "id": "moment_finder",

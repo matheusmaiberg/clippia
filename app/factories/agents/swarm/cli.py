@@ -82,6 +82,7 @@ def cmd_run(a) -> None:
     from core.llm_setup import make_client
     from factories.agents.models import router
     from . import runner
+    from core import log as clog
     c = Campaign.find(a.campaign)
     
     # Early validation (REQ-VAL-01, REQ-VAL-04)
@@ -92,16 +93,53 @@ def cmd_run(a) -> None:
     graph = runner.load_graph()
     run = runner.find_run(c, a.run, a.new)
     client, catalog, key = make_client(c, a.session_limit)
-    print(f"run: {run.name} | sessão: limite {a.session_limit} requisições | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
+    
+    # Log inicial estruturado
+    clog.step("swarm-run iniciado", campanha=c.name, run=run.name, episode=a.episode, 
+              session_limit=a.session_limit, budget_today=f"{client.budget.used_today()}/{client.budget.daily_limit}",
+              provider=key, provider_model=client.model)
+    clog.metric("swarm_session_limit", a.session_limit, campaign=c.name, run=run.name)
+    clog.metric("swarm_budget_used_today", client.budget.used_today(), campaign=c.name, run=run.name)
+    clog.metric("swarm_budget_daily_limit", client.budget.daily_limit, campaign=c.name, run=run.name)
+    
     t_min = resolve_t_min(getattr(a, "t_min", None), FilePolicy().load(c))
+    with_stories = getattr(a, "with_stories", False)
+    with_optional = tuple(x for x in a.with_.split(',') if x)
+    until = a.until
+    
+    # Log config
+    phase_names = [p["id"] for p in graph["phases"]]
+    clog.info("configuração swarm", phases=len(phase_names), until=until or "fim", 
+              with_optional=with_optional or "nenhuma", with_stories=with_stories, t_min=t_min)
+    
     try:
-        res = runner.run_graph(c, a.episode, run, graph, client, catalog, router.load_routing(), a.until, with_optional=tuple(x for x in a.with_.split(',') if x), t_min=t_min)
+        res = runner.run_graph(c, a.episode, run, graph, client, catalog, router.load_routing(), until, 
+                               with_optional=with_optional, 
+                               t_min=t_min, with_stories=with_stories)
     except SystemExit:
         raise
     except Exception as e:
         exit_code = _fail(e, key)
         raise SystemExit(exit_code)
-    print(f"requisições gastas nesta execução: {res['requests']} | parou em: {res['stopped'] or 'fim do grafo'}")
+    
+    # Log final estruturado
+    clog.step("swarm-run finalizado", run=run.name, requests=res['requests'], 
+              stopped=res['stopped'] or "fim do grafo", exit_code=res.get('exit_code', 0))
+    clog.metric("swarm_total_requests", res['requests'], campaign=c.name, run=run.name)
+    if res.get('exit_code'):
+        clog.metric("swarm_exit_code", res['exit_code'], campaign=c.name, run=run.name)
+    
+    # Summary table
+    print(f"\n{'─'*60}")
+    print(f"SWARM-RUN SUMMARY")
+    print(f"{'─'*60}")
+    print(f"Run:           {run.name}")
+    print(f"Campanha:      {c.name}")
+    print(f"Episódio:      {a.episode}")
+    print(f"Requisições:   {res['requests']}")
+    print(f"Parou em:      {res['stopped'] or 'fim do grafo'}")
+    print(f"Exit code:     {res.get('exit_code', 0)}")
+    print(f"{'─'*60}")
 
 
 def cmd_status(a) -> None:
@@ -457,35 +495,51 @@ def register(sub) -> None:
     # ========================================================================
     # REQ-CLI-01: CLI Unificada `clippia swarm <subcomando>`
     # Parser pai com flags globais compartilhadas por todos os subcomandos
+    # Nota: argparse exige que flags do parser pai venham ANTES do subcomando.
+    # Para permitir também depois do subcomando, duplicamos as flags em cada subparser.
+    # O parser pai NÃO tem --campaign required (senão falha quando subcommand vem antes).
+    # A validação de required é feita nos subparsers individuais.
+    # Evita duplicar --session-limit onde subcomando já define o seu.
     # ========================================================================
+    def _add_global_args(parser, required_campaign=True, add_session_limit=True):
+        """Adiciona flags globais do swarm a um subparser."""
+        parser.add_argument("--campaign", required=required_campaign, help="apelido da campanha (ex.: shannon-briggs, financial-audit, puffco)")
+        parser.add_argument("--run", default="", help="pasta runs/<...>_swarm (padrão: a mais recente)")
+        parser.add_argument("--new", action="store_true", help="começa um run novo (onde aplicável)")
+        parser.add_argument("--provider", default="", choices=["openrouter", "nvidia"], help="provedor LLM (padrão: openrouter)")
+        if add_session_limit:
+            parser.add_argument("--session-limit", type=int, default=150, help="limite de requisições nesta sessão")
+        parser.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml)")
+        parser.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
+    
     swarm_parser = sub.add_parser("swarm", help="swarm de IA (OpenRouter free): orquestra fases, portões, visual planner, interlúdios, make, post, doctor")
-    swarm_parser.add_argument("--campaign", required=True, help="apelido da campanha (ex.: shannon-briggs, financial-audit, puffco)")
-    swarm_parser.add_argument("--run", default="", help="pasta runs/<...>_swarm (padrão: a mais recente)")
-    swarm_parser.add_argument("--new", action="store_true", help="começa um run novo (onde aplicável)")
-    swarm_parser.add_argument("--provider", default="", choices=["openrouter", "nvidia"], help="provedor LLM (padrão: openrouter)")
-    swarm_parser.add_argument("--session-limit", type=int, default=150, help="limite de requisições nesta sessão")
-    swarm_parser.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml)")
-    swarm_parser.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
+    # Parser pai: flags OPCIONAIS (required=False) para não bloquear quando subcommand vem antes
+    _add_global_args(swarm_parser, required_campaign=False)
     
     swarm_sub = swarm_parser.add_subparsers(dest="swarm_cmd", required=True, help="subcomando do swarm")
     
     # swarm run
     sp_run = swarm_sub.add_parser("run", help="roda o grafo do swarm (retomável) até o portão humano")
+    _add_global_args(sp_run, required_campaign=True)
     sp_run.add_argument("--until", default="", help="para depois desta fase")
     sp_run.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
+    sp_run.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
     sp_run.set_defaults(fn=cmd_run)
     
     # swarm status
     sp_status = swarm_sub.add_parser("status", help="estado de cada fase do run do swarm")
+    _add_global_args(sp_status, required_campaign=True)
     sp_status.set_defaults(fn=cmd_status)
     
     # swarm approve
     sp_approve = swarm_sub.add_parser("approve", help="aprova um portão humano do swarm (--ids para escolher candidatos)")
+    _add_global_args(sp_approve, required_campaign=True)
     sp_approve.add_argument("phase"); sp_approve.add_argument("--ids", default="")
     sp_approve.set_defaults(fn=cmd_approve)
     
     # swarm visual
     sp_visual = swarm_sub.add_parser("visual", help="conferência visual de um MP4 renderizado (quadros JPEG a um modelo free com visão; 1 requisição)")
+    _add_global_args(sp_visual, required_campaign=True, add_session_limit=False)
     sp_visual.add_argument("--video", default="", help="MP4 (padrão: cuts/C14/standard-interludes-b.mp4)")
     sp_visual.add_argument("--frames", type=int, default=10)
     sp_visual.add_argument("--session-limit", type=int, default=20)
@@ -493,10 +547,12 @@ def register(sub) -> None:
     
     # swarm benchmark
     sp_benchmark = swarm_sub.add_parser("benchmark", help="mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs/planejamento/benchmark-swarm.md")
+    _add_global_args(sp_benchmark, required_campaign=True)
     sp_benchmark.set_defaults(fn=cmd_benchmark)
     
     # swarm visual-plan
     sp_visual_plan = swarm_sub.add_parser("visual-plan", help="plano visual (visual_plan/1) do nível avançado escrito por modelos free e validado pelo código -> cortes/C##/<metadados>/clip-adv-swarm.json")
+    _add_global_args(sp_visual_plan, required_campaign=True, add_session_limit=False)
     sp_visual_plan.add_argument("--clip", required=True, help="id do clipe (ex.: C24); lê <metadados>/clip-ai-draft.json ou clip.json")
     sp_visual_plan.add_argument("--candidates", type=int, default=1, help="N planos com N modelos diferentes; escolhe pela pontuação do código")
     sp_visual_plan.add_argument("--session-limit", type=int, default=300)
@@ -504,6 +560,7 @@ def register(sub) -> None:
     
     # swarm interludes
     sp_interludes = swarm_sub.add_parser("interludes", help="interlúdios de motion de um clipe com TIPOS NOVOS de animação criados por modelos free (planejador + designer best-of-3 + crítica de visão) -> clip-i-swarm.json + runs/<run>/interludes_swarm.json")
+    _add_global_args(sp_interludes, required_campaign=True, add_session_limit=False)
     sp_interludes.add_argument("--clip", required=True)
     sp_interludes.add_argument("--candidates", type=int, default=3, help="planos candidatos (modelos diferentes)")
     sp_interludes.add_argument("--new-types", type=int, default=0, help="tipos novos de animação a pedir/criar")
@@ -514,6 +571,7 @@ def register(sub) -> None:
     
     # swarm make
     sp_make = swarm_sub.add_parser("make", help="por clipe: fit -> creator -> visual_planner -> pré-voo -> (--render) render -> clip-score -> (--visual) visão; resumo em runs/<run>/RESULTADO.md")
+    _add_global_args(sp_make, required_campaign=True, add_session_limit=False)
     sp_make.add_argument("--ids", default="", help="candidatos do critic (k001,k003): usa os rascunhos do creator")
     sp_make.add_argument("--clips", default="", help="clipes já existentes em cuts/ (C24,C25)")
     sp_make.add_argument("--recipe", default="", help="receita (padrão: a do rascunho; podcasts/advanced-papel aciona o visual_planner)")
@@ -528,6 +586,7 @@ def register(sub) -> None:
     
     # swarm post
     sp_post = swarm_sub.add_parser("post", help="gera/regera SÓ o pacote de postagem (SEO: títulos, legenda, descrição do YouTube, keywords) de um clipe -> cuts/C##/<receita>.post.md")
+    _add_global_args(sp_post, required_campaign=True, add_session_limit=False)
     sp_post.add_argument("--clip", required=True, help="id do clipe (ex.: C24)")
     sp_post.add_argument("--spec", default="", help="clip json em _fontes/ sem .json (padrão: clip-ai-draft, senão clip)")
     sp_post.add_argument("--regen", action="store_true", help="refaz mesmo com pacote existente")
@@ -536,6 +595,7 @@ def register(sub) -> None:
     
     # swarm doctor
     sp_doctor = swarm_sub.add_parser("doctor", help="valida chaves, campanha, episódios, budget, modelos (0 requisição)")
+    _add_global_args(sp_doctor, required_campaign=True, add_session_limit=False)
     sp_doctor.add_argument("--session-limit", type=int, default=150)
     sp_doctor.set_defaults(fn=cmd_doctor)
     
@@ -558,6 +618,7 @@ def register(sub) -> None:
     sp.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
     sp.add_argument("--until", default="", help="para depois desta fase"); sp.add_argument("--session-limit", type=int, default=150)
     sp.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
+    sp.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
     sp.set_defaults(fn=cmd_run)
     
     # swarm-status (alias)

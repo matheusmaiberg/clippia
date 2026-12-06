@@ -259,33 +259,42 @@ def status(c: Campaign, episode: str, run: Path, graph: dict, t_min: float | Non
     return rows
 
 
-def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog: dict, routing: dict, until: str | None = None, log=print, with_optional: tuple = (), t_min: float | None = None) -> dict:
+def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog: dict, routing: dict, until: str | None = None, log=print, with_optional: tuple = (), t_min: float | None = None, with_stories: bool = False) -> dict:
     from core.units_index import units_for
     from factories import stages  # noqa: F401  (registra o estágio units)
     from .agentes.common import Ctx
     from .cli import EXIT_OK, EXIT_HUMAN_GATE
+    from core import log as clog
     ures, idx = units_for(c, episode)
     names = [p["id"] for p in graph["phases"]]
     if until and until not in names:
         raise SystemExit(f"--until {until!r} desconhecida; fases: {names}")
     spent_total, stopped = 0, None
     exit_code = EXIT_OK
+    
+    clog.step("grafo iniciado", run=run.name, fases=len(names))
     for p in graph["phases"]:
         pid, mod, params = p["id"], agent_module(p["agent"]), _params(graph, p, c, t_min)
+        # REQ-EPM-01: Override with_stories for episode_map phase from CLI flag
+        if pid == "episode_map" and with_stories:
+            params = {**params, "with_stories": True}
+        # Nome exibido: maiúscula, EPISODE MAP especial
+        display_name = "EPISODE MAP" if pid == "episode_map" else pid.upper().replace("_", " ")
+        
         if p.get("optional") and pid not in with_optional:
-            log(f"[{pid}] opcional: pulada (use --with {pid})")
+            clog.info(f"[{display_name}] opcional: pulada", reason=f"use --with {pid}")
             continue
         ups, apps, block = _deps(run, graph, p)
         if block:
             stopped = stopped or f"{pid}: {block}"
-            log(f"[{pid}] BLOQUEADA: {block}")
+            clog.warn(f"[{display_name}] BLOQUEADA", reason=block)
             continue
         fp, prompts = fingerprint(p, mod, params, ures.key, ups, apps)
         ph = read_phase(run, pid)
         if ph is not None and ph["input_sha1"] == fp:
-            log(f"[{pid}] pulada (entrada igual; 0 requisições)")
+            clog.info(f"[{display_name}] pulada (cache hit)", input_sha1=fp[:12])
         else:
-            log(f"[{pid}] rodando ({p['agent']}; capacidade {p.get('capability') or '-'}) ...")
+            clog.step(f"[{display_name}] rodando", agent=p['agent'], capability=p.get('capability') or '-')
             ctx = Ctx(c, idx, ures.key, episode, client, catalog, routing, dict(params),
                       inputs={k: v["data"] for k, v in ups.items()}, approvals=apps, run_dir=run)
             s0, t0 = client.budget.session, time.perf_counter()
@@ -302,7 +311,8 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
             write_json(_out(run, pid), ph, indent=1)
             spent_total += spent
             clog.metric("phase_duration_s", round(phase_duration, 3), phase=pid, agent=p["agent"])
-            log(f"[{pid}] feita: {spent} requisições, {phase_duration:.0f}s, modelos {ctx.models}")
+            clog.metric("phase_requests", spent, phase=pid, agent=p["agent"])
+            clog.info(f"[{display_name}] concluída", requests=spent, duration_s=round(phase_duration, 1), models=ctx.models)
             if p.get("gate"):
                 write_text(_gate_md(run, pid), mod.gate_md(ctx, data))
         if p.get("gate") and approval(run, pid) is None:
@@ -310,7 +320,7 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
                 ctx = Ctx(c, idx, ures.key, episode, client, catalog, routing, dict(params), inputs={k: v["data"] for k, v in ups.items()}, run_dir=run)
                 write_text(_gate_md(run, pid), mod.gate_md(ctx, ph["data"]))
             stopped = stopped or f"portão {pid!r}"
-            log(f"PORTÃO {pid}: leia {_gate_md(run, pid)} e rode `clippia swarm-approve {pid}` (depois `swarm-run` de novo); fases com soft_gate seguem em modo provisório")
+            clog.warn(f"PORTÃO {display_name}", message=f"leia {_gate_md(run, pid)} e rode `clippia swarm-approve {pid}`", next_steps="swarm-run novamente para continuar")
             exit_code = EXIT_HUMAN_GATE
             if until == pid:
                 break
@@ -318,4 +328,5 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
         if until == pid:
             stopped = f"--until {pid}"
             break
+    clog.step("grafo finalizado", run=run.name, total_requests=spent_total, stopped=stopped or "fim do grafo", exit_code=exit_code)
     return {"requests": spent_total, "stopped": stopped, "run": run.name, "exit_code": exit_code}
