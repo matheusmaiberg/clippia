@@ -18,7 +18,7 @@
    - `preflight.md` = storyboard do clipe (roteiro como espectador frio vê); **render só depois do OK**
    - Receitas de podcast: 3 raízes (`simple`, `interlude`, `split`) + variantes (`simple/title`, `simple/plus`, `interlude/cards`, `interlude/plain`, `split/cards`, `split/video`, `split/papel`); nomes antigos (`standard`, `split-cards`, `advanced-papel`...) são apelidos. Gaming: `gaming/split-uefn`. `clippia recipe [nome]` lista/resolve. Detalhes: `../00_contexto/architecture.indice.md` (seções "Receitas de podcast" e "Regras de receita")
    - Interlúdios via `recipe.json` → `interludes/1` items (stat-counter, quote-torn, photo-collage, headline-stack, timeline-ruler)
-   - **B-roll** (`simple/plus`): pré-voo bloqueia sem B-roll, com lacuna > 15 s ou B-roll > 2 s; slots sugeridos na mensagem (`edit/broll_slots.py`); `clippia download-asset --campaign <c> --clip C## --url <link> --start <s> --dur <s>` -> `cortes/C##/assets/` + `.meta.json` + `.frames.jpg` (ler a folha, preencher logos/IA/`lido_por`); `broll[].file` = nome do arquivo. PRD: `docs/prds/broll-momentos-prd.md`
+   - **B-roll** (`simple/plus`): pré-voo bloqueia sem B-roll, com lacuna > 15 s ou B-roll > 2 s; slots sugeridos na mensagem (`edit/broll_slots.py`); `clippia download-asset --campaign <c> --clip C## --url <link> --start <s> --dur <s>` -> `cortes/C##/assets/` + `_manifest/<arquivo>.meta.json` + `_manifest/<arquivo>.frames.jpg` (a pasta assets/ fica só com os vídeos) (ler a folha, preencher logos/IA/`lido_por`); `broll[].file` = nome do arquivo. PRD: `docs/prds/broll-momentos-prd.md`
    - Normalização loudness: **-14 LUFS** (todas receitas)
    - Versões `-a/-b` para comparar; sobrescrita na raiz do clipe não permitida
 
