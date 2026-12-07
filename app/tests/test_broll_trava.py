@@ -51,7 +51,7 @@ class BrollTrava(unittest.TestCase):
     def test_ignore_broll_so_libera_a_trava(self):
         for c in ("broll_lacuna", "broll_longo", "broll_no_gancho", "broll_na_emenda", "broll_obrigatorio", "broll_receita_sem_suporte"):
             self.assertIn(c, preflight.BROLL_TRAVA)
-        for c in ("broll_logo", "broll_ia", "broll_ausente"):
+        for c in ("broll_ia", "broll_ausente"):
             self.assertNotIn(c, preflight.BROLL_TRAVA)             # regras da campanha: nunca caem com --ignore-broll
 
     def test_receita_sem_broll_nao_checa(self):
@@ -84,12 +84,14 @@ class BrollFonte(unittest.TestCase):
         self.sidecar()
         self.assertEqual(self.codes(), [])
 
-    def test_logo_e_ia_sao_erro(self):
+    def test_logo_nao_bloqueia_mas_ia_sim(self):
+        self.sidecar(visual={"logos": ["Under Armour"]})
+        self.assertEqual(self.codes(), [])                       # regra de logo de B-roll removida (decisão do usuário)
         self.sidecar(visual={"logos": ["Under Armour"]}, defaults={"ia_gerado": True})
-        self.assertEqual(self.codes(), [("ERRO", "broll_logo"), ("ERRO", "broll_ia")])
+        self.assertEqual(self.codes(), [("ERRO", "broll_ia")])
 
     def test_nao_revisado_e_aviso(self):
-        self.sidecar(visual={"logos": None, "lido_por": ""}, defaults={"ia_gerado": None})
+        self.sidecar(visual={"lido_por": ""}, defaults={"ia_gerado": None})
         self.assertEqual(self.codes(), [("AVISO", "broll_nao_revisado")])
 
 
