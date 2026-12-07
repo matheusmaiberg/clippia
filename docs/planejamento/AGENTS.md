@@ -2,6 +2,17 @@
 
 > **Como usar:** Agente frio lê este arquivo → sabe em ≤2 reads onde ir para qualquer tarefa.
 > Máx 60 linhas. Sem conteúdo, só ponteiros.
+> **Regra de tokens:** leia o `.resumo.md`/índice ANTES do original; abra o original só com `Read offset/limit` na seção indicada.
+
+## Digests (arquivos > 40 KB — nunca ler inteiros)
+| Original | Leia antes |
+|---|---|
+| `app/ARCHITECTURE.md` (82 KB) | `00_contexto/architecture.indice.md` (seção → linhas) |
+| `06_swarm/plano-openrouter-multifase.md` (96 KB) | `06_swarm/plano-openrouter-multifase.resumo.md` |
+| `07_avancado/plano-avancado-clipe.md` (71 KB) | `07_avancado/plano-avancado-clipe.resumo.md` |
+| `04_edicao/processo-replicavel-A.md` / `-B.md` (46/41 KB) | `04_edicao/processo-replicavel-A.resumo.md` / `-B.resumo.md` |
+| `docs/prds/*.md` (~170 KB) | `docs/prds/prds.resumo.md` |
+| `_archive/` (`nome-prd.md`, superado pelo PRD unificado), `_inventory/` (`ICM-1A-inventory.md`, `ICM-1B-proposal.md`) | **Histórico, fora do caminho de leitura**: não ler para tarefa corrente; caminhos citados lá podem estar velhos |
 
 ## Por Tarefa (onde vou para X)
 
@@ -18,7 +29,9 @@
 | Usar ffmpeg-skill / remocn / hyperframes-cli | `08_ferramentas/CONTEXT.md` | Adapters, recipe.json engine, paridade SSIM, fallback internal |
 | Integrar branch feature | `09_branches/impact-index.md` | Matriz branch × arquivos/contratos; `objects/`, `verbs/` |
 | Workflow dev+use (CI, worktree, release) | `10_workflow/CONTEXT.md` | Main protegido, feature=stages, worktree isolado, tags release |
-| Validar links / grafo / índice | `_tools/links.py --graph`, `_tools/viz.py`, `_tools/index.py` | 0 broken links, grafo navegável, índice por papel/tags |
+| Criar receita nova | `04_edicao/CONTEXT.md` + `architecture.indice.md` (seções "Convenção de factory" e "Receitas de podcast") | `clippia recipe <nome>` mostra a resolvida |
+| Validar links / grafo / índice | `_tools/links.py --graph`, `_tools/indice_check.py`, `_tools/viz.py`, `_tools/index.py` | 0 broken links; linhas do `architecture.indice.md` batem com o original |
+| Economia de tokens / manutenção ICM | `../prds/icm-economia-tokens-prd.md` | Baseline, requisitos R1-R9, check anti-envelhecimento |
 
 ## Por Papel ICM (onde estão os arquivos)
 
@@ -33,7 +46,7 @@
 
 | Stage | Contract (CONTEXT.md) | Factories Principais | Products |
 |---|---|---|---|
-| 00 Contexto | `00_contexto/CONTEXT.md` | `elicitacao-fluxo-video.md`, `elicitacao-campanha-emiru.md` | `unified-reformulation-prd.md`, `mvr-reach-emiru.md` |
+| 00 Contexto | `00_contexto/CONTEXT.md` | `elicitacao-fluxo-video.md`, `elicitacao-campanha-emiru.md` | `../prds/unified-reformulation-prd.md`, `mvr-reach-emiru.md` |
 | 01 Extração | `01_extracao/CONTEXT.md` | `selecao-heuristica-ia.md`, `padroes-retencao.md`, `elicitacao-selecao-cards.md` | `auditoria-erros-selecao.md` |
 | 02 Exportação | `02_exportacao/CONTEXT.md` | — | `02-exportacao-editores.md` |
 | 03 Estilo | `03_estilo/CONTEXT.md` | `metas.json`, `marcas_bloqueadas.json`, `guia-de-estilo.md` | — |

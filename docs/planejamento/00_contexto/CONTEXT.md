@@ -5,7 +5,7 @@
 - `bruto/edited.mp4` — versão editada do episódio (se aplicável)
 - `documentos/fontes.yaml` — declaração de episódios da campanha (ids, arquivos, offsets)
 - `.clippia/campanha.json` — política da campanha (falantes, hashtags, marcas, regras, sinais, swarm)
-- `docs/planejamento/00_contexto/unified-reformulation-prd.md` — PRD diretor (RF-ICM-01, RF-ICM-02)
+- `docs/prds/unified-reformulation-prd.md` — PRD diretor (RF-ICM-01, RF-ICM-02); catálogo dos PRDs em `docs/prds/prds.resumo.md`
 
 ## Processo
 1. **Descoberta da campanha**: `Campaign.find` resolve alias/sufixo → pasta `C:\Users\mathe\Videos\Cortes\<influenciador>\<campanha>\`

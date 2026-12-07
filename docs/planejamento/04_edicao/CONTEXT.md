@@ -1,6 +1,8 @@
 # CONTEXT.md — Fluxo de Edição Assistida (04_edicao)
 
 ## Inputs
+- **Comandos (via skill `/clippia`):** `clippia clip --campaign <c> --id C## ... --recipe podcasts/split --preflight-only` → ler `_fontes/preflight.md` (`/clip-preflight`) → `clippia render --campaign <c> --spec <clip.json> --recipe <receita>` → `clippia clip-score --campaign <c> --clip C##`
+- Referência só para desenhar estilo/nível novo: `processo-replicavel-A.resumo.md`, `processo-replicavel-B.resumo.md` (não os originais de 46/41 KB)
 - `cortes/C##/_fontes/clip-*.json` — spec do clipe (id, start, end, score, motivo, palavras)
 - `cortes/C##/_fontes/moments.json` — momentos (schema `moments/1`)
 - `cortes/C##/_fontes/preflight.md` — storyboard do clipe (roteiro como espectador frio vê)
@@ -14,7 +16,7 @@
 3. **Estilo**: skill `/estudo-de-referencia` + `ref-add/analyze/style` → `guia-de-estilo.md` (shelf)
 4. **Edição**:
    - `preflight.md` = storyboard do clipe (roteiro como espectador frio vê); **render só depois do OK**
-   - Receita define stages: `split`, `standard`, `split-cards`, `split-video`, `standard-interludes`, `standard-cards`, `advanced-papel`, `gaming/split-uefn`
+   - Receitas de podcast: 3 raízes (`simple`, `interlude`, `split`) + variantes (`simple/title`, `simple/plus`, `interlude/cards`, `interlude/plain`, `split/cards`, `split/video`, `split/papel`); nomes antigos (`standard`, `split-cards`, `advanced-papel`...) são apelidos. Gaming: `gaming/split-uefn`. `clippia recipe [nome]` lista/resolve. Detalhes: `../00_contexto/architecture.indice.md` (seções "Receitas de podcast" e "Regras de receita")
    - Interlúdios via `recipe.json` → `interludes/1` items (stat-counter, quote-torn, photo-collage, headline-stack, timeline-ruler)
    - Normalização loudness: **-14 LUFS** (todas receitas)
    - Versões `-a/-b` para comparar; sobrescrita na raiz do clipe não permitida
@@ -28,11 +30,11 @@
 
 ## Check
 - **Pré-voo obrigatório**: `clippia render --spec ... --preflight-only` → `preflight.md` gerado
-  - Leitura fria responde 7 perguntas: gancho cumpre? sujeito claro? imagem negativa? conhecimento prévio? marca/IA/japonês? texto inglês? duração 20-60s?
+  - Leitura fria responde 7 perguntas: gancho cumpre? sujeito claro? imagem negativa? conhecimento prévio? marca/IA/japonês? texto inglês? duração 25-60 s (`core/contracts.py::DUR_MIN/DUR_MAX`)?
   - **ERRO bloqueia render**; `--ignore-preflight` só com decisão explícita do usuário
 - **Pós-render**:
   - `clip-audit` → 0 ERRO (AVISOs permitidos: `sem_janela_camera`, `interludio_colado`, `interludio_linha_fora`)
-  - `clip-score` ≥ threshold da campanha (lufs_i alvo -14±1, wpm 160-330, dur_s 20-45, hook_features_min ≥1)
+  - `clip-score` ≥ threshold da campanha (lufs_i alvo -14±1, wpm 160-330, hook_features_min ≥1; `dur_s` 20-45 é meta de estilo de `03_estilo/metas.json` e só gera aviso — a janela oficial do corte é 25-60 s)
   - `compliance.text_findings` → 0 `rotulo_nao_ingles`, 0 `marca_bloqueada`, 0 `ia_gerada`, 0 `japones`
 - Corte estendido (≥4 trechos e ≥40s) sem `phases` → ERRO `fases_obrigatorias`
 - `python docs/planejamento/_tools/links.py --graph` → links válidos para receitas, guia, preflight

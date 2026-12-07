@@ -1,7 +1,7 @@
 # PRD — Face tracking (enquadramento 9:16 que segue o rosto)
 
 **Arquivo:** `docs/prds/face-tracking-prd.md`  
-**Status:** proposto — aguardando OK do usuário  
+**Status:** v0 e v1 implementados (verificado no código em 2026-12-06: `app/factories/vision/track.py` contrato `track/1`, comando `clippia track`, `edit/graph.py::track_expr`, `tracking` ligado só em `podcasts/simple/plus`, testes `test_track.py`/`test_graph_track.py`); v2 (reuso em split/standard, preset "calmo") pendente. Estado vigente: seção "Face tracking" de `app/ARCHITECTURE.md`.  
 **Objetivo:** O recorte 9:16 tirado de uma fonte 16:9 acompanha o rosto (nariz) do falante quadro a quadro, sem tremer e sem enjoar, como no CapCut. Entra primeiro como opção `tracking.enabled` da receita lab `podcasts/simple-plus`; depois vira peça reutilizável pelas outras receitas (incluindo a metade de cima dos layouts split).
 
 Legenda das marcações: **[V]** = *verificado* (evidência: arquivo:linha ou medição feita para este PRD); **[H]** = *hipótese* (precisa ser confirmada na implementação).

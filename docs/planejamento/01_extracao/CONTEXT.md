@@ -32,7 +32,7 @@
    - Início: começo de frase/segmento − 0.15–0.3 s
    - Fim: fim da última palavra + 0.3–0.6 s
    - Ajustar ao silêncio mais próximo (±1 s)
-   - Validar: duração 20–60 s; sem sobrepor cortes manuais; começo/fim em silêncio
+   - Validar: duração 25–60 s (`app/core/contracts.py::DUR_MIN/DUR_MAX`); sem sobrepor cortes manuais; começo/fim em silêncio
 7. **Saídas para revisão**:
    - `transcricao/candidatos.md` (ranking, ganchos, tempos, motivos)
    - `transcricao/candidatos.csv` (start, end, label) e/ou `.llc` novo para LosslessCut

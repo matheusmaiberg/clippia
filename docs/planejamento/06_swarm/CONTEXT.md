@@ -7,7 +7,13 @@
 - `docs/planejamento/03_estilo/guia-de-estilo.md` — shelf (medianas + qualitativo)
 - `docs/planejamento/05_interludios/catalogo.md` + `tipos/*.md` — catálogo interlúdios
 - `docs/planejamento/06_swarm/openrouter-modelos-free.md` — catálogo 10 modelos free (snapshot 2026-12-02)
-- `docs/planejamento/06_swarm/plano-openrouter-multifase.md` — 17 factories em 5 camadas, roteador free, 12 fatias
+- `plano-openrouter-multifase.resumo.md` — digest do plano de 96 KB (leia o digest, não o plano)
+
+## Como rodar (fonte de verdade: `app/ARCHITECTURE.md`, seções "IA - passo 2" a "IA - seleção v3" e "IA - SEO"; linhas no índice `../00_contexto/architecture.indice.md`)
+- `clippia swarm-run --campaign <c>` → para no portão do `critic` (grava `<fase>.gate.md`) → `clippia swarm-status` → `clippia swarm-approve critic [--ids k001,...]` → `clippia swarm-make --campaign <c> [--clips C01,C02] [--render]` → `clippia swarm-post --campaign <c> --clip C##`.
+- Artefatos reais: `.clippia/runs/<data>_swarm/<fase>.json` (`swarm_phase/1`, retomável por `input_sha1`); saída `runs/<data>_swarm/moments.json` (`moments/1`) → `clippia clip --run <data>_swarm --moment m001`.
+- Rascunho da IA ainda exige `/clip-preflight` e OK do usuário antes de renderizar. Só modelos `:free`; custo = requisições (`--session-limit`), não US$.
+- Atenção: os nomes de modelo, `budget_usd` e `swarm-run.json` abaixo vêm do esboço ICM e não foram conferidos com o código; em conflito, vale o ARCHITECTURE.
 
 ## Processo (10 fases, contratos `swarm/1`)
 1. **episode_map** — mapeia episódio: falantes, tópicos, estrutura, ganchos candidatos
@@ -23,7 +29,7 @@
 
 ## Roteador de Modelos (OpenRouter :free)
 - Cada fase usa modelo otimizado: `episode_map` → `qwen2.5-72b-instruct:free`, `finder` → `llama-3.3-70b-instruct:free`, `critic` → `nemotron-3-ultra:free`, `creator` → `deepseek-r1:free`, etc.
-- Roteador em `plano-openrouter-multifase.md` (17 factories, 5 camadas, 12 fatias, benchmark 33 chamadas)
+- Roteador: `routing.json` por capacidade (resumo em `plano-openrouter-multifase.resumo.md`)
 - Budget por campanha em `.clippia/campanha.json` → `swarm.budget_usd`
 
 ## Outputs
