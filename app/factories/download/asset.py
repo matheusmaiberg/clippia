@@ -39,9 +39,18 @@ def assets_dir(c: Campaign, clip: str) -> Path:
     return c.cortes / validar_clip(clip) / settings().naming.clipes["assets"]
 
 
-def sheet(video: Path, out: Path, runner: Callable = subprocess.run) -> bool:
-    """Folha de quadros (1/s, 6 colunas) para quem revisa ler o que aparece e se há logo. Falha = sem folha, não derruba o download."""
-    r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", "fps=1,scale=320:-1,tile=6x4", "-frames:v", "1", str(out)],
+def sheet_grid(dur_s: float | None, max_cols: int = 6) -> tuple[int, int, int]:
+    """(colunas, linhas, quadros) de uma folha de 1 quadro/s sem faixa preta sobrando: só as linhas necessárias."""
+    n = max(1, min(int(round(dur_s)) if dur_s else 24, 24))
+    cols = min(n, max_cols)
+    return cols, -(-n // cols), n
+
+
+def sheet(video: Path, out: Path, runner: Callable = subprocess.run, dur_s: float | None = None) -> bool:
+    """Folha de quadros (1/s) para quem revisa ler o que aparece e se há logo, com a grade do tamanho do trecho (sem faixa preta). Altura 400 px por quadro
+    (legível em vertical). Falha = sem folha, não derruba o download."""
+    cols, rows, n = sheet_grid(dur_s)
+    r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", f"fps=1,scale=-2:400,tile={cols}x{rows}", "-frames:v", "1", str(out)],
                capture_output=True, text=True, timeout=120)
     return r.returncode == 0 and out.exists()
 
@@ -79,6 +88,6 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     real = AM.probe(final)
     sha1 = sha1_file(final)
     fr = Path(str(final) + ".frames.jpg")
-    sheet(final, fr, runner)
+    sheet(final, fr, runner, real.get("duracao_s"))
     AMeta.save(final, build_meta(url, res.info, start, dur, real, sha1, note))
     return {"arquivo": final, "dur_s": real.get("duracao_s"), "sheet": fr, "sidecar": AMeta.sidecar(final)}

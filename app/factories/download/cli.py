@@ -6,7 +6,7 @@ from __future__ import annotations
 def cmd_download_episode(a) -> None:
     from core.paths import Campaign
     from .episode import download_episode
-    r = download_episode(Campaign.find(a.campaign), a.url, a.arquivo, max_height=a.max_height)
+    r = download_episode(Campaign.find(a.campaign), a.url, a.arquivo, max_res=a.max_res)
     print(f"episódio baixado: {r['arquivo']}\n  título: {r['titulo']} | canal: {r['canal']} | id: {r['id']}")
     print(f"  declare em documentos/fontes.yaml:  fontes:\n    <id>:\n      arquivo: {r['arquivo'].name}\n      offset_s: 0\n      tipo: download")
 
@@ -26,7 +26,7 @@ def register(sub) -> None:
     sp.add_argument("--campaign", required=True)
     sp.add_argument("--url", required=True)
     sp.add_argument("--arquivo", default="", help="só o NOME do arquivo (padrão: settings/naming.yaml fontes.download)")
-    sp.add_argument("--max-height", type=int, default=1080)
+    sp.add_argument("--max-res", type=int, default=1080, help="lado menor máximo em px (vertical 1080x1920 = 1080)")
     sp.set_defaults(fn=cmd_download_episode)
     sp = sub.add_parser("download-asset", help="baixa o trecho de um vídeo como B-roll para cortes/C##/assets/ (+ sidecar e folha de quadros)")
     sp.add_argument("--campaign", required=True)
