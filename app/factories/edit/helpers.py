@@ -53,6 +53,10 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     fs += preflight.camera_findings(segs_t, spec.get("cameras", []), cams.exists())
     fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur)
     fs += preflight.broll_findings(spec, recipe, tl.final_dur)
+    if recipe.get("broll", {}).get("enabled") and spec.get("broll"):
+        from .render import output_root, resolve_broll_file
+        clip_dir = output_root(out_dir)
+        fs += preflight.broll_source_findings(spec, lambda n: resolve_broll_file(n, c, clip_dir))
     wav = c.transcricao / "audio" / f"{spec.get('episode', 'episodio')}.wav"
     if wav.exists():
         from factories.edit import seams

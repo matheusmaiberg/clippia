@@ -93,7 +93,7 @@ def load() -> Settings:
     )
     n = NamingCfg(
         fontes=_mapa(naming, "fontes", ("download", "exportado")),
-        clipes=_mapa(naming, "clipes", ("prefixo", "metadados")),
+        clipes=_mapa(naming, "clipes", ("prefixo", "metadados", "assets")),
         documentos=_mapa(naming, "documentos", ("regras", "fontes")),
     )
     c = CampaignsCfg(aliases=_mapa(campaigns, "aliases", ()))

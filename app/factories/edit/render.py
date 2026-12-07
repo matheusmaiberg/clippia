@@ -527,7 +527,15 @@ def trim_alpha(src: Path, dst: Path) -> Path:
     return dst
 
 
-def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign) -> tuple[list[dict], dict | None, list[str]]:
+def resolve_broll_file(name: str, c: Campaign, clip_dir: Path | None) -> Path:
+    """Nome simples (sem pasta, sem {chave}, sem drive) = `<clipe>/assets/<nome>`; absoluto e `{assets}`/`{identity}` seguem como estão. Sem fallback."""
+    p = Path(name)
+    if clip_dir is not None and p.name == name and "{" not in name:
+        return clip_dir / settings().naming.clipes["assets"] / name
+    return recipe_mod.resolve_path(name, c)
+
+
+def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | None = None) -> tuple[list[dict], dict | None, list[str]]:
     """B-roll (`spec.broll`) e trilha (`spec.music`): só valem se a receita liga (`broll.enabled` / `music.enabled`); senão viram aviso e são ignorados.
     Arquivos de B-roll e trilha são externos (nunca gerados por IA); caminhos aceitam {assets}/{identity} ou absolutos."""
     warns: list[str] = []
@@ -537,7 +545,7 @@ def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign) -> tuple[list[dict
             warns.append(f"receita {recipe.get('name')} não liga broll: {len(spec['broll'])} B-roll(s) do clip.json ignorados")
         else:
             for b in spec["broll"]:
-                f = recipe_mod.resolve_path(b["file"], c)
+                f = resolve_broll_file(b["file"], c, clip_dir)
                 if not f.exists():
                     raise SystemExit(f"B-roll ausente: {f}")
                 if not (0 <= b["start"] < b["end"] <= tl.final_dur + 1e-6):
@@ -693,7 +701,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
         sfx = sfx + bus_sfx
         if ometa.get("nivel_entregue") != "N2":
             warns.append(f"interlúdios caíram para {ometa['nivel_entregue']}: {ometa.get('erro', '')[:120]}")
-    broll, music, wx = resolve_extras(spec, recipe, tl, c)
+    broll, music, wx = resolve_extras(spec, recipe, tl, c, output_root(out_dir))
     warns += wx
     trk, wtrk = resolve_track(c, spec, recipe, tl, src, fonts, rn)
     warns += wtrk

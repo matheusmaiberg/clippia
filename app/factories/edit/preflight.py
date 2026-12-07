@@ -441,22 +441,72 @@ def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, f
 
 
 BROLL_CADA_S = 15.0
+BROLL_MAX_S = 2.0           # teto de cada B-roll na tela
+BROLL_TOL_S = 0.05
+
+
+def broll_min(final_dur: float) -> int:
+    """Mínimo de B-rolls: 1 a cada 15 s do clipe final (arredonda para baixo), nunca menos de 1."""
+    return max(1, int(final_dur // BROLL_CADA_S))
+
+
+def _instrucao_ia(c_hint: str, falta: int, final_dur: float) -> str:
+    return (f"INSTRUÇÃO PARA A IA (faltam {falta}): (1) `clippia broll-moments --campaign <c> --spec <clip.json>` lista os momentos com pessoa citada ou evento; "
+            f"(2) para cada slot escolhido, `clippia download-asset --campaign <c> --clip {c_hint} --url <link> --start <s> --dur <s do trecho, <= {BROLL_MAX_S:g}+folga> --note \"o que aparece\"`; "
+            "(3) leia a folha de quadros `<arquivo>.frames.jpg` e preencha o sidecar (visual.logos, visual.tags, defaults.ia_gerado, visual.lido_por); "
+            f"(4) acrescente em `broll` do clip.json {{file, start, end (<= {BROLL_MAX_S:g} s), src_start}}; (5) rode `--preflight-only` de novo. Não renderize antes.")
 
 
 def broll_findings(spec: dict, recipe: dict, final_dur: float) -> list[dict]:
-    """Trava de B-roll: receita que liga `broll.enabled` exige ao menos 1 B-roll no clip.json (ERRO `broll_obrigatorio`) e recomenda 1 a cada
-    15 s do clipe final (AVISO `broll_densidade`). Receita sem broll ligado não é checada."""
+    """Trava de B-roll (só receita com `broll.enabled`): ERRO `broll_obrigatorio` (0) e `broll_densidade` (< 1 a cada 15 s), com instrução à IA;
+    ERRO `broll_longo` (cada B-roll <= 2 s na tela)."""
     if not recipe.get("broll", {}).get("enabled"):
         return []
-    n = len(spec.get("broll") or [])
-    if n == 0:
-        return [{"nivel": "ERRO", "codigo": "broll_obrigatorio", "t": 0.0,
-                 "msg": f"a receita pede B-roll e o clip.json não tem nenhum: adicione ao menos 1 em `broll` (arquivo em cortes/C##/assets/); recomendado {max(1, math.ceil(final_dur / BROLL_CADA_S))} para {final_dur:.0f}s"}]
-    want = max(1, math.ceil(final_dur / BROLL_CADA_S))
-    if n < want:
-        return [{"nivel": "AVISO", "codigo": "broll_densidade", "t": 0.0,
-                 "msg": f"{n} B-roll(s) em {final_dur:.0f}s: o recomendado é 1 a cada {BROLL_CADA_S:.0f}s (mínimo {want})"}]
-    return []
+    items = spec.get("broll") or []
+    want = broll_min(final_dur)
+    cid = spec.get("id", "C##")
+    out: list[dict] = []
+    if not items:
+        out.append({"nivel": "ERRO", "codigo": "broll_obrigatorio", "t": 0.0,
+                    "msg": f"BLOQUEADO: a receita pede B-roll e o clip.json não tem nenhum (mínimo {want} em {final_dur:.0f}s). " + _instrucao_ia(cid, want, final_dur)})
+    elif len(items) < want:
+        out.append({"nivel": "ERRO", "codigo": "broll_densidade", "t": 0.0,
+                    "msg": f"BLOQUEADO: {len(items)} B-roll(s) em {final_dur:.0f}s; o mínimo é {want} (1 a cada {BROLL_CADA_S:g} s). " + _instrucao_ia(cid, want - len(items), final_dur)})
+    for b in items:
+        d = float(b.get("end", 0)) - float(b.get("start", 0))
+        if d > BROLL_MAX_S + BROLL_TOL_S:
+            out.append({"nivel": "ERRO", "codigo": "broll_longo", "t": float(b.get("start", 0)),
+                        "msg": f"B-roll {b.get('start')}-{b.get('end')}s dura {d:.2f}s; o teto é {BROLL_MAX_S:g}s (corte o `end`)"})
+    return out
+
+
+def broll_source_findings(spec: dict, resolve) -> list[dict]:
+    """Fonte de cada B-roll (sidecar `video-meta/1` ao lado do arquivo; `resolve(nome) -> Path`). ERRO: arquivo ausente, logo visível, IA.
+    AVISO: sem sidecar ou não revisado (logos/ia_gerado nulos, lido_por vazio), nota de risco em `visual.sensivel`. Não existe detector automático de logo."""
+    import json
+    out: list[dict] = []
+    for b in spec.get("broll") or []:
+        f = resolve(b["file"])
+        t = float(b.get("start", 0))
+        if not f.exists():
+            out.append({"nivel": "ERRO", "codigo": "broll_ausente", "t": t, "msg": f"arquivo de B-roll não existe: {f}"})
+            continue
+        sc = Path(str(f) + ".meta.json")
+        if not sc.exists():
+            out.append({"nivel": "AVISO", "codigo": "broll_sem_manifesto", "t": t, "msg": f"B-roll {f.name} sem sidecar .meta.json (use `clippia download-asset`)"})
+            continue
+        m = json.loads(sc.read_text(encoding="utf-8-sig"))
+        v, df = m.get("visual") or {}, m.get("defaults") or {}
+        if v.get("logos"):
+            out.append({"nivel": "ERRO", "codigo": "broll_logo", "t": t, "msg": f"B-roll {f.name} tem logo visível ({v['logos']}): a campanha só permite o logo da Double Coverage"})
+        if df.get("ia_gerado") is True:
+            out.append({"nivel": "ERRO", "codigo": "broll_ia", "t": t, "msg": f"B-roll {f.name} marcado como gerado por IA: proibido na campanha"})
+        if v.get("logos") is None or df.get("ia_gerado") is None or not v.get("lido_por"):
+            out.append({"nivel": "AVISO", "codigo": "broll_nao_revisado", "t": t,
+                        "msg": f"B-roll {f.name} não revisado: leia {f.name}.frames.jpg e preencha visual.logos, defaults.ia_gerado e visual.lido_por"})
+        if v.get("sensivel"):
+            out.append({"nivel": "AVISO", "codigo": "broll_sensivel", "t": t, "msg": f"B-roll {f.name}: {v['sensivel']}"})
+    return out
 
 
 # ---------------------------------------------------------------- nível avançado (receita com overlay HyperFrames)

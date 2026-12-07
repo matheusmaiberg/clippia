@@ -46,7 +46,7 @@ def write_settings(root, saida, legado, aliases=None):
     (root / "naming.yaml").write_text(yaml.safe_dump({
         "schema": "clippia/naming/1",
         "fontes": {"download": "raw.mp4", "exportado": "edited.mp4"},
-        "clipes": {"prefixo": "C", "metadados": "_fontes"},
+        "clipes": {"prefixo": "C", "metadados": "_fontes", "assets": "assets"},
         "documentos": {"regras": "REGRAS.md", "fontes": "fontes.yaml"},
     }), encoding="utf-8")
     (root / "campaigns.yaml").write_text(yaml.safe_dump({
