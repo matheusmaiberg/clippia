@@ -100,7 +100,7 @@ def cmd_track(a) -> None:
     T.plot(doc, read_json(cache), metadados / f"{rn}.track.png")
     T.sheet(doc, src, metadados / f"{rn}.track-sheet.jpg")
     m = doc["metricas"]
-    print(f"{a.clip}: {m['blocos']} blocos, {len(doc['chaves'])} chaves, detecção {m['deteccao']:.0%}, nariz no terço central {m['terco_central']:.0%}, "
+    print(f"{a.clip}: {m['blocos']} blocos, {len(doc['chaves'])} chaves, detecção {m['deteccao']:.0%}, nariz no terço central {m['terco_central']:.0%}, EC {m.get('ec') if m.get('ec') is None else format(m['ec'], '.2%')}, "
           f"vel p95 {m['vel_p95_px_fonte']} px/frame -> {out}")
     for w in doc["avisos"]:
         print("  aviso:", w)

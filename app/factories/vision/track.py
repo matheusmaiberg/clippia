@@ -19,6 +19,7 @@ from core.atomicio import read_json, write_json
 from .ports import FaceDetector
 
 SCHEMA = "track/1"
+ALGO = 2    # muda quando a conta das chaves muda (degrau no meio do frame, filtro de falso positivo): invalida track.json antigo
 SAMPLE_W, SAMPLE_H = 640, 360
 DEFAULTS = {
     "enabled": False, "detector": "mediapipe-blaze-full", "alvo": "nariz", "amostra_fps": 0,
@@ -145,6 +146,44 @@ def choose_face(rows: list[list[dict]], min_score: float, salto_px: float) -> tu
     return out, (multi / len(rows) if rows else 0.0)
 
 
+def filter_false_positives(ts: np.ndarray, rows: list[list[dict]], cuts: list[float], min_score: float,
+                           janela_px: float, min_run: int = 3) -> tuple[list[list[dict]], int]:
+    """Tira caixas que não são rosto: largura fora de 0,5-2x a mediana do plano (trecho entre cortes) ou que não persistem
+    `min_run`+ frames quase na mesma posição (±0,15·janela). Rostos abaixo de `min_score` passam intactos (o `choose_face` já os ignora).
+    -> (rows filtradas, nº de caixas removidas). Trechos com menos de `min_run` frames não são filtrados."""
+    n = len(rows)
+    if n < min_run:
+        return rows, 0
+    tol = 0.15 * janela_px
+    bounds = sorted({0, n} | {int(np.searchsorted(ts, c)) for c in cuts if ts[0] < c < ts[-1]})
+    keep = [[True] * len(r) for r in rows]
+    for a, b in zip(bounds, bounds[1:]):
+        ws = [f["w"] for r in rows[a:b] for f in r if f["score"] >= min_score]
+        med = float(np.median(ws)) if ws else 0.0
+
+        def chain(i: int, j: int, step: int) -> int:
+            cur, k, run = rows[i][j]["nx"], i + step, 0
+            while a <= k < b:
+                near = [f for f in rows[k] if f["score"] >= min_score and abs(f["nx"] - cur) <= tol]
+                if not near:
+                    break
+                cur = min(near, key=lambda f: abs(f["nx"] - cur))["nx"]
+                run += 1
+                k += step
+            return run
+
+        for i in range(a, b):
+            for j, f in enumerate(rows[i]):
+                if f["score"] < min_score:
+                    continue
+                if med and not (0.5 * med <= f["w"] <= 2.0 * med):
+                    keep[i][j] = False
+                elif b - a >= min_run and 1 + chain(i, j, -1) + chain(i, j, 1) < min_run:
+                    keep[i][j] = False
+    removed = sum(1 for r in keep for k in r if not k)
+    return [[f for f, k in zip(r, kk) if k] for r, kk in zip(rows, keep)], removed
+
+
 def split_blocks(ts: list[float], cuts: list[float], jumps: list[int]) -> list[tuple[int, int]]:
     """Índices [a, b) de cada bloco: cortem em cada tempo de `cuts` e em cada índice de `jumps` (salto grande do rosto)."""
     idx = {0, len(ts)}
@@ -200,11 +239,22 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
     avisos: list[str] = []
     nose_all: list[float] = []
     traj_all: list[float] = []
-    for (s0, s1), off, seg, cuts in zip(segments, offsets, detect_rows, cuts_by_seg):
-        ts = np.asarray(seg["t"], dtype=float)
+    box_cx: list[float] = []
+    box_w: list[float] = []
+    starts: list[int] = []
+    cnt = {"fallback_frames": 0, "sem_rosto_preenchido": 0, "falso_positivo": 0}
+    meio = 0.5 / fps                                         # degrau no meio do intervalo entre frames: o frame do corte nunca cai no lado errado
+    nseg = len(segments)
+    for si, ((s0, s1), off, seg, cuts) in enumerate(zip(segments, offsets, detect_rows, cuts_by_seg)):
+        keep_n = int(np.sum(np.asarray(seg["t"], dtype=float) < s1 - 1e-6))   # o detector devolve frames além do fim do trecho (t > s1)
+        ts = np.asarray(seg["t"][:keep_n], dtype=float)
         if not len(ts):
             continue
-        chosen, multi = choose_face(seg["faces"], float(p["min_score"]), float(p["salto_frac"]) * src_w)
+        faces_seg, fp = filter_false_positives(ts, seg["faces"][:keep_n], cuts, float(p["min_score"]), janela_px)
+        cnt["falso_positivo"] += fp
+        if fp:
+            avisos.append(f"tracking_falso_positivo: {fp} caixa(s) descartada(s) em {ts[0]:.2f}-{ts[-1]:.2f}s (largura fora do plano ou sem persistência)")
+        chosen, multi = choose_face(faces_seg, float(p["min_score"]), float(p["salto_frac"]) * src_w)
         nx = np.array([f["nx"] if f else np.nan for f in chosen], dtype=float)
         jumps = [i for i in range(1, len(nx)) if not np.isnan(nx[i]) and not np.isnan(nx[i - 1])
                  and abs(nx[i] - nx[i - 1]) > float(p["salto_frac"]) * src_w]
@@ -232,14 +282,25 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
             elif t_end - bt[0] < 0.2:
                 avisos.append(f"tracking_bloco_curto: {bt[0]:.2f}-{t_end:.2f}s ({t_end - bt[0]:.2f}s): flash de plano?")
             kept = rdp(bt, traj, float(p["rdp_eps_px"]))
+            ini = meio if (si > 0 or a > 0) else 0.0         # só o início/fim do CLIPE ficam no tempo exato
+            fim = meio if (si < nseg - 1 or b < len(ts)) else 0.0
             for i in kept:
-                keys.append([round(off + float(bt[i]) - s0, 4), round(float(traj[i]), 2)])
-            keys.append([round(off + t_end - s0, 4), round(float(traj[-1]), 2)])
+                keys.append([round(off + float(bt[i]) - s0 - (ini if i == 0 else 0.0), 4), round(float(traj[i]), 2)])
+            keys.append([round(off + t_end - s0 - fim, 4), round(float(traj[-1]), 2)])
             blocos.append({"de": round(float(bt[0]), 3), "ate": round(t_end, 3), "origem": origem, "deteccao": round(det, 3)})
+            starts.append(len(traj_all))
             nose_all += [v for v in bx]
             traj_all += list(traj)
-    return {"chaves": _dedupe(keys), "blocos": blocos, "avisos": avisos,
-            "metricas": metrics(np.array(nose_all), np.array(traj_all), fps, janela_px, blocos)}
+            for f in chosen[a:b]:
+                box_cx.append(float(f.get("cx", f["nx"])) if f and origem == "rosto" else np.nan)
+                box_w.append(float(f["w"]) if f and origem == "rosto" else np.nan)
+            if origem == "rosto":
+                cnt["sem_rosto_preenchido"] += int(np.isnan(bx).sum())
+            else:
+                cnt["fallback_frames"] += len(bx)
+    res = metrics(np.array(nose_all), np.array(traj_all), fps, janela_px, blocos, starts)
+    res.update(ec_metrics(np.array(box_cx), np.array(box_w), np.array(traj_all), janela_px, starts, cnt))
+    return {"chaves": _monotonic(_dedupe(keys)), "blocos": blocos, "avisos": avisos, "metricas": res}
 
 
 def _dedupe(keys: list[list[float]]) -> list[list[float]]:
@@ -251,11 +312,43 @@ def _dedupe(keys: list[list[float]]) -> list[list[float]]:
     return out
 
 
-def metrics(nose: np.ndarray, traj: np.ndarray, fps: float, janela_px: float, blocos: list[dict]) -> dict:
+def _monotonic(keys: list[list[float]]) -> list[list[float]]:
+    """Garante t não decrescente (o `track_expr` descarta pares invertidos). Inversões vêm de arredondamento (1e-4) nas costuras."""
+    out: list[list[float]] = []
+    for t, x in keys:
+        out.append([max(t, out[-1][0]) if out else t, x])
+    return out
+
+
+def ec_metrics(box_cx: np.ndarray, box_w: np.ndarray, traj: np.ndarray, janela_px: float, starts: list[int], cnt: dict) -> dict:
+    """Enquadramento correto (EC) automático, só nos frames com rosto em bloco `rosto`: ≥ 90 % da caixa dentro da janela 9:16 e
+    centro da caixa a ≤ janela/4 do centro do quadro. Referência = a própria detecção (circular nos erros do detector).
+    A identidade (o rosto certo) não é medida aqui. `erro_corte` = falhas nos 2 primeiros frames de um bloco."""
+    ok = ~np.isnan(box_cx)
+    if not ok.any():
+        return {"ec": None, "ec_frames": 0, "ec_por_causa": {"erro_corte": 0, "erro_borda": 0, "erro_descentrado": 0, **cnt}}
+    l, r = box_cx - box_w / 2, box_cx + box_w / 2
+    dentro = (np.minimum(r, traj + janela_px / 2) - np.maximum(l, traj - janela_px / 2)) / np.where(ok, box_w, 1)
+    f_borda = ok & (dentro < 0.9)
+    f_centro = ok & (np.abs(box_cx - traj) > janela_px / 4)
+    ruim = f_borda | f_centro
+    perto = np.zeros(len(traj), bool)
+    for s in starts:
+        perto[s:s + 2] = True
+    n = int(ok.sum())
+    return {"ec": round(float(1 - ruim.sum() / n), 4), "ec_frames": n,
+            "ec_por_causa": {"erro_corte": int((ruim & perto).sum()), "erro_borda": int((f_borda & ~perto).sum()),
+                             "erro_descentrado": int((f_centro & ~f_borda & ~perto).sum()), **cnt}}
+
+
+def metrics(nose: np.ndarray, traj: np.ndarray, fps: float, janela_px: float, blocos: list[dict], starts: list[int] | None = None) -> dict:
     if not len(traj):
         return {}
     v = np.abs(np.diff(traj))                                # px da FONTE por frame (≈ 1,8x isso em px de saída)
-    v = v[v < janela_px / 2]                                 # degraus de corte entre blocos não contam como velocidade
+    if starts is not None:                                   # degraus entre blocos (corte/costura) saem pelo ÍNDICE, não por limiar de px
+        v = np.delete(v, [s - 1 for s in starts if 0 < s <= len(v)])
+    else:
+        v = v[v < janela_px / 2]
     acc = np.abs(np.diff(v)) if len(v) > 1 else np.array([0.0])
     ok = ~np.isnan(nose)
     terco = float(np.mean(np.abs(nose[ok] - traj[ok]) <= janela_px / 6)) if ok.any() else 0.0
@@ -329,7 +422,7 @@ def track_for_clip(c, spec: dict, recipe: dict, src: Path, tl, out_json: Path, f
     default_cx = float(recipe.get("framing", {}).get("default_cx", pr["w"] / 2))
     cams = spec.get("cameras", [])
     chave = hashlib.sha1(json.dumps([_cache_key(src, segs, p["detector"]), p, [round(float(x), 3) for s in segs for x in s],
-                                     cams, default_cx, SCHEMA], sort_keys=True).encode()).hexdigest()
+                                     cams, default_cx, SCHEMA, ALGO], sort_keys=True).encode()).hexdigest()
     if not force and out_json.exists():
         try:
             old = read_json(out_json)

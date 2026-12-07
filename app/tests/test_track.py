@@ -109,6 +109,37 @@ class Blocos(unittest.TestCase):
         self.assertEqual(r["blocos"][0]["origem"], "camera")
         self.assertTrue(any("tracking_multirosto" in a for a in r["avisos"]))
 
+    def test_degrau_de_bloco_nao_entra_na_vel_max(self):
+        r = self._run([600.0] * 48 + [1200.0] * 48, cuts=[10.0 + 48 / FPS])
+        self.assertLess(r["metricas"]["vel_max_px_fonte"], 5.0)
+
+    def test_degrau_no_meio_do_frame_do_corte(self):
+        r = self._run([600.0] * 48 + [1200.0] * 48, cuts=[10.0 + 48 / FPS])
+        t_corte = 48 / FPS                                   # frame 48 é o 1º do novo plano
+        self.assertTrue(any(abs(k[0] - (t_corte - 0.5 / FPS)) < 1e-3 and abs(k[1] - 1200) < 1 for k in r["chaves"]))
+        self.assertTrue(any(abs(k[0] - (t_corte - 0.5 / FPS)) < 1e-3 and abs(k[1] - 600) < 1 for k in r["chaves"]))
+
+    def test_chaves_monotonicas_e_frames_alem_do_trecho_descartados(self):
+        seg = self._seg([800.0] * 50)                        # 50 frames, mas o trecho só tem 48 (t < s1)
+        r = T.compute_keys([seg], [(10.0, 10.0 + 48 / FPS)], [0.0], FPS, 1920.0, 607.5, 960.0, P, [[]])
+        ts = [k[0] for k in r["chaves"]]
+        self.assertEqual(ts, sorted(ts))
+        self.assertLessEqual(max(ts), 48 / FPS + 1e-6)
+
+    def test_ec_alto_com_rosto_centrado_e_baixo_com_rosto_fora(self):
+        r = self._run([960.0] * 48)
+        self.assertEqual(r["metricas"]["ec"], 1.0)
+        self.assertIn("erro_corte", r["metricas"]["ec_por_causa"])
+
+    def test_falso_positivo_caixa_estatica_larga_e_descartada(self):
+        seg = self._seg([800.0] * 48)
+        for i, f in enumerate(seg["faces"]):
+            f.append({"score": 0.95, "nx": 300.0 + (40 if i % 2 else -300) * (i % 5), "w": 600.0})   # logo grande e instável
+        r = T.compute_keys([seg], [(10.0, 12.0)], [0.0], FPS, 1920.0, 607.5, 960.0, P, [[]])
+        self.assertEqual(r["blocos"][0]["origem"], "rosto")
+        self.assertGreater(r["metricas"]["ec_por_causa"]["falso_positivo"], 0)
+        self.assertTrue(all(abs(k[1] - 800) < 5 for k in r["chaves"]))
+
     def test_determinismo(self):
         xs = list(800 + 40 * np.sin(np.arange(96) / 9))
         self.assertEqual(self._run(xs), self._run(xs))
