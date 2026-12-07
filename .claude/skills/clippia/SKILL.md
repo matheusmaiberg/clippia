@@ -44,6 +44,8 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 | Medir clipe pronto | `clippia clip-score --campaign <c> --clip C## [--all]` → depois pedir avaliação do usuário |
 | Ajustar emendas | `clippia seams --campaign <c> --clip C##` |
 | Biblioteca de elementos | `clippia assets-scan` · `assets-check` · `assets-find` · `assets-fetch` |
+| Baixar B-roll de um clipe | `clippia download-asset --campaign <c> --clip C## --url <link> --start <s> --dur <s> --note "o que aparece"` → `cortes/C##/assets/` + `.meta.json` + `.frames.jpg` (ler a folha, preencher `visual.logos`, `defaults.ia_gerado`, `visual.lido_por`; B-roll: ≤ 2 s na tela, 1 a cada 15 s no mínimo; o pré-voo lista os slots) |
+| Baixar o episódio | `clippia download-episode --campaign <c> --url <link>` → `bruto/` (só por pedido explícito do usuário) |
 | Referências de estilo | `clippia ref-add <url> --slug x` · `ref-analyze x` · `ref-style` |
 | IA (só modelos `:free`) | `clippia llm-ping` · `clippia llm-models-refresh` · `clippia swarm-run --campaign <c>` · `swarm-status` · `swarm-approve critic` |
 | Produção em massa / post | `clippia swarm-make --campaign <c> [--clips C01,C02] [--render]` · `clippia swarm-post --campaign <c> --clip C##` |

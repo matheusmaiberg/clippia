@@ -9,6 +9,7 @@ fontes:
 clipes:
   prefixo: "C"             # C01, C02, ...
   metadados: "_fontes"     # JSONs de origem do clipe, dentro de cortes/<id>/
+  assets: "assets"         # B-rolls baixados para o clipe, dentro de cortes/<id>/
 
 # Arquivos em <campanha>/documentos/.
 documentos:

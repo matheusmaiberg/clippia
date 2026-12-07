@@ -441,22 +441,94 @@ def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, f
 
 
 BROLL_CADA_S = 15.0
+BROLL_MAX_S = 2.0           # teto de cada B-roll na tela
+BROLL_TOL_S = 0.05
+BROLL_ESPACO_S = 4.0        # folga mínima entre o fim de um B-roll e o início do próximo
+BROLL_TRAVA = frozenset({"broll_obrigatorio", "broll_lacuna", "broll_longo", "broll_no_gancho", "broll_na_emenda", "broll_receita_sem_suporte"})   # só `--ignore-broll` libera; logo/IA/arquivo ausente seguem `--ignore-preflight`
 
 
-def broll_findings(spec: dict, recipe: dict, final_dur: float) -> list[dict]:
-    """Trava de B-roll: receita que liga `broll.enabled` exige ao menos 1 B-roll no clip.json (ERRO `broll_obrigatorio`) e recomenda 1 a cada
-    15 s do clipe final (AVISO `broll_densidade`). Receita sem broll ligado não é checada."""
+def broll_gaps(items: list[dict], final_dur: float) -> list[tuple[float, float]]:
+    """Lacunas (início, fim) sem B-roll maiores que `BROLL_CADA_S`, contando do 0 s e até o fim do clipe."""
+    sp = sorted((float(b.get("start", 0)), float(b.get("end", 0))) for b in items)
+    starts, ends = [0.0] + [x for x, _ in sp] + [final_dur], [0.0] + [y for _, y in sp]
+    return [(ends[i], starts[i + 1]) for i in range(len(starts) - 1) if starts[i + 1] - ends[i] > BROLL_CADA_S + 1e-6]
+
+
+def _instrucao_ia(c_hint: str, slots: str) -> str:
+    return (f"INSTRUÇÃO PARA A IA: (1) slots sugeridos (pessoas citadas/eventos, fora do gancho e das emendas): {slots}. "
+            f"(2) para cada slot que cobre uma lacuna: `clippia download-asset --campaign <c> --clip {c_hint} --url <link> --start <s> --dur <s do trecho> --note \"o que aparece\"` "
+            f"(procure o vídeo pela consulta sugerida; o trecho usado na tela tem no máximo {BROLL_MAX_S:g} s); "
+            "(3) leia a folha de quadros `<arquivo>.frames.jpg` e preencha o sidecar (visual.logos, visual.tags, defaults.ia_gerado, visual.lido_por); rejeite trecho com logo de terceiros; "
+            f"(4) acrescente em `broll` do clip.json {{file, start, end (<= {BROLL_MAX_S:g} s), src_start}} com `start`/`end` do slot; (5) rode `--preflight-only` de novo. Não renderize antes.")
+
+
+def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str = "", seams: list[float] | None = None, hook_end: float = 0.0) -> list[dict]:
+    """Trava de B-roll (só receita com `broll.enabled`): ERRO `broll_obrigatorio` (0) e `broll_lacuna` (> 15 s sem B-roll), ambos com instrução à IA e os
+    slots sugeridos; ERRO `broll_longo` (> 2 s) e `broll_no_gancho`; AVISO `broll_na_emenda`."""
+    items = spec.get("broll") or []
     if not recipe.get("broll", {}).get("enabled"):
+        if items:                                         # B-roll numa receita que não o desenha: sumiria calado no render
+            return [{"nivel": "ERRO", "codigo": "broll_receita_sem_suporte", "t": 0.0,
+                     "msg": f"o clip.json tem {len(items)} B-roll(s) mas a receita {recipe.get('name')} não liga `broll` (só simple/plus): use outra receita ou apague `broll`"}]
         return []
-    n = len(spec.get("broll") or [])
-    if n == 0:
-        return [{"nivel": "ERRO", "codigo": "broll_obrigatorio", "t": 0.0,
-                 "msg": f"a receita pede B-roll e o clip.json não tem nenhum: adicione ao menos 1 em `broll` (arquivo em cortes/C##/assets/); recomendado {max(1, math.ceil(final_dur / BROLL_CADA_S))} para {final_dur:.0f}s"}]
-    want = max(1, math.ceil(final_dur / BROLL_CADA_S))
-    if n < want:
-        return [{"nivel": "AVISO", "codigo": "broll_densidade", "t": 0.0,
-                 "msg": f"{n} B-roll(s) em {final_dur:.0f}s: o recomendado é 1 a cada {BROLL_CADA_S:.0f}s (mínimo {want})"}]
-    return []
+    cid = spec.get("id", "C##")
+    out: list[dict] = []
+    if not items:
+        out.append({"nivel": "ERRO", "codigo": "broll_obrigatorio", "t": 0.0,
+                    "msg": f"BLOQUEADO: a receita pede B-roll e o clip.json não tem nenhum (no mínimo 1 a cada {BROLL_CADA_S:g} s). " + _instrucao_ia(cid, slots_text)})
+    else:
+        for g0, g1 in broll_gaps(items, final_dur):
+            out.append({"nivel": "ERRO", "codigo": "broll_lacuna", "t": round(g0, 2),
+                        "msg": f"BLOQUEADO: {g1 - g0:.1f} s sem B-roll entre {g0:.1f}s e {g1:.1f}s (máximo {BROLL_CADA_S:g} s). " + _instrucao_ia(cid, slots_text)})
+    for b in items:
+        s0, e0 = float(b.get("start", 0)), float(b.get("end", 0))
+        if e0 - s0 > BROLL_MAX_S + BROLL_TOL_S:
+            out.append({"nivel": "ERRO", "codigo": "broll_longo", "t": s0, "msg": f"B-roll {s0}-{e0}s dura {e0 - s0:.2f}s; o teto é {BROLL_MAX_S:g}s (corte o `end`)"})
+        if s0 < hook_end - BROLL_TOL_S:
+            out.append({"nivel": "ERRO", "codigo": "broll_no_gancho", "t": s0, "msg": f"B-roll em {s0}s cobre o gancho (até {hook_end:.1f}s): comece depois"})
+        for sm in seams or []:
+            if s0 - 0.1 < sm < e0 + 0.1:
+                out.append({"nivel": "ERRO", "codigo": "broll_na_emenda", "t": s0, "msg": f"B-roll {s0}-{e0}s cobre a emenda em {sm:.2f}s (o corte some atrás dele)"})
+    ordered = sorted(items, key=lambda b: float(b.get("start", 0)))
+    for a, b in zip(ordered, ordered[1:]):
+        if float(b["start"]) - float(a["start"]) < BROLL_MAX_S + BROLL_ESPACO_S - 1e-6:
+            out.append({"nivel": "AVISO", "codigo": "broll_proximo", "t": float(b["start"]),
+                        "msg": f"B-rolls em {a['start']}s e {b['start']}s estão a menos de {BROLL_MAX_S + BROLL_ESPACO_S:g} s (início a início): a tela vira só B-roll"})
+    for b in items:
+        tp = b.get("t_palavra")
+        if tp is not None and not (float(tp) - 0.35 <= float(b.get("start", 0)) <= float(tp) - 0.05):
+            out.append({"nivel": "AVISO", "codigo": "broll_desalinhado", "t": float(b.get("start", 0)),
+                        "msg": f"B-roll começa em {b.get('start')}s e a palavra «{b.get('termo', '')}» está em {tp}s: o certo é entrar 0,05-0,35 s antes dela"})
+    return out
+
+
+def broll_source_findings(spec: dict, resolve) -> list[dict]:
+    """Fonte de cada B-roll (sidecar `video-meta/1` ao lado do arquivo; `resolve(nome) -> Path`). ERRO: arquivo ausente, logo visível, IA.
+    AVISO: sem sidecar ou não revisado (logos/ia_gerado nulos, lido_por vazio), nota de risco em `visual.sensivel`. Não existe detector automático de logo."""
+    import json
+    out: list[dict] = []
+    for b in spec.get("broll") or []:
+        f = resolve(b["file"])
+        t = float(b.get("start", 0))
+        if not f.exists():
+            out.append({"nivel": "ERRO", "codigo": "broll_ausente", "t": t, "msg": f"arquivo de B-roll não existe: {f}"})
+            continue
+        sc = Path(str(f) + ".meta.json")
+        if not sc.exists():
+            out.append({"nivel": "AVISO", "codigo": "broll_sem_manifesto", "t": t, "msg": f"B-roll {f.name} sem sidecar .meta.json (use `clippia download-asset`)"})
+            continue
+        m = json.loads(sc.read_text(encoding="utf-8-sig"))
+        v, df = m.get("visual") or {}, m.get("defaults") or {}
+        if v.get("logos"):
+            out.append({"nivel": "ERRO", "codigo": "broll_logo", "t": t, "msg": f"B-roll {f.name} tem logo visível ({v['logos']}): a campanha só permite o logo da Double Coverage"})
+        if df.get("ia_gerado") is True:
+            out.append({"nivel": "ERRO", "codigo": "broll_ia", "t": t, "msg": f"B-roll {f.name} marcado como gerado por IA: proibido na campanha"})
+        if v.get("logos") is None or df.get("ia_gerado") is None or not v.get("lido_por"):
+            out.append({"nivel": "AVISO", "codigo": "broll_nao_revisado", "t": t,
+                        "msg": f"B-roll {f.name} não revisado: leia {f.name}.frames.jpg e preencha visual.logos, defaults.ia_gerado e visual.lido_por"})
+        if v.get("sensivel"):
+            out.append({"nivel": "AVISO", "codigo": "broll_sensivel", "t": t, "msg": f"B-roll {f.name}: {v['sensivel']}"})
+    return out
 
 
 # ---------------------------------------------------------------- nível avançado (receita com overlay HyperFrames)

@@ -3,6 +3,7 @@
 ## Inputs
 - `bruto/raw.mp4` — vídeo fonte do episódio (download ou exportado)
 - `bruto/edited.mp4` — versão editada do episódio (se aplicável)
+- `clippia download-episode --campaign <c> --url <link>` — baixa o episódio para `bruto/` (pedido explícito; factory `download`, mesma porta do `download-asset`)
 - `documentos/fontes.yaml` — declaração de episódios da campanha (ids, arquivos, offsets)
 - `.clippia/campanha.json` — política da campanha (falantes, hashtags, marcas, regras, sinais, swarm)
 - `docs/prds/unified-reformulation-prd.md` — PRD diretor (RF-ICM-01, RF-ICM-02); catálogo dos PRDs em `docs/prds/prds.resumo.md`

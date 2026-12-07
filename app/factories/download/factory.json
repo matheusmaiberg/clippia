@@ -1,0 +1,20 @@
+{
+  "schema": "factory/1",
+  "nome": "download",
+  "camada": "assets",
+  "descricao": "Download por yt-dlp atrás de uma porta única (Downloader): episódio da campanha (bruto/) e assets de clipe (cortes/C##/assets/ com sidecar video-meta/1 e folha de quadros)",
+  "entradas": [
+    "URL (rede, só download-*)"
+  ],
+  "saidas": [
+    "bruto/<arquivo>.mp4",
+    "cortes/C##/assets/<arquivo>.mp4",
+    "cortes/C##/assets/<arquivo>.meta.json",
+    "cortes/C##/assets/<arquivo>.frames.jpg"
+  ],
+  "versao": "1",
+  "comandos": [
+    "download-episode",
+    "download-asset"
+  ]
+}

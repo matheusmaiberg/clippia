@@ -1,0 +1,32 @@
+{
+  "schema": "broll-lexico/1",
+  "descricao": "Eventos/objetos filmáveis citados na fala: frase -> [tier 1-3, sufixo de busca]. Tier 3 concreto, 2 médio, 1 genérico (só tapa lacuna).",
+  "eventos": {
+    "hyperbaric chamber": [3, "hyperbaric chamber"],
+    "weigh in": [3, "weigh in"],
+    "knockout": [3, "knockout"],
+    "knocked out": [3, "knockout"],
+    "sparred": [3, "sparring"],
+    "sparring": [3, "sparring"],
+    "spar": [3, "sparring"],
+    "belt": [3, "title belt"],
+    "title": [3, "title belt"],
+    "championship": [3, "championship"],
+    "olympic": [3, "olympics"],
+    "olympics": [3, "olympics"],
+    "champion": [2, "champion"],
+    "fight": [2, "fight highlights"],
+    "fought": [2, "fight highlights"],
+    "strength conditioning": [2, "strength conditioning"],
+    "wrestling": [2, "wrestling"],
+    "camp": [2, "training camp"],
+    "camps": [2, "training camp"],
+    "ring": [1, "ring walk"],
+    "gym": [1, "gym"],
+    "training": [1, "training"],
+    "train": [1, "training"],
+    "boxing": [1, "boxing training"]
+  },
+  "stop_capitalizadas": ["i", "i'm", "i've", "so", "and", "but", "yeah", "obviously", "my", "he", "she", "we", "they", "you", "that", "that's", "the", "a", "let's", "can't", "it's", "what", "like", "no", "okay", "man"],
+  "convidado": ["benavidez", "david"]
+}
