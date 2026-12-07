@@ -53,6 +53,20 @@
    }
   },
   {
+   "id": "candidate_pool",
+   "agent": "candidate_pool",
+   "capability": "moments_window",
+   "inputs": [
+    "episode_map"
+   ],
+   "params": {
+    "window_dur": 60.0,
+    "window_overlap": 15.0,
+    "top_per_chapter": 5,
+    "second_pass_n": 3
+   }
+  },
+  {
    "id": "critic",
    "agent": "critic",
    "capability": "swarm_arbiter",
