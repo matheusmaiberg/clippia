@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import subprocess
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from core.atomicio import read_json, write_json
 from .ports import FaceDetector
 
 SCHEMA = "track/1"
-ALGO = 2    # muda quando a conta das chaves muda (degrau no meio do frame, filtro de falso positivo): invalida track.json antigo
+ALGO = 3    # muda quando a conta das chaves muda (degrau no meio do frame, filtro de falso positivo): invalida track.json antigo
 SAMPLE_W, SAMPLE_H = 640, 360
 DEFAULTS = {
     "enabled": False, "detector": "mediapipe-blaze-full", "alvo": "nariz", "amostra_fps": 0,
@@ -187,8 +188,9 @@ def filter_false_positives(ts: np.ndarray, rows: list[list[dict]], cuts: list[fl
 def split_blocks(ts: list[float], cuts: list[float], jumps: list[int]) -> list[tuple[int, int]]:
     """Índices [a, b) de cada bloco: cortem em cada tempo de `cuts` e em cada índice de `jumps` (salto grande do rosto)."""
     idx = {0, len(ts)}
+    tol = 0.25 * float(np.median(np.diff(ts))) if len(ts) > 1 else 0.0   # `cuts` vêm do pts do ffmpeg (6 casas), `ts` tem 4: sem folga o corte cai 1 frame tarde
     for c in cuts:
-        idx.add(int(np.searchsorted(ts, c)))
+        idx.add(int(np.searchsorted(ts, c - tol)))
     idx |= {j for j in jumps if 0 < j < len(ts)}
     b = sorted(i for i in idx if 0 <= i <= len(ts))
     return [(b[k], b[k + 1]) for k in range(len(b) - 1) if b[k + 1] > b[k]]
@@ -245,12 +247,14 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
     cnt = {"fallback_frames": 0, "sem_rosto_preenchido": 0, "falso_positivo": 0}
     meio = 0.5 / fps                                         # degrau no meio do intervalo entre frames: o frame do corte nunca cai no lado errado
     nseg = len(segments)
-    for si, ((s0, s1), off, seg, cuts) in enumerate(zip(segments, offsets, detect_rows, cuts_by_seg)):
-        keep_n = int(np.sum(np.asarray(seg["t"], dtype=float) < s1 - 1e-6))   # o detector devolve frames além do fim do trecho (t > s1)
-        ts = np.asarray(seg["t"][:keep_n], dtype=float)
+    off_real = 0.0                                           # o concat do render soma a duração REAL de cada trecho (nº de frames / fps), não (s1 - s0)
+    for si, ((s0, s1), off_nom, seg, cuts) in enumerate(zip(segments, offsets, detect_rows, cuts_by_seg)):
+        off, off_real = off_real, off_real + len(seg["t"]) / fps
+        ts = np.asarray(seg["t"], dtype=float)
         if not len(ts):
             continue
-        faces_seg, fp = filter_false_positives(ts, seg["faces"][:keep_n], cuts, float(p["min_score"]), janela_px)
+        ts0 = float(ts[0])                                   # 1º frame real do trecho (não s0): é o instante 0 do trecho no concat
+        faces_seg, fp = filter_false_positives(ts, seg["faces"], cuts, float(p["min_score"]), janela_px)
         cnt["falso_positivo"] += fp
         if fp:
             avisos.append(f"tracking_falso_positivo: {fp} caixa(s) descartada(s) em {ts[0]:.2f}-{ts[-1]:.2f}s (largura fora do plano ou sem persistência)")
@@ -262,10 +266,10 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
         for a, b in blocks_seg:
             bt, bx = ts[a:b], nx[a:b]
             det = float(np.mean(~np.isnan(bx)))
-            t_end = min(float(bt[-1]) + 1.0 / fps, s1)
+            t_end = float(bt[-1]) + 1.0 / fps
             if det < 0.5 or (multi > 0.3 and p["multirosto"] == "camera"):
                 origem = "camera" if multi > 0.3 else "padrao"
-                pairs = [_camera_cx(off + float(t) - s0, cams, default_cx) for t in bt]
+                pairs = [_camera_cx(off_nom + float(t) - s0, cams, default_cx) for t in bt]
                 traj = np.clip(np.array([c for c, _ in pairs]), lo, hi)
                 fonte = "da câmera" if any(h for _, h in pairs) else "padrão"
                 avisos.append(f"tracking_{'multirosto' if multi > 0.3 else 'sem_rosto'}: bloco {bt[0]:.2f}-{t_end:.2f}s fica em cx={float(traj[0]):g} ({fonte})")
@@ -285,8 +289,8 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
             ini = meio if (si > 0 or a > 0) else 0.0         # só o início/fim do CLIPE ficam no tempo exato
             fim = meio if (si < nseg - 1 or b < len(ts)) else 0.0
             for i in kept:
-                keys.append([round(off + float(bt[i]) - s0 - (ini if i == 0 else 0.0), 4), round(float(traj[i]), 2)])
-            keys.append([round(off + t_end - s0 - fim, 4), round(float(traj[-1]), 2)])
+                keys.append([round(off + float(bt[i]) - ts0 - (ini if i == 0 else 0.0), 4), round(float(traj[i]), 2)])
+            keys.append([round(off + t_end - ts0 - fim, 4), round(float(traj[-1]), 2)])
             blocos.append({"de": round(float(bt[0]), 3), "ate": round(t_end, 3), "origem": origem, "deteccao": round(det, 3)})
             starts.append(len(traj_all))
             nose_all += [v for v in bx]
@@ -360,11 +364,11 @@ def metrics(nose: np.ndarray, traj: np.ndarray, fps: float, janela_px: float, bl
 # ---------------------------------------------------------------- I/O: probe, detecção com cache, cortes
 
 def probe(src: Path) -> dict:
-    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate",
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate,start_time",
                           "-of", "json", str(src)], capture_output=True, text=True, check=True).stdout
     s = json.loads(out)["streams"][0]
     a, b = s["r_frame_rate"].split("/")
-    return {"w": int(s["width"]), "h": int(s["height"]), "fps": float(a) / float(b)}
+    return {"w": int(s["width"]), "h": int(s["height"]), "fps": float(a) / float(b), "start": float(s.get("start_time") or 0.0)}
 
 
 def detect_segment(src: Path, s0: float, s1: float, fps: float) -> dict:
@@ -373,8 +377,10 @@ def detect_segment(src: Path, s0: float, s1: float, fps: float) -> dict:
     from core import log as logevt  # noqa: F401
     pr = probe(src)
     sx, sy = pr["w"] / SAMPLE_W, pr["h"] / SAMPLE_H
+    fps = pr["fps"]                                          # grade exata (24000/1001...), não o arredondado do chamador
+    t_first = pr["start"] + math.ceil((s0 - pr["start"]) * fps - 1e-4) / fps   # `-ss` preciso descarta frames com pts < s0: o 1º real fica até 1 frame depois
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{s0:.3f}", "-t", f"{s1 - s0:.3f}", "-i", str(src),
-           "-vf", f"scale={SAMPLE_W}:{SAMPLE_H}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+           "-vf", f"scale={SAMPLE_W}:{SAMPLE_H}", "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     ts, rows, k = [], [], 0
     n = SAMPLE_W * SAMPLE_H * 3
@@ -387,7 +393,7 @@ def detect_segment(src: Path, s0: float, s1: float, fps: float) -> dict:
         for f in face.faces(rgb, face.MIN_SCORE):
             fs.append({"score": round(f["score"], 3), "nx": round(f["nx"] * sx, 1), "ny": round(f["ny"] * sy, 1),
                        "w": round(f["w"] * sx, 1), "cx": round(f["cx"] * sx, 1), "cy": round(f["cy"] * sy, 1)})
-        ts.append(round(s0 + k / fps, 4))
+        ts.append(round(t_first + k / fps, 4))
         rows.append(fs)
         k += 1
     proc.wait()
@@ -399,7 +405,7 @@ DETECTORS: dict[str, "FaceDetector"] = {"mediapipe-blaze-full": detect_segment} 
 
 def _cache_key(src: Path, segments, detector: str) -> str:
     st = Path(src).stat()
-    raw = json.dumps([str(src), st.st_size, int(st.st_mtime), [list(s) for s in segments], detector, SAMPLE_W, SAMPLE_H])
+    raw = json.dumps(["passthrough", str(src), st.st_size, int(st.st_mtime), [list(s) for s in segments], detector, SAMPLE_W, SAMPLE_H])
     return hashlib.sha1(raw.encode()).hexdigest()
 
 

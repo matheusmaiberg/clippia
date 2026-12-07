@@ -85,7 +85,15 @@ def cmd_track(a) -> None:
         raise SystemExit(f"--clip deve ser um id C## (ex.: C01); veio {a.clip!r}")
     out_dir = c.cortes / a.clip
     metadados = out_dir / settings().naming.clipes["metadados"]
-    spec = read_json(metadados / "clip.json")
+    spec_f = metadados / "clip.json"
+    if not spec_f.exists():                                  # clipes novos: `<receita>.clip.json` (um por versão)
+        found = sorted(metadados.glob("*.clip.json"))
+        if a.recipe:
+            found = [f for f in found if f.name == f"{output_stem(a.recipe, '')}.clip.json"] or found
+        if len(found) != 1:
+            raise SystemExit(f"{a.clip}: esperava 1 clip.json em {metadados}, achei {[f.name for f in found] or 'nenhum'}; use --recipe")
+        spec_f = found[0]
+    spec = read_json(spec_f)
     rname = a.recipe or spec["recipe"]
     recipe = R.load(rname, spec.get("overrides"))
     if not recipe.get("tracking", {}).get("enabled"):
