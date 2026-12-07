@@ -307,10 +307,20 @@ class LLMClient:
             raise LLMError("API_KEY ausente (variável de ambiente ou .env na raiz do projeto)")  # 3.
         sup = set(entry.get("supported_parameters") or [])
         mt = int(params.get("max_tokens") or 8000)                          # o custo é por REQUISIÇÃO, não por token: saída folgada
+        reasoning = params.get("reasoning", "default")
+        chat_template_kwargs: dict | None = None
+        if self.provider == "nvidia":
+            if reasoning == "off":
+                chat_template_kwargs = {"enable_thinking": False}
+            elif isinstance(reasoning, dict) and reasoning.get("budget"):
+                chat_template_kwargs = {"enable_thinking": True,
+                                        "thinking_token_budget": int(reasoning["budget"])}
         ucontent = user if not images else [{"type": "text", "text": user}] + [
             {"type": "image_url", "image_url": {"url": "data:image/" + ("png" if b.startswith(bytes([0x89]) + b"PNG") else "jpeg") + ";base64," + base64.b64encode(b).decode()}} for b in images]
         payload = {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": ucontent}],
                    "temperature": params.get("temperature", 0.2), "max_tokens": mt}
+        if chat_template_kwargs is not None:
+            payload["chat_template_kwargs"] = chat_template_kwargs
         if self.provider == "openrouter":                     # NVIDIA direto rejeita o campo `provider` (HTTP 400)
             payload["provider"] = {"data_collection": self.data_collection}
         if expect_json and "response_format" in sup:
@@ -322,14 +332,20 @@ class LLMClient:
         spent, dt, usage = 0, 0.0, {}
         text = served = ""
         t0_total = time.perf_counter()
-        for esc in range(MAX_ESCALATIONS + 1):                              # resposta vazia -> dobra max_tokens e tenta de novo (teto 64000)
+        for esc in range(MAX_ESCALATIONS + 1):                              # finish_reason=="length" -> dobra max_tokens (teto 64000)
             doc, s1, dt1 = self._post(payload, model)
             spent, dt = spent + s1, dt + dt1
+            fr = (doc.get("choices") or [{}])[0].get("finish_reason")
+            if fr == "length" and esc < MAX_ESCALATIONS and payload["max_tokens"] < 64000:
+                payload["max_tokens"] = min(payload["max_tokens"] * 2, 64000)
+                continue
             try:
                 text, u1, served = self._extract(doc)
                 usage = _sum_usage(usage, u1)
                 break
             except EmptyContent:
+                if reasoning == "off":
+                    raise                            # raciocínio desligado: resposta vazia é erro real
                 if esc == MAX_ESCALATIONS or payload["max_tokens"] >= 64000:
                     raise
                 payload["max_tokens"] = min(payload["max_tokens"] * 2, 64000)

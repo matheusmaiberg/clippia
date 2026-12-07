@@ -19,7 +19,8 @@ PROMPTS = ["rules_reviewer"]
 def code_findings(cand: dict, pk: dict, compliance: dict | None = None, idx=None, c=None) -> list[dict]:
     """O que o código já mediu: riscos de código do critic + ERRO/AVISO do pré-voo do rascunho (se houver) + descartes por regra no pacote + compliance_check do momento.
     Também valida se corte estendido (≥4 trechos e ≥40s) tem `phases` obrigatório."""
-    out = [{"code": r["code"], "detail": r["detail"], "where": "roteiro", "source": "codigo", "nivel": "ERRO"} for r in cand.get("risks", []) if r.get("source") == "codigo"]
+    out = [{"code": r["code"], "detail": r["detail"], "where": "roteiro", "source": "codigo", "nivel": "ANOTACAO",
+            "uid": r.get("uid")} for r in cand.get("risks", []) if r.get("source") == "codigo"]
     dr = (pk.get("draft") or {}).get("preflight") or {}
     for nivel, key in (("ERRO", "erros"), ("AVISO", "avisos")):
         for line in dr.get(key, []):
@@ -69,10 +70,10 @@ def code_findings(cand: dict, pk: dict, compliance: dict | None = None, idx=None
 def merge(code: list[dict], ia: list[dict]) -> tuple[list[dict], dict]:
     """Regra dura: união com os achados de código SEMPRE presentes e intactos; a IA só acrescenta. -> (lista final, prova)."""
     final = [dict(x) for x in code]
-    seen = {(x["code"], x["where"]) for x in final}
+    seen = {(x["code"], x["where"], x.get("uid")) for x in final}
     added = 0
     for f in ia:
-        key = (f["code"], f["where"])
+        key = (f["code"], f["where"], f.get("uid"))
         if key in seen:
             continue                                   # repetiu o de código: não duplica nem rebaixa
         seen.add(key)

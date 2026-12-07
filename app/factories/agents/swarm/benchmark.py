@@ -20,7 +20,7 @@ from core.atomicio import read_json, write_json, write_text
 from core.contracts import DUR_MAX, DUR_MIN
 from factories.eval import metrics, silver
 
-PHASES_COUNTED = ("episode_map", "moment_finder", "critic", "fit", "creator", "rules_reviewer", "visual_check")
+PHASES_COUNTED = ("episode_map", "candidate_pool", "moment_finder", "critic", "fit", "creator", "rules_reviewer", "visual_check")
 
 
 def load_labels(path: Path) -> list[dict]:
@@ -73,17 +73,22 @@ def swarm_run_stats(run: Path) -> dict | None:
         p = run / f"{pid}.json"
         if p.exists():
             ph[pid] = read_json(p)
-    if "moment_finder" not in ph:
+    if "candidate_pool" in ph:
+        fin = ph["candidate_pool"]["data"]
+        finder_id = "candidate_pool"
+    elif "moment_finder" in ph:
+        fin = ph["moment_finder"]["data"]
+        finder_id = "moment_finder"
+    else:
         return None
-    fin = ph["moment_finder"]["data"]
     crit = ph.get("critic", {}).get("data")
-    clusters = [c["moment"] | {"id": c["id"]} for c in fin["clusters"]]
+    clusters = [c["moment"] | {"id": c["id"]} for c in fin.get("candidates", [])]
     sel = [c["moment"] | {"id": c["id"]} for c in (crit or {}).get("candidates", []) if c["verdict"] in ("aprovado", "ajustar")]
     allc = [c["moment"] | {"id": c["id"]} for c in (crit or {}).get("candidates", [])]
     fitd = ph.get("fit", {}).get("data")
     fitted = [c["moment"] | {"id": c["id"]} for c in (fitd or {}).get("candidates", [])]
     met = fin.get("metrics") or {}
-    return {"run": run.name, "finder_schema": fin.get("schema"), "clusters": clusters, "criticados": allc, "aprovados_ajustar": sel, "pos_fit": fitted,
+    return {"run": run.name, "finder_schema": fin.get("schema"), "finder_id": finder_id, "clusters": clusters, "criticados": allc, "aprovados_ajustar": sel, "pos_fit": fitted,
             "metricas_finder": met, "n_votantes_ok": fin.get("n_voters_ok"),
             "modelos": sorted({m for p in ph.values() for m in (p.get("models") or [])}),
             "fases": {k: {"requisicoes": v.get("requests"), "wall_s": v.get("wall_s"), "modelos": v.get("models"), "agent_version": v.get("agent_version")} for k, v in ph.items()},

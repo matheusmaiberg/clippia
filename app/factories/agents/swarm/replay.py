@@ -26,7 +26,7 @@ from core.paths import Campaign
 
 from factories.agents.models import router
 
-from .agentes import critic, moment_finder
+from .agentes import critic, candidate_pool, moment_finder
 from .agentes.common import Ctx
 
 GOLDEN_DIR = Path(__file__).resolve().parents[3] / "tests" / "golden" / "swarm_benavidez"
@@ -125,7 +125,7 @@ def _params(graph: dict, phase_id: str, c: Campaign) -> dict:
 
 
 def run(fixture_dir: Path = GOLDEN_DIR) -> dict:
-    """Executa o funil congelado (moment_finder + critic) e devolve o resumo por fase."""
+    """Executa o funil congelado (candidate_pool + critic, ou moment_finder legado) e devolve o resumo por fase."""
     from . import runner
     fx = load(fixture_dir)
     with tempfile.TemporaryDirectory(prefix="swarm-replay-") as td:
@@ -135,12 +135,32 @@ def run(fixture_dir: Path = GOLDEN_DIR) -> dict:
         client = ReplayClient(fx["llm"], catalog)
         idx = UnitIndex.from_doc(fx["units"])
         graph = runner.load_graph()
-        ctx = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "moment_finder", c),
+        phase_ids = [p["id"] for p in graph["phases"]]
+        finder_id = "moment_finder" if "moment_finder" in phase_ids else ("candidate_pool" if "candidate_pool" in phase_ids else None)
+        if finder_id is None:
+            raise SystemExit("replay: grafo sem candidate_pool nem moment_finder")
+        ctx = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, finder_id, c),
                   inputs={"episode_map": fx["episode_map"]})
-        fin = moment_finder.run(ctx)
-        ctx2 = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "critic", c),
-                   inputs={"episode_map": fx["episode_map"], "moment_finder": fin})
+        if finder_id == "candidate_pool":
+            fin = candidate_pool.run(ctx)
+            # clusters com votes/voters por membro -> plana para o formato do replay
+            clusters = fin.get("candidates") or []
+            voters_flat = []
+            for cl in clusters:
+                for v in cl.get("voters") or []:
+                    voters_flat.append({"voter": cl["id"], "model": v, "recebidos": 1, "validos": 1, "descartes": {}})
+            fin_for_report = {"voters": voters_flat,
+                              "metrics": {"votos_validos": len(clusters), "votos_por_modelo": {}},
+                              "clusters": clusters}
+            ctx2 = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "critic", c),
+                       inputs={"episode_map": fx["episode_map"], "candidate_pool": fin_for_report})
+        else:
+            fin = moment_finder.run(ctx)
+            ctx2 = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "critic", c),
+                       inputs={"episode_map": fx["episode_map"], "moment_finder": fin})
         crit = critic.run(ctx2)
+    if finder_id == "candidate_pool":
+        fin = fin_for_report
     por_modelo = {v["model"]: v["validos"] for v in fin["voters"] if v.get("model")}
     verdicts = {k: sum(1 for x in crit["candidates"] if x["verdict"] == k) for k in ("aprovado", "ajustar", "rejeitado")}
     return {"schema": SCHEMA, "units": len(idx.units), "requests": 0,

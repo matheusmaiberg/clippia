@@ -18,7 +18,7 @@ from pathlib import Path
 from core.atomicio import read_json
 from core.schemas import SCHEMA_SWARM_METRICS
 
-PHASES = ("episode_map", "moment_finder", "critic", "fit", "compliance_check", "creator", "rules_reviewer")
+PHASES = ("episode_map", "candidate_pool", "moment_finder", "critic", "fit", "compliance_check", "creator", "rules_reviewer")
 HOOK_TYPES = ("numero", "confissao", "conflito", "pergunta", "humor", "reviravolta")
 
 
@@ -110,8 +110,9 @@ def compute(run_dir: Path, idx, chapters: list[dict], gold: dict | None = None) 
     run = Path(run_dir)
     ph = {pid: _phase(run, pid) for pid in PHASES}
     docs = {pid: _phase_doc(run, pid) for pid in PHASES}
-    mf, crit = ph["moment_finder"], ph["critic"]
-    clusters = (mf or {}).get("clusters") or []
+    mf = ph.get("candidate_pool") or ph.get("moment_finder")
+    crit = ph["critic"]
+    clusters = (mf or {}).get("candidates") or (mf or {}).get("clusters") or []
     intervals = [(float(c["moment"]["start"]), float(c["moment"]["end"])) for c in clusters]
     merged = _merge(intervals)
     total_s = max([float(idx.units[-1].end) if len(idx) else 0.0] + [float(ch["end"]) for ch in chapters])
@@ -207,7 +208,8 @@ def compute(run_dir: Path, idx, chapters: list[dict], gold: dict | None = None) 
 
 def report_md(doc: dict) -> str:
     f, cov, div = doc["funnel"], doc["coverage"], doc["diversity"]
-    m, c = f["moment_finder"], f["critic"]
+    m = f.get("candidate_pool") or f.get("moment_finder") or {}
+    c = f["critic"]
     pct = f"{m['pct_validos']:.1%}" if m.get("pct_validos") is not None else "-"
     L = [f"# Métricas do swarm ({doc['run']})", "",
          f"- candidatos: {m['clusters']} ({m['per_10min']}/10 min de fala) | votos válidos {m['validos']}/{m['recebidos']} ({pct}) | votos por cluster: {m['votes']}",

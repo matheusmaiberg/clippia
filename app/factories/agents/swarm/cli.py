@@ -298,7 +298,7 @@ def cmd_metrics(a) -> None:
     gold_p = c.avaliacao / "gold.json"
     gold = read_json(gold_p) if gold_p.exists() else None
     doc = metrics.compute(run, idx, chapters, gold)
-    ph = runner.read_phase(run, "moment_finder") or {}
+    ph = runner.read_phase(run, "candidate_pool") or runner.read_phase(run, "moment_finder") or {}
     if ph.get("units_sha1") and ph["units_sha1"] != ures.key:
         print(f"AVISO: run {run.name} usou units {ph['units_sha1'][:12]}, hoje {ures.key[:12]}; "
               f"cobertura calculada com as unidades atuais", file=sys.stderr)

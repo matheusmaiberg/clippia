@@ -153,9 +153,11 @@ def run(ctx: Ctx) -> dict:
     from core import log as clog
     clog.step("iniciando critic")
     t0 = time.perf_counter()
-    fin = ctx.inputs["moment_finder"]
-    ctx.params["_n_voters"] = len(fin["voters"])
-    cands = fin["clusters"][:int(ctx.params.get("top_candidates", 28))]
+    fin = ctx.inputs.get("candidate_pool") or ctx.inputs.get("moment_finder")
+    if fin is None:
+        raise SystemExit("critic: nem candidate_pool nem moment_finder encontradas nas entradas")
+    ctx.params["_n_voters"] = len(fin.get("voters") or fin.get("clusters") or [])
+    cands = fin.get("clusters", [])[:int(ctx.params.get("top_candidates", 28))]
     head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"
     arb_chain = ctx.ranked("swarm_arbiter")                    # árbitro = o mais forte do roteador (ultra-550b)
     cr_code = {c["id"]: code_risks(c["moment"], ctx.idx) for c in cands}
@@ -164,29 +166,63 @@ def run(ctx: Ctx) -> dict:
         cr_code[c["id"]] += [r for r in pregate_risks(c) if r["code"] not in have]
     gate_p = pregate.Gate(ctx, ctx.inputs["episode_map"].get("stories") or [], fit_mod.names_from_map(ctx.inputs["episode_map"]))
     reviews, dec, m1, m2 = {}, {}, None, None
-    for bi, batch in enumerate(_chunks(cands, int(ctx.params.get("critic_batch", 10))), 1):
+    batches = list(_chunks(cands, int(ctx.params.get("critic_batch", 10))))
+
+    # ---------------- rodada 1: crítico frio em paralelo (lotes independentes) ----------------
+    def rod1(bi: int) -> tuple[int, dict]:
+        batch = batches[bi]
         ids = [c["id"] for c in batch]
-        # rodada 1: crítico frio = modelo diferente do árbitro
-        r1 = ctx.ask("critic_cold_viewer", "critic", head + "\n# Candidatos\n\n" + "\n\n".join(candidate_text(ctx, c, True) for c in batch) + "\n",
-                     _validate_reviews, models=ctx.ranked("critic_cold_viewer", exclude=[arb_chain[0]]), task=f"rodada1_critico_lote{bi}")
-        m1 = m1 or r1.model
-        rv_b = {x["id"]: x for x in r1.data["reviews"] if isinstance(x, dict) and x.get("id") in ids}
-        reviews.update(rv_b)
-        blocks = []
-        for c in batch:
-            rv = rv_b.get(c["id"], {})
-            blocks.append(candidate_text(ctx, c, False) + f"\ncrítico (rodada 1): veredito={rv.get('verdict', '-')}; riscos={_risks(rv.get('risks'))}; nota: {rv.get('note', '')}"
-                          f"\nriscos detectados pelo código (fonte: codigo; são ANOTAÇÕES, não veto): {[(x['code'], x['detail'][:160]) for x in cr_code[c['id']]] or 'nenhum'}"
-                          f"\nopções de gancho da ficha (IDs; para `ajuste.trocar_gancho_por`): {gate_p.alts(c['moment']) or '-'}")
-        r2 = ctx.ask("swarm_arbiter", "arbiter", head + "\n# Candidatos com a revisão do crítico\n\n" + "\n\n".join(blocks) + "\n",
-                     _validate_decisions(ids), models=arb_chain, task=f"rodada2_arbitro_lote{bi}")
-        m2 = m2 or r2.model
-        dec.update({x["id"]: x for x in r2.data["decisions"] if isinstance(x, dict) and x.get("id") in ids})
+        res = ctx.ask("critic_cold_viewer", "critic",
+                      head + "\n# Candidatos\n\n" + "\n\n".join(candidate_text(ctx, c, True) for c in batch) + "\n",
+                      _validate_reviews,
+                      models=ctx.ranked("critic_cold_viewer", exclude=[arb_chain[0]]),
+                      task=f"rodada1_critico_lote{bi + 1}")
+        nonlocal m1
+        m1 = m1 or res.model
+        return bi, {x["id"]: x for x in res.data["reviews"] if isinstance(x, dict) and x.get("id") in ids}
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futs = [ex.submit(rod1, bi) for bi in range(len(batches))]
+        for fut in as_completed(futs):
+            bi, rv_b = fut.result()
+            reviews.update(rv_b)
+
+    # ---------------- rodada 2: árbitro só nos contestados (crítico disse rejeitado) ----------------
+    contestados: list[dict] = []
+    for c in cands:
+        rv = reviews.get(c["id"], {})
+        if rv.get("verdict") == "rejeitado":
+            contestados.append(c)
+
+    if contestados:
+        dec_blocks: dict[int, str] = {}
+        for c in contestados:
+            rv = reviews.get(c["id"], {})
+            dec_blocks[c["id"]] = (candidate_text(ctx, c, False)
+                                   + f"\ncrítico (rodada 1): veredito={rv.get('verdict', '-')}; riscos={_risks(rv.get('risks'))}; nota: {rv.get('note', '')}"
+                                   + f"\nriscos detectados pelo código (fonte: codigo; são ANOTAÇÕES, não veto): {[(x['code'], x['detail'][:160]) for x in cr_code[c['id']]] or 'nenhum'}"
+                                   + f"\nopções de gancho da ficha (IDs; para `ajuste.trocar_gancho_por`): {gate_p.alts(c['moment']) or '-'}")
+        ids_dec = [c["id"] for c in contestados]
+
+        def rod2() -> dict:
+            res = ctx.ask("swarm_arbiter", "arbiter",
+                          head + "\n# Candidatos com a revisão do crítico\n\n" + "\n\n".join(dec_blocks[c["id"]] for c in contestados) + "\n",
+                          _validate_decisions(ids_dec), models=arb_chain, task="rodada2_arbitro_contestados")
+            nonlocal m2
+            m2 = m2 or res.model
+            return {x["id"]: x for x in res.data["decisions"] if isinstance(x, dict) and x.get("id") in ids_dec}
+
+        with ThreadPoolExecutor(max_workers=1) as ex:
+            dec = ex.submit(rod2).result()
     out, restored_n, floored_n, conv_n = [], 0, 0, 0
     for c in cands:
-        d, rv = dec[c["id"]], reviews.get(c["id"], {})
+        d = dec.get(c["id"], {}) or {}
+        rv = reviews.get(c["id"], {})
+        # não contestado: o veredito do árbitro é o do crítico (não foi ao árbitro)
+        arb_verdict = d.get("verdict") or rv.get("verdict", "-")
         risks, omitted = merge_risks(_risks(d.get("risks")), cr_code[c["id"]])
-        verdict, just = d["verdict"], str(d.get("justification", ""))[:600]
+        verdict, just = arb_verdict, str(d.get("justification", ""))[:600]
         fail = objective_failure(ctx, c)
         if verdict == "rejeitado" and not fail:                # risco de conteúdo NUNCA veta: vira anotação (usuário decide no portão)
             verdict, conv_n = "ajustar", conv_n + 1
@@ -202,12 +238,12 @@ def run(ctx: Ctx) -> dict:
         out.append({"id": c["id"], "votes": c["votes"], "voters": c["voters"], "heuristic": c.get("heuristic"), "in_map": c["in_map"], "moment": c["moment"],
                     "dur": c.get("dur"), "retention": c.get("retention"), "heat": c.get("heat"), "pregate": c.get("pregate"),
                     "verdict": verdict, "justification": just, "risks": risks, "adjust": str(d.get("adjust_nota") or d.get("adjust") or "")[:400], "adjust_struct": adj,
-                    "code_risks": [r["code"] for r in cr_code[c["id"]]], "riscos_restaurados": omitted, "verdict_do_arbitro": d["verdict"], "falha_objetiva": fail,
+                    "code_risks": [r["code"] for r in cr_code[c["id"]]], "riscos_restaurados": omitted, "verdict_do_arbitro": arb_verdict, "falha_objetiva": fail,
                     "critic_verdict": rv.get("verdict"), "critic_note": str(rv.get("note", ""))[:300], "critic_risks": _risks(rv.get("risks"))})
     dt = time.perf_counter() - t0
     clog.step(f"critic concluído: {len(out)} candidatos, {sum(1 for c in out if c['verdict'] == 'aprovado')} aprovados, {sum(1 for c in out if c['verdict'] == 'ajustar')} ajustar")
     clog.metric("phase_duration_s", round(dt, 3), phase="critic", candidates=len(out), aprovados=sum(1 for c in out if c['verdict'] == 'aprovado'))
-    return {"schema": "critic/3", "n_voters": len(fin["voters"]), "critic_model": m1, "arbiter_model": m2, "n_candidatos": len(out),
+    return {"schema": "critic/3", "n_voters": len(fin.get("voters") or fin.get("clusters") or []), "critic_model": m1, "arbiter_model": m2, "n_candidatos": len(out),
             "regra_dura": {"candidatos_com_risco_de_codigo": sum(bool(c["code_risks"]) for c in out), "arbitro_omitiu_risco_de_codigo": restored_n,
                            "veredito_rebaixado_pelo_codigo": floored_n, "rejeicoes_convertidas_em_anotacao": conv_n, "rejeitados_por_falha_objetiva": sum(1 for c in out if c["falha_objetiva"])},
             "candidates": out}

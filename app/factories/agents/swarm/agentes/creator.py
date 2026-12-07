@@ -23,6 +23,7 @@ from core.atomicio import write_json
 from core.contracts import part_indices
 from core.paths import PROJECT_ROOT
 from core.settings import load as settings
+from core import prompt_store
 
 from factories.edit import cards as cards_mod
 from core import compliance
@@ -695,13 +696,35 @@ def run(ctx: Ctx) -> dict:
         return {"schema": "creator/1", "provisional": fitd["provisional"], "packages": [], "drafts": [], "n_requisicao_ia": 0}
     ids = [c["id"] for c in cands]
     head = campaign_brief(ctx.c) + "\n" + episode_map.brief(mp) + "\n"
-    user = head + "\n# Candidatos\n\n" + "\n\n".join(dossier(ctx, c, mp.get("stories") or [], compliance_by_id.get(c["id"])) for c in cands) + "\n"
-    res = ctx.ask("creator", "creator", user, _validate(ids), task="pacotes")
-    raw = {x["id"]: x for x in res.data["packages"] if isinstance(x, dict) and x.get("id") in ids}
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    def criar_um(cand: dict) -> tuple[str, dict | None]:
+        """Uma requisição de creator para UM candidato (saída <= 3000 tokens via routing)."""
+        u = head + "\n# Candidato\n\n" + dossier(ctx, cand, mp.get("stories") or [], compliance_by_id.get(cand["id"])) + "\n"
+        try:
+            p = prompt_store.load("creator")
+            res = ctx.client.complete(model=ctx.ranked("creator")[0], prompt_id="creator", prompt_sha1=p.sha1,
+                                      system=u, user="",
+                                      params={"temperature": 0.6, "max_tokens": 3000, "reasoning": "off"},
+                                      expect_json=True, validate=None, use_cache=True)
+            return cand["id"], {"packages": [{"id": cand["id"], **res.data}]}
+        except Exception as e:
+            clog.warn(f"creator: falha no candidato {cand['id']}: {str(e)[:200]}")
+            return cand["id"], None
+
+    raw_by_id: dict[str, dict] = {}
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futs = [ex.submit(criar_um, ctx, cand) for cand in cands]
+        for fut in as_completed(futs):
+            cid, pacote = fut.result()
+            if pacote:
+                for p in pacote["packages"]:
+                    raw_by_id[p["id"]] = p
+    n_req = len(raw_by_id)
     out, envs = [], {}
     for c in cands:
         env = Env(ctx, c["moment"], recipe, episode_map=mp)
-        pk = clean_package(raw.get(c["id"], {}), env, evidence_for(ctx, env, mp))
+        pk = clean_package(raw_by_id.get(c["id"], {}), env, evidence_for(ctx, env, mp))
         # Adicionar achados de compliance do momento
         comp = compliance_by_id.get(c["id"], {})
         pk["compliance_moment"] = {
@@ -745,5 +768,5 @@ def run(ctx: Ctx) -> dict:
     dt = time.perf_counter() - t0
     clog.step(f"creator concluído: {len(cands)} candidatos, {len(queue)} pacotes completos, {len(drafts)} rascunhos OK")
     clog.metric("phase_duration_s", round(dt, 3), phase="creator", candidatos=len(cands), pacotes=len(queue), rascunhos=len(drafts))
-    return {"schema": "creator/1", "provisional": fitd["provisional"], "model": res.model, "n_candidatos": len(cands), "n_pacotes_completos": len(queue),
-            "n_rascunhos_ok": len(drafts), "packages": out, "drafts": drafts}
+    return {"schema": "creator/1", "provisional": fitd["provisional"], "model": "creator_paralelo_4w", "n_candidatos": len(cands), "n_pacotes_completos": len(queue),
+            "n_rascunhos_ok": len(drafts), "n_requisicao_ia": n_req, "packages": out, "drafts": drafts}

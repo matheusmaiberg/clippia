@@ -40,18 +40,19 @@
     "with_stories": true
    }
   },
-  {
-   "id": "moment_finder",
-   "agent": "moment_finder",
-   "capability": "moments_discover",
-   "inputs": [
-    "episode_map"
-   ],
-   "params": {
-    "voters": 3,
-    "per_voter_top": 12
-   }
-  },
+   {
+    "id": "moment_finder",
+    "agent": "moment_finder",
+    "capability": "moments_discover",
+    "inputs": [
+     "episode_map"
+    ],
+    "params": {
+     "voters": 3,
+     "per_voter_top": 12
+    },
+    "optional": true
+   },
   {
    "id": "candidate_pool",
    "agent": "candidate_pool",
@@ -63,7 +64,8 @@
     "window_dur": 60.0,
     "window_overlap": 15.0,
     "top_per_chapter": 5,
-    "second_pass_n": 3
+    "second_pass_n": 2,
+    "max_first_pass": 20
    }
   },
   {
@@ -72,7 +74,7 @@
    "capability": "swarm_arbiter",
    "inputs": [
     "episode_map",
-    "moment_finder"
+    "candidate_pool"
    ],
    "gate": true
   },
@@ -103,7 +105,7 @@
    "inputs": [
     "episode_map",
     "fit",
-    "moment_finder"
+    "candidate_pool"
    ]
   },
   {

@@ -18,7 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
-from core.contracts import DUR_MIN, DUR_MAX, HOOK_MAX_S, HOOK_TOL_S, UnitIndex, make_moment, make_moments_doc, validate_moment
+from core.contracts import DUR_MIN, DUR_MAX, HOOK_MAX_S, HOOK_TOL_S, UnitIndex, make_moment, make_moments_doc, part_indices, validate_moment
 from core.schemas import check_schema
 
 from factories.moments import llm as mllm, features, heuristic
@@ -29,6 +29,7 @@ from .common import Ctx
 
 VERSION = "1"
 SCHEMA = "candidate_pool/1"
+PROMPTS = ["moment_finder"]
 
 WINDOW_DUR = 60.0      # duracao alvo de cada janela (s)
 WINDOW_OVERLAP = 15.0  # sobreposicao entre janelas vizinhas (s)
@@ -140,7 +141,12 @@ def run(ctx: Ctx) -> dict:
                 "a": a, "b": b, "texto": texto, "strong": strong,
             })
 
-    # 2. Primeira passada: 1 voto por janela (paralelo).
+    # 2. Primeira passada: so as janelas de maior valor por capitulo (1 voto cada), para ficar
+    # dentro do session_limit. Seleciona top_first_pass janelas globalmente (ordenadas por strong).
+    MAX_FIRST_PASS = int(ctx.params.get("max_first_pass", 20))
+    janelas.sort(key=lambda j: -j["strong"])
+    primeiro_passada = janelas[:MAX_FIRST_PASS]
+
     def vote_window(j: dict, models: list[str]) -> tuple[dict, list[dict], str | None]:
         """-> (janela, momentos_validos, erro)."""
         ch = caps[j["ch_idx"]]
@@ -156,6 +162,19 @@ def run(ctx: Ctx) -> dict:
             res = ctx.ask("moments_window", "moment_finder", user, _check,
                           models=models, T_MIN=f"{t_min:g}", task=f"janela {j['ch_idx'] + 1} [{j['a']:.0f}-{j['b']:.0f}]")
             raws = res.data.get("moments", [])
+            # Garante hook como texto literal da unidade (exige validate_moment): define a partir de hook_uid ou da parte hook.
+            for r in raws:
+                if not r.get("hook"):
+                    hu = r.get("hook_uid")
+                    if isinstance(hu, str) and hu in idx.pos:
+                        r["hook"] = idx.units[idx.pos[hu]].text.strip()
+                    elif r.get("parts"):
+                        try:
+                            hk = part_indices(idx, r["parts"][0])
+                            if hk:
+                                r["hook"] = idx.units[hk[0]].text.strip()
+                        except (KeyError, ValueError, TypeError):
+                            pass
             moments, stats = mllm.ingest(idx, raws, t_min=t_min, min_dur=DUR_MIN, max_dur=DUR_MAX,
                                          top=top_per_chapter, hook_max=HOOK_MAX_S + HOOK_TOL_S)
             # filtra: so momentos totalmente dentro da janela
@@ -171,7 +190,7 @@ def run(ctx: Ctx) -> dict:
 
     resultados: list[tuple[dict, list[dict], str | None]] = []
     with ThreadPoolExecutor(max_workers=4) as ex:
-        futs = [ex.submit(vote_window, j, [ctx.ranked("moments_window")[0]]) for j in janelas]
+        futs = [ex.submit(vote_window, j, [ctx.ranked("moments_window")[0]]) for j in primeiro_passada]
         for fut in as_completed(futs):
             resultados.append(fut.result())
 
@@ -226,8 +245,30 @@ def run(ctx: Ctx) -> dict:
     clog.metric("phase_duration_s", round(dt, 3), phase="candidate_pool",
                 candidatos=len(finais), janelas=len(janelas), segunda_passada=n_segunda)
 
+    # Saída compatível com o crítico: clusters[] com momento, votos, duração, retenção, calor, pré-portão.
+    clusters = []
+    for m in finais:
+        clusters.append({
+            "id": m["id"], "rank": m["rank"],
+            "votes": 1, "voters": ["candidate_pool"],
+            "moment": m,
+            "dur": m.get("dur"),
+            "retention": {"score": m.get("score", 0.0), "components": {}},
+            "heat": m.get("heat"),
+            "pregate": {"estado": "limpo", "acoes": [], "anotacoes": []},
+            "in_map": True,
+            "heuristic": None,
+            "score": m.get("score", 0.0),
+            "ch_id": m.get("ch_id"),
+            "ch_title": m.get("ch_title"),
+            "janela": m.get("janela"),
+        })
+    for c in clusters:
+        c["moment"].pop("_janela", None)
+
     return {"schema": SCHEMA, "version": VERSION, "created": datetime.now().isoformat(timespec="seconds"),
-            "candidates": finais,
+            "candidates": clusters,
+            "clusters": clusters,
             "metrics": {"janelas": len(janelas), "requisicoes": len(resultados) + n_segunda,
                         "segunda_passada": n_segunda, "candidatos_brutos": len(todos),
                         "apos_dedupe": len(finais), "erros_janela": len(erros),
