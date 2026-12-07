@@ -91,6 +91,9 @@ class Asset(unittest.TestCase):
         r = asset.download_asset(c, "C02", "https://y/abc123", 20, 4, "Cejudo treinando", dl=dl, runner=fake_runner(calls))
         self.assertEqual(r["arquivo"].name, "cejudo-sparring-abc123-20s.mp4")
         self.assertEqual(r["arquivo"].parent, c.cortes / "C02" / "assets")
+        self.assertEqual(r["sidecar"].parent, c.cortes / "C02" / "assets" / "_manifest")          # assets/ só com vídeos
+        self.assertEqual(r["sheet"].parent, c.cortes / "C02" / "assets" / "_manifest")
+        self.assertEqual(sorted(p.name for p in r["arquivo"].parent.iterdir() if p.is_file()), [r["arquivo"].name])
         m = json.loads(r["sidecar"].read_text(encoding="utf-8"))
         self.assertEqual((m["schema"], m["defaults"]["licenca"], m["fonte"]["canal"]), ("video-meta/1", "terceiros", "Canal"))
         self.assertIsNone(m["visual"]["logos"])

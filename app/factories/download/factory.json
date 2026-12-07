@@ -9,8 +9,8 @@
   "saidas": [
     "bruto/<arquivo>.mp4",
     "cortes/C##/assets/<arquivo>.mp4",
-    "cortes/C##/assets/<arquivo>.meta.json",
-    "cortes/C##/assets/<arquivo>.frames.jpg"
+    "cortes/C##/assets/_manifest/<arquivo>.meta.json",
+    "cortes/C##/assets/_manifest/<arquivo>.frames.jpg"
   ],
   "versao": "1",
   "comandos": [

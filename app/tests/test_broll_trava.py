@@ -15,7 +15,7 @@ class BrollTrava(unittest.TestCase):
     def test_sem_broll_e_erro_com_instrucao_para_a_ia(self):
         f = preflight.broll_findings({"id": "C02"}, ON, 49.7, slots_text="5.11-7.11s «Jose» (pessoa)")
         self.assertEqual([(x["nivel"], x["codigo"]) for x in f], [("ERRO", "broll_obrigatorio")])
-        for trecho in ("INSTRUÇÃO PARA A IA", "download-asset", "--clip C02", "frames.jpg", "--preflight-only", "5.11-7.11s"):
+        for trecho in ("INSTRUÇÃO PARA A IA", "download-asset", "--clip C02", "_manifest/<arquivo>.frames.jpg", "--preflight-only", "5.11-7.11s"):
             self.assertIn(trecho, f[0]["msg"])
         self.assertNotIn("broll-moments", f[0]["msg"])
 
@@ -70,7 +70,8 @@ class BrollFonte(unittest.TestCase):
         m = {"visual": {"logos": [], "lido_por": "ia", "sensivel": ""}, "defaults": {"ia_gerado": False}}
         m["visual"].update(kw.get("visual", {}))
         m["defaults"].update(kw.get("defaults", {}))
-        Path(str(self.f) + ".meta.json").write_text(json.dumps(m), encoding="utf-8")
+        (self.d / "_manifest").mkdir(exist_ok=True)
+        (self.d / "_manifest" / "x.mp4.meta.json").write_text(json.dumps(m), encoding="utf-8")
 
     def codes(self):
         return [(x["nivel"], x["codigo"]) for x in preflight.broll_source_findings({"broll": [{"file": "x.mp4", "start": 3}]}, self.res)]
@@ -83,6 +84,10 @@ class BrollFonte(unittest.TestCase):
     def test_revisado_limpo_passa(self):
         self.sidecar()
         self.assertEqual(self.codes(), [])
+
+    def test_formato_antigo_ao_lado_do_video_ainda_vale(self):
+        Path(str(self.f) + ".meta.json").write_text(json.dumps({"visual": {"logos": ["X"], "lido_por": "ia"}, "defaults": {"ia_gerado": False}}), encoding="utf-8")
+        self.assertEqual(self.codes(), [("ERRO", "broll_logo")])
 
     def test_logo_e_ia_sao_erro(self):
         self.sidecar(visual={"logos": ["Under Armour"]}, defaults={"ia_gerado": True})
