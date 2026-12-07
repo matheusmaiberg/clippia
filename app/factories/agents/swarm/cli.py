@@ -259,6 +259,33 @@ def cmd_replay(a) -> None:
     print(replay.report_md(doc))
 
 
+def cmd_metrics(a) -> None:
+    """Métricas do PRD §6 sobre um run já gravado (`runs/<run>/metrics.json`), 0 requisição."""
+    import json as _json
+    from core.atomicio import read_json, write_json
+    from core.units_index import units_for
+    from . import runner
+    from .agentes import metrics
+    c = Campaign.find(a.campaign)
+    episode = c.episode_id(a.episode)
+    run = runner.find_run(c, a.run)
+    ures, idx = units_for(c, episode)
+    total = float(idx.units[-1].end) if len(idx) else 0.0
+    chapters = metrics.load_chapters(c, total)
+    gold_p = c.avaliacao / "gold.json"
+    gold = read_json(gold_p) if gold_p.exists() else None
+    doc = metrics.compute(run, idx, chapters, gold)
+    ph = runner.read_phase(run, "moment_finder") or {}
+    if ph.get("units_sha1") and ph["units_sha1"] != ures.key:
+        print(f"AVISO: run {run.name} usou units {ph['units_sha1'][:12]}, hoje {ures.key[:12]}; "
+              f"cobertura calculada com as unidades atuais", file=sys.stderr)
+    write_json(run / "metrics.json", doc, indent=1)
+    if getattr(a, "json", False):
+        print(_json.dumps(doc, ensure_ascii=False))
+        return
+    print(metrics.report_md(doc))
+
+
 def cmd_benchmark(a) -> None:
     from pathlib import Path
     from core.paths import PROJECT_ROOT
@@ -572,6 +599,12 @@ def register(sub) -> None:
     _add_global_args(sp_replay, required_campaign=False, add_session_limit=False)
     sp_replay.add_argument("--json", action="store_true", help="saída JSON (para scripts)")
     sp_replay.set_defaults(fn=cmd_replay)
+
+    # swarm metrics
+    sp_metrics = swarm_sub.add_parser("metrics", help="métricas do PRD §6 sobre um run já gravado (0 requisição) -> runs/<run>/metrics.json")
+    _add_global_args(sp_metrics, required_campaign=True, add_session_limit=False)
+    sp_metrics.add_argument("--json", action="store_true", help="saída JSON (para scripts)")
+    sp_metrics.set_defaults(fn=cmd_metrics)
 
     # swarm benchmark
     sp_benchmark = swarm_sub.add_parser("benchmark", help="mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs/planejamento/benchmark-swarm.md")

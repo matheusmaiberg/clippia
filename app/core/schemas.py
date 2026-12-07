@@ -19,6 +19,7 @@ SCHEMA_CREATOR = "creator/1"
 SCHEMA_AUDIT = "audit/1"
 SCHEMA_ERRORS = "errors/1"
 SCHEMA_CLIPSCORE = "clipscore/1"
+SCHEMA_SWARM_METRICS = "swarm_metrics/1"
 
 
 def check_schema(doc: dict, expected: str, name: str = "documento") -> None:
