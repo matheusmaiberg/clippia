@@ -22,7 +22,7 @@ def resolve_paths(a) -> tuple[Path, Path, Path | None, str]:
     """Argumentos -> (wav, pasta de saída, pasta de blocos ou None, nome-base). Puro: não toca em disco."""
     from core.paths import Campaign
     c = Campaign.find(a.campaign)
-    ep = _validar_nome(a.episode, "--episode")
+    ep = _validar_nome(c.episode_id(getattr(a, "episode", "")), "--episode")
     name = _validar_nome(a.name, "--name") if a.name else ep
     if a.tag:
         _validar_nome(a.tag, "--tag")
@@ -42,6 +42,35 @@ def resolve_paths(a) -> tuple[Path, Path, Path | None, str]:
 def cmd_transcribe(a) -> None:
     from . import transcribe as T
     wav, out, bdir, name = resolve_paths(a)
+    if getattr(a, "apply", False) and not getattr(a, "repair_gaps", False):
+        raise SystemExit("--apply só existe com --repair-gaps")
+    if getattr(a, "repair_gaps", False):
+        if a.limit or a.tag:
+            raise SystemExit("--repair-gaps não combina com --limit/--tag")
+        if not wav.exists():
+            raise SystemExit(f"wav não encontrado: {wav}")
+        from . import repair
+        from core.paths import Campaign
+        r = repair.run(Campaign.find(a.campaign), wav, out, name, model=a.model, threads=a.threads,
+                       hotwords=a.hotwords, apply=bool(a.apply))
+        if not r["windows"]:
+            print(f"nada a reparar: {r['mensagem']}")
+            return r
+        for w in r["per_window"]:
+            print(f"\n[{w['start']:.1f}–{w['end']:.1f} s | {w['dur']:.1f} s]")
+            print(f"  antes  ({w['old_words']:4d} palavras): {w['old_text'][:300] or '(sem texto)'}")
+            print(f"  depois ({w['new_words']:4d} palavras): {w['new_text'][:600] or '(sem texto)'}")
+        b, d = r["antes"], r["depois"]
+        print(f"\n{r['windows']} janela(s) | fala perdida {r['fala_perdida_s']:.1f} s | "
+              f"recuperado {r['recuperado_s']:.1f} s ({r['recuperado_ratio']:.0%}) com >= 2,3 palavras/s")
+        print(f"gate: {b['status']} -> {d['status']} | repetições: {b['repeticoes']} -> {d['repeticoes']} | {r['elapsed_s']:.0f} s")
+        print(f"preview: {r['preview']}")
+        if not a.apply:
+            print(f"nada foi escrito na transcrição. Depois do OK do usuário: repita com --apply "
+                  f"(backup em {name}.v1.json).")
+        else:
+            print(f"APLICADO: backup {r['backup']}; transcrição reescrita. O units será regenerado pelo sha1.")
+        return r
     if not wav.exists():
         raise SystemExit(
             f"wav não encontrado: {wav}\n"
@@ -67,4 +96,8 @@ def register(sub) -> None:
     sp.add_argument("--hotwords", default="", help="nomes do episódio (initial_prompt/hotwords do Whisper)")
     sp.add_argument("--block", type=float, default=300, help="tamanho do bloco em s")
     sp.add_argument("--tag", default="", help="experimento: grava só os blocos em blocks_<tag>/, sem merge")
+    sp.add_argument("--repair-gaps", action="store_true",
+                    help="re-transcreve só as lacunas de fala perdida (sem VAD, beam 5); sem --apply só preview")
+    sp.add_argument("--apply", action="store_true",
+                    help="com --repair-gaps: grava a transcrição reparada (backup .v1.json) — só depois do OK do usuário")
     sp.set_defaults(fn=cmd_transcribe)
