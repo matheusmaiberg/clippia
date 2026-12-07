@@ -512,7 +512,7 @@ def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, fonts: P
     from factories.vision import track as T
     doc = T.track_for_clip(c, spec, recipe, src, tl, fonts / f"{rn}.track.json")
     m = doc.get("metricas", {})
-    logevt.step("face tracking", blocos=m.get("blocos"), chaves=len(doc["chaves"]), deteccao=m.get("deteccao"), terco_central=m.get("terco_central"))
+    logevt.step("face tracking", blocos=m.get("blocos"), chaves=len(doc["chaves"]), deteccao=m.get("deteccao"), terco_central=m.get("terco_central"), ec=m.get("ec"))
     return doc["chaves"], [f"[{a.split(':')[0]}] {a.split(':', 1)[1].strip()}" if ":" in a else a for a in doc.get("avisos", [])]
 
 
