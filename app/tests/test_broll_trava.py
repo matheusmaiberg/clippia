@@ -13,24 +13,29 @@ ON = {"broll": {"enabled": True}}
 
 class BrollTrava(unittest.TestCase):
     def test_sem_broll_e_erro_com_instrucao_para_a_ia(self):
-        f = preflight.broll_findings({"id": "C02"}, ON, 49.7)
+        f = preflight.broll_findings({"id": "C02"}, ON, 49.7, slots_text="5.11-7.11s «Jose» (pessoa)")
         self.assertEqual([(x["nivel"], x["codigo"]) for x in f], [("ERRO", "broll_obrigatorio")])
-        for trecho in ("INSTRUÇÃO PARA A IA", "broll-moments", "download-asset", "--clip C02", "frames.jpg", "--preflight-only"):
+        for trecho in ("INSTRUÇÃO PARA A IA", "download-asset", "--clip C02", "frames.jpg", "--preflight-only", "5.11-7.11s"):
             self.assertIn(trecho, f[0]["msg"])
+        self.assertNotIn("broll-moments", f[0]["msg"])
 
-    def test_minimo_um_a_cada_15s_bloqueia(self):
-        self.assertEqual([preflight.broll_min(d) for d in (10, 15, 29.9, 30, 49.7)], [1, 1, 1, 2, 3])
-        b = [{"start": 5, "end": 7}]
-        self.assertEqual(preflight.broll_findings({"broll": b}, ON, 29.9), [])
-        f = preflight.broll_findings({"broll": b}, ON, 49.7)
-        self.assertEqual([(x["nivel"], x["codigo"]) for x in f], [("ERRO", "broll_densidade")])
-        self.assertEqual(preflight.broll_findings({"broll": b * 3}, ON, 49.7), [])
+    def test_lacuna_maxima_de_15s(self):
+        mk = lambda *p: [{"start": a, "end": a + 2} for a in p]
+        cod = lambda b, d: [x["codigo"] for x in preflight.broll_findings({"broll": b}, ON, d)]
+        self.assertEqual(cod(mk(5), 20), [])                       # 0-5 e 7-20 (13 s)
+        self.assertEqual(cod(mk(5), 49.7), ["broll_lacuna"])       # 7-49,7 sem nada
+        self.assertEqual(cod(mk(5, 20, 35), 49.7), [])
+        self.assertEqual(cod(mk(20), 30), ["broll_lacuna"])        # começo: 0-20 sem B-roll (20 s)
+        self.assertEqual(preflight.broll_gaps(mk(5), 49.7), [(7.0, 49.7)])
 
-    def test_teto_de_2s(self):
-        ok = [{"start": 5, "end": 7.0}]
+    def test_teto_de_2s_gancho_e_emenda(self):
         longo = [{"start": 5, "end": 7.5}]
-        self.assertEqual(preflight.broll_findings({"broll": ok}, ON, 20), [])
         self.assertEqual([x["codigo"] for x in preflight.broll_findings({"broll": longo}, ON, 20)], ["broll_longo"])
+        gancho = [{"start": 1.0, "end": 3.0}]
+        self.assertIn("broll_no_gancho", [x["codigo"] for x in preflight.broll_findings({"broll": gancho}, ON, 20, hook_end=3.0)])
+        emenda = [{"start": 9.0, "end": 11.0}]
+        f = preflight.broll_findings({"broll": emenda}, ON, 20, seams=[10.0])
+        self.assertEqual([(x["nivel"], x["codigo"]) for x in f], [("AVISO", "broll_na_emenda")])
 
     def test_receita_sem_broll_nao_checa(self):
         self.assertEqual(preflight.broll_findings({}, {"broll": {"enabled": False}}, 50.0), [])

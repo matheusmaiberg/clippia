@@ -22,7 +22,10 @@ class BrollMusic(unittest.TestCase):
 
     def test_broll_entra_deslizando_e_vem_antes_da_legenda(self):
         r, p = _build(broll=[{"file": "b.mp4", "src_start": 20.0, "start": 4.4, "end": 6.4}])
-        self.assertIn("overlay=x='W*pow(1-clip((t-4.4000)/0.1200,0,1),2)'", p.filter)
+        self.assertIn("overlay=x='W*pow(1-clip((t-4.4000)/0.1200,0,1),3)'", p.filter)
+        self.assertIn("gblur=sigma=28:sigmaV=0", p.filter)           # rastro só no deslize
+        self.assertIn("fade=t=in:st=4.4000:d=0.0600:alpha=1", p.filter)
+        self.assertIn("pow(1-clip((t-4.4000)/0.4000,0,1),3)", p.filter)  # assentamento de escala
         self.assertLess(p.filter.index("[bo0]"), p.filter.index("ass=x.ass"))
         self.assertIn(["-ss", "20.000", "-t", "2.300", "-i", "b.mp4"], p.inputs)
 

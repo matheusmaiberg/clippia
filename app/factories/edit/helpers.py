@@ -52,7 +52,11 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     fs += chg_f + preflight.structural_findings(script, segs_t, words, tl.final_dur)
     fs += preflight.camera_findings(segs_t, spec.get("cameras", []), cams.exists())
     fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur)
-    fs += preflight.broll_findings(spec, recipe, tl.final_dur)
+    if recipe.get("broll", {}).get("enabled"):
+        from . import broll_slots
+        pl = broll_slots.plan(words, tl, people.load_registry(), recipe, spec)
+        seams = [pl_z[0] + broll_slots.params(recipe)["seam_guard_s"] for pl_z in pl["zonas"][2:]]
+        fs += preflight.broll_findings(spec, recipe, tl.final_dur, broll_slots.format_slots(pl), seams, broll_slots.hook_end(recipe))
     if recipe.get("broll", {}).get("enabled") and spec.get("broll"):
         from .render import output_root, resolve_broll_file
         clip_dir = output_root(out_dir)

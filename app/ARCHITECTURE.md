@@ -37,7 +37,7 @@ Primeira rodada (2026-11-30): descoberta de momentos **só por texto**, sem edi�
 | `moments` | find, llm-prepare, llm-ingest, signals | `moments/cli.py` (+ `signals.py`: motor de áudio) |
 | `eval` | eval, blind, score | `eval/cli.py` |
 | `stages` | units, align | `stages/cli.py` |
-| `assets` | assets-scan, assets-check, assets-find, assets-fetch | `assets/cli.py` |
+| `assets` / `download` | assets-scan, assets-check, assets-find, assets-fetch / download-episode, download-asset | `assets/cli.py` / `download/` (porta `Downloader` + adaptador yt-dlp; episódio em `bruto/`, asset em `cortes/C##/assets/` com sidecar `video-meta/1` e folha de quadros) |
 | `reference` | ref-add, ref-analyze, ref-style | `reference/cli.py` + `reference/reference.py` |
 | `edit` | clip, render, seams, clip-score, post-seo | `edit/cli.py` (+ `helpers.py`: pré-voo e scorecard; o motor e os dados na mesma pasta) |
 | `audit` | clip-audit | `audit/cli.py` + `audit/audit.py` (agrega pré-voo/score/spec em `errors/1`) |
@@ -528,7 +528,7 @@ Nomes antigos continuam aceitos (`core/naming.py::RECIPE_ALIASES` + `canonical`)
 ## Regras de receita e decisões fixas (detalhe movido do `AGENTS.md` raiz em 2026-12-06)
 O `AGENTS.md` raiz guarda só a regra dura curta; o detalhe mora aqui.
 - **Variantes e apelidos:** ver a seção anterior. `clippia recipe` lista; `clippia recipe <nome>` mostra a resolvida. Receitas especiais e regras de anúncio do patrocinador: seções desta página e `docs/planejamento/05_interludios/catalogo.md`.
-- **Trava de B-roll no pré-voo:** receita com `broll.enabled` (ex.: `simple/plus`): 0 B-roll no `clip.json` = ERRO `broll_obrigatorio`; menos de 1 a cada 15 s = AVISO `broll_densidade`; arquivos em `cortes/C##/assets/`.
+- **Trava de B-roll no pré-voo** (receita com `broll.enabled`, ex.: `simple/plus`; `preflight.broll_findings`): ERRO `broll_obrigatorio` (0) e `broll_lacuna` (> 15 s sem B-roll, do 0 s ao fim), `broll_longo` (> 2 s), `broll_no_gancho`; AVISO `broll_na_emenda`. A mensagem lista os slots de `edit/broll_slots.py` (pessoas citadas do registro + léxico de eventos `broll_lexico.json`, fora do gancho/emendas, entrada 0,2 s antes da palavra) e instrui a IA: `download-asset` -> ler `.frames.jpg` e preencher o sidecar -> `broll` no clip.json -> pré-voo. Fonte (`broll_source_findings`): ERRO `broll_ausente`/`broll_logo`/`broll_ia`; AVISO `broll_sem_manifesto`/`broll_nao_revisado`/`broll_sensivel`. `broll[].file` simples = `cortes/C##/assets/<nome>`. Entrada suave: `broll.in_curve/blur_sigma/settle_scale/settle_s/alpha_in_s`. PRD: `docs/prds/broll-momentos-prd.md`.
 - **Pré-voo:** corte estendido (≥4 trechos e ≥40 s) sem `phases` = ERRO `fases_obrigatorias`; `sem_janela_camera` = AVISO. `--preflight-only` sai com exit 0 mesmo com ERRO: ler `preflight.md`, não o código de saída.
 - **Duração do clipe:** janela de seleção 25-60 s (`core/contracts.py::DUR_MIN/DUR_MAX`, 60 s com prioridade). A meta `dur_s` 20-45 s de `docs/planejamento/03_estilo/metas.json` é de estilo do `clip-score` e só gera aviso. Risco: `factories/moments/mining.py` usa `DUR_MIN = 22.0` (ver `docs/prds/icm-economia-tokens-prd.md` §9).
 - **Legado `content/`:** local e gitignored, **somente leitura**, mantido para não quebrar trabalho existente; `Campaign.find` ainda varre essa raiz por sufixo (layout antigo com `raw/` e `cuts/`). Não escrever nada lá. `assets/` e `referencias/` continuam no projeto.

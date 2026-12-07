@@ -183,10 +183,22 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
     for k, b in enumerate(broll):
         s, e = b["start"] * speed, b["end"] * speed
         inputs.append(["-ss", f"{b['src_start']:.3f}", "-t", f"{e - s + 0.3:.3f}", "-i", b["file"]])
-        fg.append(f"[{b0 + k}:v]trim=duration={e - s:.4f},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,"
-                  f"crop={W}:{H},setsar=1,fps={fps / speed:.6f},setpts=PTS-STARTPTS+{s:.4f}/TB[br{k}]")
-        T = float(recipe.get("broll", {}).get("in_s", 0.0)) * speed          # entrada: desliza da direita (ease-out quadrático); 0 = corte seco
-        x = f"W*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),2)" if T > 0 else "0"
+        br = recipe.get("broll", {})
+        T = float(br.get("in_s", 0.0)) * speed                              # entrada: desliza da direita; 0 = corte seco
+        curve = int(br.get("in_curve", 2))                                  # expoente do ease-out (2 = quadrático histórico; 3 = cúbico, mais suave)
+        sigma, settle, ain = float(br.get("blur_sigma", 0)), float(br.get("settle_scale", 1.0)), float(br.get("alpha_in_s", 0)) * speed
+        chain = f"[{b0 + k}:v]trim=duration={e - s:.4f},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1,fps={fps / speed:.6f},setpts=PTS-STARTPTS+{s:.4f}/TB"
+        if settle > 1.0:                                                    # assentamento: começa ampliado e converge para 1,0 (peso de câmera)
+            Z = float(br.get("settle_s", 0.4)) * speed
+            chain += f",scale=w='trunc({W}*(1+{settle - 1:.4f}*pow(1-clip((t-{s:.4f})/{Z:.4f},0,1),3))/2)*2':h=-2:eval=frame:flags=bicubic,crop={W}:{H}"
+        if T > 0 and (sigma > 0 or ain > 0):
+            chain += ",format=yuva420p"
+            if sigma > 0:                                                   # rastro horizontal só durante o deslize (sem custo depois)
+                chain += f",gblur=sigma={sigma:g}:sigmaV=0:steps=2:enable='between(t,{s:.4f},{s + 0.6 * T:.4f})'"
+            if ain > 0:
+                chain += f",fade=t=in:st={s:.4f}:d={ain:.4f}:alpha=1"
+        fg.append(chain + f"[br{k}]")
+        x = f"W*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),{curve})" if T > 0 else "0"
         fg.append(f"[{last}][br{k}]overlay=x='{x}':y=0:enable='between(t,{s:.4f},{e:.4f})':eof_action=pass:format=auto[bo{k}]")
         last = f"bo{k}"
     return fg, inputs, last

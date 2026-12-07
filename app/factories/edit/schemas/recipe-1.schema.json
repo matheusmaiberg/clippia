@@ -555,7 +555,37 @@
     },
     "swoosh_volume": {
      "type": "number"
-    }
+    },
+    "in_curve": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "blur_sigma": {
+     "type": "number",
+     "minimum": 0
+    },
+    "settle_scale": {
+     "type": "number",
+     "minimum": 1
+    },
+    "settle_s": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "alpha_in_s": {
+     "type": "number",
+     "minimum": 0
+    },
+    "max_s": {"type": "number"},
+    "min_s": {"type": "number"},
+    "lead_s": {"type": "number"},
+    "gap_max_s": {"type": "number"},
+    "spacing_s": {"type": "number"},
+    "density_cap_s": {"type": "number"},
+    "seam_guard_s": {"type": "number"},
+    "tail_guard_s": {"type": "number"},
+    "repeat_penalty": {"type": "number"},
+    "context_s": {"type": "number"}
    },
    "required": [
     "enabled"
