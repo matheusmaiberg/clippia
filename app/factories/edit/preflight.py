@@ -458,7 +458,7 @@ def _instrucao_ia(c_hint: str, slots: str) -> str:
     return (f"INSTRUÇÃO PARA A IA: (1) slots sugeridos (pessoas citadas/eventos, fora do gancho e das emendas): {slots}. "
             f"(2) para cada slot que cobre uma lacuna: `clippia download-asset --campaign <c> --clip {c_hint} --url <link> --start <s> --dur <s do trecho> --note \"o que aparece\"` "
             f"(procure o vídeo pela consulta sugerida; o trecho usado na tela tem no máximo {BROLL_MAX_S:g} s); "
-            "(3) leia a folha de quadros `<arquivo>.frames.jpg` e preencha o sidecar (visual.logos, visual.tags, defaults.ia_gerado, visual.lido_por); rejeite trecho com logo de terceiros; "
+            "(3) leia a folha de quadros `<arquivo>.frames.jpg` e preencha o sidecar (visual.logos, visual.tags, defaults.ia_gerado, visual.lido_por); "
             f"(4) acrescente em `broll` do clip.json {{file, start, end (<= {BROLL_MAX_S:g} s), src_start}} com `start`/`end` do slot; (5) rode `--preflight-only` de novo. Não renderize antes.")
 
 
@@ -503,8 +503,9 @@ def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str =
 
 
 def broll_source_findings(spec: dict, resolve) -> list[dict]:
-    """Fonte de cada B-roll (sidecar `video-meta/1` ao lado do arquivo; `resolve(nome) -> Path`). ERRO: arquivo ausente, logo visível, IA.
-    AVISO: sem sidecar ou não revisado (logos/ia_gerado nulos, lido_por vazio), nota de risco em `visual.sensivel`. Não existe detector automático de logo."""
+    """Fonte de cada B-roll (sidecar `video-meta/1` ao lado do arquivo; `resolve(nome) -> Path`). ERRO: arquivo ausente, IA.
+    AVISO: sem sidecar ou não revisado (ia_gerado nulo, lido_por vazio), nota de risco em `visual.sensivel`. Logo de terceiros no B-roll NÃO é mais checado
+    (decisão do usuário em 2026-12-07); `visual.logos` segue sendo só informativo no sidecar."""
     import json
     out: list[dict] = []
     for b in spec.get("broll") or []:
@@ -519,13 +520,11 @@ def broll_source_findings(spec: dict, resolve) -> list[dict]:
             continue
         m = json.loads(sc.read_text(encoding="utf-8-sig"))
         v, df = m.get("visual") or {}, m.get("defaults") or {}
-        if v.get("logos"):
-            out.append({"nivel": "ERRO", "codigo": "broll_logo", "t": t, "msg": f"B-roll {f.name} tem logo visível ({v['logos']}): a campanha só permite o logo da Double Coverage"})
         if df.get("ia_gerado") is True:
             out.append({"nivel": "ERRO", "codigo": "broll_ia", "t": t, "msg": f"B-roll {f.name} marcado como gerado por IA: proibido na campanha"})
-        if v.get("logos") is None or df.get("ia_gerado") is None or not v.get("lido_por"):
+        if df.get("ia_gerado") is None or not v.get("lido_por"):
             out.append({"nivel": "AVISO", "codigo": "broll_nao_revisado", "t": t,
-                        "msg": f"B-roll {f.name} não revisado: leia {f.name}.frames.jpg e preencha visual.logos, defaults.ia_gerado e visual.lido_por"})
+                        "msg": f"B-roll {f.name} não revisado: leia {f.name}.frames.jpg e preencha defaults.ia_gerado e visual.lido_por"})
         if v.get("sensivel"):
             out.append({"nivel": "AVISO", "codigo": "broll_sensivel", "t": t, "msg": f"B-roll {f.name}: {v['sensivel']}"})
     return out
