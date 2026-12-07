@@ -67,7 +67,8 @@ class Ctx:
         res, trail = self.client.complete_chain(chain, prompt_id=f"{p.id}_v{p.version}", prompt_sha1=p.sha1,
                                                 system=p.render(**vars), user=user, params=params, validate=validate, images=images)
         self.calls.append({"task": task or prompt_id, "prompt": f"{p.id}_v{p.version}", "prompt_sha1": p.sha1, "model": res.model,
-                           "served_by": res.served_by, "cache": res.cached, "trail": trail})
+                           "served_by": res.served_by, "cache": res.cached, "cache_origin": res.cache_origin,
+                           "cache_latency_s": res.cache_latency_s, "latency_s": res.latency_s, "trail": trail})
         if res.model not in self.models:
             self.models.append(res.model)
         return res

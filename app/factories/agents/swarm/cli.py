@@ -80,9 +80,9 @@ def _validate_early(c: Campaign, episode: str, session_limit: int) -> int | None
     return None
 
 
-def _make_client(c, a):
+def _make_client(c, a, cache_ns: str | None = None):
     from core.llm_setup import make_client
-    return make_client(c, a.session_limit, provider=getattr(a, "provider", "") or "nvidia")
+    return make_client(c, a.session_limit, provider=getattr(a, "provider", "") or "nvidia", cache_ns=cache_ns)
 
 
 def _episodio_efetivo(c, a) -> str:
@@ -103,10 +103,16 @@ def cmd_run(a) -> None:
     
     episode = _episodio_efetivo(c, a)
     graph = runner.load_graph()
+    fresh = bool(getattr(a, "fresh", False))
+    if fresh and not a.new:
+        raise SystemExit("--fresh só faz sentido com --new (namespace novo de cache para um run novo)")
+    parent = runner.latest_run(c) if a.new else None
     run = runner.find_run(c, a.run, a.new)
-    client, catalog, key = _make_client(c, a)
+    client, catalog, key = _make_client(c, a, cache_ns=run.name if fresh else None)
+    client.run_id = run.name
     prov = getattr(a, "provider", "") or "nvidia"
-    print(f"run: {run.name} | provedor: {prov} | sessão: limite {a.session_limit} requisições | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
+    cache_desc = f"namespace ns-{run.name} (fresh)" if fresh else "cache compartilhado"
+    print(f"run: {run.name} | provedor: {prov} | {cache_desc} | sessão: limite {a.session_limit} requisições | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
 
     # Log inicial estruturado
     clog.step("swarm-run iniciado", campanha=c.name, run=run.name, episode=episode,
@@ -129,7 +135,8 @@ def cmd_run(a) -> None:
     try:
         res = runner.run_graph(c, episode, run, graph, client, catalog, router.load_routing(), until, 
                                with_optional=with_optional, 
-                               t_min=t_min, with_stories=with_stories)
+                               t_min=t_min, with_stories=with_stories,
+                               fresh=fresh, parent_run=parent.name if parent else "")
     except SystemExit:
         raise
     except Exception as e:
@@ -151,6 +158,11 @@ def cmd_run(a) -> None:
     print(f"Campanha:      {c.name}")
     print(f"Episódio:      {episode}")
     print(f"Requisições:   {res['requests']}")
+    custo = f"≈ {res['wall_s_origin']:.0f} s originais" if res["wall_s_origin"] else "custo original não registrado"
+    reap = f"{res['cache_hits']} chamadas ({custo})" if res["cache_hits"] else "0 chamadas"
+    print(f"Execução:      {res['net_requests']} req / {res['wall_s_real']:.1f} s · reaproveitado: {reap} · fases puladas: {res['skipped']}")
+    if not res["net_requests"] and not res["cache_hits"] and res["skipped"]:
+        print("AVISO: nenhuma fase rodou nesta invocação (todas já concluídas). Use --new para refazer ou --new --fresh para medir o custo real.")
     print(f"Parou em:      {res['stopped'] or 'fim do grafo'}")
     print(f"Exit code:     {res.get('exit_code', 0)}")
     print(f"{'─'*60}")
@@ -172,9 +184,19 @@ def cmd_status(a) -> None:
     fases = []
     for r in runner.status(c, episode, run, graph):
         extra = f" | {r['requisicoes']} req | {', '.join(r['modelos'] or [])}" if r.get("modelos") is not None else ""
+        ex = r.get("exec") or {}
+        if ex.get("exec") == "cache_hit":
+            extra += f" | cache_hit: 0 req, origem {ex.get('origin') or 'desconhecida'}, custo {ex.get('wall_s_origin', 0):.0f}s"
+        elif ex.get("exec") == "fresh":
+            extra += f" | fresh: {ex.get('net_requests', 0)} req / {ex.get('wall_s_real', 0):.0f}s"
+        elif ex.get("exec") == "mixed":
+            extra += f" | mixed: {ex.get('net_requests', 0)} req + {ex.get('cache_hits', 0)} cache / {ex.get('wall_s_real', 0):.0f}s"
+        elif ex.get("exec"):
+            extra += f" | exec: {ex['exec']}" + (f" (cache deduzido: {ex['cache_hits']})" if ex.get("cache_hits") else "")
         print(f"  {r['id']:14} {r['estado']:14} {('portão: ' + r['portao']) if r.get('portao') else ('portão' if r['gate'] else ''):28}{extra}{' | ' + r['motivo'] if r.get('motivo') else ''}")
         fases.append({"id": r["id"], "estado": r["estado"], "portao": r.get("portao") or ("portão" if r["gate"] else None),
-                      "requisicoes": r.get("requisicoes"), "motivo": r.get("motivo")})
+                      "requisicoes": r.get("requisicoes"), "exec": ex.get("exec"), "cache_origin": ex.get("origin"),
+                      "wall_s_real": ex.get("wall_s_real"), "wall_s_origin": ex.get("wall_s_origin"), "motivo": r.get("motivo")})
     return {"run": run.name, "fases": fases}
 
 
@@ -284,6 +306,22 @@ def cmd_metrics(a) -> None:
         print(_json.dumps(doc, ensure_ascii=False))
         return
     print(metrics.report_md(doc))
+
+
+def cmd_migrate_paths(a) -> None:
+    """Reescreve caminhos absolutos de runs antigos para relativos. Dry-run por padrão; escreve só com --apply."""
+    from . import runner
+    c = Campaign.find(a.campaign)
+    run = runner.find_run(c, a.run)
+    changes = runner.migrate_paths(c, run, apply=bool(a.apply))
+    for ch in changes[:20]:
+        print(f"  {ch['file']} [{ch['campo']}]: {ch['antes']} -> {ch['depois']}")
+    if len(changes) > 20:
+        print(f"  … {len(changes) - 20} outro(s)")
+    print(f"{'APLICADO' if a.apply else 'DRY-RUN'}: {len(changes)} caminho(s) absoluto(s) em {run.name}")
+    if changes and not a.apply:
+        print("nada foi escrito; confira a lista e rode de novo com --apply")
+    return {"run": run.name, "changes": len(changes), "apply": bool(a.apply), "samples": changes[:20]}
 
 
 def cmd_benchmark(a) -> None:
@@ -573,6 +611,7 @@ def register(sub) -> None:
     sp_run.add_argument("--until", default="", help="para depois desta fase")
     sp_run.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
     sp_run.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
+    sp_run.add_argument("--fresh", action="store_true", help="com --new: namespace novo de cache (ns-<run>) para medir custo real; nada é apagado")
     sp_run.set_defaults(fn=cmd_run)
     
     # swarm status
@@ -605,6 +644,12 @@ def register(sub) -> None:
     _add_global_args(sp_metrics, required_campaign=True, add_session_limit=False)
     sp_metrics.add_argument("--json", action="store_true", help="saída JSON (para scripts)")
     sp_metrics.set_defaults(fn=cmd_metrics)
+
+    # swarm migrate-paths
+    sp_migrate = swarm_sub.add_parser("migrate-paths", help="reescreve caminhos absolutos de runs antigos para relativos (dry-run por padrão)")
+    _add_global_args(sp_migrate, required_campaign=True, add_session_limit=False)
+    sp_migrate.add_argument("--apply", action="store_true", help="escreve as mudanças (sem isso é só dry-run)")
+    sp_migrate.set_defaults(fn=cmd_migrate_paths)
 
     # swarm benchmark
     sp_benchmark = swarm_sub.add_parser("benchmark", help="mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs/planejamento/benchmark-swarm.md")
@@ -681,6 +726,7 @@ def register(sub) -> None:
     sp.add_argument("--until", default="", help="para depois desta fase"); sp.add_argument("--session-limit", type=int, default=150)
     sp.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
     sp.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
+    sp.add_argument("--fresh", action="store_true", help="com --new: namespace novo de cache (ns-<run>) para medir custo real")
     sp.set_defaults(fn=cmd_run)
     
     # swarm-status (alias)

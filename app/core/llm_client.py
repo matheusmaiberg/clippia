@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -119,6 +120,8 @@ class LLMResult:
     requests_rede: int = 0          # requisições HTTP reais feitas NESTA chamada (0 em cache hit)
     requests_total: int = 0         # total incluindo cache hits (para compatibilidade: requests_total = requests_rede + (1 se cached else 0))
     latency_s: float = 0.0
+    cache_origin: str = ""          # cache hit: "<run>@<quando foi gerado>" (vazio em run antigo/sem registro)
+    cache_latency_s: float = 0.0    # cache hit: custo original da chamada em segundos (0 se não registrado)
 
 
 MAX_ESCALATIONS, MAX_REPAIRS = 3, 2
@@ -141,6 +144,8 @@ class LLMClient:
         self.budget = budget or Budget(self.cache_llm, sleep=sleep)
         self.sleep, self.only_free, self.data_collection = sleep, only_free, data_collection
         self.provider = provider
+        self.run_id = ""                 # run do swarm que está usando este cliente (vai para o cache: origem)
+        self.cache_ns = ""               # namespace de cache (--fresh); vazio = cache compartilhado
         self.timeout, self.max_retries, self.backoff_base, self.backoff_cap = timeout, max_retries, backoff_base, backoff_cap
         self.rate_limiter = rate_limiter
         # Circuit breaker: {model: {"failures": int, "banned_until": float}}
@@ -295,7 +300,9 @@ class LLMClient:
             clog.metric("llm_latency_s", 0.0, model=model, prompt_id=prompt_id)
             clog.metric("llm_cache_hit", True, model=model, prompt_id=prompt_id)
             clog.metric("llm_tokens", hit.get("usage", {}).get("total_tokens", 0), model=model, prompt_id=prompt_id)
-            return LLMResult(hit["text"], hit.get("data"), hit.get("model", model), hit.get("served_by", ""), hit.get("usage", {}), True, 0, 1, 0.0)
+            origin = f"{hit.get('origin_run')}@{str(hit.get('origin_ts') or '')[:16]}" if hit.get("origin_run") else ""
+            return LLMResult(hit["text"], hit.get("data"), hit.get("model", model), hit.get("served_by", ""), hit.get("usage", {}), True, 0, 1, 0.0,
+                             cache_origin=origin, cache_latency_s=float(hit.get("latency_s") or 0.0))
         if not self._key:
             raise LLMError("API_KEY ausente (variável de ambiente ou .env na raiz do projeto)")  # 3.
         sup = set(entry.get("supported_parameters") or [])
@@ -352,7 +359,9 @@ class LLMClient:
         clog.metric("llm_cache_hit", False, model=model, prompt_id=prompt_id)
         clog.metric("llm_tokens", usage.get("total_tokens", 0), model=model, prompt_id=prompt_id)
         llm_cache.put(self.cache_llm, k, {"schema": "llm_cache/1", "model": model, "served_by": served, "prompt_id": prompt_id,
-                                          "prompt_sha1": prompt_sha1, "text": text, "data": data, "usage": usage})
+                                          "prompt_sha1": prompt_sha1, "text": text, "data": data, "usage": usage,
+                                          "latency_s": round(total_latency, 3), "origin_run": self.run_id,
+                                          "origin_ts": datetime.now().isoformat(timespec="seconds")})
         return LLMResult(text, data, model, served, usage, False, spent, spent, dt)
 
     def complete_chain(self, models: list[str], **kw) -> tuple[LLMResult, list[dict]]:
@@ -365,7 +374,8 @@ class LLMClient:
         for m in models:
             try:
                 res = self.complete(model=m, **kw)
-                trail.append({"model": m, "ok": True, "cache": res.cached, "requisicoes": res.requests_rede, "fallback": False})
+                trail.append({"model": m, "ok": True, "cache": res.cached, "requisicoes": res.requests_rede, "fallback": False,
+                              "cache_origin": res.cache_origin, "cache_latency_s": res.cache_latency_s})
                 return res, trail
             except (BudgetExceeded, NotFreeModel):
                 raise
@@ -392,7 +402,8 @@ class LLMClient:
                     if "Responda SOMENTE com um objeto JSON válido" in system:
                         fallback_kw["system"] = system.replace("\n\nResponda SOMENTE com um objeto JSON válido.", "")
                 res = self.complete(model=m, **fallback_kw)
-                trail.append({"model": m, "ok": True, "cache": res.cached, "requisicoes": res.requests_rede, "fallback": True})
+                trail.append({"model": m, "ok": True, "cache": res.cached, "requisicoes": res.requests_rede, "fallback": True,
+                              "cache_origin": res.cache_origin, "cache_latency_s": res.cache_latency_s})
                 return res, trail
             except (BudgetExceeded, NotFreeModel):
                 raise
