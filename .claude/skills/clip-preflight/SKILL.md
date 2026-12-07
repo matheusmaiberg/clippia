@@ -44,6 +44,9 @@ Responda por escrito, em 1 frase cada. Qualquer resposta incerta = o corte preci
 
 Use o método do `elicitacao`: **Red Team** (aja como o espectador que rola o dedo em 3 s e diga por que rolaria) e **Pre-mortem** ("deu errado: o comentário mais votado diz que o vídeo é confuso. Por quê?").
 
+### B-roll (receita com `broll.enabled`)
+Se o pré-voo bloquear por `broll_obrigatorio`/`broll_lacuna`/`broll_longo`/`broll_no_gancho`, siga a INSTRUÇÃO PARA A IA da própria mensagem: slots sugeridos (pessoas citadas/eventos) -> `clippia download-asset` -> ler `<arquivo>.frames.jpg` e preencher o sidecar (logo de terceiros = trocar o trecho) -> `broll` no clip.json (≤ 2 s) -> repetir o pré-voo.
+
 ## Passo 3 — veredito e correção
 Escreva `PASSA` ou `AJUSTAR` com a lista de achados, cada um com a unidade (`u####`) e a correção mínima, nesta ordem de preferência:
 1. **Cortar** o trecho que cria a ambiguidade (mais barato e quase sempre melhor).

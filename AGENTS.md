@@ -30,11 +30,11 @@ Todo comando é `clippia <comando>` (no PATH), nunca `py -3.12 ... app/run.py ..
 - IA: só modelos `:free` (OpenRouter); chave no `.env`, nunca ler/imprimir; prompts em `app/prompts/`. Swarm: `swarm-run`, `swarm-status`, `swarm-approve`, `swarm-make`, `swarm-post`, `swarm-visual*`; fases e contratos em `app/ARCHITECTURE.md`. Rascunho da IA ainda exige pré-voo e OK do usuário antes de renderizar.
 
 ## 5. Receitas (detalhe: `app/ARCHITECTURE.md`, "Receitas de podcast" e "Regras de receita")
-- Fontes vêm de `documentos/fontes.yaml`, nunca da raiz; nada é escrito em `bruto/`.
+- Fontes vêm de `documentos/fontes.yaml`, nunca da raiz; nada é escrito em `bruto/` (única exceção: `clippia download-episode`, por pedido explícito do usuário).
 - Padrão `split`; `standard` só se o pré-voo permitir. `clip-score` depois do render. Todas normalizam para -14 LUFS. Lab não posta sem avaliação da Reach.
 - Sem marca escrita na tela (`docs/planejamento/03_estilo/marcas_bloqueadas.json`), sem IA e sem japonês no texto. Famoso nomeado pela primeira vez ganha foto na tela.
 - Podcast: 3 raízes (`simple`, `interlude`, `split`) + variantes; nomes antigos são apelidos; `clippia recipe [nome]`.
-- Pré-voo: ERRO (`fases_obrigatorias`, `broll_obrigatorio`...) bloqueia; `--preflight-only` sai com exit 0 mesmo com ERRO: leia o arquivo, não o código de saída.
+- Pré-voo: ERRO (`fases_obrigatorias`, `broll_obrigatorio`/`broll_lacuna`: B-roll com a trava de 15 s e teto de 2 s; baixar com `clippia download-asset`...) bloqueia; `--preflight-only` sai com exit 0 mesmo com ERRO: leia o arquivo, não o código de saída.
 
 ## 6. Como trabalhar
 1. Verificar estado real com comandos de leitura antes de agir.
