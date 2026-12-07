@@ -24,7 +24,7 @@ _SKIP = {".json", ".part", ".ytdl", ".tmp"}
 class Request:
     url: str
     video_only: bool = False
-    max_height: int = 1080
+    max_res: int = 1080                              # LADO MENOR em px (yt-dlp `res`): vídeo vertical 1080x1920 é res 1080; `height<=1080` o excluiria e entregaria 608x1080
     section: tuple[float, float] | None = None      # (início_s, fim_s) na fonte; recorte exato (recodifica nos cortes)
     merge: str = "mp4"
 
@@ -40,9 +40,8 @@ class Downloader(Protocol):
 
 
 def build_command(req: Request, out_template: str) -> list[str]:
-    h = req.max_height
-    fmt = f"bv*[height<={h}]" if req.video_only else f"bv*[height<={h}]+ba/b[height<={h}]"
-    cmd = ["yt-dlp", "-f", fmt, "--no-playlist", "--no-warnings", "--no-progress", "--write-info-json", "-o", out_template]
+    fmt = "bv*" if req.video_only else "bv*+ba/b"
+    cmd = ["yt-dlp", "-f", fmt, "-S", f"res:{req.max_res}", "--no-playlist", "--no-warnings", "--no-progress", "--write-info-json", "-o", out_template]
     if not req.video_only:
         cmd += ["--merge-output-format", req.merge]
     if req.section:

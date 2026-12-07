@@ -1,8 +1,8 @@
-"""Download de asset (B-roll) para UM clipe: `cortes/C##/assets/<slug>-<id>-<t0>s.<ext>` + `<arquivo>.meta.json` (sidecar `video-meta/1`) + folha de quadros.
+"""Download de asset (B-roll) para UM clipe: `cortes/C##/assets/<slug>-<id>-<t0>s.<ext>`; sidecar `video-meta/1` e folha de quadros ficam em `cortes/C##/assets/_manifest/` (assets/ só com vídeos).
 
 Usa a mesma porta do episódio (`ytdlp.Downloader`). O sidecar reaproveita os blocos `fonte`/`defaults`/`visual` de `assets/meta.py`:
 `visual.logos`/`ia_gerado` nascem NULOS (ninguém olhou ainda) e `lido_por` vazio: o pré-voo avisa `broll_nao_revisado` até alguém ler a folha de
-quadros (`<arquivo>.frames.jpg`) e preencher. Não existe detector automático de logo. Só vídeo (sem áudio): o render descarta o áudio do B-roll.
+quadros (`_manifest/<arquivo>.frames.jpg`) e preencher. Não existe detector automático de logo. Só vídeo (sem áudio): o render descarta o áudio do B-roll.
 Ordem de escrita: baixa em tmp -> ffprobe + sha1 -> vídeo -> folha de quadros -> sidecar por último (sidecar ausente = pré-voo pega).
 """
 from __future__ import annotations
@@ -13,11 +13,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from core.atomicio import write_json
 from core.hashing import sha1_file
 from core.paths import Campaign
 from core.settings import load as settings
 
-from ..assets import manifest as AM, meta as AMeta
+from ..assets import manifest as AM
 from .ytdlp import Downloader, Request, YtDlp
 
 DUR_MAX_S = 20.0            # teto do trecho baixado (o uso no clipe é ainda menor: ver preflight.BROLL_MAX_S)
@@ -39,9 +40,30 @@ def assets_dir(c: Campaign, clip: str) -> Path:
     return c.cortes / validar_clip(clip) / settings().naming.clipes["assets"]
 
 
-def sheet(video: Path, out: Path, runner: Callable = subprocess.run) -> bool:
-    """Folha de quadros (1/s, 6 colunas) para quem revisa ler o que aparece e se há logo. Falha = sem folha, não derruba o download."""
-    r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", "fps=1,scale=320:-1,tile=6x4", "-frames:v", "1", str(out)],
+def manifest_dir(video: Path) -> Path:
+    return video.parent / settings().naming.clipes["manifesto"]
+
+
+def sidecar_path(video: Path) -> Path:
+    return manifest_dir(video) / f"{video.name}.meta.json"
+
+
+def frames_path(video: Path) -> Path:
+    return manifest_dir(video) / f"{video.name}.frames.jpg"
+
+
+def sheet_grid(dur_s: float | None, max_cols: int = 6) -> tuple[int, int, int]:
+    """(colunas, linhas, quadros) de uma folha de 1 quadro/s sem faixa preta sobrando: só as linhas necessárias."""
+    n = max(1, min(int(round(dur_s)) if dur_s else 24, 24))
+    cols = min(n, max_cols)
+    return cols, -(-n // cols), n
+
+
+def sheet(video: Path, out: Path, runner: Callable = subprocess.run, dur_s: float | None = None) -> bool:
+    """Folha de quadros (1/s) para quem revisa ler o que aparece e se há logo, com a grade do tamanho do trecho (sem faixa preta). Altura 400 px por quadro
+    (legível em vertical). Falha = sem folha, não derruba o download."""
+    cols, rows, n = sheet_grid(dur_s)
+    r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", f"fps=1,scale=-2:400,tile={cols}x{rows}", "-frames:v", "1", str(out)],
                capture_output=True, text=True, timeout=120)
     return r.returncode == 0 and out.exists()
 
@@ -78,7 +100,8 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     res.file.rename(final)
     real = AM.probe(final)
     sha1 = sha1_file(final)
-    fr = Path(str(final) + ".frames.jpg")
-    sheet(final, fr, runner)
-    AMeta.save(final, build_meta(url, res.info, start, dur, real, sha1, note))
-    return {"arquivo": final, "dur_s": real.get("duracao_s"), "sheet": fr, "sidecar": AMeta.sidecar(final)}
+    manifest_dir(final).mkdir(exist_ok=True)
+    fr = frames_path(final)
+    sheet(final, fr, runner, real.get("duracao_s"))
+    write_json(sidecar_path(final), build_meta(url, res.info, start, dur, real, sha1, note), indent=1)      # por último: sem sidecar = o pré-voo pega
+    return {"arquivo": final, "dur_s": real.get("duracao_s"), "sheet": fr, "sidecar": sidecar_path(final)}

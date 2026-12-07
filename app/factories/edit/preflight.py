@@ -458,7 +458,7 @@ def _instrucao_ia(c_hint: str, slots: str) -> str:
     return (f"INSTRUÇÃO PARA A IA: (1) slots sugeridos (pessoas citadas/eventos, fora do gancho e das emendas): {slots}. "
             f"(2) para cada slot que cobre uma lacuna: `clippia download-asset --campaign <c> --clip {c_hint} --url <link> --start <s> --dur <s do trecho> --note \"o que aparece\"` "
             f"(procure o vídeo pela consulta sugerida; o trecho usado na tela tem no máximo {BROLL_MAX_S:g} s); "
-            "(3) leia a folha de quadros `<arquivo>.frames.jpg` e preencha o sidecar (visual.logos, visual.tags, defaults.ia_gerado, visual.lido_por); "
+            "(3) leia a folha de quadros `_manifest/<arquivo>.frames.jpg` e preencha o sidecar (visual.tags, defaults.ia_gerado, visual.lido_por); "
             f"(4) acrescente em `broll` do clip.json {{file, start, end (<= {BROLL_MAX_S:g} s), src_start}} com `start`/`end` do slot; (5) rode `--preflight-only` de novo. Não renderize antes.")
 
 
@@ -502,6 +502,14 @@ def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str =
     return out
 
 
+def broll_sidecar(f: Path) -> Path:
+    """Sidecar do B-roll: `assets/_manifest/<arquivo>.meta.json` (padrão); aceita o formato antigo ao lado do vídeo."""
+    from core.settings import load as settings
+    novo = f.parent / settings().naming.clipes["manifesto"] / f"{f.name}.meta.json"
+    antigo = Path(str(f) + ".meta.json")
+    return antigo if not novo.exists() and antigo.exists() else novo
+
+
 def broll_source_findings(spec: dict, resolve) -> list[dict]:
     """Fonte de cada B-roll (sidecar `video-meta/1` ao lado do arquivo; `resolve(nome) -> Path`). ERRO: arquivo ausente, IA.
     AVISO: sem sidecar ou não revisado (ia_gerado nulo, lido_por vazio), nota de risco em `visual.sensivel`. Logo de terceiros no B-roll NÃO é mais checado
@@ -514,7 +522,7 @@ def broll_source_findings(spec: dict, resolve) -> list[dict]:
         if not f.exists():
             out.append({"nivel": "ERRO", "codigo": "broll_ausente", "t": t, "msg": f"arquivo de B-roll não existe: {f}"})
             continue
-        sc = Path(str(f) + ".meta.json")
+        sc = broll_sidecar(f)
         if not sc.exists():
             out.append({"nivel": "AVISO", "codigo": "broll_sem_manifesto", "t": t, "msg": f"B-roll {f.name} sem sidecar .meta.json (use `clippia download-asset`)"})
             continue
@@ -524,7 +532,7 @@ def broll_source_findings(spec: dict, resolve) -> list[dict]:
             out.append({"nivel": "ERRO", "codigo": "broll_ia", "t": t, "msg": f"B-roll {f.name} marcado como gerado por IA: proibido na campanha"})
         if df.get("ia_gerado") is None or not v.get("lido_por"):
             out.append({"nivel": "AVISO", "codigo": "broll_nao_revisado", "t": t,
-                        "msg": f"B-roll {f.name} não revisado: leia {f.name}.frames.jpg e preencha defaults.ia_gerado e visual.lido_por"})
+                        "msg": f"B-roll {f.name} não revisado: leia _manifest/{f.name}.frames.jpg e preencha defaults.ia_gerado e visual.lido_por"})
         if v.get("sensivel"):
             out.append({"nivel": "AVISO", "codigo": "broll_sensivel", "t": t, "msg": f"B-roll {f.name}: {v['sensivel']}"})
     return out

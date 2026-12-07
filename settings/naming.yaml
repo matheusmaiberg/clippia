@@ -10,6 +10,7 @@ clipes:
   prefixo: "C"             # C01, C02, ...
   metadados: "_fontes"     # JSONs de origem do clipe, dentro de cortes/<id>/
   assets: "assets"         # B-rolls baixados para o clipe, dentro de cortes/<id>/
+  manifesto: "_manifest"   # sidecars (.meta.json) e folhas de quadros dos assets, dentro de cortes/<id>/assets/: a pasta assets/ fica só com os vídeos
 
 # Arquivos em <campanha>/documentos/.
 documentos:
