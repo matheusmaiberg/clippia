@@ -95,7 +95,7 @@ def build_ass(words: list[dict], tl: Timeline, recipe: dict, hook: list[str], ex
              "[V4+ Styles]",
              "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding",
              f"Style: Cap,{cap['font']},{cap['size']},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,{cap['outline']},{cap['shadow']},{cap.get('align', 2)},40,{cap.get('margin_r', 40)},{cap['margin_v']},1",
-             f"Style: Hook,{cap['font']},{hk['size']},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,{cap['outline']},{cap['shadow']},2,40,40,{cv['h'] - hk['bottom_y']},1",
+             f"Style: Hook,{hk.get('font', cap['font'])},{hk['size']},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,{cap['outline']},{cap['shadow']},2,40,40,{cv['h'] - hk['bottom_y']},1",
              "", "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"]
     if extra_styles:                                     # cartões etc.: estilos entram junto dos demais, eventos ANTES da legenda (desenham por baixo)
         lines[lines.index("[Events]") - 1:lines.index("[Events]") - 1] = extra_styles

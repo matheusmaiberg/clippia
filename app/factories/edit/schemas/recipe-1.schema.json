@@ -341,6 +341,9 @@
     },
     "fade_out_ms": {
      "type": "number"
+    },
+    "font": {
+     "type": "string"
     }
    },
    "required": [

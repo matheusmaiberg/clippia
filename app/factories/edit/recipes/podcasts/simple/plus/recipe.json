@@ -29,10 +29,11 @@
     "default_cx": 960
   },
   "hook": {
+    "font": "Arial",
     "duration_s": 2.6,
     "fade_in_ms": 200,
     "fade_out_ms": 300,
-    "enabled": true,
+    "enabled": false,
     "bottom_y": 400
   },
   "music": {
