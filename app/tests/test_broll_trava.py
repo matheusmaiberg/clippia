@@ -35,7 +35,24 @@ class BrollTrava(unittest.TestCase):
         self.assertIn("broll_no_gancho", [x["codigo"] for x in preflight.broll_findings({"broll": gancho}, ON, 20, hook_end=3.0)])
         emenda = [{"start": 9.0, "end": 11.0}]
         f = preflight.broll_findings({"broll": emenda}, ON, 20, seams=[10.0])
-        self.assertEqual([(x["nivel"], x["codigo"]) for x in f], [("AVISO", "broll_na_emenda")])
+        self.assertEqual([(x["nivel"], x["codigo"]) for x in f], [("ERRO", "broll_na_emenda")])
+
+    def test_receita_sem_suporte_proximo_e_desalinhado(self):
+        b = [{"start": 5, "end": 7}]
+        f = preflight.broll_findings({"broll": b}, {"name": "podcasts/split", "broll": {"enabled": False}}, 20)
+        self.assertEqual([(x["nivel"], x["codigo"]) for x in f], [("ERRO", "broll_receita_sem_suporte")])
+        perto = [{"start": 5, "end": 7}, {"start": 9, "end": 11}, {"start": 15, "end": 17}]
+        self.assertEqual([x["codigo"] for x in preflight.broll_findings({"broll": perto}, ON, 20)], ["broll_proximo"])
+        ok = [{"start": 5.8, "end": 7.8, "t_palavra": 6.0, "termo": "belt"}]
+        self.assertEqual(preflight.broll_findings({"broll": ok}, ON, 20), [])
+        tarde = [{"start": 6.5, "end": 8.5, "t_palavra": 6.0, "termo": "belt"}]
+        self.assertEqual([x["codigo"] for x in preflight.broll_findings({"broll": tarde}, ON, 20)], ["broll_desalinhado"])
+
+    def test_ignore_broll_so_libera_a_trava(self):
+        for c in ("broll_lacuna", "broll_longo", "broll_no_gancho", "broll_na_emenda", "broll_obrigatorio", "broll_receita_sem_suporte"):
+            self.assertIn(c, preflight.BROLL_TRAVA)
+        for c in ("broll_logo", "broll_ia", "broll_ausente"):
+            self.assertNotIn(c, preflight.BROLL_TRAVA)             # regras da campanha: nunca caem com --ignore-broll
 
     def test_receita_sem_broll_nao_checa(self):
         self.assertEqual(preflight.broll_findings({}, {"broll": {"enabled": False}}, 50.0), [])

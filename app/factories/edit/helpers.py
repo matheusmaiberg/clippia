@@ -52,7 +52,9 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     fs += chg_f + preflight.structural_findings(script, segs_t, words, tl.final_dur)
     fs += preflight.camera_findings(segs_t, spec.get("cameras", []), cams.exists())
     fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur)
-    if recipe.get("broll", {}).get("enabled"):
+    if not recipe.get("broll", {}).get("enabled"):
+        fs += preflight.broll_findings(spec, recipe, tl.final_dur)         # só `broll_receita_sem_suporte` (B-roll no spec de uma receita sem suporte)
+    else:
         from . import broll_slots
         pl = broll_slots.plan(words, tl, people.load_registry(), recipe, spec)
         seams = [pl_z[0] + broll_slots.params(recipe)["seam_guard_s"] for pl_z in pl["zonas"][2:]]
@@ -113,8 +115,12 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         if erros and getattr(a, "strict", False):
             raise SystemExit(1)
         raise SystemExit(0)
-    if erros and not getattr(a, "ignore_preflight", False):
-        raise SystemExit("pré-voo reprovou (ERRO acima): corrija o corte ou rode com --ignore-preflight se aceitar o risco")
+    # `--ignore-preflight` NÃO libera a trava de B-roll (só `--ignore-broll`, decisão explícita do usuário); `--ignore-broll` só libera a trava
+    bloqueia = [f for f in erros if not (getattr(a, "ignore_broll", False) if f["codigo"] in preflight.BROLL_TRAVA else getattr(a, "ignore_preflight", False))]
+    if bloqueia:
+        trava = any(f["codigo"] in preflight.BROLL_TRAVA for f in bloqueia)
+        raise SystemExit("pré-voo reprovou (ERRO acima): corrija o corte ou rode com --ignore-preflight se aceitar o risco"
+                         + ("; a trava de B-roll só cai com --ignore-broll (decisão do usuário)" if trava else ""))
 
 
 def _score_clip(c: Campaign, clip_dir: Path, rn: str, metas: dict) -> dict:

@@ -550,7 +550,11 @@ def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | N
                     raise SystemExit(f"B-roll ausente: {f}")
                 if not (0 <= b["start"] < b["end"] <= tl.final_dur + 1e-6):
                     raise SystemExit(f"B-roll {b['start']}-{b['end']} fora do vídeo final (0-{tl.final_dur:.1f}s)")
-                broll.append({**b, "file": str(f), "src_start": float(b.get("src_start", 0))})
+                if b["end"] - b["start"] > 2.0 + 0.05:                 # mesmo teto do pré-voo (preflight.BROLL_MAX_S), para quem chama `render` sem passar por ele
+                    raise SystemExit(f"B-roll {b['start']}-{b['end']} dura {b['end'] - b['start']:.2f}s; o teto é 2 s")
+                fps = recipe["canvas"]["fps"]                           # início/fim no grid de quadros: a mesma entrada vira a mesma animação em qualquer clipe
+                s0, e0 = round(b["start"] * fps) / fps, min(round(b["end"] * fps) / fps, tl.final_dur)
+                broll.append({**b, "start": s0, "end": e0, "file": str(f), "src_start": float(b.get("src_start", 0))})
             broll.sort(key=lambda b: b["start"])
             sw = recipe["broll"].get("swoosh")
             if sw:                                                    # swoosh na entrada de cada B-roll (o pico do som cai no fim do deslize)

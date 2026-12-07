@@ -241,6 +241,22 @@
      },
      "src_start": {
       "type": "number"
+     },
+     "termo": {
+      "type": "string"
+     },
+     "t_palavra": {
+      "type": "number",
+      "x-tempo": "final"
+     },
+     "tipo": {
+      "enum": ["pessoa", "evento", "generico"]
+     },
+     "consulta": {
+      "type": "string"
+     },
+     "origem": {
+      "type": "string"
      }
     },
     "required": [

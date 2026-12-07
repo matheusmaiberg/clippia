@@ -62,3 +62,26 @@ class Slots(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ApelidoEResolucao(unittest.TestCase):
+    def test_apelido_de_uma_palavra_so_capitalizado(self):
+        reg = {"fury": {"nomes": ["Tyson Fury", "fury"]}}
+        minus = B.plan(fala(40, {20: "fury"}), Timeline([(0, 40)]), reg)
+        self.assertEqual([c for c in minus["slots"] if c["tipo"] == "pessoa"], [])
+        maiusc = B.plan(fala(40, {20: "Fury"}), Timeline([(0, 40)]), reg)
+        self.assertTrue([c for c in maiusc["slots"] if c["tipo"] == "pessoa"])
+
+    def test_resolve_extras_teto_e_grid(self):
+        import tempfile
+        from factories.edit import render
+        d = Path(tempfile.mkdtemp())
+        (d / "assets").mkdir()
+        (d / "assets" / "b.mp4").write_bytes(b"v")
+        rec = {"name": "x", "canvas": {"fps": 30}, "broll": {"enabled": True}}
+        tl = Timeline([(0, 40)])
+        ok, _, _ = render.resolve_extras({"broll": [{"file": "b.mp4", "start": 4.4, "end": 6.4}]}, rec, tl, None, d)
+        self.assertAlmostEqual(ok[0]["start"], round(4.4 * 30) / 30)
+        self.assertAlmostEqual(ok[0]["start"] * 30, round(ok[0]["start"] * 30), places=6)
+        with self.assertRaises(SystemExit):
+            render.resolve_extras({"broll": [{"file": "b.mp4", "start": 4.0, "end": 7.0}]}, rec, tl, None, d)

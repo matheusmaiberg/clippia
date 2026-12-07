@@ -80,7 +80,8 @@ def candidates(pw: list[dict], registry: dict, zs, dur: float, p: dict, lex: dic
     phrases += sorted(((tok(n), n, n, "evento") for n in lex["eventos"]), key=lambda x: -len(x[0]))
     out, seen, last_person, k = [], set(), None, 0
     while k < len(pw):
-        hit = next(((pt, key, n, kind) for pt, key, n, kind in phrases if pt and toks[k:k + len(pt)] == pt), None)
+        hit = next(((pt, key, n, kind) for pt, key, n, kind in phrases if pt and toks[k:k + len(pt)] == pt
+                    and (len(pt) > 1 or kind != "pessoa" or pw[k]["w"].strip()[:1].isupper())), None)   # apelido de 1 palavra só casa se veio Capitalizado
         if hit is None:                                  # nome próprio fora do registro: 2+ palavras Capitalizadas
             j = k
             while j < len(pw) and pw[j]["w"].strip()[:1].isupper() and pw[j]["k"] not in lex["stop"]:
@@ -101,7 +102,7 @@ def candidates(pw: list[dict], registry: dict, zs, dur: float, p: dict, lex: dic
             subj = last_person[1].title() if last_person and pw[k]["t"] - last_person[0] <= p["context_s"] else guest
             query = f"{subj} {q}"
         else:
-            tier = 4 if kind == "pessoa" else 3
+            tier = (4 if len(pt) > 1 else 3) if kind == "pessoa" else 3
             query = f"{name.title()} boxing"
         out.append(dict(key=key, t=round(pw[k]["t"], 2), janela=fit(pw[k]["t"], zs, dur, p), tipo=kind.rstrip("?"), registrado=kind != "pessoa?",
                         termo=name, consulta=query, score=tier * 10 + (5 if first else 0) + round(5 * pw[k].get("p", 1), 1), primeira=first))

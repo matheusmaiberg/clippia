@@ -443,6 +443,8 @@ def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, f
 BROLL_CADA_S = 15.0
 BROLL_MAX_S = 2.0           # teto de cada B-roll na tela
 BROLL_TOL_S = 0.05
+BROLL_ESPACO_S = 4.0        # folga mínima entre o fim de um B-roll e o início do próximo
+BROLL_TRAVA = frozenset({"broll_obrigatorio", "broll_lacuna", "broll_longo", "broll_no_gancho", "broll_na_emenda", "broll_receita_sem_suporte"})   # só `--ignore-broll` libera; logo/IA/arquivo ausente seguem `--ignore-preflight`
 
 
 def broll_gaps(items: list[dict], final_dur: float) -> list[tuple[float, float]]:
@@ -463,9 +465,12 @@ def _instrucao_ia(c_hint: str, slots: str) -> str:
 def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str = "", seams: list[float] | None = None, hook_end: float = 0.0) -> list[dict]:
     """Trava de B-roll (só receita com `broll.enabled`): ERRO `broll_obrigatorio` (0) e `broll_lacuna` (> 15 s sem B-roll), ambos com instrução à IA e os
     slots sugeridos; ERRO `broll_longo` (> 2 s) e `broll_no_gancho`; AVISO `broll_na_emenda`."""
-    if not recipe.get("broll", {}).get("enabled"):
-        return []
     items = spec.get("broll") or []
+    if not recipe.get("broll", {}).get("enabled"):
+        if items:                                         # B-roll numa receita que não o desenha: sumiria calado no render
+            return [{"nivel": "ERRO", "codigo": "broll_receita_sem_suporte", "t": 0.0,
+                     "msg": f"o clip.json tem {len(items)} B-roll(s) mas a receita {recipe.get('name')} não liga `broll` (só simple/plus): use outra receita ou apague `broll`"}]
+        return []
     cid = spec.get("id", "C##")
     out: list[dict] = []
     if not items:
@@ -483,7 +488,17 @@ def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str =
             out.append({"nivel": "ERRO", "codigo": "broll_no_gancho", "t": s0, "msg": f"B-roll em {s0}s cobre o gancho (até {hook_end:.1f}s): comece depois"})
         for sm in seams or []:
             if s0 - 0.1 < sm < e0 + 0.1:
-                out.append({"nivel": "AVISO", "codigo": "broll_na_emenda", "t": s0, "msg": f"B-roll {s0}-{e0}s cobre a emenda em {sm:.2f}s (o corte some atrás dele)"})
+                out.append({"nivel": "ERRO", "codigo": "broll_na_emenda", "t": s0, "msg": f"B-roll {s0}-{e0}s cobre a emenda em {sm:.2f}s (o corte some atrás dele)"})
+    ordered = sorted(items, key=lambda b: float(b.get("start", 0)))
+    for a, b in zip(ordered, ordered[1:]):
+        if float(b["start"]) - float(a["start"]) < BROLL_MAX_S + BROLL_ESPACO_S - 1e-6:
+            out.append({"nivel": "AVISO", "codigo": "broll_proximo", "t": float(b["start"]),
+                        "msg": f"B-rolls em {a['start']}s e {b['start']}s estão a menos de {BROLL_MAX_S + BROLL_ESPACO_S:g} s (início a início): a tela vira só B-roll"})
+    for b in items:
+        tp = b.get("t_palavra")
+        if tp is not None and not (float(tp) - 0.35 <= float(b.get("start", 0)) <= float(tp) - 0.05):
+            out.append({"nivel": "AVISO", "codigo": "broll_desalinhado", "t": float(b.get("start", 0)),
+                        "msg": f"B-roll começa em {b.get('start')}s e a palavra «{b.get('termo', '')}» está em {tp}s: o certo é entrar 0,05-0,35 s antes dela"})
     return out
 
 
