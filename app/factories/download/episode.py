@@ -20,7 +20,7 @@ def validar_arquivo(nome: str) -> str:
     return p.stem
 
 
-def download_episode(c: Campaign, url: str, arquivo: str = "", dl: Downloader | None = None, max_height: int = 1080) -> dict:
+def download_episode(c: Campaign, url: str, arquivo: str = "", dl: Downloader | None = None, max_res: int = 1080) -> dict:
     stem = validar_arquivo(arquivo) if arquivo else Path(settings().naming.fontes["download"]).stem
-    res = (dl or YtDlp()).fetch(Request(url, max_height=max_height), c.bruto, stem)
+    res = (dl or YtDlp()).fetch(Request(url, max_res=max_res), c.bruto, stem)
     return {"arquivo": res.file, "titulo": res.info.get("title", ""), "id": res.info.get("id", ""), "canal": res.info.get("channel") or res.info.get("uploader", "")}

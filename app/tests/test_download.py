@@ -40,8 +40,20 @@ class Comando(unittest.TestCase):
         self.assertIn("--force-keyframes-at-cuts", cmd)
         self.assertNotIn("--merge-output-format", cmd)
         self.assertNotIn("+ba", " ".join(cmd))
+        self.assertEqual(cmd[cmd.index("-S") + 1], "res:1080")              # lado menor: vertical 1080x1920 não cai para 608x1080
+        self.assertNotIn("height<=", " ".join(cmd))
         ep = ytdlp.build_command(ytdlp.Request("u"), "o")
         self.assertIn("--merge-output-format", ep)
+
+
+class Folha(unittest.TestCase):
+    def test_grade_sem_faixa_preta(self):
+        self.assertEqual(asset.sheet_grid(2.0), (2, 1, 2))
+        self.assertEqual(asset.sheet_grid(4.0), (4, 1, 4))
+        self.assertEqual(asset.sheet_grid(8.4), (6, 2, 8))
+        self.assertEqual(asset.sheet_grid(99), (6, 4, 24))
+        self.assertEqual(asset.sheet_grid(None), (6, 4, 24))
+        self.assertEqual(asset.sheet_grid(0.2), (1, 1, 1))
 
 
 class Adaptador(unittest.TestCase):
