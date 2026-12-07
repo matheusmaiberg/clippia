@@ -16,7 +16,7 @@ O render só prova que o vídeo **sai**. Esta skill prova que ele **faz sentido*
 ```
 clippia clip --id C## --name "..." (--moment ... --run ... | --units ...) --hook "L1|L2" --title "..." --preflight-only
 ```
-Gera `cuts/C##/_fontes/preflight.md`: roteiro na ordem de reprodução (tempo final, quem fala, frase), fotos que deslizam e achados determinísticos:
+Gera `cortes/C##/_fontes/preflight.md`: roteiro na ordem de reprodução (tempo final, quem fala, frase), fotos que deslizam e achados determinísticos:
 `pronome_sem_referente`, `referente_ambiguo`, `comeca_no_meio`, `tela_cita_quem_ninguem_fala`, `palavrao`, `patrocinio`, `referencia_interna`.
 **Receita split-cards e guardas de texto:** o pré-voo também acusa `gancho_fraco`/`gancho_sem_sujeito` (AVISO), `card_duracao` (AVISO) e, como ERRO, `menciona_ia`, `marca_no_texto`, `japones`, `cta_invalida`, `final_incompleto` (termina em frase incompleta), `fases_invalidas`, `contexto_antes_do_gancho`. Clipe manual deve declarar `phases` no clip.json (hook/setup/tension/[twist]/payoff, em segundos do clipe final; `twist` opcional); sem isso o pré-voo dá AVISO `sem_fases`/`sem_cold_open` (trechos todos em ordem do podcast). Depois de renderizar rode `app/run.py clip-score --clip C##` e leia o que ficou fora da meta.
 
@@ -24,7 +24,7 @@ Gera `cuts/C##/_fontes/preflight.md`: roteiro na ordem de reprodução (tempo fi
 
 **Receita split (padrão do usuário):** o pré-voo também audita as fotos da metade de baixo (`foto_split`, `foto_generica`, `foto_parada_demais`, `split_sem_foto`) e a lista aparece em
 "Fotos da metade de baixo". Pergunta extra para o split: **cada foto tem a ver com o que está sendo dito naquele segundo?** (foto genérica de boxe = relevância fraca: diga ao usuário.)
-Rode `render --spec cuts/C##/_fontes/clip.json --recipe podcasts/split --preflight-only` para pré-voo de um clipe já existente em outra receita.
+Rode `render --spec cortes/C##/_fontes/clip.json --recipe podcasts/split --preflight-only` para pré-voo de um clipe já existente em outra receita.
 **Emenda e sentido (corte dentro da frase):** `emenda_em_fala` (a emenda caiu em cima de fala), `ressalva_cortada` (negação/condição/"but/although/thought" que o corte tirou), `marcador_orfao`,
 `corte_em_palavra_incerta`, `emendas_demais` e a tabela "Frases alteradas pelo corte". **Leia a tabela origem -> tocado e responda: o sentido mudou? o convidado ou o podcast ficam piores (regra 9)?**
 Se a tabela mostra "I thought I won" virando "I won", é distorção: reponha a ressalva ou corte a frase inteira.

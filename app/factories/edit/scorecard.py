@@ -1,4 +1,4 @@
-"""Scorecard do clipe (`clip-score`): mede o clipe PRONTO com as mesmas réguas que `ref-analyze` usa nas referências e compara com `docs/estilo/metas.json`.
+"""Scorecard do clipe (`clip-score`): mede o clipe PRONTO com as mesmas réguas que `ref-analyze` usa nas referências e compara com `docs/planejamento/03_estilo/metas.json`.
 
 Fala (palavras/min, pausas, 1ª palavra) vem das palavras alinhadas mapeadas pela Timeline (o que o espectador ouve, sem transcrever de novo).
 Volume (LUFS integrado e true peak) vem do MP4 final. Ritmo visual vem do PLANO de render (troca de câmera, de foto/vídeo/cartão, texto de tela),

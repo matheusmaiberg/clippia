@@ -4,10 +4,10 @@ e juntar tudo num guia de estilo.
   ref-add      baixa (yt-dlp) para content/referencias/<slug>/ e extrai áudio
   ref-analyze  mede: duração, resolução, cortes (mudança de cena), duração média de plano, palavras por minuto (Whisper), pausas,
                loudness (EBU R128) e gera contact sheets (1 sheet por 30 s) para a leitura visual
-  ref-style    agrega as análises em docs/estilo/guia-de-estilo.md (números + espaço para as observações qualitativas)
+  ref-style    agrega as análises em docs/planejamento/03_estilo/guia-de-estilo.md (números + espaço para as observações qualitativas)
 
 O que exige olhar (posição/tamanho/animação da legenda, tipo de gráfico, ritmo do motion) NÃO é medido aqui: a skill `/estudo-de-referencia`
-manda ler as contact sheets e preencher a seção qualitativa. Nada daqui escreve fora de content/referencias/ e docs/estilo/.
+manda ler as contact sheets e preencher a seção qualitativa. Nada daqui escreve fora de content/referencias/ e docs/planejamento/03_estilo/.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from core.atomicio import read_json, write_json, write_text
 from core.paths import PROJECT_ROOT
 
 REF_ROOT = PROJECT_ROOT / "content" / "referencias"
-STYLE_DOC = PROJECT_ROOT / "docs" / "estilo" / "guia-de-estilo.md"
+STYLE_DOC = PROJECT_ROOT / "docs" / "planejamento" / "03_estilo" / "guia-de-estilo.md"
 SCENE_THR = 0.25        # corte duro (câmera/plano)
 SOFT_THR = 0.06         # mudança suave: troca de gráfico, fade, motion em fundo escuro (0.25 não vê nada nesses vídeos)
 PAUSE_S = 0.35

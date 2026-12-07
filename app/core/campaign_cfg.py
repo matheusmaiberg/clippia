@@ -1,7 +1,7 @@
 """Configuração por campanha (`<campanha>/campanha.json`): o que muda de uma campanha para outra sem tocar no código.
 
   hashtags_base     hashtags fixas do post (sem '#'); [] = nenhuma. Padrão SEM arquivo: [] (nunca assumir a de outra campanha)
-  marcas_bloqueadas marcas EXTRAS proibidas na tela, somadas a docs/estilo/marcas_bloqueadas.json (global do projeto)
+  marcas_bloqueadas marcas EXTRAS proibidas na tela, somadas a docs/planejamento/03_estilo/marcas_bloqueadas.json (global do projeto)
   injetar_regras    true: o REGRAS.md da campanha entra no INÍCIO de toda chamada do swarm (manda sobre exemplos de outro tema nos prompts)
   perfil            texto curto: que canal/show é (para os prompts não presumirem boxe/podcast específico)
   episodio_url      URL do episódio completo: única URL permitida na descrição do YouTube (creator v2); "" = nenhuma URL

@@ -9,7 +9,7 @@
   "saidas": [
     "referencias/<slug>/",
     "referencias/<slug>/analise.md",
-    "docs/estilo/guia-de-estilo.md"
+    "docs/planejamento/03_estilo/guia-de-estilo.md"
   ],
   "versao": "1",
   "comandos": [
