@@ -154,8 +154,8 @@ def _units_fp(idx) -> list:
     return [[u.uid, round(u.start, 3), round(u.end, 3)] for u in idx.units]
 
 
-def wav_for(c, episode: str) -> Path:
-    return c.transcricao / "audio" / f"{episode}.wav"
+def wav_for(c, episode: str = "") -> Path:
+    return c.audio(episode)
 
 
 def config(c) -> dict:

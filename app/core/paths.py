@@ -170,8 +170,55 @@ class Campaign:
     def rotulos(self) -> Path:
         return self.avaliacao / "rotulos.jsonl"
 
-    def transcript(self, episode: str = "episodio") -> Path:
-        return self.transcricao / f"{episode}.json"
+    def episode_id(self, episode: str = "") -> str:
+        """Episódio EFETIVO: o default 'episodio' vira o id da única live de fontes.yaml.
+
+        Com 2+ lives, ``--episode`` é obrigatório (nunca escolha silenciosa). Um id
+        explícito é aceito como veio (compatível com campanhas legadas sem fontes.yaml).
+        """
+        from core import sources
+        from core.cliargs import DEFAULT_EPISODE
+
+        ep = str(episode or "").strip()
+        fontes = sources.load(self)
+        if ep and ep != DEFAULT_EPISODE:
+            if fontes:
+                achados = [f for f in fontes if f.id.lower() == ep.lower()]
+                if len(achados) != 1:
+                    raise SystemExit(f"episódio {ep!r} não declarado. Opções: {', '.join(f.id for f in fontes)}")
+                return achados[0].id
+            return ep
+        if len(fontes) > 1:
+            raise SystemExit(
+                f"{len(fontes)} lives nesta campanha; --episode é obrigatório. "
+                f"Opções: {', '.join(f.id for f in fontes)}"
+            )
+        return fontes[0].id if fontes else (ep or DEFAULT_EPISODE)
+
+    def transcript(self, episode: str = "") -> Path:
+        return self.transcricao / f"{self.episode_id(episode)}.json"
+
+    def audio(self, episode: str = "") -> Path:
+        """WAV 16 kHz mono do episódio efetivo (``transcricao/audio/<ep>.wav``)."""
+        return self.transcricao / "audio" / f"{self.episode_id(episode)}.wav"
+
+    def resolve_rel(self, raw) -> Path:
+        """Resolve caminho gravado em artefato: relativo à campanha, absoluto atual ou
+        absoluto de uma pasta que MUDOU de lugar (recupera pelo sufixo a partir de ``cortes/``).
+        """
+        p = Path(str(raw))
+        if not p.is_absolute():
+            q = self.root / p
+            return q if q.exists() else q
+        if p.exists():
+            return p
+        parts = p.parts
+        for i, part in enumerate(parts):
+            if part.lower() == self.cortes.name.lower():
+                q = self.root.joinpath(*parts[i:])
+                if q.exists():
+                    return q
+        return p
 
     @property
     def tracking_path(self) -> Path:
@@ -179,7 +226,13 @@ class Campaign:
         return self.documentos / "tracking.md"
 
     def new_run_dir(self, label: str) -> Path:
+        """Cria um run novo; dois `--new` no mesmo segundo viram `...-2`, `...-3` (sem estourar)."""
         run_id = f"{datetime.now():%Y%m%d-%H%M%S}_{label}"
-        d = self.runs / run_id
-        d.mkdir(parents=True, exist_ok=False)
-        return d
+        for i in range(1, 100):
+            d = self.runs / (run_id if i == 1 else f"{run_id}-{i}")
+            try:
+                d.mkdir(parents=True, exist_ok=False)
+                return d
+            except FileExistsError:
+                continue
+        raise SystemExit(f"não foi possível criar run novo em {self.runs} (100 colisões no mesmo segundo)")

@@ -35,6 +35,11 @@ def find_draft(c: Campaign, cid: str) -> Path:
     raise SystemExit(f"{cid}: nem clip-ai-draft.json nem clip.json em {fontes(c, cid)}")
 
 
+def resolve_path(c: Campaign, raw) -> Path:
+    """Aceita caminho relativo à campanha (novo), absoluto atual ou absoluto de pasta movida."""
+    return c.resolve_rel(raw)
+
+
 def load_episode_map(c: Campaign, run: Path | None) -> dict | None:
     """Mapa do episódio (com fichas) do run pedido ou do mais recente que o tenha."""
     from . import runner
@@ -46,11 +51,12 @@ def load_episode_map(c: Campaign, run: Path | None) -> dict | None:
     return None
 
 
-def make_ctx(c: Campaign, client, catalog, run: Path, episode: str = "episodio"):
+def make_ctx(c: Campaign, client, catalog, run: Path, episode: str = ""):
     from core.units_index import units_for
     from factories import stages  # noqa: F401
     from factories.agents.models import router
     from .agentes.common import Ctx
+    episode = c.episode_id(episode)
     ures, idx = units_for(c, episode)
     return Ctx(c, idx, ures.key, episode, client, catalog, router.load_routing(), {}, run_dir=run)
 
@@ -130,7 +136,7 @@ def score(c: Campaign, cid: str, rn: str) -> dict:
 
 # ---------------------------------------------------------------- um clipe
 def make_one(c: Campaign, ctx, client, item: dict, a, run: Path, log=print) -> dict:
-    cid, draft = item["cid"], Path(item["draft"])
+    cid, draft = item["cid"], resolve_path(c, item["draft"])
     recipe = a.recipe or (ADV if item.get("advanced") else item.get("recipe") or read_json(draft).get("recipe"))
     adv = recipe == ADV
     mdir = run / "make"
@@ -280,7 +286,7 @@ def work_items(c: Campaign, a, run: Path, client, catalog, log=print) -> tuple[l
         from . import runner
         graph = runner.load_graph()
         log(f"fases fit -> creator no run {run.name} (retomável; portão do critic não é tocado) ...")
-        out = runner.run_graph(c, a.episode, run, graph, client, catalog, __import__("factories.agents.models.router", fromlist=["x"]).load_routing(), "creator", log=log)
+        out = runner.run_graph(c, c.episode_id(a.episode), run, graph, client, catalog, __import__("factories.agents.models.router", fromlist=["x"]).load_routing(), "creator", log=log)
         log(f"  requisições das fases: {out['requests']}")
         cr = runner.read_phase(run, "creator")
         if cr is None:

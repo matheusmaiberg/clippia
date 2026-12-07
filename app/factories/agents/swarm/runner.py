@@ -110,19 +110,29 @@ def validate_run(name: str | None) -> None:
         raise SystemExit(f"--run não aceita caminho ({raw!r}); use só o nome da pasta em <campanha>/runs (sem '/' ou '..')")
 
 
+def _tem_fase(d: Path) -> bool:
+    """Run "usável": já gravou ao menos uma fase (um --new vazio não esconde o run bom)."""
+    return any(x.is_file() for x in d.glob("*.json"))
+
+
 def find_run(c: Campaign, name: str | None = None, new: bool = False) -> Path:
     if name:
         validate_run(name)
+        if new:
+            raise SystemExit("--run e --new são exclusivos: escolha um run existente ou crie um novo")
         d = c.runs / name
         if not d.is_dir():
             raise SystemExit(f"run {name!r} não existe em {c.runs}")
         return d
     # Lock só quando vamos criar um novo run (new=True ou nenhum existente)
-    existing = sorted(c.runs.glob("*_swarm")) if c.runs.exists() else []
-    if new or not existing:
+    if new:
+        with _campaign_lock(c):
+            return c.new_run_dir("swarm")
+    existing = [d for d in sorted(c.runs.glob("*_swarm")) if _tem_fase(d)] if c.runs.exists() else []
+    if not existing:
         with _campaign_lock(c):
             # Re-verificar dentro do lock (outro processo pode ter criado)
-            existing = sorted(c.runs.glob("*_swarm")) if c.runs.exists() else []
+            existing = [d for d in sorted(c.runs.glob("*_swarm")) if _tem_fase(d)] if c.runs.exists() else []
             if not existing:
                 return c.new_run_dir("swarm")
             return existing[-1]

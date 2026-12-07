@@ -15,12 +15,13 @@ def flat_words(transcript: dict) -> list[dict]:
     return [w for s in transcript["segments"] for w in s["words"]]
 
 
-def load_words(c, episode: str = "episodio") -> list[dict]:
+def load_words(c, episode: str = "") -> list[dict]:
     """Palavras do episódio com o tempo do ALINHAMENTO FORÇADO (<ep>.aligned.json, ~20 ms) quando existe; senão o do Whisper.
     Mesma ordem e mesmos índices nos dois, então as unidades (w0/w1) valem para ambos."""
     from core.atomicio import read_json
-    al = c.transcricao / f"{episode}.aligned.json"
-    return flat_words(read_json(al if al.exists() else c.transcript(episode)))
+    ep = c.episode_id(episode)
+    al = c.transcricao / f"{ep}.aligned.json"
+    return flat_words(read_json(al if al.exists() else c.transcript(ep)))
 
 
 def segments_from_units(idx: UnitIndex, words: list[dict], i: int, j: int, cr: dict,

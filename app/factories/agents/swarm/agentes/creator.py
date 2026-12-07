@@ -33,6 +33,14 @@ from .common import Ctx, script_lines, selected
 VERSION = "5"
 PROMPTS = ["creator"]
 RECIPE = "podcasts/interlude"
+
+
+def _rel(ctx, p) -> str:
+    """Grava caminho relativo à campanha (a pasta pode mudar de lugar sem quebrar o run)."""
+    try:
+        return Path(p).resolve().relative_to(ctx.c.root.resolve()).as_posix()
+    except ValueError:
+        return str(p)
 TITLE_MAX, DESC_MAX, HOOK_LINE_MAX = 100, 200, 24
 QUOTE_RX = re.compile(r"[“\"]([^”\"]{2,})[”\"]")
 HOOK_OK = re.compile(r"[A-Z0-9 .,'!?&:$%-]+")
@@ -726,12 +734,14 @@ def run(ctx: Ctx) -> dict:
         spec_path = ctx.c.cortes / cid / settings().naming.clipes["metadados"] / "clip-ai-draft.json"
         write_json(spec_path, spec, indent=1)
         pf = preflight_cli(ctx.c, spec_path)
+        pf["preflight_md"] = _rel(ctx, pf["preflight_md"])
+        spec_rel = _rel(ctx, spec_path)
         ok = pf["rc"] == 0 and not pf["erros"]
-        p["draft"] = {"estado": "passou_preflight" if ok else "reprovado_no_preflight", "segment_id": cid, "spec": str(spec_path), "preflight": pf,
+        p["draft"] = {"estado": "passou_preflight" if ok else "reprovado_no_preflight", "segment_id": cid, "spec": spec_rel, "preflight": pf,
                       "revalidacao_descartes": pk["descartes"]}
         p["cards_final"], p["interludes_final"] = pk["cards"], pk["interludes"]
         if ok:
-            drafts.append({"id": p["id"], "segment_id": cid, "spec": str(spec_path), "preflight_md": pf["preflight_md"], "avisos": pf["avisos"]})
+            drafts.append({"id": p["id"], "segment_id": cid, "spec": spec_rel, "preflight_md": pf["preflight_md"], "avisos": pf["avisos"]})
     dt = time.perf_counter() - t0
     clog.step(f"creator concluído: {len(cands)} candidatos, {len(queue)} pacotes completos, {len(drafts)} rascunhos OK")
     clog.metric("phase_duration_s", round(dt, 3), phase="creator", candidatos=len(cands), pacotes=len(queue), rascunhos=len(drafts))

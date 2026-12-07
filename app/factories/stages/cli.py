@@ -19,8 +19,9 @@ def cmd_align(a) -> None:
     """Alinhamento forçado das palavras (wav2vec2): grava transcricao/<ep>.aligned.json (retomável, em CPU)."""
     from . import align
     c = Campaign.find(a.campaign)
-    wav = c.transcricao / "audio" / f"{a.episode}.wav"
-    r = align.run(wav, c.transcript(a.episode), c.transcricao / f"{a.episode}.aligned.json", c.cache_dir / "align", a.limit)
+    ep = c.episode_id(a.episode)
+    wav = c.audio(ep)
+    r = align.run(wav, c.transcript(ep), c.transcricao / f"{ep}.aligned.json", c.cache_dir / "align", a.limit)
     print("alinhamento:", r)
 
 

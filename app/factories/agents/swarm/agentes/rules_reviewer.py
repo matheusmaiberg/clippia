@@ -7,6 +7,8 @@ Saída (rules_review/1): por candidato, achados_codigo, achados_ia, veredito (bl
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from . import episode_map
 from .common import RISK_CODES, Ctx, script_lines
 
@@ -14,7 +16,7 @@ VERSION = "1"
 PROMPTS = ["rules_reviewer"]
 
 
-def code_findings(cand: dict, pk: dict, compliance: dict | None = None, idx=None) -> list[dict]:
+def code_findings(cand: dict, pk: dict, compliance: dict | None = None, idx=None, c=None) -> list[dict]:
     """O que o código já mediu: riscos de código do critic + ERRO/AVISO do pré-voo do rascunho (se houver) + descartes por regra no pacote + compliance_check do momento.
     Também valida se corte estendido (≥4 trechos e ≥40s) tem `phases` obrigatório."""
     out = [{"code": r["code"], "detail": r["detail"], "where": "roteiro", "source": "codigo", "nivel": "ERRO"} for r in cand.get("risks", []) if r.get("source") == "codigo"]
@@ -41,17 +43,25 @@ def code_findings(cand: dict, pk: dict, compliance: dict | None = None, idx=None
         segs_count = len(m["parts"])
         dur = parts_duration(idx, m["parts"])
         if segs_count >= 4 and dur >= 40.0:
-            # Verifica se o rascunho tem phases
+            # Verifica se o rascunho tem phases (o spec pode estar gravado relativo à campanha)
             dr_spec = (pk.get("draft") or {}).get("spec")
-            has_phases = False
+            has_phases, legivel = False, True
             if dr_spec:
                 try:
                     from core.atomicio import read_json
-                    spec = read_json(dr_spec) if isinstance(dr_spec, str) else dr_spec
+                    if isinstance(dr_spec, str):
+                        p = c.resolve_rel(dr_spec) if c is not None else Path(dr_spec)
+                        spec = read_json(p)
+                    else:
+                        spec = dr_spec
                     has_phases = bool(spec.get("phases"))
-                except Exception:
-                    pass
-            if not has_phases:
+                except Exception as e:
+                    legivel = False
+                    from core import log as clog
+                    clog.warn("rules_reviewer: spec do rascunho ilegível", path=str(dr_spec)[:160], erro=type(e).__name__)
+                    out.append({"code": "spec_ilegivel", "detail": f"não consegui ler o spec do rascunho ({type(e).__name__}); 'fases_obrigatorias' não pôde ser checado",
+                                "where": "phases", "source": "codigo", "nivel": "AVISO"})
+            if legivel and not has_phases:
                 out.append({"code": "fases_obrigatorias", "detail": f"corte estendido ({segs_count} trechos, {dur:.0f}s) sem 'phases' no clip.json: declare hook/setup/tension/[twist]/payoff em segundos do clipe final", "where": "phases", "source": "codigo", "nivel": "ERRO"})
     return out
 
@@ -110,7 +120,7 @@ def run(ctx: Ctx) -> dict:
     pks = [p for p in crt["packages"] if p["completo"] and p["id"] in byid]
     if not pks:
         return {"schema": "rules_review/1", "provisional": crt["provisional"], "reviews": [], "n_ia": 0}
-    codes = {p["id"]: code_findings(byid[p["id"]], p, compliance_by_id.get(p["id"]), ctx.idx) for p in pks}
+    codes = {p["id"]: code_findings(byid[p["id"]], p, compliance_by_id.get(p["id"]), ctx.idx, ctx.c) for p in pks}
     ids = [p["id"] for p in pks]
     user = episode_map.brief(ctx.inputs["episode_map"]) + "\n# Candidatos com pacote\n\n" + "\n\n".join(block(ctx, byid[p["id"]], p, codes[p["id"]]) for p in pks) + "\n"
     res = ctx.ask("rules_review", "rules_reviewer", user, _validate(ids), task="revisao_de_regras")

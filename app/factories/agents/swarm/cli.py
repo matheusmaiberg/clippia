@@ -85,6 +85,11 @@ def _make_client(c, a):
     return make_client(c, a.session_limit, provider=getattr(a, "provider", "") or "nvidia")
 
 
+def _episodio_efetivo(c, a) -> str:
+    """Resolve o episódio de verdade: com uma live só, o default 'episodio' vira o id dela."""
+    return c.episode_id(getattr(a, "episode", "") or "")
+
+
 def cmd_run(a) -> None:
     from factories.agents.models import router
     from . import runner
@@ -92,10 +97,11 @@ def cmd_run(a) -> None:
     c = Campaign.find(a.campaign)
     
     # Early validation (REQ-VAL-01, REQ-VAL-04)
-    exit_code = _validate_early(c, a.episode, a.session_limit)
+    exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit)
     if exit_code is not None:
         raise SystemExit(exit_code)
     
+    episode = _episodio_efetivo(c, a)
     graph = runner.load_graph()
     run = runner.find_run(c, a.run, a.new)
     client, catalog, key = _make_client(c, a)
@@ -103,7 +109,7 @@ def cmd_run(a) -> None:
     print(f"run: {run.name} | provedor: {prov} | sessão: limite {a.session_limit} requisições | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
 
     # Log inicial estruturado
-    clog.step("swarm-run iniciado", campanha=c.name, run=run.name, episode=a.episode,
+    clog.step("swarm-run iniciado", campanha=c.name, run=run.name, episode=episode,
               session_limit=a.session_limit, budget_today=f"{client.budget.used_today()}/{client.budget.daily_limit}",
               provider=prov)
     clog.metric("swarm_session_limit", a.session_limit, campaign=c.name, run=run.name)
@@ -121,7 +127,7 @@ def cmd_run(a) -> None:
               with_optional=with_optional or "nenhuma", with_stories=with_stories, t_min=t_min)
     
     try:
-        res = runner.run_graph(c, a.episode, run, graph, client, catalog, router.load_routing(), until, 
+        res = runner.run_graph(c, episode, run, graph, client, catalog, router.load_routing(), until, 
                                with_optional=with_optional, 
                                t_min=t_min, with_stories=with_stories)
     except SystemExit:
@@ -143,7 +149,7 @@ def cmd_run(a) -> None:
     print(f"{'─'*60}")
     print(f"Run:           {run.name}")
     print(f"Campanha:      {c.name}")
-    print(f"Episódio:      {a.episode}")
+    print(f"Episódio:      {episode}")
     print(f"Requisições:   {res['requests']}")
     print(f"Parou em:      {res['stopped'] or 'fim do grafo'}")
     print(f"Exit code:     {res.get('exit_code', 0)}")
@@ -155,15 +161,16 @@ def cmd_status(a) -> None:
     c = Campaign.find(a.campaign)
     
     # Early validation for status (no network, but campaign validation)
-    exit_code = _validate_early(c, a.episode, a.session_limit if hasattr(a, 'session_limit') else 150)
+    exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit if hasattr(a, 'session_limit') else 150)
     if exit_code is not None:
         raise SystemExit(exit_code)
     
+    episode = _episodio_efetivo(c, a)
     graph = runner.load_graph()
     run = runner.find_run(c, a.run)
     print(f"run: {run.name}")
     fases = []
-    for r in runner.status(c, a.episode, run, graph):
+    for r in runner.status(c, episode, run, graph):
         extra = f" | {r['requisicoes']} req | {', '.join(r['modelos'] or [])}" if r.get("modelos") is not None else ""
         print(f"  {r['id']:14} {r['estado']:14} {('portão: ' + r['portao']) if r.get('portao') else ('portão' if r['gate'] else ''):28}{extra}{' | ' + r['motivo'] if r.get('motivo') else ''}")
         fases.append({"id": r["id"], "estado": r["estado"], "portao": r.get("portao") or ("portão" if r["gate"] else None),
@@ -176,7 +183,7 @@ def cmd_approve(a) -> None:
     c = Campaign.find(a.campaign)
     
     # Early validation
-    exit_code = _validate_early(c, a.episode if hasattr(a, 'episode') else cliargs.DEFAULT_EPISODE, a.session_limit if hasattr(a, 'session_limit') else 150)
+    exit_code = _validate_early(c, c.episode_id(a.episode if hasattr(a, 'episode') else ""), a.session_limit if hasattr(a, 'session_limit') else 150)
     if exit_code is not None:
         raise SystemExit(exit_code)
     
@@ -214,17 +221,18 @@ def cmd_visual(a) -> None:
     c = Campaign.find(a.campaign)
     
     # Early validation
-    exit_code = _validate_early(c, a.episode, a.session_limit)
+    exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit)
     if exit_code is not None:
         raise SystemExit(exit_code)
     
+    episode = _episodio_efetivo(c, a)
     mp4 = Path(a.video) if a.video else c.cortes / "C14" / "standard-interludes-b.mp4"
     if not mp4.exists():
         raise SystemExit(f"MP4 não existe: {mp4} (a conferência visual só roda sobre um clipe JÁ renderizado)")
     run = runner.find_run(c, a.run)
     client, catalog, key = _make_client(c, a)
-    ures, idx = units_for(c, a.episode)
-    ctx = Ctx(c, idx, ures.key, a.episode, client, catalog, router.load_routing(), {}, run_dir=run)
+    ures, idx = units_for(c, episode)
+    ctx = Ctx(c, idx, ures.key, episode, client, catalog, router.load_routing(), {}, run_dir=run)
     try:
         doc = visual_check.check_video(ctx, mp4, a.frames)
     except SystemExit:
@@ -262,13 +270,13 @@ def cmd_visual_plan(a) -> None:
     c = Campaign.find(a.campaign)
     
     # Early validation
-    exit_code = _validate_early(c, a.episode, a.session_limit)
+    exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit)
     if exit_code is not None:
         raise SystemExit(exit_code)
     
     run = runner.find_run(c, a.run)
     client, catalog, key = _make_client(c, a)
-    ctx = make.make_ctx(c, client, catalog, run, a.episode)
+    ctx = make.make_ctx(c, client, catalog, run, _episodio_efetivo(c, a))
     print(f"{a.clip}: visual_planner | run {run.name} | provedor: {(getattr(a, 'provider', '') or 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}")
     try:
         r = make.write_plan(c, ctx, a.clip, a.candidates, run=run)
@@ -288,13 +296,13 @@ def cmd_interludes(a) -> None:
     c = Campaign.find(a.campaign)
     
     # Early validation
-    exit_code = _validate_early(c, a.episode, a.session_limit)
+    exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit)
     if exit_code is not None:
         raise SystemExit(exit_code)
     
     run = runner.find_run(c, a.run)
     client, catalog, key = _make_client(c, a)
-    ctx = make.make_ctx(c, client, catalog, run, a.episode)
+    ctx = make.make_ctx(c, client, catalog, run, _episodio_efetivo(c, a))
     print(f"swarm-interludes {a.clip} | run {run.name} | provedor: {(getattr(a, 'provider', '') or 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
     try:
         doc = ID.run_clip(ctx, a.clip, candidates=a.candidates, new_types=a.new_types, run_dir=run, log=lambda *x: print(*x, flush=True))
@@ -325,7 +333,7 @@ def cmd_make_mass(a) -> None:
     c = Campaign.find(a.campaign)
     
     # Early validation
-    exit_code = _validate_early(c, a.episode, a.session_limit)
+    exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit)
     if exit_code is not None:
         raise SystemExit(exit_code)
     
@@ -334,7 +342,7 @@ def cmd_make_mass(a) -> None:
     run.mkdir(parents=True, exist_ok=True)
     client, catalog, key = _make_client(c, a)
     print(f"swarm-make (massa) | run {run.name} | provedor: {(getattr(a, 'provider', '') or 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
-    ctx = make.make_ctx(c, client, catalog, run, a.episode)
+    ctx = make.make_ctx(c, client, catalog, run, _episodio_efetivo(c, a))
     results = []
     for cid in [x.strip() for x in a.clips.split(",") if x.strip()]:
         print(f"== {cid} ==", flush=True)
@@ -356,7 +364,7 @@ def cmd_make(a) -> None:
     c = Campaign.find(a.campaign)
     
     # Early validation
-    exit_code = _validate_early(c, a.episode, a.session_limit)
+    exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit)
     if exit_code is not None:
         raise SystemExit(exit_code)
     
@@ -370,7 +378,7 @@ def cmd_make(a) -> None:
     except Exception as e:
         exit_code = _fail(e, key)
         raise SystemExit(exit_code)
-    ctx = make.make_ctx(c, client, catalog, run, a.episode)
+    ctx = make.make_ctx(c, client, catalog, run, _episodio_efetivo(c, a))
     results = list(skipped)
     for it in items:
         print(f"== {it['cid']} ({it['label']}) ==")
@@ -392,14 +400,14 @@ def cmd_post(a) -> None:
     c = Campaign.find(a.campaign)
     
     # Early validation
-    exit_code = _validate_early(c, a.episode, a.session_limit)
+    exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit)
     if exit_code is not None:
         raise SystemExit(exit_code)
     
     run = runner.find_run(c, a.run)
     client, catalog, key = _make_client(c, a)
     try:
-        r = postpack.run(c, a.clip, a.spec, a.regen, client, catalog, run, a.episode)
+        r = postpack.run(c, a.clip, a.spec, a.regen, client, catalog, run, _episodio_efetivo(c, a))
     except SystemExit:
         raise
     except Exception as e:

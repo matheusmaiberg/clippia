@@ -155,11 +155,11 @@ def cmd_render(a) -> None:
     from factories.edit import recipe as R
     rec = R.load(a.recipe or spec["recipe"], spec.get("overrides"))
     from core.atomicio import read_json as _rj
-    words = RS.load_words(c, spec.get("episode", "episodio"))
-    wav = c.transcricao / "audio" / f"{spec.get('episode', 'episodio')}.wav"
+    words = RS.load_words(c, spec.get("episode", ""))
+    wav = c.audio(spec.get("episode", ""))
     if "snap_report" not in spec and wav.exists() and not getattr(a, "no_snap", False):      # clip.json antigo: ajusta as emendas ao re-renderizar
         from factories.edit import seams
-        _, idx0 = units_for(c, spec.get("episode", "episodio"))
+        _, idx0 = units_for(c, c.episode_id(spec.get("episode", "")))
         new, rep = seams.snap_segments(seams.Audio(wav), words, [tuple(s) for s in spec["segments"]], units=idx0.units)
         spec["segments_origem"], spec["segments"], spec["snap_report"] = spec["segments"], [list(s) for s in new], rep
         print("  emendas ajustadas ao vale de silêncio:", sum(1 for r in rep if r["acao"] != "-"), "emenda(s) mexida(s);", sum(1 for r in rep if r["ruim_depois"]), "com fala dos dois lados")
@@ -183,10 +183,10 @@ def cmd_seams(a) -> None:
         raise SystemExit(f"{meta_dir} não existe: rode `clippia clip --campaign {c.name} --id {clip}` primeiro")
     spec_path = meta_dir / "clip.json"
     spec = read_json(spec_path)
-    words = RS.load_words(c, spec.get("episode", "episodio"))
-    au = seams.Audio(c.transcricao / "audio" / f"{spec.get('episode', 'episodio')}.wav")
+    words = RS.load_words(c, spec.get("episode", ""))
+    au = seams.Audio(c.audio(spec.get("episode", "")))
     segs = [tuple(s) for s in spec["segments"]]
-    _, idx = units_for(c, spec.get("episode", "episodio"))
+    _, idx = units_for(c, c.episode_id(spec.get("episode", "")))
     new, rep = seams.snap_segments(au, words, segs, units=idx.units)
     thr = au.threshold()
     print(f"{a.clip}: piso de ruído {au.floor_db:.0f} dB, limite {thr:.0f} dB (emenda ruim = fala DOS DOIS lados do corte)")
