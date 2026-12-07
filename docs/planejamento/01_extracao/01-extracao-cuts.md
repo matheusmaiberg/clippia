@@ -52,7 +52,7 @@ Gerar um score por janela e juntar janelas vizinhas em candidatos.
 
 ### 5. Snap e padding (no código)
 - Início: começo de frase/segmento menos 0,15–0,3 s. Fim: fim da última palavra mais 0,3–0,6 s. Depois ajustar ao silêncio mais próximo (±1 s).
-- Validar: duração 20–60 s; sem sobrepor cortes manuais; começo e fim em silêncio.
+- Validar: duração 25–60 s (fonte: `app/core/contracts.py::DUR_MIN/DUR_MAX`); sem sobrepor cortes manuais; começo e fim em silêncio.
 
 ### 6. Saídas para revisão
 - `transcricao\candidatos.md` (ranking, ganchos, tempos, motivos).
@@ -84,4 +84,4 @@ Para short vertical (crop 9:16 + legenda) o corte é com recodificação (corte 
 1. Lista de nomes para hotwords (convidado, apresentadores, nomes citados).
 2. O episódio está no YouTube? (habilita o heatmap)
 3. Os 14 cortes manuais: usar como referência do critério (recomendado) ou ignorar?
-4. Duração-alvo dos clipes (20–60 s?) e formato final (vertical 9:16?).
+4. Duração-alvo dos clipes (decidido: 25–60 s, `app/core/contracts.py`) e formato final (vertical 9:16?).

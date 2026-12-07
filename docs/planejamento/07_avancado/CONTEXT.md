@@ -5,7 +5,7 @@
 - `app/factories/edit/recipes/podcasts/advanced-papel/recipe.json` — receita N3 (engine: hyperframes, stages 10 fatias)
 - `docs/planejamento/03_estilo/guia-de-estilo.md` — shelf (medianas + qualitativo)
 - `docs/planejamento/05_interludios/catalogo.md` + `tipos/*.md` — interlúdios v2 (stat-counter, quote-torn, photo-collage, headline-stack, timeline-ruler)
-- `docs/planejamento/07_avancado/plano-avancado-clipe.md` — arquitetura 3 camadas, 10 fatias, style pack 28 elementos
+- `plano-avancado-clipe.resumo.md` — digest do plano de 71 KB (arquitetura 3 camadas, 10 fatias, 28 elementos); abra o original só na seção indicada lá. Receita vigente: `split/papel` (apelido `advanced-papel`), estado em `app/ARCHITECTURE.md`, seção "Nível avançado" (linhas em `../00_contexto/architecture.indice.md`)
 - `docs/planejamento/07_avancado/plano-avancado-clipe.beats.json` — 18 beats estruturados
 - `docs/planejamento/07_avancado/plano-avancado-C24.md` — plano execução laboratório C24 (storyboard 16 itens, riscos, decisões)
 
@@ -33,7 +33,7 @@
 ## Check
 - **SSIM ≥ 0.99** vs golden C23 (clipe `advanced-papel` anterior)
 - `clippia render --preflight-only` → 0 ERRO (pré-voo 7 perguntas + validações interlúdio)
-- `clip-score` ≥ baseline da campanha (lufs_i -14±1, wpm 160-330, dur_s 20-45, hook_features_min ≥1)
+- `clip-score` ≥ baseline da campanha (lufs_i -14±1, wpm 160-330, hook_features_min ≥1; `dur_s` 20-45 é meta de estilo, só aviso; janela oficial 25-60 s)
 - `hyperframes check` rc 0 no projeto `.hf`
 - 3 camadas renderizam na ordem correta (under → podcast → over)
 - Podcast visível ≥ 60% do clipe (medição por frames)

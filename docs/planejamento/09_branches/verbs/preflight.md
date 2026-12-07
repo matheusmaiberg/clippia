@@ -22,7 +22,7 @@
    - Conhecimento prévio exigido não explicado?
    - Marca/IA/japonês no texto de tela?
    - Texto de tela em inglês?
-   - Duração 20-60s?
+   - Duração 25-60 s (`app/core/contracts.py::DUR_MIN/DUR_MAX`)?
 
 ## Pós-condições
 - `preflight.md` gerado com resultado (ERRO/AVISO/OK)

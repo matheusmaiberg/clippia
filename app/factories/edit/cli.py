@@ -207,11 +207,11 @@ def cmd_seams(a) -> None:
 
 
 def cmd_clip_score(a) -> None:
-    """Scorecard do clipe pronto: fala, volume, gancho e ritmo visual contra docs/estilo/metas.json -> <metadados>/<receita>.score.json."""
+    """Scorecard do clipe pronto: fala, volume, gancho e ritmo visual contra docs/planejamento/03_estilo/metas.json -> <metadados>/<receita>.score.json."""
     from factories.edit import scorecard
     c = Campaign.find(a.campaign)
     metadados = settings().naming.clipes["metadados"]
-    mp = PROJECT_ROOT / "docs" / "estilo" / "metas.json"
+    mp = PROJECT_ROOT / "docs" / "planejamento" / "03_estilo" / "metas.json"
     metas = {**read_json(mp), "_path": str(mp)}
     targets = []
     for d in sorted(c.cortes.glob("C*")):

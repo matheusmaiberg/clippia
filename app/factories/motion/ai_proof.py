@@ -28,7 +28,7 @@ GW, GH = 108, 192                    # stills em cinza 108x192 (escala 1/10)
 
 def basic_brands(c=None) -> list[str]:
     """Marcas proibidas na tela: lista global do projeto + `marcas_bloqueadas` da campanha (core apenas; a edit não é importada)."""
-    f = PROJECT_ROOT / "docs" / "estilo" / "marcas_bloqueadas.json"
+    f = PROJECT_ROOT / "docs" / "planejamento" / "03_estilo" / "marcas_bloqueadas.json"
     out = list(json.loads(f.read_text(encoding="utf-8"))["marcas"]) if f.exists() else []
     if c is not None:
         from core import campaign_cfg

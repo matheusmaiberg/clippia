@@ -1,4 +1,4 @@
-"""Comandos da factory reference: ref-add, ref-analyze, ref-style (referências de estilo: baixar, medir, guia em docs/estilo/)."""
+"""Comandos da factory reference: ref-add, ref-analyze, ref-style (referências de estilo: baixar, medir, guia em docs/planejamento/03_estilo/)."""
 from __future__ import annotations
 
 from . import reference as RF
