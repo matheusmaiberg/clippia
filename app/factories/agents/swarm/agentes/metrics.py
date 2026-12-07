@@ -32,24 +32,10 @@ def _phase_doc(run: Path, pid: str) -> dict | None:
     return read_json(p) if p.exists() else None
 
 
-def load_chapters(c, total_s: float = 0.0) -> list[dict]:
-    """Capítulos do YouTube (`transcricao/yt_meta.json`) já normalizados: [{title,start,end}].
-
-    O `end_time` do próprio capítulo manda; sem ele, o começo do seguinte; o último fecha na
-    duração do episódio. Sem `yt_meta.json` devolve [] (o T1.3 traz o fallback episode_map).
-    """
-    p = Path(c.transcricao) / "yt_meta.json"
-    if not p.exists():
-        return []
-    raw = read_json(p).get("chapters") or []
-    out = []
-    for k, ch in enumerate(raw):
-        start = float(ch.get("start_time") or 0.0)
-        end = ch.get("end_time")
-        if end is None:
-            end = float(raw[k + 1]["start_time"]) if k + 1 < len(raw) else total_s
-        out.append({"title": str(ch.get("title") or f"capítulo {k + 1}"), "start": start, "end": float(end)})
-    return out
+def load_chapters(c, total_s: float = 0.0, episode: str = "") -> list[dict]:
+    """Capítulos normalizados (`core.chapters`: YouTube/yt_meta -> episode_map -> janelas fixas)."""
+    from core.chapters import load
+    return load(c, episode)
 
 
 def _merge(iv: list[tuple[float, float]]) -> list[list[float]]:

@@ -29,7 +29,7 @@ class MetricsGoldenTests(unittest.TestCase):
     def setUpClass(cls):
         units = json.loads((GOLDEN / "units.json").read_text(encoding="utf-8"))
         cls.idx = UnitIndex.from_doc(units)
-        fake_campaign = types.SimpleNamespace(transcricao=GOLDEN)
+        fake_campaign = types.SimpleNamespace(transcricao=GOLDEN, interno=GOLDEN)
         cls.chapters = metrics.load_chapters(fake_campaign, 1484.0)
         cls.doc = metrics.compute(RUN, cls.idx, cls.chapters, None)
 
