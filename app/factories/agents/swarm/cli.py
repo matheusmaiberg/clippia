@@ -248,6 +248,17 @@ def cmd_visual(a) -> None:
           + "\n" + o.get("summary", "") + f"\n-> {out}")
 
 
+def cmd_replay(a) -> None:
+    """Replay OFFLINE do funil: respostas LLM congeladas, 0 requisição. Mostra o funil por fase."""
+    import json as _json
+    from . import replay
+    doc = replay.run()
+    if getattr(a, "json", False):
+        print(_json.dumps(doc, ensure_ascii=False))
+        return
+    print(replay.report_md(doc))
+
+
 def cmd_benchmark(a) -> None:
     from pathlib import Path
     from core.paths import PROJECT_ROOT
@@ -556,6 +567,12 @@ def register(sub) -> None:
     sp_visual.add_argument("--session-limit", type=int, default=20)
     sp_visual.set_defaults(fn=cmd_visual)
     
+    # swarm replay
+    sp_replay = swarm_sub.add_parser("replay", help="replay OFFLINE do funil sobre respostas LLM congeladas (app/tests/golden/swarm_benavidez; 0 requisição)")
+    _add_global_args(sp_replay, required_campaign=False, add_session_limit=False)
+    sp_replay.add_argument("--json", action="store_true", help="saída JSON (para scripts)")
+    sp_replay.set_defaults(fn=cmd_replay)
+
     # swarm benchmark
     sp_benchmark = swarm_sub.add_parser("benchmark", help="mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs/planejamento/benchmark-swarm.md")
     _add_global_args(sp_benchmark, required_campaign=True)
