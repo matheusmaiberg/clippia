@@ -215,6 +215,22 @@ def write_run_meta(run: Path, c: Campaign, episode: str, graph: dict, units_key:
     return doc
 
 
+def record_health(run: Path, health: dict, *, override: bool = False, blocked: bool = False) -> dict:
+    """Grava no `run.json` o veredito de `transcript_health` (e o override, se houve)."""
+    p = run / "run.json"
+    doc = read_json(p) if p.exists() else {}
+    g = health.get("gate") or {}
+    doc["health"] = {"status": health.get("status", ""), "speech_ratio": health.get("speech_ratio"),
+                     "fala_perdida_s": health.get("fala_perdida_s"),
+                     "fala_perdida_ratio": health.get("fala_perdida_ratio"),
+                     "janelas": g.get("janelas") or [], "motivos": g.get("motivos") or [],
+                     "override": bool(override), "blocked": bool(blocked),
+                     "source": (health.get("source") or {}).get("key", "")}
+    doc["updated"] = datetime.now().isoformat(timespec="seconds")
+    write_json(p, doc, indent=1)
+    return doc
+
+
 def _rel_path(raw: str, root: Path) -> str | None:
     """Caminho absoluto -> relativo à campanha (`/`), ou None se não for caminho absoluto."""
     if not raw or raw.startswith(("http://", "https://")):
@@ -386,7 +402,7 @@ def status(c: Campaign, episode: str, run: Path, graph: dict, t_min: float | Non
     return rows
 
 
-def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog: dict, routing: dict, until: str | None = None, log=print, with_optional: tuple = (), t_min: float | None = None, with_stories: bool = False, fresh: bool = False, parent_run: str = "") -> dict:
+def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog: dict, routing: dict, until: str | None = None, log=print, with_optional: tuple = (), t_min: float | None = None, with_stories: bool = False, fresh: bool = False, parent_run: str = "", ignore_health: bool = False) -> dict:
     from core.units_index import units_for
     from factories import stages  # noqa: F401  (registra o estágio units)
     from .agentes.common import Ctx
@@ -397,6 +413,28 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
     if until and until not in names:
         raise SystemExit(f"--until {until!r} desconhecida; fases: {names}")
     write_run_meta(run, c, episode, graph, ures.key, client, fresh=fresh, parent_run=parent_run, t_min=t_min or 0.0)
+
+    # T1.1: pré-voo da transcrição — fala perdida não pode gastar requisição sem decisão explícita.
+    from core import transcript_health
+    try:
+        health = transcript_health.load(c, episode)
+    except (ValueError, OSError) as e:
+        health = None
+        clog.warn("transcript_health indisponível", erro=str(e)[:200])
+    if health is not None:
+        ruim = health.get("status") == "erro"
+        record_health(run, health, override=bool(ignore_health and ruim), blocked=bool(ruim and not ignore_health))
+        if ruim and not ignore_health:
+            g = health.get("gate") or {}
+            jan = ", ".join(f"{w['start']:.0f}–{w['end']:.0f} s" for w in g.get("janelas") or [])
+            detalhe = "; ".join(g.get("motivos") or [])
+            raise SystemExit(
+                f"transcrição reprovada no gate: {detalhe}" + (f" | janelas: {jan}" if jan else "") +
+                ". Re-transcreva com `clippia transcribe --repair-gaps` ou rode com --ignore-transcript-health "
+                "(a decisão fica registrada no run.json).")
+        if ignore_health and ruim:
+            clog.warn("gate de transcrição IGNORADO por decisão explícita", fala_perdida_s=health.get("fala_perdida_s"))
+
     spent_total, stopped = 0, None
     skipped = hits_total = 0
     wall_real_total = wall_origin_total = 0.0

@@ -136,7 +136,8 @@ def cmd_run(a) -> None:
         res = runner.run_graph(c, episode, run, graph, client, catalog, router.load_routing(), until, 
                                with_optional=with_optional, 
                                t_min=t_min, with_stories=with_stories,
-                               fresh=fresh, parent_run=parent.name if parent else "")
+                               fresh=fresh, parent_run=parent.name if parent else "",
+                               ignore_health=bool(getattr(a, "ignore_transcript_health", False)))
     except SystemExit:
         raise
     except Exception as e:
@@ -565,6 +566,26 @@ def cmd_doctor(a) -> None:
             print(f"  ✗ ERRO ao criar cliente: {type(e).__name__}: {e}")
             all_ok = False
 
+    # 5.5 Saúde da transcrição (T1.1) — fala perdida bloqueia `swarm run`.
+    from core import transcript_health
+    from factories import stages  # noqa: F401  (registra units para mapear repetições por uid)
+    try:
+        ep = _episodio_efetivo(c, a)
+        h = transcript_health.load(c, ep)
+        if h is None:
+            print("  ⚠ Transcrição: ainda não existe (rode `clippia transcribe`)")
+        else:
+            print(f"  Transcrição: {transcript_health.resumo(h)}")
+            if h.get("status") == "erro":
+                print("  ✗ ERRO: gate de transcrição reprovado (swarm run bloqueia; use --ignore-transcript-health só com decisão)")
+                for m in (h.get("gate") or {}).get("motivos") or []:
+                    print(f"      - {m}")
+                all_ok = False
+            else:
+                print(f"  ✓ Transcrição sem fala perdida crítica ({h.get('status')})")
+    except (SystemExit, ValueError, OSError) as e:
+        print(f"  ⚠ Transcrição: não foi possível avaliar ({e})")
+
     # 6. Verificar run directory
     from . import runner
     try:
@@ -612,6 +633,8 @@ def register(sub) -> None:
     sp_run.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
     sp_run.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
     sp_run.add_argument("--fresh", action="store_true", help="com --new: namespace novo de cache (ns-<run>) para medir custo real; nada é apagado")
+    sp_run.add_argument("--ignore-transcript-health", action="store_true",
+                        help="roda mesmo com fala perdida no gate (a decisão fica registrada no run.json)")
     sp_run.set_defaults(fn=cmd_run)
     
     # swarm status
@@ -727,6 +750,8 @@ def register(sub) -> None:
     sp.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
     sp.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
     sp.add_argument("--fresh", action="store_true", help="com --new: namespace novo de cache (ns-<run>) para medir custo real")
+    sp.add_argument("--ignore-transcript-health", action="store_true",
+                    help="roda mesmo com fala perdida no gate (registrado no run.json)")
     sp.set_defaults(fn=cmd_run)
     
     # swarm-status (alias)

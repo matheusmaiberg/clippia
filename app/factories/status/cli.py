@@ -12,17 +12,26 @@ def cmd_status(a) -> None:
     from core.paths import Campaign
 
     c = Campaign.find(a.campaign)
+    ep = c.episode_id(getattr(a, "episode", ""))
 
     print(f"=== status: {c.name} ===")
     print(f"  campanha: {c.root}")
 
     # transcricao
     trans = c.transcricao
-    ep_json = trans / f"{a.episode}.json"
-    ep_wav = trans / "audio" / f"{a.episode}.wav"
+    ep_json = trans / f"{ep}.json"
+    ep_wav = trans / "audio" / f"{ep}.wav"
     print(f"\n  transcricao ({trans}):")
     print(f"    episodio.json: {'sim' if ep_json.exists() else 'nao'}")
     print(f"    episodio.wav: {'sim' if ep_wav.exists() else 'nao'}")
+    if ep_json.exists():
+        try:
+            from core import transcript_health
+            from factories import stages  # noqa: F401  (registra units)
+            h = transcript_health.load(c, ep)
+            print(f"    saude: {transcript_health.resumo(h)}")
+        except (SystemExit, ValueError, OSError) as e:
+            print(f"    saude: nao foi possivel avaliar ({e})")
 
     # runs
     runs = c.runs

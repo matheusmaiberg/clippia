@@ -18,9 +18,10 @@ def _env_ok() -> tuple[bool, str]:
     return True, "definida (valor oculto)"
 
 
-def cmd_doctor(_a) -> None:
+def cmd_doctor(a) -> None:
     problemas: list[str] = []
     ok: list[str] = []
+    avisos: list[str] = []
 
     ffmpeg = _tem("ffmpeg")
     ytdlp = _tem("yt-dlp")
@@ -41,11 +42,30 @@ def cmd_doctor(_a) -> None:
     else:
         problemas.append("OPENROUTER_API_KEY: nao definida (defina como env global Windows ou VSCode settings)")
 
+    campanha = getattr(a, "campaign", "") or ""
+    if campanha:
+        try:
+            from core.paths import Campaign
+            from core import transcript_health
+            from factories import stages  # noqa: F401  (registra units)
+            c = Campaign.find(campanha)
+            h = transcript_health.load(c, c.episode_id(getattr(a, "episode", "")))
+            if h is None:
+                problemas.append(f"transcricao de {c.name}: ainda nao existe")
+            elif h.get("status") == "erro":
+                problemas.append(f"transcricao de {c.name}: {transcript_health.resumo(h)}")
+            else:
+                ok.append(f"transcricao de {c.name}: {transcript_health.resumo(h)}")
+        except (SystemExit, ValueError, OSError) as e:
+            avisos.append(f"transcricao: nao foi possivel avaliar ({e})")
+
     print("=== clippia doctor ===")
     for o in ok:
         print(f"  [OK] {o}")
     for p in problemas:
         print(f"  [FALHA] {p}")
+    for w in avisos:
+        print(f"  [AVISO] {w}")
     print()
     if problemas:
         print("Corrija as falhas acima antes de usar comandos de IA ou renderizacao.")
@@ -54,5 +74,7 @@ def cmd_doctor(_a) -> None:
 
 
 def register(sub) -> None:
-    sp = sub.add_parser("doctor", help="verifica ambiente: ffmpeg, yt-dlp e OPENROUTER_API_KEY")
+    sp = sub.add_parser("doctor", help="verifica ambiente: ffmpeg, yt-dlp, OPENROUTER_API_KEY e transcrição")
+    sp.add_argument("--campaign", default="", help="apelido da campanha para checar a transcrição (opcional)")
+    sp.add_argument("--episode", default="", help="id do episódio (obrigatório se a campanha tem 2+ lives)")
     sp.set_defaults(fn=cmd_doctor)

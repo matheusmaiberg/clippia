@@ -130,6 +130,23 @@ wav + parâmetros + fronteiras das unidades).
 - **No swarm** (`evidence.tags`): as unidades ganham `{grito}`, `{reacao}` e `{pico +Nd B}`.
 - **CLI:** `clippia signals --campaign C --episode EP [--top 20] [--force] [--gs-db] [--rc-db]` gera e
   inspeciona; `clippia find ... [--signals|--no-signals]` (padrão: o que a campanha define).
+  O `frame_features` (db/ZCR/tempo por janela) agora mora em `core/audio.py` e é reusado por `core/transcript_health.py`
+  (core não pode importar factories).
+
+## Saúde da transcrição (`core/transcript_health.py`, 2026-12-07)
+Código puro, 0 requisição, rodado por `swarm run` (pré-voo), `clippia status` e `clippia doctor --campaign`.
+Documento `transcript_health/1` (cache `.clippia/transcript_health/<episodio>.json`, chave = sha1 da
+transcrição+wav+unidades+capítulos):
+- **Lacunas:** intervalos ≥ 6 s sem palavra; com o wav, cada lacuna é dividida em `fala_perdida` × `silencio`
+  comparando a energia dos frames (25 ms) com a fala transcrita do próprio episódio (≥ 8 dB abaixo = silêncio).
+  Pausas < 1 s são fechadas e ilhas curtas de ruído somem; uma lacuna mista vira dois trechos.
+- **Repetições:** unidades com razão de tokens únicos < 0,45 (≥ 8 tokens) — o loop do Whisper (`u0129`/`u0133` no Benavidez).
+- **Capítulos:** `core.chapters.load` (YouTube/`yt_meta` → `episode_map` → janelas fixas de 120 s) e % de fala por capítulo.
+- **Gate:** `erro` se `fala_perdida` ≥ 5 % da duração ou ≥ 1 capítulo (≥ 20 s) com < 40 % de fala; `aviso` acima de 2 %.
+  `swarm run` para com ERRO e grava o veredito em `run.json.health`; `--ignore-transcript-health` roda e registra
+  `override: true` (decisão explícita, nunca silenciosa).
+- **Benavidez (2026-12-07):** 190,5 s em 10 lacunas, todas `fala_perdida` (RMS ≈ −23,4 dBFS da fala), 2 unidades
+  alucinadas e 2 capítulos abaixo de 40 % ⇒ ERRO; `clippia status` lista as janelas 334–379, 394–437, 441–456, 528–557.
 
 ## Princípios (valem para tudo que entrar aqui)
 1. **Contratos em arquivo.** Estágios só conversam por JSON versionado (`schema: "x/1"`). Nenhum estágio importa outro estágio.
