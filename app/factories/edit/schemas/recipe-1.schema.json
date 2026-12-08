@@ -10,6 +10,10 @@
   "name": {
    "type": "string"
   },
+  "campanha": {
+   "type": "string",
+   "description": "Apelido de settings/campaigns.yaml. Ausente = receita genérica, sem dado de campanha."
+  },
   "version": {
    "type": "integer"
   },

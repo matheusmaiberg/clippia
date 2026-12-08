@@ -86,9 +86,7 @@
   },
   "post": {
     "title_max": 100,
-    "base_tags": [
-      "fortnitecreative"
-    ]
+    "base_tags": []
   },
   "layout": {
     "type": "standard"

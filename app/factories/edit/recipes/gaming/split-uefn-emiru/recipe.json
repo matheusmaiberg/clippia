@@ -1,6 +1,7 @@
 {
   "schema": "recipe/1",
   "name": "gaming/split-uefn-emiru",
+  "campanha": "fortnite-creative",
   "version": 1,
   "descricao": "Split vertical Full HD (1080x1920) para o VOD do EMIRU (1920x1080, webcam no canto inferior esquerdo): webcam em cima com tracking de rosto (cx/cy), gameplay embaixo. Sem logo, barra ou sfx; legenda desligada por padrão (ativar com overrides.captions.enabled=true).",
   "canvas": {

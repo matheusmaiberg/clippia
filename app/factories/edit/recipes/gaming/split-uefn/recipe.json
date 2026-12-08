@@ -1,6 +1,7 @@
 {
   "schema": "recipe/1",
   "name": "gaming/split-uefn",
+  "campanha": "fortnite-creative",
   "version": 5,
   "descricao": "Split vertical Full HD (1080x1920) para Fortnite Creative/UEFN: webcam em cima, gameplay embaixo (mesmo VOD do corte, crop medido do exemplo), título persistente em 2 linhas via HyperFrames (pacote uefn-title, overlay WebM com alfa). Sem logo, sem barra de progresso, sem foto, sem sfx. Legenda desligada por padrão; ativar com `overrides.captions.enabled = true`.",
   "canvas": {
