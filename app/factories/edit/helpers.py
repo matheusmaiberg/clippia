@@ -109,8 +109,8 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     ws_final = scorecard.played_words(words, tl)
     fs += preflight.hook_findings(ws_final, screen_txt, reg_efetiva)
     for pid in people.famosos_nao_declarados(c, words, tl, spec.get("hook", [])):
-        fs.append({"nivel": "AVISO", "codigo": "famoso_nao_declarado", "t": 0.0,
-                   "msg": f"famoso '{pid}' é nomeado mas não está em documentos/gatilhos.yaml da campanha: sem foto/pop automático (declare-o ou ignore)"})
+        fs.append({"nivel": "ERRO", "codigo": "famoso_nao_declarado", "t": 0.0,
+                   "msg": f"famoso '{pid}' é nomeado mas não está em documentos/gatilhos.yaml da campanha: sem foto/pop automático (declare-o ou ignore). Regra: famoso nomeado pela 1ª vez ganha foto."})
     fields = {"title": spec.get("title", ""), "overlay": " / ".join(spec.get("hook", [])), "cta": spec.get("cta_question", ""),
               "cards": " / ".join(screen_txt) if cs else ""}
     fs += compliance.text_findings(fields, screen={"overlay", "cards"}, brands=compliance.load_brands(campaign=c))
