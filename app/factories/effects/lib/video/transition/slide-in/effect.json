@@ -1,0 +1,39 @@
+{
+  "schema": "effect/1",
+  "id": "video.transition.slide-in@1",
+  "version": "1.0.0",
+  "status": "stable",
+  "kind": "modifier",
+  "slot": "V20",
+  "domain": "pre",
+  "title": "Transição slide-in",
+  "description": "Aplica entrada deslizante com desfoque horizontal que decai sobre o B-roll tela cheia (host video.broll.fullscreen).",
+  "params": {
+    "in_s": {"type": "float", "minimum": 0, "default": 0.12, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do deslize de entrada (domínio final)"},
+    "in_curve": {"type": "int", "minimum": 1, "default": 3, "x-fmt": "g", "description": "Expoente da curva de easing do deslize"},
+    "blur_sigma": {"type": "float", "minimum": 0, "default": 28, "x-fmt": "g", "description": "Sigma do desfoque horizontal durante o deslize"},
+    "alpha_in_s": {"type": "float", "minimum": 0, "default": 0.06, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do fade-in de alfa (domínio final)"}
+  },
+  "host": {"family": "video.broll.fullscreen", "inject": "alpha_in", "requires": ["video.broll.fullscreen"]},
+  "backends": {"ffmpeg": {"entry": "build.py:build"}},
+  "build": "factories.effects.lib.video.transition.slide-in.build.build",
+  "cardinality": {"min": 0, "max": 1},
+  "conflicts": [],
+  "cost": {"render": "low", "eval_frame": true, "extra_overlays": 0, "notes": "blur só durante 60% do deslize"},
+  "compliance": {"screen_text_lang": "en", "brand_check": false, "campaign_scoped": false},
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Entrada deslizante do B-roll com desfoque que decai, suavizando o corte de entrada.",
+    "llm_summary": "Deslize de entrada com blur que decai (suaviza a entrada do B-roll)",
+    "use_when": ["entrada de B-roll que precisa ser suave sem corte seco"],
+    "avoid_when": ["corte seco desejado (entry=cut)", "B-roll muito curto para o deslize"],
+    "triggers": {"detectors": ["broll_entry"]},
+    "typical_dur_s": [0.1, 0.4],
+    "density": {"min_gap_s": 4.0, "max_per_min": 8},
+    "examples": [{"fala": "we did the weigh in at the MGM", "ancora": "weigh", "decisao": "usar", "porque": "entrada de B-roll suave"}],
+    "counter_examples": [{"fala": "and that's when I started crying", "decisao": "não usar", "porque": "corte seco na emocao"}],
+    "risks": ["deslize muito longo cansa a vista"]
+  },
+  "legacy": {"recipe_path": "broll.in_s", "map": {"in_s": "in_s", "in_curve": "in_curve", "blur_sigma": "blur_sigma", "alpha_in_s": "alpha_in_s"}},
+  "proof": {"params": {"in_s": 0.12, "in_curve": 3, "blur_sigma": 28, "alpha_in_s": 0.06}, "timeline": {"segments": [[10.0, 14.0], [20.0, 26.0]], "speed": 1.15}}
+}

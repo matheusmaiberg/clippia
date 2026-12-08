@@ -1,0 +1,55 @@
+{
+  "schema": "effect/1",
+  "id": "video.broll.fullscreen@1",
+  "version": "1.0.0",
+  "status": "stable",
+  "kind": "layer",
+  "slot": "V20",
+  "domain": "pre",
+  "title": "B-roll tela cheia",
+  "description": "Overlay de vídeo em tela cheia por 1,2 a 2 s, com entrada deslizante e assentamento de escala, sobre o podcast.",
+  "params": {
+    "asset": {"type": "asset_ref", "x-asset": {"media": "video", "tipo": "broll"}, "description": "asset:<sha1[:12]> do manifesto do episódio; nome legado aceito pelo adaptador"},
+    "src_start": {"type": "float", "minimum": 0, "default": 0, "x-tempo": "asset", "x-fmt": ".3f", "description": "Ponto de entrada no arquivo do asset (domínio asset)"},
+    "start": {"type": "float", "minimum": 0, "x-tempo": "final", "x-set-by": "anchor", "x-fmt": ".4f", "description": "Início no domínio final (pós-speed)"},
+    "end": {"type": "float", "minimum": 0, "x-tempo": "final", "x-set-by": "anchor", "x-fmt": ".4f", "description": "Fim no domínio final (pós-speed)"},
+    "in_s": {"type": "float", "minimum": 0, "default": 0, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do deslize de entrada (domínio final)"},
+    "in_curve": {"type": "int", "minimum": 1, "default": 2, "x-fmt": "g", "description": "Expoente da curva de easing do deslize"},
+    "blur_sigma": {"type": "float", "minimum": 0, "default": 0, "x-fmt": "g", "description": "Sigma do desfoque horizontal durante o deslize"},
+    "settle_scale": {"type": "float", "minimum": 1.0, "maximum": 2.0, "default": 1.0, "x-fmt": ".4f", "description": "Escala inicial do assentamento (1.0 = sem assentamento)"},
+    "settle_s": {"type": "float", "minimum": 0, "default": 0.4, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do assentamento da escala (domínio final)"},
+    "alpha_in_s": {"type": "float", "minimum": 0, "default": 0, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do fade-in de alfa (domínio final)"}
+  },
+  "anchor": {"type": "word", "lead_s": 0.2, "align": "start", "dur_s": [1.2, 2.0]},
+  "cardinality": {"min": 0, "max": 12},
+  "temporal": {"min_gap_s": 4.0, "max_dur_s": 2.0, "guards": ["hook", "seam", "tail"], "overlap_with": {"video.broll.fullscreen": "erro"}},
+  "conflicts": [{"id": "video.zoom.punch-in", "regra": "sobreposicao_temporal", "nivel": "AVISO"}],
+  "requires": [{"recipe_layout": ["standard"], "nivel": "ERRO", "codigo": "broll_receita_sem_suporte"}],
+  "inputs": {"asset": {"type": "video", "label": "asset", "source": "asset:<id>", "description": "Vídeo do B-roll"}},
+  "host": {"family": "video.broll.fullscreen", "accepts": ["video.transition"]},
+  "backends": {"ffmpeg": {"entry": "build.py:build"}},
+  "build": "factories.effects.lib.video.broll.fullscreen.build.build",
+  "cost": {"render": "medium", "eval_frame": false, "extra_overlays": 1, "notes": "1 decodificação extra por B-roll"},
+  "compliance": {"screen_text_lang": "en", "brand_check": false, "campaign_scoped": false},
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Mostrar em tela cheia, por 1,2 a 2 s, a coisa concreta ou a pessoa que o falante acabou de nomear, sem cortar o áudio.",
+    "llm_summary": "B-roll tela cheia 1.2-2s na coisa/pessoa concreta nomeada",
+    "use_when": ["o falante nomeia um objeto, lugar ou evento filmável", "primeira menção de uma pessoa famosa que não está no quadro", "mais de 12 s sem troca visual e há palavra concreta"],
+    "avoid_when": ["no gancho, na última 1 s ou a menos de 0,35 s de uma emenda", "palavra abstrata (respeito, legado, mentalidade)", "o momento é a reação no rosto do falante", "imagem negativa do convidado"],
+    "triggers": {"detectors": ["lexicon:broll_eventos", "person_first_mention", "proper_noun_sequence"], "speech_patterns": ["relato de evento concreto", "nome próprio de lugar"]},
+    "typical_dur_s": [1.2, 2.0],
+    "density": {"min_gap_s": 4.0, "max_per_min": 8, "coverage_gap_max_s": 15.0},
+    "examples": [
+      {"fala": "I sleep in a hyperbaric chamber every night", "ancora": "hyperbaric", "decisao": "usar", "porque": "objeto concreto e incomum"},
+      {"fala": "when I fought Tyson in 98", "ancora": "Tyson", "decisao": "usar", "porque": "primeira menção de pessoa famosa"}
+    ],
+    "counter_examples": [
+      {"fala": "it's all about respect, man", "decisao": "não usar", "porque": "abstrato"},
+      {"fala": "and that's when I started crying", "decisao": "não usar", "porque": "a emoção está no rosto"}
+    ],
+    "risks": ["logo de terceiros no quadro", "B-roll genérico demais", "cobrir a punchline"]
+  },
+  "legacy": {"recipe_path": "broll", "clip_path": "broll", "map": {"asset": "file"}},
+  "proof": {"params": {"asset": "asset:000000000001", "src_start": 5.0, "start": 2.0, "end": 4.0}, "timeline": {"segments": [[10.0, 14.0], [20.0, 26.0]], "speed": 1.15}}
+}
