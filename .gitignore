@@ -50,3 +50,6 @@ desktop.ini
 
 # saída gerada pelo teste de paridade ffmpeg (MP4 de ~50 MB cada)
 app/tests/parity_out/
+
+# VSCode multi-root workspace (local)
+*.code-workspace
