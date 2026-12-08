@@ -79,6 +79,7 @@ class Effect:
     children: list[dict] = field(default_factory=list)   # só preenchido para kind == "macro"
     anchor: dict | None = None                              # âncora do macro (só para macros)
     conflicts: list[dict] = field(default_factory=list)     # regras de conflito/composição declaradas no effect.json (PRD §8.5)
+    cost: dict = field(default_factory=dict)                # custo declarado ({render, extra_overlays, ...}) para explain-order (G7.7)
     _build_fn: Any = field(default=None, repr=False, compare=False)
     validation_findings: list[dict] = field(default_factory=list, repr=False, compare=False)
 
@@ -133,6 +134,7 @@ class Effect:
             "semantics": self.semantics,
             "temporal": self.temporal,
             "conflicts": [dict(c) for c in self.conflicts],
+            "cost": dict(self.cost),
             "build": self.build_module,
         }
 
@@ -259,6 +261,7 @@ class Registry:
                 children=overlay_data.get("children", base.children),
                 anchor=overlay_data.get("anchor", base.anchor),
                 conflicts=overlay_data.get("conflicts", base.conflicts),
+                cost=overlay_data.get("cost", base.cost),
             )
             new_effects[base.id] = new_effect
         return Registry(effects=new_effects, slots=self.slots, schema=self.schema)
@@ -355,6 +358,7 @@ class Registry:
                     children=data.get("children", []) if kind_is_macro else [],  # só macros têm children
                     anchor=data.get("anchor") if kind_is_macro else None,        # âncora só de macros
                     conflicts=[c for c in (data.get("conflicts") or []) if isinstance(c, dict)],
+                    cost=dict(data.get("cost") or {}) if isinstance(data.get("cost"), dict) else {},
                 )
                 effects[effect.id] = effect
             except Exception as e:

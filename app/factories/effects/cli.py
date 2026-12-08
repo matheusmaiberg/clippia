@@ -290,38 +290,39 @@ def cmd_explain_order(a) -> None:
     from .core.slots import SlotMap
 
     if getattr(a, "recipe", None):
+        from .core import custo
         reg = _load_registry()
         sm = SlotMap.load()
-        # Ler o recipe.json diretamente (core.atomicio, permitido: effects so importa core).
-        # Sem aplicar extends/presets (simplificacao do explain-order).
-        recipe_path = APP_ROOT / "app" / "factories" / "edit" / "recipes" / a.recipe / "recipe.json"
+        # Ler o recipe.json diretamente (core.atomicio, permitido: effects so importa core); aceita caminho de arquivo.
+        # Sem aplicar presets (simplificacao do explain-order); `effects` herda do pai quando a variante nao tem o bloco.
+        rdir = APP_ROOT / "app" / "factories" / "edit" / "recipes"
+        recipe_path = Path(a.recipe) if Path(a.recipe).is_file() else rdir / a.recipe / "recipe.json"
         try:
             r = read_json(recipe_path)
+            if r.get("extends") and not r.get("effects"):
+                r = {**read_json(rdir / r["extends"] / "recipe.json"), **{k: v for k, v in r.items() if k != "extends"}}
         except Exception:
             print(f"receita {a.recipe!r} nao encontrada em {recipe_path}")
             return {"receita": a.recipe, "erro": "nao encontrada"}
         efeitos = r.get("effects") or []
         print(f"=== Pilha de efeitos da receita {a.recipe} ===")
-        total_overlays = 0
-        for fx in efeitos:
-            use = fx.get("use")
-            if not use:
+        if not efeitos:
+            print("  (receita sem bloco `effects`: pilha legada nao listada; custo 0)")
+        res = custo.pilha(efeitos, reg)
+        for l in res["linhas"]:
+            if l.get("ausente"):
+                print(f"  (efeito nao encontrado no registry: {l['use']})")
                 continue
-            eff = reg.get(use)
-            if not eff:
-                print(f"  (efeito nao encontrado no registry: {use})")
-                continue
-            slot_obj = sm.get(eff.slot) if eff.slot else None
+            slot_obj = sm.get(l["slot"]) if l.get("slot") else None
             chain = slot_obj.chain_rank if slot_obj else "-"
-            cost = (eff.to_dict().get("cost") or {})
-            overlays = int(cost.get("extra_overlays") or 0)
-            total_overlays += overlays
-            print(f"  chain_rank={chain:>3} | {use:38} | slot={eff.slot or '-'} | domain={eff.domain or '-'} | kind={eff.kind} | extra_overlays={overlays}")
-        print(f"\nCusto somado de overlays (extra_overlays): {total_overlays}")
-        if total_overlays > 3:
-            print("  AVISO: mais de 3 overlays simultaneos (custo elevado de render)")
-        return {"receita": a.recipe, "total_overlays": total_overlays,
-                "aviso": total_overlays > 3}
+            pre = "    +- " if l.get("macro") else "  "
+            print(f"{pre}chain_rank={chain:>3} | {l['use']:38} | slot={l.get('slot') or '-'} | domain={l.get('domain') or '-'} | kind={l.get('kind')} | extra_overlays={l['overlays']}")
+        print(f"\nCusto somado de overlays (extra_overlays): {res['total_overlays']}")
+        print(f"Pico de overlays simultaneos: {res['pico_overlays']}")
+        if res["aviso"]:
+            print(f"  AVISO: mais de {custo.LIMITE_OVERLAYS} overlays simultaneos (custo elevado de render)")
+        return {"receita": a.recipe, "total_overlays": res["total_overlays"],
+                "pico_overlays": res["pico_overlays"], "aviso": res["aviso"]}
 
     sm = SlotMap.load()
     print("=== VIDEO ===")
