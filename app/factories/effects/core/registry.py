@@ -78,6 +78,7 @@ class Effect:
     temporal: dict | None   # regras temporais (ex.: max_dur_s) para cruzamento G6.4
     children: list[dict] = field(default_factory=list)   # só preenchido para kind == "macro"
     anchor: dict | None = None                              # âncora do macro (só para macros)
+    conflicts: list[dict] = field(default_factory=list)     # regras de conflito/composição declaradas no effect.json (PRD §8.5)
     _build_fn: Any = field(default=None, repr=False, compare=False)
     validation_findings: list[dict] = field(default_factory=list, repr=False, compare=False)
 
@@ -131,6 +132,7 @@ class Effect:
             },
             "semantics": self.semantics,
             "temporal": self.temporal,
+            "conflicts": [dict(c) for c in self.conflicts],
             "build": self.build_module,
         }
 
@@ -254,6 +256,9 @@ class Registry:
                 build_module=overlay_data.get("build", base.build_module),
                 semantics=overlay_data.get("semantics", base.semantics),
                 temporal=overlay_data.get("temporal", base.temporal),
+                children=overlay_data.get("children", base.children),
+                anchor=overlay_data.get("anchor", base.anchor),
+                conflicts=overlay_data.get("conflicts", base.conflicts),
             )
             new_effects[base.id] = new_effect
         return Registry(effects=new_effects, slots=self.slots, schema=self.schema)
@@ -349,6 +354,7 @@ class Registry:
                     temporal=data.get("temporal"),
                     children=data.get("children", []) if kind_is_macro else [],  # só macros têm children
                     anchor=data.get("anchor") if kind_is_macro else None,        # âncora só de macros
+                    conflicts=[c for c in (data.get("conflicts") or []) if isinstance(c, dict)],
                 )
                 effects[effect.id] = effect
             except Exception as e:

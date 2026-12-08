@@ -12,6 +12,7 @@ Regra de severidade: o mais severo vence (ERRO > AVISO > INFO).
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 COD_OVERLAY_DUPLO = "fx_overlay_duplo"
@@ -45,32 +46,148 @@ def _overlay_duplo(receita: dict, clip: dict | None) -> list[dict]:
     return achados
 
 
-def _conflitos_filho_macro(ativos: list[dict]) -> list[dict]:
-    """Conflitos declarados nos efeitos atômicos (filho vs macro e entre efeitos).
+def _norm(i: Any) -> str:
+    """Id sem a versão (`video.broll.fullscreen@1` -> `video.broll.fullscreen`): conflitos declaram o id base."""
+    return re.sub(r"@\d+$", "", i) if isinstance(i, str) else ""
 
-    `ativos`: lista de {"id", "slot", "conflicts": [...], "origin": {...} | None}.
-    Cada entry de conflicts tem {id, regra, nivel, codigo?, msg?}.
-    O mais severo vence para o mesmo par de efeitos.
+
+def _instancia(a: dict, i: int) -> str:
+    """Identidade da instância: macro e seus atômicos expandidos compartilham `origin.instance`."""
+    return str(a.get("instance") or (a.get("origin") or {}).get("instance") or f"{a.get('id', '?')}#{i}")
+
+
+def _casa(b: dict, c: dict) -> bool:
+    """O ativo `b` é o alvo da regra de conflito `c` (por id sem versão ou por slot)?"""
+    if c.get("id"):
+        return _norm(b.get("id")) == _norm(c["id"])
+    slot, bs = c.get("slot"), b.get("slot")
+    if slot and bs:
+        return slot == bs or slot.startswith(f"{bs}.") or bs.startswith(f"{slot}.")
+    return False
+
+
+def _intervalo(a: dict) -> tuple[float, float] | None:
+    t0, t1 = a.get("t0"), a.get("t1")
+    if not isinstance(t0, (int, float)):
+        return None
+    return float(t0), float(t1 if isinstance(t1, (int, float)) else t0)
+
+
+def _viola(regra: str, c: dict, a: dict, b: dict) -> tuple[bool, float | None]:
+    """Decide se o par (a, b) viola a regra. Devolve (viola, instante t do achado)."""
+    ia, ib = _intervalo(a), _intervalo(b)
+    if regra == "sobreposicao_temporal":
+        if ia is None or ib is None:
+            return True, (ia or ib or (None, None))[0]        # sem tempos: coexistência já é o risco
+        ini, fim = max(ia[0], ib[0]), min(ia[1], ib[1])
+        return fim > ini, ini
+    if regra == "min_gap_s":
+        if ia is None or ib is None:
+            return False, None                                 # sem tempos não há distância a medir
+        (p, q) = (ia, ib) if ia[0] <= ib[0] else (ib, ia)
+        gap = q[0] - p[1]
+        return gap < float(c.get("valor", 0.0)), q[0]
+    return True, (ia or ib or (None, None))[0]                 # fonte_unica e demais: presença do alvo
+
+
+def _conflitos_filho_macro(ativos: list[dict]) -> list[dict]:
+    """Conflitos declarados nos efeitos ativos (filho vs macro e entre efeitos).
+
+    `ativos`: lista de {"id", "slot"?, "conflicts"?: [...], "origin"?, "instance"?, "t0"?, "t1"?}.
+    Cada entrada de conflicts: {id | slot, regra, nivel, codigo?, msg?, valor?}.
+    Só dispara quando o ALVO está ativo (outra instância) e a regra é violada pelo par:
+    `sobreposicao_temporal` exige sobreposição de [t0, t1]; `min_gap_s` mede a distância entre o fim
+    de uma e o início da outra e só compara pares de instâncias distintas. Ids casam sem a versão (@N).
+    O mais severo vence por par de instâncias e regra (macro e atômicos da mesma instância colapsam).
     """
-    achados: list[dict] = []
-    ids = [a["id"] for a in ativos]
-    for a in ativos:
+    por_par: dict[tuple, dict] = {}
+    for i, a in enumerate(ativos):
+        inst_a = _instancia(a, i)
         for c in (a.get("conflicts") or []):
-            alvo = c.get("id") or c.get("slot")
-            nivel = c.get("nivel", "AVISO")
-            codigo = c.get("codigo") or f"fx_conflito_{c.get('regra', 'desconhecida')}"
-            msg = c.get("msg") or f"{a['id']} conflita com {alvo} ({c.get('regra', 'desconhecida')})"
-            # Conflito filho vs macro: reporta com origin do filho se houver
-            entry = {
-                "nivel": nivel, "codigo": codigo, "campo": "conflicts",
-                "msg": msg,
-            }
-            if a.get("origin"):
-                entry["origin"] = a["origin"]
-            # só reporta se o alvo estiver presente (conflito real entre efeitos ativos)
-            if alvo in ids or (alvo and alvo.startswith("macro.")):
-                achados.append(entry)
-    return achados
+            regra = c.get("regra", "desconhecida")
+            for j, b in enumerate(ativos):
+                inst_b = _instancia(b, j)
+                if i == j or inst_a == inst_b or not _casa(b, c):
+                    continue
+                viola, t = _viola(regra, c, a, b)
+                if not viola:
+                    continue
+                alvo = c.get("id") or c.get("slot")
+                msg = c.get("msg") or f"{a['id']} conflita com {b.get('id')} ({regra})"
+                if t is not None:
+                    msg += f" em t={t:.1f}s"
+                entry = {
+                    "nivel": c.get("nivel", "AVISO"),
+                    "codigo": c.get("codigo") or f"fx_conflito_{regra}",
+                    "campo": "conflicts",
+                    "msg": msg,
+                    "valor": f"{inst_a}|{inst_b}" if inst_a <= inst_b else f"{inst_b}|{inst_a}",
+                }
+                if t is not None:
+                    entry["t"] = round(t, 2)
+                origem = a.get("origin")
+                if origem:
+                    entry["origin"] = origem
+                chave = (frozenset((inst_a, inst_b)), regra, alvo)
+                por_par[chave] = _mais_severo(por_par[chave], entry) if chave in por_par else entry
+    return list(por_par.values())
+
+
+def ativos_do_clip(spec: dict, registry: Any = None) -> list[dict]:
+    """Efeitos ATIVOS de um clip para `validar_conflitos`.
+
+    Fontes: `spec["broll"]` (B-rolls do clip, tempos finais `start`/`end`) e `spec["effects"]`
+    (clip/1: `{id, use, t0, t1?, params}`; `t0`/`t1` no domínio final, quando resolvidos).
+    Macros viram um registro da instância (com os `conflicts` do macro) mais os atômicos expandidos
+    (`origin.macro`/`origin.instance`, tempos = t0 + offset). Sem registry, só os B-rolls.
+    """
+    from .compose import expand
+
+    ativos: list[dict] = []
+    reg_broll = registry.get("video.broll.fullscreen@1") if registry is not None else None
+    for k, b in enumerate(spec.get("broll") or []):
+        if not isinstance(b, dict):
+            continue
+        ativos.append({
+            "id": "video.broll.fullscreen@1", "slot": getattr(reg_broll, "slot", None) or "V20",
+            "conflicts": list(getattr(reg_broll, "conflicts", []) or []),
+            "instance": f"broll#{k}", "t0": b.get("start"), "t1": b.get("end"),
+        })
+    if registry is None:
+        return ativos
+    for n, fx in enumerate(spec.get("effects") or []):
+        if not isinstance(fx, dict) or not fx.get("use"):
+            continue
+        eff = registry.get(fx["use"])
+        if eff is None:
+            continue
+        fid = str(fx.get("id") or f"fx{n:02d}")
+        t0 = fx.get("t0") if isinstance(fx.get("t0"), (int, float)) else None
+        params = fx.get("params") or {}
+        if eff.kind != "macro":
+            ativos.append({"id": eff.id, "slot": eff.slot, "conflicts": list(eff.conflicts), "instance": fid,
+                           "t0": t0, "t1": fx.get("t1") if isinstance(fx.get("t1"), (int, float)) else t0})
+            continue
+        typ = (eff.semantics or {}).get("typical_dur_s")
+        dur = params.get("dur_s")
+        if not isinstance(dur, (int, float)):
+            dur = typ[0] if isinstance(typ, list) and typ and isinstance(typ[0], (int, float)) else 0.0
+        t1 = fx.get("t1") if isinstance(fx.get("t1"), (int, float)) else (None if t0 is None else t0 + dur)
+        ativos.append({"id": eff.id, "slot": eff.slot, "conflicts": list(eff.conflicts), "instance": fid,
+                       "origin": {"macro": eff.id, "instance": fid}, "t0": t0, "t1": t1})
+        atomicos, _ = expand({"id": eff.id,
+                              "params": {p: {"default": d.default} for p, d in eff.params.items() if d.default is not None},
+                              "children": eff.children, "anchor": eff.anchor},
+                             params, registry=registry, _instance=fid)
+        for at in atomicos:
+            sub = registry.get(at.use)
+            off = ((at.anchor or {}).get("offset_s") or 0.0)
+            d = (at.anchor or {}).get("dur")
+            ini = None if t0 is None or not isinstance(off, (int, float)) else t0 + off
+            ativos.append({"id": at.use, "slot": getattr(sub, "slot", None), "conflicts": list(getattr(sub, "conflicts", []) or []),
+                           "origin": at.origin, "instance": fid, "t0": ini,
+                           "t1": None if ini is None else ini + (d if isinstance(d, (int, float)) else 0.0)})
+    return ativos
 
 
 def validar_conflitos(
