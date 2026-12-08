@@ -1,0 +1,26 @@
+{
+  "schema": "factory/1",
+  "nome": "effects",
+  "camada": "biblioteca",
+  "descricao": "Biblioteca de efeitos desacoplada (effect/1) — descoberta, validação, registry, slots, timebase, expressões. Sem I/O, sem rede, sem relógio. Efeitos concretos virão em F2-F5.",
+  "entradas": [
+    "lib/**/effect.json",
+    "core/slots.json",
+    "core/effect-1.schema.json"
+  ],
+  "saidas": [
+    "Registry imutável (em memória)",
+    "Índice de efeitos por id@major",
+    "Validação de ordem de slots (graph.py compat)"
+  ],
+  "versao": "1",
+  "comandos": [
+    "list",
+    "show",
+    "validate-effect",
+    "index",
+    "explain-order",
+    "eval-effect",
+    "scan-sounds"
+  ]
+}
