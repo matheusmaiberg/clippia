@@ -8,7 +8,7 @@
   "description": "Aproximação rápida da câmera (punch-in) mais um baque de sfx na palavra de maior impacto, para marcar a punchline.",
   "params": {
     "intensity": {"type": "string", "enum": ["leve", "forte"], "default": "leve", "description": "Intensidade do punch-in: 'leve' (amount 0.1) ou 'forte' (amount 0.18)"},
-    "sound": {"type": "string", "x-asset": {"media": "audio", "tipo": "som"}, "default": "thud", "description": "Som do hit (synth:nome ou asset:<id>)"}
+    "sound": {"type": "string", "x-asset": {"media": "audio", "tipo": "som"}, "default": "synth:thud", "description": "Som do hit (synth:nome ou asset:<id>)"}
   },
   "anchor": {"type": "word", "lead_s": 0.0, "align": "start"},
   "children": [
@@ -35,5 +35,5 @@
     "counter_examples": [{"fala": "my coach told me to relax", "decisao": "não usar", "porque": "sem impacto"}],
     "risks": ["aplicar em toda frase (vira tique)"]
   },
-  "proof": {"params": {"intensity": "leve", "sound": "thud"}, "anchors": {"start": 2.0}, "timeline": {"segments": [[10.0, 14.0], [20.0, 26.0]], "speed": 1.15}}
+  "proof": {"params": {"intensity": "leve", "sound": "synth:thud"}, "anchors": {"start": 2.0}, "timeline": {"segments": [[10.0, 14.0], [20.0, 26.0]], "speed": 1.15}}
 }
