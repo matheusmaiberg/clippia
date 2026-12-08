@@ -27,6 +27,8 @@ from core.cliplayout import (
     register_asset_use,
     scan_clips,
     parse_clip_ref,
+    find_asset_by_sha1,
+    resolve_asset,
 )
 from core.hashing import sha1_file
 from core.paths import Campaign as CoreCampaign
@@ -336,6 +338,26 @@ def _atomic_move_with_retry(src: Path, dst: Path, max_retries: int = 3) -> bool:
     return False
 
 
+def _validate_full_sha1(sha1: str) -> str:
+    """Valida que a string é um SHA1 completo (40 chars hex).
+    
+    Returns:
+        O SHA1 validado (lowercase).
+    
+    Raises:
+        SystemExit: Se não for SHA1 válido de 40 chars.
+    """
+    if not sha1:
+        raise SystemExit("--confirm requer SHA1 completo (40 caracteres hex)")
+    if len(sha1) != 40:
+        raise SystemExit(f"--confirm exige SHA1 completo (40 chars); recebido {len(sha1)} chars: {sha1!r}")
+    try:
+        int(sha1, 16)
+    except ValueError:
+        raise SystemExit(f"--confirm exige SHA1 hex válido; recebido: {sha1!r}")
+    return sha1.lower()
+
+
 def apply_migration(
     campaign: CoreCampaign,
     report: MigrationReport,
@@ -346,7 +368,7 @@ def apply_migration(
     Args:
         campaign: Campanha alvo
         report: Relatório do dry-run
-        confirm_sha1: SHA1 (curto ou longo) para confirmar. Se None, aplica todos.
+        confirm_sha1: SHA1 completo (40 chars hex) para confirmar. Se None, aplica todos.
     
     Returns:
         Relatório atualizado com dry_run=False
@@ -355,11 +377,12 @@ def apply_migration(
         report.dry_run = False
         report.timestamp = datetime.now().isoformat(timespec="seconds")
     
-    # Filtrar planos a aplicar
+    # Validar e filtrar planos a aplicar
     if confirm_sha1:
-        plans_to_apply = [p for p in report.plans if p.sha1.startswith(confirm_sha1) or p.sha1[:12] == confirm_sha1]
+        confirm_sha1 = _validate_full_sha1(confirm_sha1)
+        plans_to_apply = [p for p in report.plans if p.sha1 == confirm_sha1]
         if not plans_to_apply:
-            raise SystemExit(f"Nenhum asset encontrado com SHA1 começando por {confirm_sha1!r}")
+            raise SystemExit(f"Nenhum asset encontrado com SHA1 {confirm_sha1!r}")
     else:
         plans_to_apply = report.plans
     
@@ -547,6 +570,12 @@ def rollback_migration(campaign: CoreCampaign, confirm: bool = False) -> dict:
     if not journal:
         return {"status": "nothing_to_rollback", "entries": 0}
     
+    # Coletar SHA1s que serão revertidos para limpar legado.json
+    reverted_sha1s = set()
+    for entry in reversed(journal):
+        if entry.get("status") == "completed" and entry.get("action") in ("move", "move_duplicate"):
+            reverted_sha1s.add(entry.get("sha1"))
+    
     # Processar em ordem reversa
     rolled_back = 0
     errors = []
@@ -591,6 +620,30 @@ def rollback_migration(campaign: CoreCampaign, confirm: bool = False) -> dict:
         except Exception as e:
             errors.append(f"Erro no rollback de {dst}: {e}")
     
+    # Limpar legado.json dos SHA1s revertidos
+    if reverted_sha1s:
+        from core.cliplayout import episode_manifest_dir
+        for episode_dir in (campaign.root / "assets").iterdir():
+            if not episode_dir.is_dir():
+                continue
+            legado_path = episode_manifest_dir(campaign.root, episode_dir.name) / "legado.json"
+            if legado_path.exists():
+                try:
+                    legado = read_json(legado_path)
+                    # Remover entradas que apontam para SHA1s revertidos
+                    # Formato: "cortes/assets/file.mp4#clip_ref": "asset:<sha1[:12]>"
+                    keys_to_remove = []
+                    for key, value in legado.items():
+                        for sha1 in reverted_sha1s:
+                            if value == f"asset:{sha1[:12]}":
+                                keys_to_remove.append(key)
+                                break
+                    for key in keys_to_remove:
+                        del legado[key]
+                    write_json(legado_path, legado, indent=1)
+                except Exception as e:
+                    errors.append(f"Erro limpando legado.json de {episode_dir.name}: {e}")
+    
     # Limpar diário após rollback bem-sucedido
     journal_path = _journal_path(campaign)
     if journal_path.exists():
@@ -604,7 +657,10 @@ def rollback_migration(campaign: CoreCampaign, confirm: bool = False) -> dict:
 # ──────────────────────────────────────────────────────────────────────────────
 
 def validate_migration(campaign: CoreCampaign) -> dict:
-    """Valida que todos os clip.json resolvem seus B-rolls (GP4.2)."""
+    """Valida que todos os clip.json resolvem seus B-rolls via asset:<sha1> (GP4.2).
+    
+    NÃO reescreve clip.json — apenas valida se a referência resolve.
+    """
     clips = scan_clips(campaign.root)
     missing = []
     resolved = 0
@@ -614,27 +670,68 @@ def validate_migration(campaign: CoreCampaign) -> dict:
         if not fontes_dir.exists():
             continue
         
-        for clip_json in fontes_dir.rglob("clip.json"):
+        for clip_json_path in fontes_dir.rglob("clip.json"):
             try:
-                data = read_json(clip_json)
+                data = read_json(clip_json_path)
+                clip_ref = _extract_clip_ref(clip.folder, campaign.root)
+                episode = data.get("episode")
+                
                 for broll in data.get("broll", []):
-                    broll_file = Path(broll.get("file", ""))
-                    if not broll_file.exists():
-                        # Tentar resolver via asset:<sha1>
-                        episode = data.get("episode")
-                        if episode:
-                            # Verificar se existe no novo local
-                            pass
-                        missing.append({
-                            "clip": clip_json.name,
-                            "clip_ref": _extract_clip_ref(clip.folder, campaign.root),
-                            "missing_file": str(broll_file),
-                            "episode": data.get("episode"),
-                        })
+                    broll_file_str = broll.get("file", "")
+                    if not broll_file_str:
+                        continue
+                    
+                    # Se é referência asset:<sha1>, tentar resolver via cliplayout
+                    if broll_file_str.startswith("asset:"):
+                        sha1 = broll_file_str[6:].strip()
+                        # Usar find_asset_by_sha1 que busca: episódio -> outros episódios -> biblioteca global
+                        found = find_asset_by_sha1(campaign.root, sha1, episode or "")
+                        if found and found.exists():
+                            resolved += 1
+                        else:
+                            missing.append({
+                                "clip": clip_json_path.name,
+                                "clip_ref": clip_ref,
+                                "missing_file": broll_file_str,
+                                "episode": episode,
+                            })
                     else:
-                        resolved += 1
-            except Exception:
-                pass
+                        # Caminho absoluto/relativo: tentar resolver via resolve_asset
+                        # (que já busca episódio -> outros -> global)
+                        try:
+                            found = resolve_asset(campaign.root, broll_file_str, episode or "")
+                            if found and found.exists():
+                                resolved += 1
+                            else:
+                                missing.append({
+                                    "clip": clip_json_path.name,
+                                    "clip_ref": clip_ref,
+                                    "missing_file": broll_file_str,
+                                    "episode": episode,
+                                })
+                        except SystemExit:
+                            missing.append({
+                                "clip": clip_json_path.name,
+                                "clip_ref": clip_ref,
+                                "missing_file": broll_file_str,
+                                "episode": episode,
+                            })
+                        except Exception as e:
+                            # Não engolir exceções silenciosamente - registrar como erro de validação
+                            missing.append({
+                                "clip": clip_json_path.name,
+                                "clip_ref": clip_ref,
+                                "missing_file": f"ERRO ao validar: {e}",
+                                "episode": episode,
+                            })
+            except Exception as e:
+                # Erro ao ler/processar clip.json - registrar como erro de validação
+                missing.append({
+                    "clip": clip_json_path.name,
+                    "clip_ref": clip_ref if 'clip_ref' in locals() else "unknown",
+                    "missing_file": f"ERRO ao processar clip.json: {e}",
+                    "episode": episode if 'episode' in locals() else None,
+                })
     
     return {
         "resolved": resolved,
@@ -648,9 +745,15 @@ def validate_migration(campaign: CoreCampaign) -> dict:
 # Verificação de asset em outra campanha (GP4.4)
 # ──────────────────────────────────────────────────────────────────────────────
 
-def check_asset_in_other_campaigns(campaign: CoreCampaign, sha1: str) -> list[str]:
+def check_asset_in_other_campaigns(campaign: CoreCampaign, sha1: str, extra_roots: list[Path] | None = None) -> list[str]:
     """Verifica se um asset (por SHA1) existe em outra campanha.
-    Retorna lista de nomes de campanhas onde foi encontrado."""
+    Retorna lista de nomes de campanhas onde foi encontrado.
+    
+    Args:
+        campaign: Campanha base (não será verificada)
+        sha1: SHA1 completo do asset
+        extra_roots: Raízes adicionais para buscar (para testes). Padrão: roots() do settings.
+    """
     from core.paths import roots
     from core.settings import load as settings
     
@@ -658,7 +761,11 @@ def check_asset_in_other_campaigns(campaign: CoreCampaign, sha1: str) -> list[st
     other_campaigns = []
     sha1_short = sha1[:12]  # Nomes de arquivo usam apenas os primeiros 12 chars
     
-    for root in roots():
+    search_roots = list(roots())
+    if extra_roots:
+        search_roots.extend(extra_roots)
+    
+    for root in search_roots:
         if root == campaign.root:
             continue
         if not root.exists():
@@ -669,9 +776,10 @@ def check_asset_in_other_campaigns(campaign: CoreCampaign, sha1: str) -> list[st
             # Pular pastas que não são campanhas (ex: Assets no nível raiz)
             if camp_dir.name.lower() in ("assets", ".clippia", "bruto", "cortes", "transcricao", "documentos"):
                 continue
-            # Verificar se é campanha válida
+            # Verificar se tem estrutura de campanha (pastas obrigatórias)
             try:
-                other_camp = CoreCampaign.find(camp_dir.name)
+                # Usar o caminho diretamente em vez de CoreCampaign.find (que busca em roots globais)
+                other_camp = CoreCampaign(camp_dir)
                 # Procurar asset
                 assets_root = other_camp.root / s.paths.pastas["assets"]
                 if assets_root.exists():
@@ -679,9 +787,6 @@ def check_asset_in_other_campaigns(campaign: CoreCampaign, sha1: str) -> list[st
                         if f.is_file() and (sha1_short in f.name or f.stem.startswith(sha1_short)):
                             other_campaigns.append(other_camp.name)
                             break
-            except SystemExit:
-                # Campanha não válida ou ambígua
-                continue
             except Exception:
                 continue
     

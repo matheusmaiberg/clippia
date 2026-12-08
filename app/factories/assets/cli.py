@@ -136,13 +136,26 @@ def cmd_assets_index(a) -> None:
     return result
 
 
+def _validate_full_sha1_cli(sha1: str) -> str:
+    """Valida SHA1 completo (40 chars hex) para CLI."""
+    if not sha1:
+        raise SystemExit("--confirm requer SHA1 completo (40 caracteres hex)")
+    if len(sha1) != 40:
+        raise SystemExit(f"--confirm exige SHA1 completo (40 chars); recebido {len(sha1)} chars: {sha1!r}")
+    try:
+        int(sha1, 16)
+    except ValueError:
+        raise SystemExit(f"--confirm exige SHA1 hex válido; recebido: {sha1!r}")
+    return sha1.lower()
+
+
 def cmd_assets_migrate(a) -> None:
     """Migra assets legados para estrutura por episódio (dry-run por padrão).
     
     Assets de <clipe>/assets/ e <clipe>/_fontes/_nao-classificados/assets/
     → assets/<ep>/broll/ com sidecar, manifesto, legado.json.
     
-    Dry-run mostra o plano; --apply --confirm <sha1> aplica.
+    Dry-run mostra o plano; --apply --confirm <sha1> aplica (SHA1 completo 40 chars).
     --rollback desfaz a última migração.
     """
     from core.paths import Campaign
@@ -150,7 +163,10 @@ def cmd_assets_migrate(a) -> None:
     campaign = Campaign.find(a.campaign)
     
     if a.rollback:
-        result = assets_migrate.rollback_migration(campaign, confirm=a.confirm)
+        # Validar --confirm para rollback (deve ser True/flag, não SHA1)
+        if not a.confirm:
+            raise SystemExit("Rollback requer --confirm (flag)")
+        result = assets_migrate.rollback_migration(campaign, confirm=True)
         print(f"Rollback: {result['status']}, revertidos: {result.get('rolled_back', 0)}")
         if result.get('errors'):
             for err in result['errors']:
@@ -215,16 +231,19 @@ def cmd_assets_migrate(a) -> None:
     # Se dry-run apenas, parar aqui
     if not a.apply:
         print(f"\n⚠ DRY-RUN: Nenhuma alteração foi feita.")
-        print(f"Para aplicar: clippia assets-migrate --campaign {a.campaign} --apply --confirm <sha1>")
-        print(f"  (use --confirm com SHA1 curto ou longo; omitir para aplicar todos)")
+        print(f"Para aplicar: clippia assets-migrate --campaign {a.campaign} --apply --confirm <sha1_completo_40_chars>")
+        print(f"  (use --confirm com SHA1 COMPLETO 40 chars hex; omitir para aplicar todos)")
         return
     
-    # Aplicar migração
+    # Aplicar migração - validar SHA1 completo
     if not a.confirm:
-        raise SystemExit("--confirm <sha1> é obrigatório com --apply")
+        raise SystemExit("--confirm <sha1_completo_40_chars> é obrigatório com --apply")
+    
+    # Validar SHA1 completo aqui também (defesa em profundidade)
+    confirm_sha1 = _validate_full_sha1_cli(a.confirm)
     
     print(f"\n=== APLICANDO MIGRAÇÃO ===")
-    report = assets_migrate.apply_migration(campaign, report, confirm_sha1=a.confirm)
+    report = assets_migrate.apply_migration(campaign, report, confirm_sha1=confirm_sha1)
     
     print(f"Migração concluída:")
     print(f"  Assets movidos: {len([p for p in report.plans if not p.is_duplicate])}")

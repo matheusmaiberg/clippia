@@ -57,6 +57,7 @@ class PathsCfg:
     pastas: dict[str, str]
     interno: str
     internas: dict[str, str]
+    biblioteca: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -84,12 +85,14 @@ def load() -> Settings:
     naming = _read("naming")
     campaigns = _read("campaigns")
 
+    roots_cfg = _campo(paths, "roots", dict)
     p = PathsCfg(
-        raiz_saida=_absoluto(_campo(_campo(paths, "roots", dict), "saida", str)),
-        raiz_legado=_absoluto(_campo(_campo(paths, "roots", dict), "legado", str)),
+        raiz_saida=_absoluto(_campo(roots_cfg, "saida", str)),
+        raiz_legado=_absoluto(_campo(roots_cfg, "legado", str)),
         pastas=_mapa(paths, "pastas", ("bruto", "cortes", "transcricao", "documentos")),
         interno=_campo(paths, "interno", str),
         internas=_mapa(paths, "internas", ("runs", "avaliacao", "cameras", "identidade", "cache")),
+        biblioteca=_absoluto(roots_cfg.get("biblioteca", "")) if roots_cfg.get("biblioteca") else None,
     )
     n = NamingCfg(
         fontes=_mapa(naming, "fontes", ("download", "exportado")),

@@ -314,9 +314,9 @@ def resolve_asset(campaign_root: Path, ref: str, episode: str = "") -> Path:
                 if f.is_file() and (f.stem.startswith(sha) or sha in f.name):
                     return f
         # 3) Biblioteca global
-        biblioteca = s.paths.roots.get("biblioteca")
+        biblioteca = s.paths.biblioteca
         if biblioteca:
-            for f in Path(biblioteca).rglob("*"):
+            for f in biblioteca.rglob("*"):
                 if f.is_file() and (f.stem.startswith(sha) or sha in f.name):
                     return f
         raise SystemExit(f"asset {sha!r} não encontrado na campanha nem na biblioteca global")
@@ -331,9 +331,9 @@ def resolve_asset(campaign_root: Path, ref: str, episode: str = "") -> Path:
                 return f
 
     # Biblioteca global
-    biblioteca = s.paths.roots.get("biblioteca")
+    biblioteca = s.paths.biblioteca
     if biblioteca:
-        for f in Path(biblioteca).rglob("*"):
+        for f in biblioteca.rglob("*"):
             if f.is_file() and (f.name == ref or f.stem == ref):
                 return f
 
@@ -454,14 +454,18 @@ def register_asset_use(campaign_root: Path, episode: str, asset_sha1: str, clip_
 
 
 def find_asset_by_sha1(campaign_root: Path, sha1: str, episode: str = "") -> Path | None:
-    """Procura asset por SHA1: episódio atual -> outros episódios -> biblioteca global."""
+    """Procura asset por SHA1: episódio atual -> outros episódios -> biblioteca global.
+    
+    O nome do arquivo usa apenas os primeiros 12 chars do SHA1 (formato: slug-<sha1[:12]>-t0s.ext).
+    """
     s = _settings()
     assets_root = campaign_root / s.paths.pastas["assets"]
+    sha1_short = sha1[:12]  # Nomes de arquivo usam apenas 12 chars
 
     # 1) Episódio atual
     if episode:
         for f in (assets_root / episode).rglob("*"):
-            if f.is_file() and (sha1 in f.name or f.stem.startswith(sha1)):
+            if f.is_file() and (sha1_short in f.name or f.stem.startswith(sha1_short)):
                 return f
 
     # 2) Outros episódios
@@ -469,14 +473,14 @@ def find_asset_by_sha1(campaign_root: Path, sha1: str, episode: str = "") -> Pat
         if not ep_dir.is_dir() or ep_dir.name == episode:
             continue
         for f in ep_dir.rglob("*"):
-            if f.is_file() and (sha1 in f.name or f.stem.startswith(sha1)):
+            if f.is_file() and (sha1_short in f.name or f.stem.startswith(sha1_short)):
                 return f
 
     # 3) Biblioteca global
-    biblioteca = s.paths.roots.get("biblioteca")
+    biblioteca = s.paths.biblioteca
     if biblioteca:
-        for f in Path(biblioteca).rglob("*"):
-            if f.is_file() and (sha1 in f.name or f.stem.startswith(sha1)):
+        for f in biblioteca.rglob("*"):
+            if f.is_file() and (sha1_short in f.name or f.stem.startswith(sha1_short)):
                 return f
 
     return None

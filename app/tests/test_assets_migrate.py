@@ -447,10 +447,9 @@ class AssetsMigrateTests(unittest.TestCase):
     
     def test_check_asset_in_other_campaigns(self):
         """check_asset_in_other_campaigns detecta asset em outra campanha."""
-        # Criar segunda campanha na mesma raiz da primeira
+        # Criar segunda campanha no diretório temporário (não na raiz real)
         s = settings()
-        saida_root = s.paths.raiz_saida
-        campaign2_root = saida_root / "other-campaign"
+        campaign2_root = self.tmp / "other-campaign"
         campaign2_root.mkdir(parents=True)
         for pasta in ["bruto", "cortes", "transcricao", "documentos", "assets"]:
             (campaign2_root / s.paths.pastas[pasta]).mkdir(parents=True)
@@ -468,13 +467,9 @@ class AssetsMigrateTests(unittest.TestCase):
         
         campaign1 = self._get_campaign()
         
-        # Verificar
-        other = assets_migrate.check_asset_in_other_campaigns(campaign1, "abc123def456" + "a" * 28)
+        # Verificar - precisa passar sha1 completo (40 chars) e extra_roots com o temp dir
+        other = assets_migrate.check_asset_in_other_campaigns(campaign1, "abc123def456" + "a" * 28, extra_roots=[self.tmp])
         self.assertIn("other-campaign", other)
-        
-        # Limpar
-        import shutil
-        shutil.rmtree(campaign2_root, ignore_errors=True)
     
     def test_journal_is_written(self):
         """Diário é escrito durante migração."""
@@ -500,6 +495,233 @@ class AssetsMigrateTests(unittest.TestCase):
             self.assertIn("sha1", entry)
             self.assertIn("status", entry)
             self.assertIn("timestamp", entry)
+
+    # ──────────────────────────────────────────────────────────────────────────────
+    # Novos testes para gates GP4
+    # ──────────────────────────────────────────────────────────────────────────────
+
+    def test_validate_migration_resolves_asset_refs(self):
+        """validate_migration resolve asset:<sha1> refs corretamente (GP4.2)."""
+        campaign = self._get_campaign()
+        
+        # Criar clipe com asset migrado
+        clip_folder, created = make_fake_clip_structure(
+            self.campaign_root, 1, "Test Clip", "ep1",
+            assets=[{"name": "broll.mp4", "size": 1000}]
+        )
+        
+        # Migrar primeiro
+        report = assets_migrate.build_migration_plan(campaign)
+        report = assets_migrate.apply_migration(campaign, report, confirm_sha1=None)
+        
+        # Obter SHA1 do asset migrado
+        manifest = load_episode_manifest(self.campaign_root, "ep1")
+        asset_sha1 = list(manifest["itens"].keys())[0]
+        
+        # Atualizar clip.json com referência asset:<sha1>
+        fontes_dir = clip_folder / "_fontes" / "a"
+        clip_json_path = fontes_dir / "clip.json"
+        clip_json = json.loads(clip_json_path.read_text())
+        clip_json["broll"] = [{
+            "file": f"asset:{asset_sha1}",
+            "src_start": 0,
+            "start": 1,
+            "end": 5
+        }]
+        clip_json_path.write_text(json.dumps(clip_json))
+        
+        # Validar - deve resolver
+        validation = assets_migrate.validate_migration(campaign)
+        self.assertEqual(validation["missing_count"], 0)
+        self.assertEqual(validation["resolved"], 1)
+        self.assertTrue(validation["pass"])
+    
+    def test_register_asset_use_multiple_clips_same_asset(self):
+        """Mesmo SHA1 em 2 clipes → 1 entrada manifesto, usado_em com 2 refs (GP4.5)."""
+        campaign = self._get_campaign()
+        
+        # Criar dois clipes com mesmo asset (mesmo conteúdo = mesmo SHA1)
+        clip1_folder, _ = make_fake_clip_structure(
+            self.campaign_root, 1, "Clip One", "ep1",
+            assets=[{"name": "shared.mp4", "size": 1000}]
+        )
+        clip2_folder, _ = make_fake_clip_structure(
+            self.campaign_root, 2, "Clip Two", "ep1",
+            assets=[{"name": "shared.mp4", "size": 1000}]
+        )
+        
+        report = assets_migrate.build_migration_plan(campaign)
+        report = assets_migrate.apply_migration(campaign, report, confirm_sha1=None)
+        
+        # Verificar manifesto
+        manifest = load_episode_manifest(self.campaign_root, "ep1")
+        self.assertEqual(len(manifest["itens"]), 1)  # 1 entrada única
+        
+        sha1 = list(manifest["itens"].keys())[0]
+        usado_em = manifest["itens"][sha1]["usado_em"]
+        self.assertEqual(len(usado_em), 2)
+        self.assertIn("001 Clip One", usado_em)
+        self.assertIn("002 Clip Two", usado_em)
+    
+    def test_apply_migration_requires_full_sha1_confirm(self):
+        """--confirm com SHA1 curto = erro; 40 chars = ok (GP4.1)."""
+        campaign = self._get_campaign()
+        
+        make_fake_clip_structure(
+            self.campaign_root, 1, "Test Clip", "ep1",
+            assets=[{"name": "broll.mp4", "size": 1000}]
+        )
+        
+        report = assets_migrate.build_migration_plan(campaign)
+        plan_sha1 = report.plans[0].sha1
+        short_sha1 = plan_sha1[:12]
+        
+        # SHA1 curto deve falhar
+        with self.assertRaises(SystemExit) as cm:
+            assets_migrate.apply_migration(campaign, report, confirm_sha1=short_sha1)
+        self.assertIn("40 chars", str(cm.exception))
+        
+        # SHA1 completo deve funcionar (recriar plano pois o anterior foi "aplicado" no teste falho)
+        # Na verdade o teste acima lança exceção antes de mover, então podemos reusar
+        # Mas apply_migration modifica o report.dry_run, vamos criar novo
+        report2 = assets_migrate.build_migration_plan(campaign)
+        # Não deve lançar exceção
+        report2 = assets_migrate.apply_migration(campaign, report2, confirm_sha1=plan_sha1)
+        self.assertFalse(report2.dry_run)
+    
+    def test_clips_without_episode_stay_and_report(self):
+        """Clipe sem episode → não migra, entra em clips_without_episode (GP4.1)."""
+        campaign = self._get_campaign()
+        
+        # Criar clipe SEM episode no clip.json
+        clip_folder = self.campaign_root / "cortes" / "003 No Episode"
+        clip_folder.mkdir(parents=True)
+        fontes_dir = clip_folder / "_fontes" / "a"
+        fontes_dir.mkdir(parents=True)
+        clip_json = {"schema": "clip/1", "recipe": "simple", "title": "No Episode"}
+        (fontes_dir / "clip.json").write_text(json.dumps(clip_json))
+        
+        # Asset legado
+        assets_dir = clip_folder / "_fontes" / "_nao-classificados" / "assets"
+        assets_dir.mkdir(parents=True)
+        touch(assets_dir / "orphan.mp4", b"orphan")
+        
+        report = assets_migrate.build_migration_plan(campaign)
+        
+        self.assertEqual(len(report.clips_without_episode), 1)
+        self.assertIn("003 No Episode", report.clips_without_episode[0])
+        # Asset não deve estar no plano
+        self.assertEqual(len(report.plans), 0)
+    
+    def test_validate_migration_fails_on_missing_asset(self):
+        """asset:sha1_inexistente → missing_count > 0 (GP4.2)."""
+        campaign = self._get_campaign()
+        
+        # Criar clipe com broll referenciando asset inexistente
+        clip_folder, _ = make_fake_clip_structure(
+            self.campaign_root, 1, "Test Clip", "ep1",
+            assets=[{"name": "broll.mp4", "size": 1000}]
+        )
+        
+        # Atualizar clip.json com referência asset: inexistente
+        fontes_dir = clip_folder / "_fontes" / "a"
+        clip_json_path = fontes_dir / "clip.json"
+        clip_json = json.loads(clip_json_path.read_text())
+        clip_json["broll"] = [{
+            "file": "asset:" + "a" * 40,  # SHA1 inexistente
+            "src_start": 0,
+            "start": 1,
+            "end": 5
+        }]
+        clip_json_path.write_text(json.dumps(clip_json))
+        
+        # Validar - deve falhar
+        validation = assets_migrate.validate_migration(campaign)
+        self.assertGreater(validation["missing_count"], 0)
+        self.assertFalse(validation["pass"])
+        self.assertEqual(len(validation["missing"]), 1)
+        self.assertEqual(validation["missing"][0]["missing_file"], "asset:" + "a" * 40)
+    
+    def test_check_asset_in_other_campaigns_error(self):
+        """Mesmo SHA1 em outra campanha → CLI reporta fx_asset_outra_campanha (GP4.4)."""
+        # Criar segunda campanha no diretório temporário (não na raiz real)
+        s = settings()
+        campaign2_root = self.tmp / "other-campaign-2"
+        campaign2_root.mkdir(parents=True)
+        for pasta in ["bruto", "cortes", "transcricao", "documentos", "assets"]:
+            (campaign2_root / s.paths.pastas[pasta]).mkdir(parents=True)
+        
+        fontes = {"schema": "clippia/fontes/1", "fontes": {"ep1": {"arquivo": "raw.mp4", "offset_s": 0}}}
+        (campaign2_root / "documentos" / "fontes.yaml").write_text(json.dumps(fontes))
+        (campaign2_root / ".clippia").mkdir()
+        (campaign2_root / ".clippia" / "campanha.json").write_text(json.dumps({"nome": "other-campaign-2"}))
+        
+        # Colocar asset na segunda campanha
+        ep_assets2 = episode_assets_dir(campaign2_root, "ep1")
+        ep_assets2.mkdir(parents=True)
+        # Criar arquivo com SHA1 conhecido
+        import hashlib
+        content = b"shared content for testing"
+        sha1 = hashlib.sha1(content).hexdigest()
+        asset_file = ep_assets2 / f"test-{sha1[:12]}-0s.mp4"
+        touch(asset_file, content)
+        
+        campaign1 = self._get_campaign()
+        
+        # Verificar - passar extra_roots com o temp dir
+        other = assets_migrate.check_asset_in_other_campaigns(campaign1, sha1, extra_roots=[self.tmp])
+        self.assertIn("other-campaign-2", other)
+    
+    def test_rollback_removes_legado_entries(self):
+        """Rollback apaga entradas do legado.json dos assets revertidos (GP4.1)."""
+        campaign = self._get_campaign()
+        
+        make_fake_clip_structure(
+            self.campaign_root, 1, "Test Clip", "ep1",
+            assets=[{"name": "broll.mp4", "size": 1000}]
+        )
+        
+        report = assets_migrate.build_migration_plan(campaign)
+        report = assets_migrate.apply_migration(campaign, report, confirm_sha1=None)
+        
+        # Verificar que legado.json existe e tem entradas
+        legado_path = episode_manifest_dir(self.campaign_root, "ep1") / "legado.json"
+        self.assertTrue(legado_path.exists())
+        legado = json.loads(legado_path.read_text())
+        self.assertEqual(len(legado), 1)
+        
+        # Rollback
+        result = assets_migrate.rollback_migration(campaign, confirm=True)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["rolled_back"], 1)
+        
+        # Verificar que legado.json foi limpo
+        if legado_path.exists():
+            legado_after = json.loads(legado_path.read_text())
+            self.assertEqual(len(legado_after), 0)
+    
+    def test_dry_run_idempotent_plan_sha1(self):
+        """Dois build_migration_plan → plans[].sha1 e legacy_map idênticos (GP4.1)."""
+        campaign = self._get_campaign()
+        
+        make_fake_clip_structure(
+            self.campaign_root, 1, "Test Clip", "ep1",
+            assets=[
+                {"name": "broll1.mp4", "size": 1000},
+                {"name": "broll2.mp4", "size": 2000},
+            ]
+        )
+        
+        report1 = assets_migrate.build_migration_plan(campaign)
+        report2 = assets_migrate.build_migration_plan(campaign)
+        
+        # SHA1s devem ser idênticos
+        sha1s_1 = [p.sha1 for p in report1.plans]
+        sha1s_2 = [p.sha1 for p in report2.plans]
+        self.assertEqual(sha1s_1, sha1s_2)
+        
+        # legacy_map deve ser idêntico
+        self.assertEqual(report1.legacy_map, report2.legacy_map)
 
 
 class AssetsMigrateIntegrationTests(unittest.TestCase):
