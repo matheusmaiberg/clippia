@@ -271,5 +271,33 @@ class TestEfeitosPontuais(unittest.TestCase):
         self.assertEqual(janela, (2.0, 3.5))  # 1.5s do typical_dur_s[0]
 
 
+class TestBrollDesabilitado(unittest.TestCase):
+    """H0-9: broll.enabled=false não conta B-rolls."""
+
+    def _fs(self, spec, recipe=None):
+        from factories.effects.core.registry import Registry
+        from factories.effects.core import conflicts as CF
+        ativos = CF.ativos_do_clip(spec, Registry.discover(), recipe)
+        return CF.validar_conflitos(ativos, recipe or {})
+
+    def test_broll_desabilitado_na_receita_nao_gera_fx_punch_sob_broll(self):
+        """Receita com broll.enabled=false + spec.broll presente -> sem fx_punch_sob_broll."""
+        recipe = {"broll": {"enabled": False}}
+        spec = {"broll": [{"file": "x.mp4", "src_start": 0, "start": 1.5, "end": 3.0}],
+                "effects": [{"id": "fx02", "use": PUNCH, "t0": 2.0, "params": {}}]}
+        fs = self._fs(spec, recipe)
+        erros = [f for f in fs if f["codigo"] == "fx_punch_sob_broll" and f["nivel"] == "ERRO"]
+        self.assertEqual(len(erros), 0, fs)
+
+    def test_broll_habilitado_na_receita_gera_fx_punch_sob_broll(self):
+        """Receita com broll.enabled=true (padrão) + spec.broll presente -> fx_punch_sob_broll."""
+        recipe = {"broll": {"enabled": True}}
+        spec = {"broll": [{"file": "x.mp4", "src_start": 0, "start": 1.5, "end": 3.0}],
+                "effects": [{"id": "fx02", "use": PUNCH, "t0": 2.0, "params": {}}]}
+        fs = self._fs(spec, recipe)
+        erros = [f for f in fs if f["codigo"] == "fx_punch_sob_broll" and f["nivel"] == "ERRO"]
+        self.assertEqual(len(erros), 1, fs)
+
+
 if __name__ == "__main__":
     unittest.main()

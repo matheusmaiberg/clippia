@@ -136,26 +136,35 @@ def _conflitos_filho_macro(ativos: list[dict]) -> list[dict]:
     return list(por_par.values())
 
 
-def ativos_do_clip(spec: dict, registry: Any = None) -> list[dict]:
+def ativos_do_clip(spec: dict, registry: Any = None, recipe: dict | None = None) -> list[dict]:
     """Efeitos ATIVOS de um clip para `validar_conflitos`.
 
     Fontes: `spec["broll"]` (B-rolls do clip, tempos finais `start`/`end`) e `spec["effects"]`
     (clip/1: `{id, use, t0, t1?, params}`; `t0`/`t1` no domínio final, quando resolvidos).
     Macros viram um registro da instância (com os `conflicts` do macro) mais os atômicos expandidos
     (`origin.macro`/`origin.instance`, tempos = t0 + offset). Sem registry, só os B-rolls.
+    
+    Se `recipe.broll.enabled == false` (ou `spec.broll.enabled == false`), ignora B-rolls do clip.
     """
     from .compose import expand_effect
 
+    # Verificar se B-roll está desabilitado na receita (spec.broll é lista, não tem 'enabled')
+    broll_enabled = True
+    if recipe is not None:
+        broll_enabled = bool((recipe.get("broll") or {}).get("enabled", True))
+    # clip (spec) não tem broll.enabled; a config vem da receita
+    
     ativos: list[dict] = []
     reg_broll = registry.get("video.broll.fullscreen@1") if registry is not None else None
-    for k, b in enumerate(spec.get("broll") or []):
-        if not isinstance(b, dict):
-            continue
-        ativos.append({
-            "id": "video.broll.fullscreen@1", "slot": getattr(reg_broll, "slot", None) or "V20",
-            "conflicts": list(getattr(reg_broll, "conflicts", []) or []),
-            "instance": f"broll#{k}", "t0": b.get("start"), "t1": b.get("end"),
-        })
+    if broll_enabled:
+        for k, b in enumerate(spec.get("broll") or []):
+            if not isinstance(b, dict):
+                continue
+            ativos.append({
+                "id": "video.broll.fullscreen@1", "slot": getattr(reg_broll, "slot", None) or "V20",
+                "conflicts": list(getattr(reg_broll, "conflicts", []) or []),
+                "instance": f"broll#{k}", "t0": b.get("start"), "t1": b.get("end"),
+            })
     if registry is None:
         return ativos
     for n, fx in enumerate(spec.get("effects") or []):

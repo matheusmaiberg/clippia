@@ -23,7 +23,7 @@ def _fx_conflitos(spec: dict, recipe: dict, registry=None) -> list[dict]:
     from factories.effects.core.registry import get_registry
 
     registry = registry or get_registry()
-    novos = CF.validar_conflitos(CF.ativos_do_clip(spec, registry), recipe, spec)
+    novos = CF.validar_conflitos(CF.ativos_do_clip(spec, registry, recipe), recipe, spec)
     return [{**f, "t": float(f.get("t", 0.0) or 0.0)} for f in CF.mesclar_achados([], novos)]
 
 
