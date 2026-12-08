@@ -33,7 +33,7 @@
 |---|---|---|---|---|
 | F-1 alinhamento docs | concluída | 25 checks da F-1; diff do PRD só no hífen do layout | 15db743, 6307540 |
 | F0 rede de proteção | **concluída** | **G0 + G0.6 PASSAM** | 386 testes OK; golden `plus-hook-first` criado; 4 fixtures `_stress__*`; goldens `audio_plan`/`loudnorm_measured`; determinismo `graph.build`; `fortnitecreative` removido da raiz + `campanha` declarada nas de jogo; `test_recipes_sem_campanha.py` passa | a593432, 2253bd4, b5c9f1c, 0be9a56, 02ab716, 55bd148, 91e374c |
-| P1 porta `core.cliplayout` (leitura dupla) | pendente | GP1 | — | — |
+| P1 porta `core.cliplayout` (leitura dupla) | **concluída** | **GP1.1-GP1.6 PASSAM** | 420 testes OK (33 novos); parser casos C01/c1/1/001/"001 Título"/abs/legado; `clipe_ambiguo` ERRO; `safe_title` edge cases; zero `c.cortes /` e `re.fullmatch C\d+` fora cliplayout (GP1.2); fixture 2 layouts nos 8 comandos; GG2 intacto | ver git log (18 arquivos + 2 novos) |
 | P2 escrita nova (layout + assets) | pendente | GP2 | — | — |
 | P3 migração de clipes | pendente (dry-run + OK) | GP3 | — | — |
 | P4 consolidação de assets | pendente (dry-run + OK) | GP4 | — | — |
