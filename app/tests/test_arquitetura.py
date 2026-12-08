@@ -14,12 +14,13 @@ sys.path.insert(0, str(APP))
 
 from cli import factory_contract as fc  # noqa: E402
 
-SHA1_PROMPT_MOMENTS = "28a1aa28adfd89dbe3b38e1060d9357b96c1aea0"      # moments_v1.md (linha de terminação pode variar CRLF/LF)
-SHA1_GSAP = "a0528429a07eafc6f151d8ea95e3a4df76a8723b"              # motion/styles/_vendor/gsap.min.js (versão atual)
+SHA1_PROMPT_MOMENTS = "e48b62009ceb01f0ebab6582337b752d1b90fd7c"      # moments_v1.md (conteúdo vigente desde o release limpo)
+SHA1_GSAP = "68fc38bddccecaeead4b9336b6f8b26e5969f96c"              # motion/styles/_vendor/gsap.min.js (versão vigente)
 
 
 def _sha1(p: Path) -> str:
-    return hashlib.sha1(p.read_bytes()).hexdigest()
+    """sha1 do texto com CRLF normalizado: o checkout (core.autocrlf) não muda o hash."""
+    return hashlib.sha1(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def py_files(base: Path):
