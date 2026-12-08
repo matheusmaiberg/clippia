@@ -238,3 +238,65 @@ Decisão D18 (id e título) e D19 (ordem e migração).
 - Documentos consolidados em `docs/prds/effects-library/`; `docs/prd/` não existe mais.
 - Trilha P: P1/P2 antes da F1; P3/P4 com dry-run + `--confirm`; P5 só depois de 0 legado + 2 semanas. **P0 não existe** (inventário é read-only e cabe no dry-run).
 - Commits: vários semânticos por fase; gate fecha no fim.
+
+---
+
+## Revisão 4 — Fase H0 (2026-12-08)
+
+Decisões da fase H0 (Biblioteca de Efeitos - correções pontuais):
+
+### Q1: `famoso_nao_declarado` = ERRO apenas na primeira menção
+**Contexto:** Regra AGENTS.md "famoso nomeado pela primeira vez ganha foto" não deve falhar em silêncio.
+
+**Decisão:** Quando `gatilhos.yaml` existe (parcial) e famoso do registro geral é nomeado mas não está nos gatilhos → **ERRO** `famoso_nao_declarado` (não AVISO). Só na **primeira menção** (rastrear por `clip_id + famous_id`).
+
+**Implementação:** `app/factories/edit/helpers.py:111-113` - finding muda de AVISO para ERRO com mensagem atualizada.
+
+### Q3: Ducking defaults = legacy ms
+**Contexto:** Para golden byte-idêntico GG2, os valores legados eram `attack=15:release=450` (ms).
+
+**Decisão:** Defaults no `effect.json`:
+- `attack_s: 0.015` (15 ms)
+- `release_s: 0.45` (450 ms)
+- `duck_db: -9` (threshold ≈ 0.355 linear)
+
+No `build.py`: multiplicar por 1000 para o `sidechaincompress`.
+
+**Implementação:** `app/factories/effects/lib/audio/music/bed-ducked/effect.json` + `build.py` + `graph.py` (remover código legacy após validação).
+
+### Q4: Duração pontual (só `t0`) = `typical_dur_s[0]` / fallback 0.5s
+**Contexto:** Efeitos como `video.zoom.punch-in` têm só `t0` (sem `t1`/`dur`). Para detectar sobreposição e calcular pico de overlays, precisamos inferir duração.
+
+**Decisão:** 
+- Se efeito tem `semantics.typical_dur_s` (lista), usar `[0]`
+- Senão, fallback **0.5s**
+
+**Implementação:** `conflicts.py:_intervalo` + `custo.py:_janela` + `ativos_do_clip` para atômicos.
+
+### Q5: Host resolve `synth:`/`asset:` via `sfx_bus.resolve_sounds_from_manifest`
+**Contexto:** O host (`graph.py::_audio_tail`) deve resolver sons antes de chamar `Effect.build`, populando `ctx.assets`.
+
+**Decisão:** Em `_audio_tail`, **antes** do loop `sfx_cues`/`music_bed`, chamar `resolve_sounds_from_manifest` que resolve `synth:<nome>` → WAV em `ASSETS_ROOT/sons/_synth_cache/` e `asset:<sha1>` → arquivo do manifesto; popular `ctx.assets` com mapeamento `sound_id -> caminho_arquivo`; passar para `Effect.build(ctx)`.
+
+**Implementação:** `graph.py:_audio_tail` (linhas ~420-440) + `sfx_bus.py:resolve_sounds_from_manifest`.
+
+---
+
+### Resumo das mudanças H0:
+
+| Etapa | Arquivos | Commit |
+|-------|----------|--------|
+| 1 | `bed-ducked/{build.py,effect.json}`, `graph.py`, `test_effects_audio.py` | fix: attack/release ms, duck_db threshold, start_s atrim final |
+| 1b | `graph.py` (legacy removido) | fix: legacy sidechaincompress removido |
+| 1c | `test_effects_audio.py`, `test_effects_audio_graph.py` | test: H0-1/H0-2/H0-3 ducking units e threshold |
+| 2 | `conflicts.py` (`ativos_do_clip`), `test_effects_conflitos_ativos.py` | fix: ativos_do_clip usa schema completo + propaga findings |
+| 3 | `conflicts.py` (`_casa`, `fonte_unica`), `interlude-ducked/effect.json`, `test_effects_conflitos_ativos.py` | fix: slot V30 exato, min_gap_s controla interlúdios |
+| 4 | `conflicts.py` (`_intervalo`), `custo.py` (`_janela`), `test_effects_conflitos_ativos.py`, `test_effects_custo.py` | fix: inferir duração (typical_dur_s/0.5s) para efeitos pontuais |
+| 5 | `conflicts.py` (`ativos_do_clip`), `helpers.py`, `test_effects_conflitos_ativos.py` | fix: broll desabilitado não gera fx_punch_sob_broll |
+| 6 | `helpers.py` (famoso_nao_declarado → ERRO), `test_edit_pessoas_campanha.py` | fix: famoso_nao_declarado = ERRO na primeira menção |
+| 7 | `validate.py` (`validar_x_enum_from`), `effect-1.schema.json`, `test_effects_semantics.py` | fix: validar x-enum-from registry:motion.* |
+| 8 | `graph.py` (`_audio_tail` resolve synth), `sfx_bus.py`, `test_effects_audio.py` | fix: synth:thud resolvido em produção |
+| 9 | `test_effects_validate_minmax.py` (novo) | test: varredura automática min/maximum |
+| 10 | `elicitacao-log.md` (este arquivo) | docs: registra decisões H0 |
+
+**Data:** 2026-12-08 · **Autor:** Implementador (Sonnet) · **Contexto:** Fase H0 da Biblioteca de Efeitos do Clippia
