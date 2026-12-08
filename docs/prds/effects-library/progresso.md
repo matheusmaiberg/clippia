@@ -58,3 +58,30 @@
 - docs/prds/effects-library/ está untracked — não usar git clean/checkout. docs/prd/ não existe.
 - Não tocar em `bruto/`, `content/`, `.clippia/`, `.llc`; não editar `settings/*.yaml` sem OK.
 - `test_transcript_health` depende de dados locais em `Cortes/`; se o dado mudar novamente, atualizar expectativas do teste (não pular silenciosamente).
+
+
+## Correções pós-revisão (branch feat/f7-macros-conflitos)
+
+Achados da revisão de código corrigidos um por commit (`fix(effects): ...`), cada um com teste que falhava antes.
+
+| # | Correção | Teste |
+|---|---|---|
+| 1 | `sfx.cue`/`bed-ducked` aplicam a cadeia ao `[idx:a]` do som e misturam na voz (`amix`); a trilha usa `asplit` da voz como chave do sidechain (voz comprime a trilha); cada rótulo é consumido uma vez | `test_effects_audio_graph.py` (inclui validação de sintaxe no ffmpeg) |
+| 2 | `_broll_inline` devolve 2 linhas (preparo e overlay) | `test_effects_broll_inline.py` |
+| 3 | `Effect.conflicts`; ids sem @versão; só dispara com alvo ATIVO; `min_gap_s` só entre instâncias; `ativos_do_clip` + `helpers._fx_conflitos` no pré-voo | `test_effects_conflitos_ativos.py` |
+| 4 | `people.registro_efetivo(c)` é a fonte única de pessoas de pré-voo e render | `test_edit_pessoas_campanha.py` |
+| 5/6 | `curve`->`in_curve`, `volume_linear 0.7`->`gain_db -3.1`; som padrão `synth:thud`; `compose.expand` acusa param não declarado pelo filho | `test_effects_macros_params.py`, `test_effects_macros_som.py` |
+| 7 | `validar_params_macro` (fx_param, fx_param_desconhecido); `when` fora do enum; `at` do pai composto nos aninhados; Registry passa a ler `minimum`/`maximum` | `test_effects_compose_validacao.py` |
+| 8 | `Effect.cost`; `core/custo.pilha` (filhos de macro, pico de overlays simultâneos) | `test_effects_custo.py` |
+| 9 | `mesclar_achados` por (codigo, campo, origem, assunto) | `test_effects_mesclar.py` |
+| 10 | `get_registry()`/`reset_registry()`; código morto removido | `test_effects_registry_cache.py` |
+
+Decisões de design (não estavam no PRD; opção conservadora):
+
+- **Identidade de achado (#9):** `valor` (par de instâncias, em conflitos) ou, em `fx_som_desconhecido`, a mensagem. Mesmo código+campo+origem sem assunto continua sendo o mesmo achado (o mais severo vence), como no contrato antigo.
+- **Conflito sem tempos (#3):** `sobreposicao_temporal` sem `t0/t1` em algum lado conta como coexistência (reporta); `min_gap_s` sem tempos não reporta (não há distância a medir). `min_gap_s` mede fim de uma ao início da outra (igual a `broll_slots.spacing_s`).
+- **Famoso não declarado (#4):** a campanha manda em quem conta como pessoa (`gatilhos.yaml`): `hook_findings` e o plano usam o registro efetivo. O pré-voo emite AVISO `famoso_nao_declarado` quando um famoso do registro geral é nomeado e não está nos gatilhos (a regra "famoso nomeado ganha foto" não falha em silêncio).
+- **Ganho do whoosh (#5):** 0,7 linear = 20*log10(0,7) = -3,098 dB, gravado como -3,1.
+- **Obrigatório ausente (#7):** `fx_param` é reportado, mas a expansão continua para o bind do filho acusar também (`fx_when_invalido`, contrato do teste existente).
+- **Limitação (#8):** nenhuma receita tem bloco `effects`; `explain-order --recipe podcasts/simple/plus` imprime custo 0 (pilha legada não é listada).
+- **Pendente:** `sfx_cues`/`music_bed` ainda não são produzidos por nenhuma receita/render; o host precisa passar `assets=` (AssetView com `synth:<nome>`/`asset:<id>` resolvidos) a `build`/`audio_plan` quando for ligá-los.
