@@ -30,6 +30,16 @@ def load_registry(path: Path = REGISTRY) -> dict[str, dict]:
     return read_json(path)["pessoas"] if path.exists() else {}
 
 
+def registro_efetivo(c) -> tuple[dict[str, dict], list[dict] | None]:
+    """FONTE ÚNICA das pessoas de uma campanha, usada pelo pré-voo e pelo render: (registro filtrado pelos gatilhos, pessoas dos gatilhos).
+    Sem `documentos/gatilhos.yaml` (ou sem pessoas) o registro vem completo e `pessoas_campanha` fica None/vazio (sem filtro)."""
+    from factories.effects.core.triggers import carregar_gatilhos
+    gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
+    pessoas_campanha = gatilhos.pessoas if gatilhos else None
+    base = load_registry()
+    return (filtrar_registro_por_pessoas(base, pessoas_campanha) if pessoas_campanha else base), pessoas_campanha
+
+
 def pop_image(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT) -> str | None:
     """Caminho relativo (a content/assets/) do recorte liberado da pessoa; None se não houver."""
     if not person.get("pasta"):
@@ -155,6 +165,31 @@ def plan_pops(words: list[dict], tl, registry: dict[str, dict], itens: dict[str,
         pops.append({"file": "{assets}/" + rel, "at": round(at, 3), "duration": pop_cfg["duration_s"], "side": pop_cfg["side"],
                      "height": pop_cfg["height"], "y": pop_cfg["y"], "person": pid, "said": name})
     return pops, warns
+
+
+def plan_pops_da_campanha(c, words: list[dict], tl, pop_cfg: dict, skip_files: set[str] = frozenset(),
+                          busy: list[tuple[float, float]] = (), overlay: list[str] = ()) -> tuple[list[dict], list[str]]:
+    """`plan_pops` com o registro e as pessoas da campanha (mesma fonte do pré-voo). Usado pelo render."""
+    reg, pc = registro_efetivo(c)
+    return plan_pops(words, tl, reg, AM.load(ASSETS_ROOT), pop_cfg, skip_files, busy, overlay=overlay, pessoas_campanha=pc)
+
+
+def plan_photos_da_campanha(c, words: list[dict], tl, layout: dict, overlay: list[str] = ()) -> tuple[list[dict], list[str]]:
+    """`plan_photos` com o registro e as pessoas da campanha. Usado pelo pré-voo E pelo render (mesmo plano)."""
+    reg, pc = registro_efetivo(c)
+    return plan_photos(words, tl, reg, AM.load(ASSETS_ROOT), layout, overlay, pessoas_campanha=pc)
+
+
+def famosos_nao_declarados(c, words: list[dict], tl, overlay: list[str] = ()) -> list[str]:
+    """Ids de famosos do registro geral que são NOMEADOS (fala que toca ou texto de tela) mas não estão nos gatilhos da campanha:
+    o plano não lhes dá foto/pop (a campanha manda em quem conta como pessoa), então o pré-voo os aponta para a regra
+    "famoso nomeado ganha foto" não falhar em silêncio. Sem gatilhos declarados, nada a apontar."""
+    efetivo, pc = registro_efetivo(c)
+    if not pc:
+        return []
+    base = load_registry()
+    citados = {pid for _, pid, _ in all_mentions(words, tl.segments, base)} | {pid for pid, _ in overlay_mentions(list(overlay), base)}
+    return sorted(citados - set(efetivo))
 
 
 def cover_images(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT) -> list[str]:

@@ -53,8 +53,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     pessoas_campanha = gatilhos.pessoas if gatilhos else None
     sufixo = gatilhos.busca_sufixo if gatilhos else ""
     convidado = gatilhos.pessoas[0]["nome"] if (gatilhos and gatilhos.pessoas) else ""
-    reg_base = people.load_registry()
-    reg_efetiva = people.filtrar_registro_por_pessoas(reg_base, pessoas_campanha) if pessoas_campanha else reg_base
+    reg_efetiva, _ = people.registro_efetivo(c)             # a MESMA fonte que o render usa para fotos/pops
 
     fs = preflight.findings(script, (early if cs else screen_txt)[:4], reg_efetiva, policy=policy)
     fs += [{"nivel": "AVISO", "codigo": "card_duracao", "t": 0.0, "msg": w} for w in cw]
@@ -105,11 +104,13 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         elif "split_auto" in spec:
             photos, pw = spec["split_auto"], spec.get("split_auto_warnings", [])
         else:
-            photos, pw = people.plan_photos(words, tl, reg_efetiva, AM.load(ASSETS_ROOT), recipe["layout"], spec.get("hook", []),
-                                            pessoas_campanha=pessoas_campanha)
+            photos, pw = people.plan_photos_da_campanha(c, words, tl, recipe["layout"], spec.get("hook", []))
         fs += preflight.photo_findings(photos, pw)
     ws_final = scorecard.played_words(words, tl)
     fs += preflight.hook_findings(ws_final, screen_txt, reg_efetiva)
+    for pid in people.famosos_nao_declarados(c, words, tl, spec.get("hook", [])):
+        fs.append({"nivel": "AVISO", "codigo": "famoso_nao_declarado", "t": 0.0,
+                   "msg": f"famoso '{pid}' é nomeado mas não está em documentos/gatilhos.yaml da campanha: sem foto/pop automático (declare-o ou ignore)"})
     fields = {"title": spec.get("title", ""), "overlay": " / ".join(spec.get("hook", [])), "cta": spec.get("cta_question", ""),
               "cards": " / ".join(screen_txt) if cs else ""}
     fs += compliance.text_findings(fields, screen={"overlay", "cards"}, brands=compliance.load_brands(campaign=c))

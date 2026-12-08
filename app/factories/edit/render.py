@@ -187,8 +187,8 @@ def resolve_photos(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c:
         from core.paths import ASSETS_ROOT
         from . import people
         if "split_auto" not in spec:                              # congela: biblioteca nova não muda clipe já feito
-            spec["split_auto"], spec["split_auto_warnings"] = people.plan_photos(
-                words, tl, people.load_registry(), AM.load(ASSETS_ROOT), recipe["layout"], spec.get("hook", []))
+            spec["split_auto"], spec["split_auto_warnings"] = people.plan_photos_da_campanha(
+                c, words, tl, recipe["layout"], spec.get("hook", []))        # mesma fonte do pré-voo (registro filtrado pelos gatilhos)
         warns += spec.get("split_auto_warnings", [])
         out_auto = []
         for p in spec["split_auto"]:
@@ -661,8 +661,8 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
                     skip.add(recipe_mod.resolve_path(x["file"], c).resolve().relative_to(ASSETS_ROOT.resolve()).as_posix())
                 except ValueError:
                     pass
-            spec["people_pops"], spec["people_warnings"] = people.plan_pops(
-                words, tl, people.load_registry(), AM.load(ASSETS_ROOT), recipe["pop"], skip, [(p["at"], p["at"] + p["duration"]) for p in pops],
+            spec["people_pops"], spec["people_warnings"] = people.plan_pops_da_campanha(
+                c, words, tl, recipe["pop"], skip, [(p["at"], p["at"] + p["duration"]) for p in pops],
                 overlay=spec.get("hook", []))
         warns += spec.get("people_warnings", [])
         for p in spec["people_pops"]:
