@@ -1,0 +1,85 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --bg: #0b0d10;
+    --bg-elevated: #12161c;
+    --fg: #e8eaed;
+    --fg-muted: #8b919a;
+    --accent: #00d4aa;
+    --accent-hover: #00e8bb;
+    --border: #232933;
+    --card: #161b22;
+  }
+
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f8fa;
+      --bg-elevated: #ffffff;
+      --fg: #1f2328;
+      --fg-muted: #57606a;
+      --accent: #007b6b;
+      --accent-hover: #00917e;
+      --border: #d0d7de;
+      --card: #ffffff;
+    }
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    font-size: 16px;
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    line-height: 1.65;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--bg);
+  }
+}
+
+@layer components {
+  .container {
+    @apply w-full max-w-3xl mx-auto px-5 sm:px-6;
+  }
+
+  .link {
+    @apply text-clippia-accent no-underline border-b border-transparent hover:border-clippia-accent transition-colors duration-150;
+  }
+
+  .nav-link {
+    @apply text-clippia-fg-muted text-sm px-2.5 py-1.5 rounded-md hover:text-clippia-fg hover:bg-clippia-bg-elevated transition-colors duration-150;
+  }
+
+  .card {
+    @apply bg-clippia-card border border-clippia-border rounded-xl p-4 sm:p-5 transition-all duration-150 hover:border-clippia-accent hover:shadow-[0_0_0_1px_var(--accent)];
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}

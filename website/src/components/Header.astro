@@ -1,0 +1,32 @@
+---
+interface Props {
+  currentPath: string;
+  lang: 'pt' | 'en';
+  t: Record<string, string>;
+}
+
+const { currentPath, lang, t } = Astro.props;
+const basePath = lang === 'pt' ? '/pt' : '';
+const homeHref = `${basePath}/`;
+const privacyHref = `${basePath}/privacy/`;
+const termsHref = `${basePath}/terms/`;
+---
+
+<header class="sticky top-0 z-50 bg-clippia-bg/90 backdrop-blur-md border-b border-clippia-border">
+  <div class="container flex items-center justify-between h-16 gap-4 flex-wrap">
+    <a href={homeHref} class="flex items-center gap-2 text-clippia-fg font-bold text-lg" aria-label={t.homeAria}>
+      <span class="text-xl" aria-hidden="true">🎬</span>
+      <span>Clippia</span>
+      <span class="font-normal text-clippia-fg-muted text-sm">by Suevich</span>
+    </a>
+
+    <nav class="flex gap-2 flex-wrap" aria-label={t.navAria}>
+      <a href={privacyHref} class={`nav-link ${currentPath.includes('privacy') ? 'text-clippia-accent' : ''}`}>
+        {t.privacy}
+      </a>
+      <a href={termsHref} class={`nav-link ${currentPath.includes('terms') ? 'text-clippia-accent' : ''}`}>
+        {t.terms}
+      </a>
+    </nav>
+  </div>
+</header>

@@ -1,0 +1,45 @@
+---
+interface Props {
+  lang: 'pt' | 'en';
+  t: Record<string, string>;
+}
+
+const { lang, t } = Astro.props;
+const currentYear = new Date().getFullYear();
+const basePath = lang === 'pt' ? '/pt' : '';
+const homeHref = `${basePath}/`;
+const privacyHref = `${basePath}/privacy/`;
+const termsHref = `${basePath}/terms/`;
+---
+
+<footer class="bg-clippia-bg-elevated border-t border-clippia-border py-8 mt-auto">
+  <div class="container flex flex-col items-center gap-4 text-center sm:flex-row sm:justify-between sm:text-left">
+    <div class="footer-brand flex items-center gap-2 font-semibold text-clippia-fg">
+      <span class="text-xl" aria-hidden="true">🎬</span>
+      <span>Clippia</span>
+      <span class="font-normal text-clippia-fg-muted text-sm">by Suevich</span>
+    </div>
+
+    <nav class="footer-nav flex gap-6 flex-wrap justify-center" aria-label={t.footerNavAria}>
+      <a href={homeHref} class="text-clippia-fg-muted text-sm hover:text-clippia-accent transition-colors">
+        {t.home}
+      </a>
+      <a href={privacyHref} class="text-clippia-fg-muted text-sm hover:text-clippia-accent transition-colors">
+        {t.privacy}
+      </a>
+      <a href={termsHref} class="text-clippia-fg-muted text-sm hover:text-clippia-accent transition-colors">
+        {t.terms}
+      </a>
+    </nav>
+
+    <address class="footer-contact">
+      <a href="mailto:contato@suevich.com" class="text-clippia-accent text-sm border-b border-transparent hover:border-clippia-accent transition-colors">
+        contato@suevich.com
+      </a>
+    </address>
+
+    <p class="copyright text-clippia-fg-muted text-xs sm:text-sm">
+      © {currentYear} Suevich. {t.internalTool}
+    </p>
+  </div>
+</footer>

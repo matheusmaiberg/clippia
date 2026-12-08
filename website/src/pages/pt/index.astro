@@ -1,0 +1,65 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Header from '../../components/Header.astro';
+import Footer from '../../components/Footer.astro';
+import { getContent, getLangFromPath } from '../../utils/i18n';
+
+const lang = getLangFromPath(Astro.url.pathname);
+const content = getContent(lang);
+const t = content.common;
+const page = content.index;
+---
+
+<BaseLayout title={page.title} description={page.description} lang={lang}>
+  <Header currentPath={Astro.url.pathname} lang={lang} t={t} />
+
+  <main class="flex-1">
+    <section class="hero py-16 sm:py-24 px-5 sm:px-6 text-center">
+      <div class="container">
+        <h1 class="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight bg-gradient-to-r from-clippia-fg to-clippia-accent bg-clip-text text-transparent mb-6">
+          {page.heroTitle}
+        </h1>
+        <p class="text-lg sm:text-xl text-clippia-fg-muted font-normal max-w-2xl mx-auto mb-10 text-balance">
+          {page.tagline}
+        </p>
+        <div class="max-w-2xl mx-auto text-left space-y-6 text-base sm:text-lg">
+          <p class="text-clippia-fg leading-relaxed">
+            {page.description1}
+          </p>
+          <p class="text-clippia-fg leading-relaxed">
+            {page.description2}
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="features py-12 px-5 sm:px-6 border-y border-clippia-border">
+      <div class="container">
+        <h2 class="text-xl sm:text-2xl font-semibold mb-8 text-clippia-fg">
+          {page.featuresTitle}
+        </h2>
+        <ul class="space-y-4" role="list">
+          {page.features.map(feature => (
+            <li class="card">
+              <strong class="block text-clippia-fg mb-1">{feature.title}</strong>
+              <span class="text-clippia-fg-muted">{feature.desc}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+
+    <section class="tech-note py-12 px-5 sm:px-6 text-center">
+      <div class="container">
+        <h3 class="text-sm font-semibold text-clippia-fg-muted uppercase tracking-wider mb-3">
+          {page.techNoteTitle}
+        </h3>
+        <p class="text-clippia-fg max-w-2xl mx-auto leading-relaxed">
+          {page.techNote}
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <Footer lang={lang} t={t} />
+</BaseLayout>
