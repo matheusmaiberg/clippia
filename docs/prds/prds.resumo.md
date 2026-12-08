@@ -1,9 +1,12 @@
-# Catálogo/resumo dos PRDs (`docs/prds/`, ~170 KB no total)
+# Catálogo/resumo dos PRDs (`docs/prds/`, ~320 KB no total)
+
+PRD novo: copie `docs/prds/_template/` (ver o `README.md` de lá, inclusive como atualizar este resumo).
 
 Leia esta tabela antes de abrir qualquer PRD. Status = o que está escrito no cabeçalho do arquivo (pode estar defasado em relação ao código; ver coluna "Obs.").
 
 | Arquivo | KB | Status no arquivo | Objetivo (do cabeçalho) | Obs. |
 |---|---|---|---|---|
+| `effects-library/prd.md` (+ `plano-implementacao.md`, `gates.md`, `elicitacao-log.md`, `prd.resumo.md`) | 93 | proposto — aguardando OK (rev. 3, 2026-12-07) | Efeitos em pastas com contrato `effect/1` + slots + macros + camada de intenção; gatilhos por campanha; assets por episódio; `clip-review/1`; layout de clipe `NNN Título/_fontes/<v>/` com migração reversível | Leia `prd.resumo.md` primeiro (>40 KB). Substitui o item `recipe.layers` do render-declarativo. Fases F0 → P1 → P2 → (P3/P4 em paralelo com F1-F8) → R1 → F9 → F10 → P5; perguntas em §17 |
 | `icm-economia-tokens-prd.md` | 10 | em execução (2026-12-06) | ICM p/ economia de tokens: entrada enxuta, um lar por fato, check do índice de linhas | Riscos de código achados em §9 (caminhos `docs/estilo/`, `DUR_MIN` 22 × 25) |
 | `render-declarativo-camadas-prd.md` | 41 | proposto — aguardando OK | Manter o motor `clip.json` + `recipe.json` → `graph.py` → ffmpeg e corrigir: loudnorm 2 passadas nunca rodou; validação de JSON só confere etiqueta; ordem de camadas; câmera × tracking | Fases F0-F4 em l.291-306; perguntas P1-P6 em l.308-315 |
 | `qualidade-clipes-algoritmo-prd.md` | 30 | proposto — nada implementado | Por que clipes com ~80% de retenção param em ~1.000 views no Shorts; backlog + experimentos | Hipóteses H1-H8 em l.14-33 |
@@ -15,6 +18,7 @@ Leia esta tabela antes de abrir qualquer PRD. Status = o que está escrito no ca
 | `../planejamento/_archive/nome-prd.md` | 38 | histórico (superado) | PRD de reparo da arquitetura F0-F6 | Superado por `unified-reformulation-prd.md`; não ler para tarefa corrente |
 
 ## Mapas de seção (para `Read offset/limit`)
+- **effects-library (`prd.md`):** Mudanças l.11 · §1 Problema l.26 · §2 Objetivos l.73 · §3 Não-objetivos l.90 · §5 Requisitos l.114 · §6 Alternativas l.153 · §7 Arquitetura/contrato l.169 · §8 Composição l.493 · §9 Intenção l.679 · §10 Gatilhos por campanha l.739 · §11 Assets por episódio l.783 · §12 Aprovação l.827 · §13 Layout de clipe l.892 · §14 Métricas l.1023 · §15 Riscos l.1046 · §16 Decisões l.1080 · §17 Perguntas l.1106. Índice também em `effects-library/prd.resumo.md`.
 - **render-declarativo:** §1 Problema l.11 · §2 Objetivos/não-objetivos l.32 · §3 Estado atual l.50 · §4 Requisitos por item l.69-236 (maior parte) · §5 Testes l.237 · §6 Riscos l.274 · §7 Fases l.291 · §8 Perguntas l.308.
   Objetivos O1-O5: -14 LUFS ±0,3 com TP ≤ -1 dBTP; validação de `clip.json`/`recipe.json`/`overrides` antes do render (AVISO → ERRO na F4); ordem visual via `recipe.layers` com `z` (sem `layers` = filtro byte-idêntico); `origem=rosto` segue trajetória, `camera`/`padrao` usam `cx`; AGENTS/código/testes coerentes. Não-objetivos: Remotion, tempo único, várias camadas ASS, Pydantic.
 - **qualidade-clipes:** §1 Resumo l.14 · §2 Achados com fontes l.34 · §3 Diagnóstico l.58 · §4 Ética/descartado l.92 · §5 Backlog l.105 · §6 Mapa causal l.132 · §7 Experimentos 2 semanas l.147 · §8 Riscos l.167 · §9 Perguntas l.176.
