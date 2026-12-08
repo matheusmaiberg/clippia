@@ -102,23 +102,29 @@ class RepetitionTests(unittest.TestCase):
 
 class BenavidezTests(unittest.TestCase):
     def test_lacunas_e_gate_do_episodio_real(self):
+        """Episódio real david-benavidez/benavidez — dados regenerados em 2026-12-07 com reparo de lacunas.
+        Transcrição saudável: 1 gap de fala_perdida (23,8s), speech_ratio 0,984, sem repetições."""
         try:
             c = Campaign.find("david-benavidez")
             h = th.load(c, "benavidez")
         except SystemExit:
             self.skipTest("campanha david-benavidez não está nesta máquina")
-        self.assertEqual(h["status"], "erro")
-        self.assertEqual(len(h["gaps"]), 10)
-        self.assertAlmostEqual(sum(g["dur"] for g in h["gaps"]), 190.5, delta=0.3)
-        self.assertAlmostEqual(h["fala_perdida_s"], 190.5, delta=0.3)
-        self.assertTrue(all(g["tipo"] == "fala_perdida" for g in h["gaps"]))
-        self.assertAlmostEqual(h["speech_db"], -23.4, delta=0.2)
-        self.assertAlmostEqual(h["speech_ratio"], 0.872, delta=0.005)
-        self.assertEqual([(r["id"]) for r in h["repeticoes"]], ["u0129", "u0133"])
-        self.assertEqual([(w["start"], w["end"]) for w in h["gate"]["janelas"]],
-                         [(334.5, 379.3), (394.5, 437.4), (440.7, 455.6), (528.0, 557.0)])
-        ruins = [c["title"] for c in h["capitulos"] if c["dur"] >= 20 and c["speech_ratio"] < 0.4]
-        self.assertIn("Canelo’s Stamina & the $50 Million Question", ruins)
+        self.assertEqual(h["status"], "ok")
+        self.assertEqual(len(h["gaps"]), 1)
+        self.assertAlmostEqual(h["gaps"][0]["dur"], 23.8, delta=0.1)
+        self.assertEqual(h["gaps"][0]["tipo"], "fala_perdida")
+        self.assertAlmostEqual(h["fala_perdida_s"], 23.8, delta=0.1)
+        self.assertAlmostEqual(h["speech_db"], -23.42, delta=0.05)
+        self.assertAlmostEqual(h["speech_ratio"], 0.984, delta=0.002)
+        self.assertEqual(h["repeticoes"], [])
+        self.assertEqual(h["gate"]["status"], "ok")
+        self.assertEqual(len(h["gate"]["janelas"]), 1)
+        self.assertAlmostEqual(h["gate"]["janelas"][0]["start"], 639.5, delta=0.1)
+        self.assertAlmostEqual(h["gate"]["janelas"][0]["end"], 663.3, delta=0.1)
+        # Capítulo com menor speech_ratio agora é "His Next 3 Fights..." (0,687)
+        worst = min(h["capitulos"], key=lambda c: c["speech_ratio"])
+        self.assertEqual(worst["title"], "His Next 3 Fights: Opetaia, Usyk & Beterbiev")
+        self.assertAlmostEqual(worst["speech_ratio"], 0.687, delta=0.005)
 
 
 class SwarmGateTests(unittest.TestCase):
