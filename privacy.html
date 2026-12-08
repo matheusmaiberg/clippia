@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Política de Privacidade - Clippia (by Suevich)">
+  <title>Política de Privacidade • Clippia</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
+</head>
+<body>
+  <header class="header">
+    <div class="container header-content">
+      <a href="/" class="logo" aria-label="Clippia - Página inicial">
+        <span class="logo-icon" aria-hidden="true">🎬</span>
+        <span class="logo-text">Clippia</span>
+        <span class="logo-by">by Suevich</span>
+      </a>
+      <nav class="nav" aria-label="Navegação principal">
+        <a href="/" class="nav-link">Início</a>
+        <a href="/terms.html" class="nav-link">Termos de Serviço</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main">
+    <article class="policy-content">
+      <div class="container">
+        <header class="policy-header">
+          <h1>Política de Privacidade</h1>
+          <p class="last-updated">Última atualização: <time datetime="2025-01-15">15 de janeiro de 2025</time></p>
+        </header>
+
+        <section>
+          <h2>1. Responsável pelo tratamento</h2>
+          <p>
+            <strong>Suevich</strong> (operadora da ferramenta Clippia)<br>
+            E-mail de contato: <a href="mailto:suporte@suevich.com">suporte@suevich.com</a>
+          </p>
+        </section>
+
+        <section>
+          <h2>2. Quais dados são tratados</h2>
+          <p>O Clippia é uma ferramenta <strong>interna e privada</strong>. Não há cadastro de usuários externos. Os dados tratados são estritamente os necessários para a operação de publicação automatizada:</p>
+
+          <h3>Tokens de autenticação OAuth 2.0</h3>
+          <ul>
+            <li><strong>Access tokens</strong> e <strong>refresh tokens</strong> das plataformas conectadas (TikTok, Instagram, YouTube) — armazenados de forma criptografada, usados exclusivamente para chamadas de API autorizadas.</li>
+            <li>Escopos solicitados: <code>video.upload</code>, <code>video.publish</code>, <code>video.schedule</code>, <code>user.info.basic</code> (ou equivalentes por plataforma).</li>
+          </ul>
+
+          <h3>Metadados básicos de conta/canal</h3>
+          <ul>
+            <li>ID da conta, nome de exibição (@handle), contagem de seguidores (somente leitura para exibição no painel interno).</li>
+          </ul>
+
+          <h3>Arquivos de vídeo e metadados de publicação</h3>
+          <ul>
+            <li>Arquivos de vídeo (MP4) enviados pelo próprio operador para publicação.</li>
+            <li>Legendas, hashtags, horário de agendamento, configurações de privacidade do post — tudo fornecido pelo operador no momento da criação do clip.</li>
+            <li>Respostas das APIs (IDs de publicação, URLs, status, erros) — armazenados para logs e auditoria interna.</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2>3. Finalidade do tratamento</h2>
+          <p>Todos os dados acima são tratados <strong>exclusivamente</strong> para:</p>
+          <ol>
+            <li>Autenticar e autorizar chamadas às APIs oficiais das plataformas (TikTok, Instagram Graph API, YouTube Data API v3).</li>
+            <li>Executar as ações solicitadas pelo operador: upload de vídeo, agendamento, publicação imediata, leitura de métricas básicas.</li>
+            <li>Manter logs de auditoria e histórico de publicações para rastreamento interno.</li>
+          </ol>
+          <p>Não há uso para analytics comportamental, publicidade direcionada, treinamento de modelos ou qualquer finalidade alheia à publicação autorizada.</p>
+        </section>
+
+        <section>
+          <h2>4. Compartilhamento e venda de dados</h2>
+          <p><strong>Não vendemos, alugamos, licenciamos ou compartilhamos dados com terceiros.</strong></p>
+          <p>O acesso via API é estritamente entre a ferramenta (Clippia) e a plataforma de destino (TikTok, Meta, Google), mediado pelo consentimento do operador via fluxo OAuth oficial. Nenhum dado sai desse circuito.</p>
+        </section>
+
+        <section>
+          <h2>5. Retenção e exclusão</h2>
+          <ul>
+            <li><strong>Tokens OAuth:</strong> mantidos enquanto a conexão estiver ativa. Revogação imediata ao desconectar a conta no painel ou via e-mail de suporte.</li>
+            <li><strong>Vídeos e metadados de publicação:</strong> mantidos por 12 meses após a publicação para auditoria; exclusão sob demanda via suporte.</li>
+            <li><strong>Logs de API:</strong> mantidos por 90 dias; anonimizados após esse período.</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2>6. Como revogar o acesso</h2>
+          <p>Você pode revogar o acesso da ferramenta a qualquer momento de duas formas equivalentes:</p>
+          <ol>
+            <li><strong>Nas configurações da própria plataforma/rede social</strong> (ex.: TikTok → Configurações → Segurança → Aplicativos autorizados → Revogar "Clippia / Suevich").</li>
+            <li><strong>Pelo e-mail de contato</strong>: <a href="mailto:suporte@suevich.com">suporte@suevich.com</a> — processamos a revogação em até 24h úteis.</li>
+          </ol>
+          <p>A revogação invalida imediatamente os tokens armazenados e impede novas publicações.</p>
+        </section>
+
+        <section>
+          <h2>7. Segurança</h2>
+          <ul>
+            <li>Tokens criptografados em repouso (AES-256).</li>
+            <li>Comunicação apenas via HTTPS/TLS 1.2+.</li>
+            <li>Acesso ao painel interno restrito à rede/VPN da equipe Suevich.</li>
+            <li>Princípio do menor privilégio: escopos OAuth mínimos necessários.</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2>8. Seus direitos (LGPD / GDPR)</h2>
+          <p>Como titular dos dados, você tem direito a:</p>
+          <ul>
+            <li>Confirmação e acesso aos dados tratados.</li>
+            <li>Correção de dados incompletos ou desatualizados.</li>
+            <li>Exclusão dos dados (exceto quando houver obrigação legal de retenção).</li>
+            <li>Revogação do consentimento (ver seção 6).</li>
+            <li>Portabilidade (exportação dos seus logs e metadados em JSON).</li>
+          </ul>
+          <p>Exercício de direitos: <a href="mailto:suporte@suevich.com">suporte@suevich.com</a>.</p>
+        </section>
+
+        <section>
+          <h2>9. Alterações nesta política</h2>
+          <p>Atualizações serão publicadas nesta página com nova data de "Última atualização". Mudanças materiais serão comunicadas por e-mail à equipe operadora.</p>
+        </section>
+
+        <section>
+          <h2>10. Contato</h2>
+          <p>
+            Dúvidas, solicitações ou exercício de direitos:<br>
+            <a href="mailto:suporte@suevich.com">suporte@suevich.com</a>
+          </p>
+        </section>
+      </div>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-content">
+      <div class="footer-brand">
+        <span class="logo-icon" aria-hidden="true">🎬</span>
+        <span>Clippia</span>
+        <span class="by">by Suevich</span>
+      </div>
+      <nav class="footer-nav" aria-label="Links do rodapé">
+        <a href="/">Início</a>
+        <a href="/terms.html">Termos de Serviço</a>
+      </nav>
+      <address class="footer-contact">
+        <a href="mailto:suporte@suevich.com">suporte@suevich.com</a>
+      </address>
+      <p class="copyright">© 2025 Suevich. Ferramenta interna — não aberta ao público.</p>
+    </div>
+  </footer>
+</body>
+</html>

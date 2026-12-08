@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Clippia - Ferramenta interna de agendamento e publicação automatizada de vídeos curtos">
+  <title>Clippia (by Suevich)</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
+</head>
+<body>
+  <header class="header">
+    <div class="container header-content">
+      <a href="/" class="logo" aria-label="Clippia - Página inicial">
+        <span class="logo-icon" aria-hidden="true">🎬</span>
+        <span class="logo-text">Clippia</span>
+        <span class="logo-by">by Suevich</span>
+      </a>
+      <nav class="nav" aria-label="Navegação principal">
+        <a href="/privacy.html" class="nav-link">Política de Privacidade</a>
+        <a href="/terms.html" class="nav-link">Termos de Serviço</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main">
+    <section class="hero">
+      <div class="container">
+        <h1>Clippia</h1>
+        <p class="tagline">Ferramenta interna de organização, agendamento e publicação automatizada de vídeos curtos</p>
+        <p class="description">
+          O Clippia é uma ferramenta privada operada pela <strong>Suevich</strong> para gerenciar a publicação de conteúdos em vídeo
+          nas contas próprias e gerenciadas pela equipe. A integração com plataformas como TikTok, Instagram Reels e YouTube Shorts
+          ocorre exclusivamente via <strong>APIs oficiais</strong> (OAuth 2.0), respeitando os escopos de permissão autorizados pelo
+          operador humano em cada conta conectada.
+        </p>
+        <p class="description">
+          Não há coleta de dados de terceiros, não há painel público, não há cadastro de usuários externos.
+          É uma automação interna para fluxo de trabalho próprio: corte → legenda → agendamento → publicação → métricas básicas.
+        </p>
+      </div>
+    </section>
+
+    <section class="features">
+      <div class="container">
+        <h2>O que a ferramenta faz</h2>
+        <ul class="features-list">
+          <li>
+            <strong>Agendamento inteligente</strong> — fila de publicação com horários otimizados por plataforma
+          </li>
+          <li>
+            <strong>Publicação via API oficial</strong> — OAuth 2.0 com escopos mínimos necessários (upload, legenda, agendamento)
+          </li>
+          <li>
+            <strong>Organização de cortes</strong> — metadados, legendas, hashtags e rastreamento de status por clip
+          </li>
+          <li>
+            <strong>Logs e auditoria</strong> — histórico completo de publicações, erros e respostas das APIs
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="tech-note">
+      <div class="container">
+        <h3>Observação técnica</h3>
+        <p>
+          O Clippia <strong>não</strong> gera vídeo, imagem ou voz por IA. Todo material é produzido ou selecionado por operadores humanos.
+          A ferramenta apenas orquestra o fluxo: transcrição → seleção de trechos → montagem → exportação → publicação agendada.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-content">
+      <div class="footer-brand">
+        <span class="logo-icon" aria-hidden="true">🎬</span>
+        <span>Clippia</span>
+        <span class="by">by Suevich</span>
+      </div>
+      <nav class="footer-nav" aria-label="Links do rodapé">
+        <a href="/privacy.html">Política de Privacidade</a>
+        <a href="/terms.html">Termos de Serviço</a>
+      </nav>
+      <address class="footer-contact">
+        <a href="mailto:suporte@suevich.com">suporte@suevich.com</a>
+      </address>
+      <p class="copyright">© 2025 Suevich. Ferramenta interna — não aberta ao público.</p>
+    </div>
+  </footer>
+</body>
+</html>
