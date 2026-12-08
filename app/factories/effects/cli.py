@@ -257,8 +257,48 @@ def cmd_index(a) -> None:
 # ---------------------------------------------------------------- explain-order
 
 def cmd_explain_order(a) -> None:
-    """Explica a ordem dos slots (video + audio) conforme slots.json ↔ graph.py."""
+    """Explica a ordem dos slots (video + audio) conforme slots.json ↔ graph.py.
+
+    Com --recipe, imprime a pilha de efeitos da receita (slot -> efeito) e soma
+    o custo de overlays (extra_overlays), emitindo AVISO acima de 3 overlays
+    simultaneos (G7.7).
+    """
     from .core.slots import SlotMap
+
+    if getattr(a, "recipe", None):
+        reg = _load_registry()
+        sm = SlotMap.load()
+        # Ler o recipe.json diretamente (core.atomicio, permitido: effects so importa core).
+        # Sem aplicar extends/presets (simplificacao do explain-order).
+        recipe_path = APP_ROOT / "app" / "factories" / "edit" / "recipes" / a.recipe / "recipe.json"
+        try:
+            r = read_json(recipe_path)
+        except Exception:
+            print(f"receita {a.recipe!r} nao encontrada em {recipe_path}")
+            return {"receita": a.recipe, "erro": "nao encontrada"}
+        efeitos = r.get("effects") or []
+        print(f"=== Pilha de efeitos da receita {a.recipe} ===")
+        total_overlays = 0
+        for fx in efeitos:
+            use = fx.get("use")
+            if not use:
+                continue
+            eff = reg.get(use)
+            if not eff:
+                print(f"  (efeito nao encontrado no registry: {use})")
+                continue
+            slot_obj = sm.get(eff.slot) if eff.slot else None
+            chain = slot_obj.chain_rank if slot_obj else "-"
+            cost = (eff.to_dict().get("cost") or {})
+            overlays = int(cost.get("extra_overlays") or 0)
+            total_overlays += overlays
+            print(f"  chain_rank={chain:>3} | {use:38} | slot={eff.slot or '-'} | domain={eff.domain or '-'} | kind={eff.kind} | extra_overlays={overlays}")
+        print(f"\nCusto somado de overlays (extra_overlays): {total_overlays}")
+        if total_overlays > 3:
+            print("  AVISO: mais de 3 overlays simultaneos (custo elevado de render)")
+        return {"receita": a.recipe, "total_overlays": total_overlays,
+                "aviso": total_overlays > 3}
+
     sm = SlotMap.load()
     print("=== VIDEO ===")
     for s in sm.video_slots():
@@ -447,6 +487,7 @@ def register(sub) -> None:
     sp.add_argument("--check", action="store_true", help="verifica limites do índice (≤ 6.000 chars, ≤ 160/linha, ≤ 40 linhas, G6.5)")
 
     sp = sub.add_parser("explain-order", help="explica ordem dos slots (video + audio)")
+    sp.add_argument("--recipe", help="nome da receita para somar custo de overlays (G7.7)")
     sp.set_defaults(fn=cmd_explain_order)
 
     sp = sub.add_parser("eval-effect", help="avalia efeito com parâmetros de teste (dry-run)")
