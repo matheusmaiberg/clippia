@@ -480,3 +480,66 @@ def find_asset_by_sha1(campaign_root: Path, sha1: str, episode: str = "") -> Pat
                 return f
 
     return None
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Helpers para migração (P3)
+# ──────────────────────────────────────────────────────────────────────────────
+
+def parse_legacy_clip_ref(campaign_root: Path, ref: str) -> ClipRef | None:
+    """Tenta resolver uma referência como pasta legada (C##).
+
+    Returns ClipRef se encontrar pasta legada correspondente, None caso contrário.
+    Não levanta erro - usado para verificação.
+    """
+    s = _settings()
+    cortes_root = campaign_root / s.paths.pastas["cortes"]
+
+    # Tenta como número simples
+    m = re.fullmatch(r"[Cc]?(\d{1,4})", ref.strip())
+    if m:
+        number = int(m.group(1))
+        for d in cortes_root.iterdir():
+            if not d.is_dir():
+                continue
+            if re.fullmatch(rf"^C{number:02d}$", d.name, re.IGNORECASE):
+                return _from_existing_folder(cortes_root, d)
+    return None
+
+
+def build_new_clip_path(campaign_root: Path, number: int, title: str) -> Path:
+    """Constrói o caminho da pasta nova para um clipe (NNN Título)."""
+    s = _settings()
+    cortes_root = campaign_root / s.paths.pastas["cortes"]
+    folder_name_ = folder_name(number, title)
+    return cortes_root / folder_name_
+
+
+def legacy_clip_files(clip_folder: Path) -> list[Path]:
+    """Lista todos os arquivos de um clipe legado (recursivo, ignora pastas ocultas)."""
+    files = []
+    for f in clip_folder.rglob("*"):
+        if f.is_file() and not any(part.startswith(".") for part in f.relative_to(clip_folder).parts):
+            files.append(f)
+    return sorted(files)
+
+
+def new_clip_version_dir(clip_folder: Path, version: str) -> Path:
+    """Pasta _fontes/<v>/ para layout novo."""
+    s = _settings()
+    metadados = s.naming.clipes["metadados"]
+    return clip_folder / metadados / version
+
+
+def migrate_legacy_to_new_paths(
+    legacy_folder: Path,
+    new_folder: Path,
+    file_mapping: dict[str, str],  # rel_legacy -> rel_new
+) -> dict[str, Path]:
+    """Gera mapeamento de caminhos absolutos: src_absoluto -> dst_absoluto."""
+    mapping = {}
+    for rel_legacy, rel_new in file_mapping.items():
+        src = legacy_folder / rel_legacy
+        dst = new_folder / rel_new
+        mapping[str(src)] = dst
+    return mapping
