@@ -57,8 +57,7 @@ class TestBrollLayerFallback(unittest.TestCase):
         self.assertEqual(last, "bo0")
         for l in fg:
             self.assertEqual(l.count("overlay="), 1 if "overlay=" in l else 0)
-        self.assertNotIn("[br0][bg]", ";
-".join(fg))
+        self.assertNotIn("[br0][bg]", ";".join(fg))
 
     def test_sem_efeito_no_registry(self):
         fg, bi, last = self._run(None)
