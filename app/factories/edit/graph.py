@@ -353,8 +353,8 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
                 fg.append(f"[{input_index}:v]{fx_out.filters[0]}[br{k}]")
                 fg.append(f"[{last}][br{k}]{fx_out.filters[1]}[bo{k}]")
             else:
-                chain, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k)
-                fg.append(chain)
+                lines, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k)
+                fg.extend(lines)
                 broll_inputs += bi
                 last = f"bo{k}"
                 continue
@@ -373,17 +373,17 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
                 assets=broll_ctx.assets,
             )
         else:
-            chain, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k)
-            fg.append(chain)
+            lines, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k)
+            fg.extend(lines)
             broll_inputs += bi
             last = f"bo{k}"
     return fg, broll_inputs, last
 
 
 def _broll_inline(recipe: dict, tl: Timeline, b: dict, input_index: int, W: int, H: int,
-                  speed: float, fps_out: int, br: dict, last: str, k: int) -> tuple[str, list[list[str]]]:
+                  speed: float, fps_out: int, br: dict, last: str, k: int) -> tuple[list[str], list[list[str]]]:
     """Cadeia inline do B-roll (fallback quando o efeito Registry não está disponível).
-    Retorna a linha de filtro e a entrada -i, sem tocar na lista global de inputs.
+    Retorna DUAS linhas de filtro (preparo `[brK]` e overlay `[boK]`; o chamador junta com `;`) e a entrada -i, sem tocar na lista global de inputs.
     """
     s, e = b["start"] * speed, b["end"] * speed
     bi = [["-ss", f"{b['src_start']:.3f}", "-t", f"{e - s + 0.3:.3f}", "-i", b["file"]]]
@@ -402,8 +402,8 @@ def _broll_inline(recipe: dict, tl: Timeline, b: dict, input_index: int, W: int,
             chain += f",fade=t=in:st={s:.4f}:d={ain:.4f}:alpha=1"
     chain += f"[br{k}]"
     x = f"W*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),{curve})" if T > 0 else "0"
-    chain += f"[{last}][br{k}]overlay=x='{x}':y=0:enable='between(t,{s:.4f},{e:.4f})':eof_action=pass:format=auto[bo{k}]"
-    return chain, bi
+    ov = f"[{last}][br{k}]overlay=x='{x}':y=0:enable='between(t,{s:.4f},{e:.4f})':eof_action=pass:format=auto[bo{k}]"
+    return [chain, ov], bi
 
 
 def _seg_audio_line(i: int, L: float, au: dict) -> str:
