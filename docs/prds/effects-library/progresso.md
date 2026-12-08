@@ -36,7 +36,7 @@
 | P1 porta `core.cliplayout` (leitura dupla) | **concluída** | **GP1.1-GP1.6 PASSAM** | 420 testes OK (33 novos); parser casos C01/c1/1/001/"001 Título"/abs/legado; `clipe_ambiguo` ERRO; `safe_title` edge cases; zero `c.cortes /` e `re.fullmatch C\d+` fora cliplayout (GP1.2); fixture 2 layouts nos 8 comandos; GG2 intacto | ver git log (18 arquivos + 2 novos) |
 | P2 escrita nova (layout + assets) | **concluída** | **GP2.1-GP2.6 PASSAM** | 451 testes OK (30 novos: cliplayout_write, assets, download); layout novo `NNN Título/_fontes/<v>/` + `saida.json`; promoção raiz; letra única por clipe; pasta congela; asset/ep em `assets/<ep>/broll/` + manifesto + `usado_em`; 19 sons media-use + `synth:` importados; `ia_gerado: null` bloqueia | ver git log (21 arquivos + 2 novos testes) |
 | P3 migração de clipes | **concluída** (3/3 campanhas) | GP3.1-GP3.10 PASSAM | david-benavidez (15 clipes, 269 arq, 32 JSONs, 12 órfãos) + Emiru/Fortnite (67 clipes, 755 arq, 0 JSONs, 68 órfãos) + shannon-briggs (0 clipes em Cortes); dry-run → --confirm por campanha; diário + rollback; nada apagado | 5c9c03c + migrações aplicadas |
-| P4 consolidação de assets | pendente (dry-run + OK) | GP4 | — | — |
+| P4 consolidação de assets | **dry-run concluído (david-benavidez: 12 assets, 8 originais + 4 duplicatas; Emiru/Fortnite: 0)** | GP4 | — | — |
 | F1 núcleo `effects/` | pendente | G1 | — | — |
 | F2 loudnorm | pendente | G2 | — | — |
 | F3 zoom intro | pendente | G3 | — | — |
