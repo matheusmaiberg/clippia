@@ -18,10 +18,10 @@
   "anchor": {"type": "word", "lead_s": 0.2, "align": "start"},
   "children": [
     {"use": "video.broll.fullscreen@1", "bind": {"asset": "$asset", "src_start": "$src_start"}, "at": {"anchor": "start", "offset_s": 0, "dur": "$dur_s"}},
-    {"use": "video.transition.slide-in@1", "when": {"entry": "slide"}, "host": "video.broll.fullscreen", "params": {"in_s": 0.12, "curve": 3, "blur_sigma": 28, "alpha_in_s": 0.06}},
+    {"use": "video.transition.slide-in@1", "when": {"entry": "slide"}, "host": "video.broll.fullscreen", "params": {"in_s": 0.12, "in_curve": 3, "blur_sigma": 28, "alpha_in_s": 0.06}},
     {"use": "video.transition.settle@1", "when": {"entry": "slide"}, "host": "video.broll.fullscreen", "params": {"scale": 1.04, "settle_s": 0.4}},
     {"use": "video.transition.fade-out@1", "when": {"exit": "fade"}, "host": "video.broll.fullscreen", "params": {"out_s": 0.15}},
-    {"use": "audio.sfx.cue@1", "when": {"whoosh": true}, "bind": {"sound": "$whoosh_sound"}, "params": {"volume_linear": 0.7}, "at": {"anchor": "start", "offset_s": -0.15}}
+    {"use": "audio.sfx.cue@1", "when": {"whoosh": true}, "bind": {"sound": "$whoosh_sound"}, "params": {"gain_db": -3.1}, "at": {"anchor": "start", "offset_s": -0.15}}
   ],
   "conflicts": [{"id": "macro.broll.smooth", "regra": "min_gap_s", "valor": 4.0, "nivel": "AVISO", "codigo": "broll_proximo"}],
   "default_for": "video.broll.fullscreen",

@@ -21,6 +21,7 @@ from factories.effects.core.registry import Registry
 COD_CICLO = "fx_macro_ciclo"
 COD_PROFUNDIDADE = "fx_macro_profundidade"
 COD_WHEN_INVALIDO = "fx_when_invalido"
+COD_PARAM_FILHO = "fx_macro_param_filho_desconhecido"
 
 MAX_PROFUNDIDADE = 2
 
@@ -298,6 +299,20 @@ def expand(
             findings.append({
                 "nivel": "ERRO", "codigo": "fx_macro_child_nao_encontrado", "campo": "children.use",
                 "msg": f"{mid}: efeito {use!r} não encontrado no registry",
+            })
+            continue
+
+        # --- params do child só podem ser os que o efeito referenciado declara (nome errado = ERRO, nunca descartado em silêncio) ---
+        desconhecidos = sorted(k for k in child_params if k not in eff.params)
+        # `bind: {"params": "$type_params"}` (macro.interlude.ducked): passagem opaca dos parâmetros do motion escolhido;
+        # o que vale validar são as chaves de dentro, contra os parâmetros declarados pelo motion.
+        if "params" in desconhecidos and isinstance(child_params["params"], dict):
+            desconhecidos.remove("params")
+            desconhecidos += sorted(k for k in child_params["params"] if k not in eff.params)
+        if desconhecidos:
+            findings.append({
+                "nivel": "ERRO", "codigo": COD_PARAM_FILHO, "campo": "children.params",
+                "msg": f"{mid}: filho {use} não declara o(s) parâmetro(s) {desconhecidos} (declara: {sorted(eff.params)})",
             })
             continue
 
