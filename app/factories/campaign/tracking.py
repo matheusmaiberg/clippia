@@ -10,6 +10,7 @@ from markdown_it import presets
 
 from core import atomicio
 from core import paths as core_paths
+from core.cliplayout import is_valid_clip_ref
 from .models import GlobalConfig, PlatformPost, ClipEntry, TrackingData
 
 
@@ -307,8 +308,8 @@ class TrackingFile:
             errors.append("global_config.influenciador obrigatório")
         # Clips
         for clip in self.data.clips:
-            if not re.match(r"^C\d+$", clip.clip_id):
-                errors.append(f"clip_id inválido: {clip.clip_id} (esperado C##)")
+            if not is_valid_clip_ref(clip.clip_id):
+                errors.append(f"clip_id inválido: {clip.clip_id} (esperado C01, 1, 001, '001 Título', etc.)")
             for pub in clip.publicacoes:
                 if pub.plataforma not in self.PLATAFORMAS_VALIDAS:
                     errors.append(f"Clipe {clip.clip_id}: plataforma inválida {pub.plataforma}")

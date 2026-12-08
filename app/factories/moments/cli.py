@@ -123,14 +123,17 @@ def _parse_top(valor: Any) -> int | None:
 
 
 def _clip_used_ranges(c: Campaign) -> list[tuple[float, float]]:
-    """Trechos já viraram clipe (cortes/C##/<metadados>/clip.json), para novidade entre runs."""
+    """Trechos já viraram clipe (cortes/<id>/<metadados>/clip.json), para novidade entre runs."""
+    from core.cliplayout import scan_clips
     meta = settings().naming.clipes["metadados"]
     out: list[tuple[float, float]] = []
-    for p in sorted(c.cortes.glob(f"C*/{meta}/clip.json")):
-        spec = read_json(p)
-        for seg in spec.get("segments") or []:
-            if isinstance(seg, (list, tuple)) and len(seg) == 2:
-                out.append((float(seg[0]), float(seg[1])))
+    for cr in scan_clips(c.root):
+        spec_path = cr.folder / meta / "clip.json"
+        if spec_path.exists():
+            spec = read_json(spec_path)
+            for seg in spec.get("segments") or []:
+                if isinstance(seg, (list, tuple)) and len(seg) == 2:
+                    out.append((float(seg[0]), float(seg[1])))
     return out
 
 
@@ -232,11 +235,15 @@ def cmd_find(a) -> None:
 
 
 def _approved_examples(c: Campaign, idx: UnitIndex) -> list[str]:
-    """Clipes já montados e aprovados (cortes/C##/<metadados>/clip.json) como exemplos de estrutura, em IDs de unidade."""
+    """Clipes já montados e aprovados (cortes/<id>/<metadados>/clip.json) como exemplos de estrutura, em IDs de unidade."""
+    from core.cliplayout import scan_clips
     out = []
     meta = settings().naming.clipes["metadados"]
-    for p in sorted(c.cortes.glob(f"C*/{meta}/clip.json")):
-        s = read_json(p)
+    for cr in scan_clips(c.root):
+        spec_path = cr.folder / meta / "clip.json"
+        if not spec_path.exists():
+            continue
+        s = read_json(spec_path)
         if not s.get("aprovado"):          # só clipes que o usuário aprovou viram exemplo
             continue
         spans = []
@@ -244,20 +251,24 @@ def _approved_examples(c: Campaign, idx: UnitIndex) -> list[str]:
             ks = [k for k, u in enumerate(idx.units) if u.start >= a0 - 0.2 and u.end <= a1 + 0.2]
             if ks:
                 spans.append(f"{idx.units[ks[0]].uid}–{idx.units[ks[-1]].uid}")
-        out.append(f"- {s.get('id', p.parent.parent.name)} «{s.get('nome', '')}»: trechos na ordem {' + '.join(spans)}; texto na tela: {' / '.join(s.get('hook', []))}")
+        out.append(f"- {s.get('id', cr.folder.name)} «{s.get('nome', '')}»: trechos na ordem {' + '.join(spans)}; texto na tela: {' / '.join(s.get('hook', []))}")
     return out
 
 
 def _taste_examples(c: Campaign, idx: UnitIndex, per_grade: int = 4) -> list[str]:
     """Notas do usuário nos trechos CRUS (avaliacao/rotulos.jsonl): o que ele aprovou e o que recusou, para calibrar o gosto."""
     from core.atomicio import read_jsonl
+    from core.cliplayout import scan_clips
     rows = list(read_jsonl(c.rotulos))
     out = ["", "## Notas do usuário em trechos CRUS (contíguos, sem montagem): 2 = cortaria, 0 = não. Muito trecho forte levou 0 por faltar gancho/desfecho."]
-    # recortes que DEPOIS viraram clipe (cortes/C##) não podem aparecer como 'recusou': a publicação contradisse a nota (C01 e C03: nota 0 e as maiores views)
+    # recortes que DEPOIS viraram clipe (cortes/<id>) não podem aparecer como 'recusou': a publicação contradisse a nota (C01 e C03: nota 0 e as maiores views)
     made = []
     meta = settings().naming.clipes["metadados"]
-    for cj in c.cortes.glob(f"C*/{meta}/clip.json"):
-        segs = read_json(cj).get("segments", [])
+    for cr in scan_clips(c.root):
+        spec_path = cr.folder / meta / "clip.json"
+        if not spec_path.exists():
+            continue
+        segs = read_json(spec_path).get("segments", [])
         if segs:
             made.append((min(a for a, _ in segs), max(b for _, b in segs)))
     became_clip = lambda r: any(r["start"] < b and a < r["end"] for a, b in made)

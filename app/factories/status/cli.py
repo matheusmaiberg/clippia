@@ -10,6 +10,7 @@ def _lista(pasta: Path) -> list[str]:
 
 def cmd_status(a) -> None:
     from core.paths import Campaign
+    from core.cliplayout import scan_clips
 
     c = Campaign.find(a.campaign)
     ep = c.episode_id(getattr(a, "episode", ""))
@@ -46,14 +47,13 @@ def cmd_status(a) -> None:
     else:
         print("\n  runs: (nenhum)")
 
-    # cortes
-    cuts = c.cortes
-    if cuts.exists():
-        cut_dirs = [d for d in cuts.iterdir() if d.is_dir()]
-        print(f"\n  cuts ({len(cut_dirs)}):")
-        for d in sorted(cut_dirs)[:5]:
-            mp4s = list(d.glob("*.mp4"))
-            print(f"    {d.name}: {len(mp4s)} mp4")
+    # cortes - usar cliplayout para listar clipes
+    clips = scan_clips(c.root)
+    if clips:
+        print(f"\n  cuts ({len(clips)}):")
+        for cr in clips[:5]:
+            mp4s = list(cr.folder.glob("*.mp4"))
+            print(f"    {cr.folder.name}: {len(mp4s)} mp4")
     else:
         print("\n  cuts: (nenhum)")
 
