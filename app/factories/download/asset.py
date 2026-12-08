@@ -17,6 +17,7 @@ from core.atomicio import write_json
 from core.hashing import sha1_file
 from core.paths import Campaign
 from core.settings import load as settings
+from core.cliplayout import clip_dir, parse_clip_ref
 
 from ..assets import manifest as AM
 from .ytdlp import Downloader, Request, YtDlp
@@ -27,8 +28,9 @@ SCHEMA = "video-meta/1"
 
 def validar_clip(valor: str) -> str:
     v = str(valor or "").strip()
-    if not re.fullmatch(r"C\d+", v):
-        raise SystemExit(f"--clip {valor!r} inválido: use C seguido de dígitos (ex.: C02)")
+    # Validação básica: não pode ser caminho, não pode ter separadores perigosos
+    if not v or v in (".", "..") or ".." in Path(v).parts or "/" in v or "\\" in v:
+        raise SystemExit(f"--clip {valor!r} inválido: use C01, 1, 001 ou '001 Título'")
     return v
 
 
@@ -37,7 +39,11 @@ def slug(texto: str, n: int = 40) -> str:
 
 
 def assets_dir(c: Campaign, clip: str) -> Path:
-    return c.cortes / validar_clip(clip) / settings().naming.clipes["assets"]
+    try:
+        cr = parse_clip_ref(c.root, clip)
+    except SystemExit as e:
+        raise SystemExit(f"--clip {clip!r}: {e}")
+    return clip_dir(c, cr.folder.name) / settings().naming.clipes["assets"]
 
 
 def manifest_dir(video: Path) -> Path:

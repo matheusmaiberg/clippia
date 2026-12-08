@@ -10,15 +10,17 @@ from core.cliargs import add_campaign_args
 from core.paths import PROJECT_ROOT, Campaign
 from core.settings import load as settings
 from core.units_index import units_for
+from core.cliplayout import parse_clip_ref, clip_dir, layout_of, scan_clips
 from factories import stages  # noqa: F401  (registra o estágio units, usado por units_for)
 from .helpers import _preflight, _score_clip
 
 
 def _validar_id(valor: str) -> str:
-    """id do clipe: só C seguido de dígitos. Nunca separador de pasta nem '..'."""
+    """id do clipe: C seguido de dígitos OU número simples OU 'NNN Título'. Nunca separador de pasta nem '..'."""
     v = str(valor or "").strip()
-    if not re.fullmatch(r"C\d+", v):
-        raise SystemExit(f"--id {valor!r} inválido: use C seguido de dígitos (ex.: C07)")
+    # Validação básica: não pode ser caminho, não pode ter separadores perigosos
+    if not v or v in (".", "..") or ".." in Path(v).parts or "/" in v or "\\" in v:
+        raise SystemExit(f"--id {valor!r} inválido: use C01, 1, 001 ou '001 Título'")
     return v
 
 
@@ -120,7 +122,7 @@ def cmd_clip(a) -> None:
                 source=spec.get("source", "") or None)
     if snap_report:
         spec["segments_origem"], spec["snap_report"] = segs_orig, snap_report
-    out_dir = c.cortes / cid
+    out_dir = clip_dir(c, cid)
     _preflight(c, spec, recipe, words, out_dir, a)
     info = RD.render(c, spec, out_dir, dry=a.spec_only, version=getattr(a, "version", ""))
     for w in warns + info["warnings"]:
@@ -136,18 +138,23 @@ def cmd_clip(a) -> None:
 def cmd_render(a) -> None:
     """Renderiza um clip.json existente (opcionalmente com OUTRA receita: gera <receita>.mp4 ao lado)."""
     from factories.edit import render as RD, resolve as RS
+    from core.cliplayout import clip_dir
     spec_path = Path(a.spec).resolve()
     spec = read_json(spec_path)
     c = Campaign.find(a.campaign or spec["campaign"])
     _validar_version(getattr(a, "version", ""))
     cid = str(spec.get("id", ""))
-    if not re.fullmatch(r"C\d+", cid):
-        raise SystemExit(f"clip.json sem id válido ({cid!r}): use C seguido de dígitos (ex.: C07)")
+    # Validar via cliplayout (aceita C01, 1, 001, "001 Título", caminho)
+    try:
+        cr = parse_clip_ref(c.root, cid)
+        cid = f"C{cr.number:02d}"  # normaliza para C## para compatibilidade interna
+    except SystemExit as e:
+        raise SystemExit(f"clip.json sem id válido ({cid!r}): {e}")
     metadados = settings().naming.clipes["metadados"]
     if spec_path.parent.name == metadados:       # spec dentro de cortes/<id>/<metadados>/
         out_dir = RD.output_root(spec_path.parent).resolve()
     else:
-        out_dir = (c.cortes / cid).resolve()
+        out_dir = clip_dir(c, cid).resolve()
     try:
         out_dir.relative_to(c.cortes.resolve())
     except ValueError:
@@ -175,10 +182,12 @@ def cmd_render(a) -> None:
 def cmd_seams(a) -> None:
     """Mede (e grava) o ajuste das emendas ao vale de silêncio: a variante A/B vai sempre para cortes/<id>/<metadados>/clip-<versao>.json."""
     from factories.edit import seams, resolve as RS
+    from core.cliplayout import clip_dir
     c = Campaign.find(a.campaign)
     clip = _validar_id(a.clip)
     metadados = settings().naming.clipes["metadados"]
-    meta_dir = c.cortes / clip / metadados
+    clip_folder = clip_dir(c, clip)
+    meta_dir = clip_folder / metadados
     if not meta_dir.is_dir():
         raise SystemExit(f"{meta_dir} não existe: rode `clippia clip --campaign {c.name} --id {clip}` primeiro")
     spec_path = meta_dir / "clip.json"
@@ -209,14 +218,16 @@ def cmd_seams(a) -> None:
 def cmd_clip_score(a) -> None:
     """Scorecard do clipe pronto: fala, volume, gancho e ritmo visual contra docs/planejamento/03_estilo/metas.json -> <metadados>/<receita>.score.json."""
     from factories.edit import scorecard
+    from core.cliplayout import scan_clips
     c = Campaign.find(a.campaign)
     metadados = settings().naming.clipes["metadados"]
     mp = PROJECT_ROOT / "docs" / "planejamento" / "03_estilo" / "metas.json"
     metas = {**read_json(mp), "_path": str(mp)}
     targets = []
-    for d in sorted(c.cortes.glob("C*")):
-        if a.clip and d.name != a.clip and not a.all:
+    for cr in scan_clips(c.root):
+        if a.clip and cr.folder.name != a.clip and not a.all:
             continue
+        d = cr.folder
         for f in sorted(d.glob("*.mp4")):
             if (d / metadados / f"{f.stem}.recipe.json").exists() and (not a.recipe or f.stem == a.recipe):
                 targets.append((d, f.stem))
@@ -239,6 +250,7 @@ def cmd_post_seo(a) -> None:
     """Gera/valida `cortes/C##/seo.md` (título, descrição, tags, miniatura, comentário fixado) a partir do clip.json."""
     from core.policy import FilePolicy
     from . import seo as SEO, resolve as RS
+    from core.cliplayout import scan_clips
 
     c = Campaign.find(a.campaign)
     policy = FilePolicy().load(c)
@@ -246,9 +258,10 @@ def cmd_post_seo(a) -> None:
     if not a.clip and not a.all:
         raise SystemExit("informe --clip C## ou --all")
     targets = []
-    for d in sorted(c.cortes.glob("C*")):
-        if a.clip and d.name != a.clip:
+    for cr in scan_clips(c.root):
+        if a.clip and cr.folder.name != a.clip:
             continue
+        d = cr.folder
         spec_path = d / metadados / "clip.json"
         if spec_path.exists():
             targets.append((d, spec_path))
@@ -290,7 +303,8 @@ def cmd_validate(a) -> None:
     elif a.all and a.campaign:
         c = Campaign.find(a.campaign)
         meta = settings().naming.clipes["metadados"]
-        specs = sorted(c.cortes.glob(f"C*/{meta}/clip.json"))
+        from core.cliplayout import scan_clips
+        specs = sorted(cr.folder / meta / "clip.json" for cr in scan_clips(c.root))
     for sp_ in specs:
         alvos += 1
         achados += [(f"clip {sp_.parent.parent.name}", f) for f in V.validate_clip(json.loads(sp_.read_text(encoding="utf-8-sig")))]

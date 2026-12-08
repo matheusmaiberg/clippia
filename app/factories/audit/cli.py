@@ -13,6 +13,7 @@ from core.paths import Campaign
 from core.policy import FilePolicy
 from core.settings import load as settings
 from factories.edit import recipe as R
+from core.cliplayout import clip_dir, parse_clip_ref
 
 from . import audit
 
@@ -54,7 +55,15 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any]) -> tuple[
         use = next((x for x in cand if canonical(read_json(x[0]).get("recipe", "")) == canonical(spec.get("recipe", ""))), None)
         spec_path, recipe_path, rn = use or (cand[0] if cand else (None, None, ""))
         if spec_path is None:
-            spec_path = fonts / "clip.json" if (fonts / "clip.json").exists() else c.cortes / a.clip / "clip.json"
+            from core.cliplayout import clip_dir, parse_clip_ref
+            try:
+                cr = parse_clip_ref(c.root, a.clip)
+            except SystemExit:
+                pass
+            else:
+                clip_folder = clip_dir(c, cr.folder.name)
+                spec_path = clip_folder / "clip.json"
+            spec_path = fonts / "clip.json" if (fonts / "clip.json").exists() else spec_path
             recipe_path, rn = None, ""
     if not spec_path or not Path(spec_path).exists():
         raise SystemExit(f"spec não encontrado para {a.clip}: use --spec <clip.json>")
@@ -86,7 +95,11 @@ def cmd_clip_audit(a) -> None:
     p = Path(a.clip)
     if p.is_absolute() or p.drive or ".." in p.parts or "/" in a.clip or "\\" in a.clip:
         raise SystemExit(f"--clip não aceita caminho ({a.clip!r}); use um id de clipe (ex.: C01)")
-    clip_dir = c.cortes / a.clip
+    try:
+        cr = parse_clip_ref(c.root, a.clip)
+    except SystemExit as e:
+        raise SystemExit(f"clipe {a.clip!r}: {e}")
+    clip_dir = cr.folder
     if not clip_dir.is_dir():
         raise SystemExit(f"clipe {a.clip!r} não encontrado em {c.cortes}")
     fonts = clip_dir / settings().naming.clipes["metadados"]

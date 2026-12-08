@@ -112,6 +112,7 @@ def cmd_add(a) -> None:
     from .models import PlatformPost, ClipEntry
     from datetime import datetime
     import zoneinfo
+    from core.cliplayout import clip_dir, parse_clip_ref
 
     tf = TrackingFile(c)
     tf.load()
@@ -119,15 +120,19 @@ def cmd_add(a) -> None:
     # Se o clipe não existe, criar entrada básica
     clip_exists = any(clip.clip_id == a.clip for clip in tf.data.clips)
     if not clip_exists:
-        # Tentar inferir título da pasta cortes/C##/
+        # Tentar inferir título da pasta cortes/<id>/
         titulo = a.clip
-        corte_dir = c.cortes / a.clip
-        if corte_dir.exists():
-            # Procurar por arquivos .md ou .mp4 para inferir título
-            for f in corte_dir.iterdir():
-                if f.suffix in (".md", ".mp4"):
-                    titulo = f.stem
-                    break
+        try:
+            cr = parse_clip_ref(c.root, a.clip)
+            corte_dir = clip_dir(c, cr.folder.name)
+            if corte_dir.exists():
+                # Procurar por arquivos .md ou .mp4 para inferir título
+                for f in corte_dir.iterdir():
+                    if f.suffix in (".md", ".mp4"):
+                        titulo = f.stem
+                        break
+        except SystemExit:
+            pass
         clip_entry = ClipEntry(clip_id=a.clip, titulo=titulo)
         tf.data.clips.append(clip_entry)
 

@@ -12,6 +12,7 @@ from core.atomicio import read_json, write_json
 from core.cliargs import add_campaign_args
 from core.paths import Campaign
 from core.settings import load as settings
+from core.cliplayout import clip_dir, parse_clip_ref
 
 
 def cmd_faces(a) -> None:
@@ -19,9 +20,11 @@ def cmd_faces(a) -> None:
     from . import face
 
     c = Campaign.find(a.campaign)
-    if not re.fullmatch(r"C\d+", str(a.clip)):
-        raise SystemExit(f"--clip deve ser um id C## (ex.: C24); veio {a.clip!r}")
-    out_dir = c.cortes / a.clip
+    try:
+        cr = parse_clip_ref(c.root, str(a.clip))
+    except SystemExit as e:
+        raise SystemExit(f"--clip deve ser um id C## (ex.: C24), número (ex.: 1), ou 'NNN Título'; veio {a.clip!r}: {e}")
+    out_dir = clip_dir(c, cr.folder.name)
     metadados = out_dir / settings().naming.clipes["metadados"]
     spec_path = metadados / "clip.json"
     if not spec_path.exists():
@@ -79,11 +82,14 @@ def cmd_track(a) -> None:
     from factories.edit.timeline import Timeline
     from core.naming import output_stem
     from . import track as T
+    from core.cliplayout import clip_dir, parse_clip_ref
 
     c = Campaign.find(a.campaign)
-    if not re.fullmatch(r"C\d+", str(a.clip)):
-        raise SystemExit(f"--clip deve ser um id C## (ex.: C01); veio {a.clip!r}")
-    out_dir = c.cortes / a.clip
+    try:
+        cr = parse_clip_ref(c.root, str(a.clip))
+    except SystemExit as e:
+        raise SystemExit(f"--clip deve ser um id C## (ex.: C01), número (ex.: 1), ou 'NNN Título'; veio {a.clip!r}: {e}")
+    out_dir = clip_dir(c, cr.folder.name)
     metadados = out_dir / settings().naming.clipes["metadados"]
     spec_f = metadados / "clip.json"
     if not spec_f.exists():                                  # clipes novos: `<receita>.clip.json` (um por versão)
