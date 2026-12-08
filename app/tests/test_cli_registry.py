@@ -18,7 +18,7 @@ COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind
                     "transcribe", "track", "validate", "recipe", "cutout", "words", "signals", "download-episode", "download-asset",
                     "llm-models-refresh", "llm-ping", "prompts-check", "llm-budget", "llm-task-smoke",
                     "swarm-run", "swarm-status", "swarm-approve", "swarm-visual", "swarm-benchmark", "swarm-visual-plan", "swarm-make", "swarm-post", "swarm-interludes", "swarm-doctor",
-                    "doctor", "status", "runs", "clip-audit", "faces", "post-seo", "clip-rename",
+                    "doctor", "status", "runs", "clip-audit", "faces", "post-seo", "clip-rename", "cortes-migrate",
                     "campaign-tracking", "swarm"}
 
 

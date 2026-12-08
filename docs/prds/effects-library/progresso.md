@@ -35,7 +35,7 @@
 | F0 rede de proteção | **concluída** | **G0 + G0.6 PASSAM** | 386 testes OK; golden `plus-hook-first` criado; 4 fixtures `_stress__*`; goldens `audio_plan`/`loudnorm_measured`; determinismo `graph.build`; `fortnitecreative` removido da raiz + `campanha` declarada nas de jogo; `test_recipes_sem_campanha.py` passa; `critic.aggravate` + `replay` fixtures corrigidos | a593432, 2253bd4, b5c9f1c, 0be9a56, 02ab716, 55bd148, 91e374c, d618dd1 |
 | P1 porta `core.cliplayout` (leitura dupla) | **concluída** | **GP1.1-GP1.6 PASSAM** | 420 testes OK (33 novos); parser casos C01/c1/1/001/"001 Título"/abs/legado; `clipe_ambiguo` ERRO; `safe_title` edge cases; zero `c.cortes /` e `re.fullmatch C\d+` fora cliplayout (GP1.2); fixture 2 layouts nos 8 comandos; GG2 intacto | ver git log (18 arquivos + 2 novos) |
 | P2 escrita nova (layout + assets) | **concluída** | **GP2.1-GP2.6 PASSAM** | 451 testes OK (30 novos: cliplayout_write, assets, download); layout novo `NNN Título/_fontes/<v>/` + `saida.json`; promoção raiz; letra única por clipe; pasta congela; asset/ep em `assets/<ep>/broll/` + manifesto + `usado_em`; 19 sons media-use + `synth:` importados; `ia_gerado: null` bloqueia | ver git log (21 arquivos + 2 novos testes) |
-| P3 migração de clipes | pendente (dry-run + OK) | GP3 | — | — |
+| P3 migração de clipes | **em andamento** (1/3 campanhas) | GP3 | david-benavidez ✅ (15 clipes, 269 arquivos, 32 JSONs reescritos, 12 órfãos); aguardando Emiru/Fortnite + shannon-briggs | ver git log |
 | P4 consolidação de assets | pendente (dry-run + OK) | GP4 | — | — |
 | F1 núcleo `effects/` | pendente | G1 | — | — |
 | F2 loudnorm | pendente | G2 | — | — |

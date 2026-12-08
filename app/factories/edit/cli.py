@@ -14,8 +14,9 @@ from core.cliargs import add_campaign_args
 from core.paths import PROJECT_ROOT, Campaign
 from core.settings import load as settings
 from core.units_index import units_for
-from core.cliplayout import parse_clip_ref, clip_dir, layout_of, scan_clips
+from core.cliplayout import parse_clip_ref, clip_dir, layout_of, scan_clips, iter_clip_folders
 from factories import stages  # noqa: F401  (registra o estágio units, usado por units_for)
+from factories.edit import migrate as MG
 from .helpers import _preflight, _score_clip
 
 
@@ -472,9 +473,191 @@ def cmd_clip_rename(a) -> None:
                 print("tracking.md não contém referência à pasta antiga")
         else:
             print("tracking.md não encontrado")
-    
+
     print(f"Renomeado: {old_folder.name} -> {new_folder.name}")
     print(f"Diário: {log_file}")
+
+
+def _load_latest_plan(c: Campaign) -> MG.MigrationPlan:
+    """Carrega o plano de migração mais recente salvo."""
+    mig_dir = c.interno / "migracoes"
+    if not mig_dir.exists():
+        raise SystemExit(f"Nenhuma migração anterior encontrada em {mig_dir}. Rode o dry-run primeiro.")
+    plans = sorted(mig_dir.glob("*/plano.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not plans:
+        raise SystemExit(f"Nenhum plano salvo em {mig_dir}. Rode o dry-run primeiro.")
+    from core.atomicio import read_json
+    data = read_json(plans[0])
+    # Reconstrói o objeto MigrationPlan
+    plan = MG.MigrationPlan(campaign=data["campaign"], timestamp=data["timestamp"])
+    plan.plan_sha1 = data["plan_sha1"]
+    for cp_data in data["clips"]:
+        legacy_folder = Path(cp_data["legacy_folder"])
+        new_folder = Path(cp_data["new_folder"])
+        cp = MG.ClipMigrationPlan(
+            legacy_folder=legacy_folder,
+            legacy_number=cp_data["legacy_number"],
+            new_folder=new_folder,
+            new_number=cp_data["new_number"],
+            new_title=cp_data["new_title"],
+            legacy_title="",
+        )
+        for f_data in cp_data["files"]:
+            lf = MG.LegacyFile(
+                src=legacy_folder / f_data["src"],
+                rel_legacy=f_data["src"],
+                sha1=f_data["sha1"],
+                size=f_data["size"],
+                is_json=f_data["src"].endswith(".json"),
+                recipe_stem=None,
+                version_letter=None,
+            )
+            nf = MG.NewFile(
+                dst=new_folder / f_data["dst"],
+                rel_new=f_data["dst"],
+                sha1=f_data["sha1"],
+                size=f_data["size"],
+                version_dir="",
+                kind="",
+            )
+            cp.files.append((lf, nf))
+        cp.orphans = [MG.LegacyFile(
+            src=legacy_folder / o, rel_legacy=o, sha1="", size=0, is_json=False
+        ) for o in cp_data["orphans"]]
+        cp.warnings = cp_data.get("warnings", [])
+        cp.errors = cp_data.get("errors", [])
+        plan.clips.append(cp)
+        plan.total_legacy_files += len(cp.files)
+        plan.total_new_files += len(cp.files)
+        plan.total_orphans += len(cp.orphans)
+    return plan
+
+
+def cmd_cortes_migrate(a) -> None:
+    """Migra clipes do layout legado (C##) para o novo (NNN Título).
+
+    Dry-run obrigatório (padrão). Aplicação só com --apply --confirm <sha1_do_plano>.
+    --rollback <timestamp> para desfazer. --check conta pastas legadas.
+    """
+    c = Campaign.find(a.campaign)
+
+    # --check: só conta pastas legadas
+    if a.check:
+        count = MG.count_legacy_clips(c)
+        print(f"{c.name}: {count} pasta(s) legada(s) em {c.cortes}")
+        return {"campaign": c.name, "legacy_clips": count}
+
+    # --rollback: desfaz migração anterior
+    if a.rollback:
+        ts = a.rollback.strip()
+        if not re.fullmatch(r"\d{8}-\d{6}", ts):
+            raise SystemExit(f"--rollback espera timestamp no formato YYYYMMDD-HHMMSS, recebeu {ts!r}")
+        result = MG.rollback_migration(c, ts)
+        print(f"Rollback de {ts}: {result}")
+        return result
+
+    # --apply: carrega o plano mais recente salvo
+    if a.apply:
+        plan = _load_latest_plan(c)
+        print(f"\n=== CARREGANDO PLANO SALVO: {c.name} ===")
+        print(f"Timestamp: {plan.timestamp}")
+        print(f"Plano SHA1: {plan.plan_sha1}")
+        print(f"Clipes a migrar: {len(plan.clips)}")
+
+        if not a.confirm:
+            raise SystemExit("--apply requer --confirm <sha1_do_plano> (o SHA1 de 8 chars mostrado acima)")
+        if a.confirm != plan.plan_sha1:
+            raise SystemExit(f"--confirm {a.confirm!r} não confere com o plano salvo ({plan.plan_sha1}).")
+
+        # Executa migração
+        print("\n=== EXECUTANDO MIGRAÇÃO ===")
+        result = MG.execute_migration(c, plan, plan.timestamp, apply=True)
+
+        print(f"\nClipes processados: {result['clips_processed']}")
+        print(f"Arquivos movidos: {result['files_moved']}")
+        print(f"JSONs reescritos: {result['files_rewritten']}")
+        print(f"Órfãos movidos: {result['orphans_moved']}")
+        if result['errors']:
+            print(f"Erros: {len(result['errors'])}")
+            for e in result['errors']:
+                print(f"  {e}")
+        if result['warnings']:
+            print(f"Avisos: {len(result['warnings'])}")
+            for w in result['warnings']:
+                print(f"  {w}")
+
+        print(f"\nDiário: {c.interno / 'migracoes' / plan.timestamp / 'diario.jsonl'}")
+        print(f"Originais de JSONs reescritos: {c.interno / 'migracoes' / plan.timestamp / 'originais'}")
+
+        return {"applied": True, "result": result, "diary": str(c.interno / "migracoes" / plan.timestamp / "diario.jsonl")}
+
+    # Dry-run / plano (padrão)
+    clip_ref = a.clip.strip() if a.clip else None
+    plan = MG.build_migration_plan(c, clip_ref)
+
+    # Mostra o plano
+    print(f"\n=== PLANO DE MIGRAÇÃO: {c.name} ===")
+    print(f"Timestamp: {plan.timestamp}")
+    print(f"Plano SHA1: {plan.plan_sha1}")
+    print(f"Clipes a migrar: {len(plan.clips)}")
+    print(f"Arquivos legados: {plan.total_legacy_files}")
+    print(f"Arquivos novos: {plan.total_new_files}")
+    print(f"Órfãos: {plan.total_orphans}")
+    print()
+
+    for cp in plan.clips:
+        print(f"  C{cp.legacy_number:02d} -> {cp.new_folder.name} ({len(cp.files)} arquivos, {len(cp.orphans)} órfãos)")
+        if a.verbose:
+            for lf, nf in cp.files:
+                print(f"    {lf.rel_legacy} -> {nf.rel_new} [{lf.sha1[:8]}]")
+            for lf in cp.orphans:
+                print(f"    [ÓRFÃO] {lf.rel_legacy} -> _nao-classificados/")
+        if cp.warnings:
+            for w in cp.warnings:
+                print(f"    AVISO: {w}")
+        if cp.errors:
+            for e in cp.errors:
+                print(f"    ERRO: {e}")
+
+    # Verifica tracking.md
+    tracking_refs = MG.check_tracking_md(c, plan)
+    if tracking_refs:
+        print(f"\n  tracking.md contém referências a pastas legadas que serão migradas:")
+        for ref in tracking_refs:
+            print(f"    {ref}")
+        print("  (Reescrita de tracking.md requer confirmação separada)")
+
+    # Salva plano para referência
+    plan_dir = c.interno / "migracoes" / plan.timestamp
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    plan_file = plan_dir / "plano.json"
+    from core.atomicio import write_json
+    write_json(plan_file, {
+        "campaign": plan.campaign,
+        "timestamp": plan.timestamp,
+        "plan_sha1": plan.plan_sha1,
+        "clips": [
+            {
+                "legacy_number": cp.legacy_number,
+                "new_number": cp.new_number,
+                "new_title": cp.new_title,
+                "legacy_folder": str(cp.legacy_folder),
+                "new_folder": str(cp.new_folder),
+                "files": [
+                    {"src": lf.rel_legacy, "dst": nf.rel_new, "sha1": lf.sha1, "size": lf.size}
+                    for lf, nf in cp.files
+                ],
+                "orphans": [lf.rel_legacy for lf in cp.orphans],
+                "warnings": cp.warnings,
+                "errors": cp.errors,
+            }
+            for cp in plan.clips
+        ],
+    }, indent=1)
+    print(f"\nPlano salvo em: {plan_file}")
+
+    print("\n[DRY-RUN] Nenhuma alteração foi feita. Use --apply --confirm <sha1> para executar.")
+    return {"dry_run": True, "plan_sha1": plan.plan_sha1, "plan_file": str(plan_file)}
 
 
 def register(sub) -> None:
@@ -524,3 +707,12 @@ def register(sub) -> None:
     g.add_argument("--new-title", default="", help="novo título para a pasta")
     g.add_argument("--from-title", action="store_true", help="usa clip.json.title como novo título")
     sp.add_argument("--update-tracking", action="store_true", help="atualiza tracking.md se houver referência à pasta antiga (pede confirmação)")
+
+    sp = sub.add_parser("cortes-migrate", help="migra clipes do layout legado (C##) para novo (NNN Título)")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_cortes_migrate)
+    sp.add_argument("--clip", default="", help="id de um clipe específico (ex.: C01); omitido = todos")
+    sp.add_argument("--apply", action="store_true", help="aplica a migração (padrão: dry-run)")
+    sp.add_argument("--confirm", default="", help="SHA1 do plano (8 chars) para confirmar --apply")
+    sp.add_argument("--rollback", default="", help="timestamp da migração para desfazer (YYYYMMDD-HHMMSS)")
+    sp.add_argument("--check", action="store_true", help="só conta pastas legadas na campanha")
+    sp.add_argument("--verbose", action="store_true", help="mostra mapeamento arquivo a arquivo no dry-run")
