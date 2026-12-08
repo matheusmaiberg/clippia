@@ -18,6 +18,19 @@ SFX_SYNTH_NAMES = {
     "marker", "flutter", "whoosh_curto", "whoosh_longo",
 }
 
+# Nivel do achado fx_som_desconhecido. D13: passa a ERRO no gate da F7 quando a
+# varredura G4.4 der 0 desconhecidos em todas as campanhas (ja verificado: 0).
+# Default ERRO. Ajustar com som_cue.som_desconhecido_nivel("AVISO") se necessario.
+SOM_DESCONHECIDO_NIVEL = "ERRO"
+
+
+def som_desconhecido_nivel(nivel: str | None = None) -> str:
+    """Devolve (e, se fornecido, define) o nivel do achado fx_som_desconhecido."""
+    global SOM_DESCONHECIDO_NIVEL
+    if nivel is not None:
+        SOM_DESCONHECIDO_NIVEL = nivel
+    return SOM_DESCONHECIDO_NIVEL
+
 
 def _som_conhecido(sound: str, assets: EffectContext) -> bool:
     """Verifica se o som e valido (sintetizado conhecido ou asset resolvido em ctx.assets)."""
@@ -41,7 +54,8 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     """
     sound = params["sound"]
 
-    # Som desconhecido -> AVISO fx_som_desconhecido (sem filtro, grafo segue)
+    # Som desconhecido -> achado fx_som_desconhecido (sem filtro, grafo segue).
+    # Nivel: ERRO se D13 ativa (varredura G4.4 = 0), senão AVISO.
     if not _som_conhecido(sound, ctx.assets):
         return FxOut(
             filters=[],
@@ -51,7 +65,7 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
             events=[],
             findings=[
                 {
-                    "nivel": "AVISO",
+                    "nivel": som_desconhecido_nivel(),
                     "msg": f"som nao encontrado: {sound}",
                     "campo": "sound",
                     "codigo": "fx_som_desconhecido",
@@ -73,7 +87,7 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
             events=[],
             findings=[
                 {
-                    "nivel": "AVISO",
+                    "nivel": som_desconhecido_nivel(),
                     "msg": f"som nao resolvido: {sound}",
                     "campo": "sound",
                     "codigo": "fx_som_desconhecido",
