@@ -21,12 +21,12 @@
     "index",
     "explain-order",
     "eval-effect",
+    "eval-effects",
     "scan-sounds",
     "gatilhos-draft",
     "gatilhos-approve",
     "gatilhos-show",
-    "swarm-fx",
-    "eval-effects"
+    "swarm-fx"
   ],
   "entradas_adicionais_f9": [
     "<campanha>/documentos/gatilhos.yaml (aprovado pelo usuário; nunca em app/)",

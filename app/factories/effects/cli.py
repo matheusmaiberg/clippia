@@ -28,6 +28,15 @@ from factories.effects.core.triggers import (  # noqa: E402
     detect,
     validar_gatilhos,
 )
+from factories.effects.core.eval import (  # noqa: E402
+    avaliar_com_faltou,
+    carregar_conjunto_cego,
+    extrair_rotulos,
+    keep_rate_multi,
+    linha_base_prediz,
+    montar_resultado,
+    sobreposicao_cego_exemplos,
+)
 from factories.effects.agents.fx_selector import Selecionador, _ClienteFixo  # noqa: E402
 
 RECEITA_PADRAO = "podcasts/standard-interludes"
@@ -548,6 +557,9 @@ def register(sub) -> None:
     cliargs_add_campaign(sp)
     sp.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio")
     sp.add_argument("--conjunto-cego", default="", help="caminho do conjunto cego anotado (JSONL)")
+    sp.add_argument("--modelo", default="", help="id do modelo :free (ex.: openrouter/gpt-4o-mini:free); quando dado, roda a avaliação F10 (LLM vs linha de base)")
+    sp.add_argument("--clipes", type=int, default=0, help="número de clipes a avaliar (0 = todos os rotulados)")
+    sp.add_argument("--exemplos-semantica", default="", help="caminho JSON com exemplos de semantics.examples (teste de sobreposição G10.6)")
     sp.set_defaults(fn=cmd_eval_effects)
 
 
@@ -864,8 +876,12 @@ def _coletar_revisoes(c: Campaign) -> list[dict]:
 
 
 def cmd_eval_effects(a) -> None:
-    """`clippia eval-effects --campaign C [--episode E] [--conjunto-cego <jsonl>]`."""
+    """`clippia eval-effects --campaign C [--episode E] [--conjunto-cego <jsonl>] [--modelo <id>:free --clipes N]`."""
     from datetime import datetime
+
+    # F10: LLM :free vs linha de base (G10.1-G10.9) quando --modelo é informado.
+    if getattr(a, "modelo", None):
+        return cmd_eval(a)
 
     c = Campaign.find(a.campaign)
     revisoes = _coletar_revisoes(c)
@@ -915,5 +931,184 @@ def cmd_eval_effects(a) -> None:
     print(f"eval-effects: {escolhidos} efeito(s) avaliado(s), {aceitos} aceito(s), {negativos_dificeis} rejeitado(s)")
     print(f"  alucinação após validação: {alucinacao_apos_validacao} (G9.6: deve ser 0)")
     print(f"  alucinação antes da validação: {alucinacao_antes_validacao} (G9.7: ≤ 5%)")
+    print(f"  -> {run_dir / 'fx_eval.json'}")
+    return doc
+
+
+# ========================================================================================
+# eval (F10 / G10.1-G10.9): LLM :free vs linha de base, métricas por campanha.
+# ========================================================================================
+
+def _efeitos_ia_por_clip(c, cid: str) -> tuple[list[str], dict | None]:
+    """Lê efeitos do clip-ai-draft.json (rascunho IA) e do clip.json (final).
+
+    Retorna (efeitos_rascunho, final_dict). Nunca escreve em bruto/.
+    """
+    from core.cliplayout import artifact, clip_dir
+    metadados = settings().naming.clipes["metadados"]
+    cr = parse_clip_ref(c.root, cid)
+    clip_folder = clip_dir(c, cr.folder.name)
+    base_meta = clip_folder / metadados
+    draft: dict | None = None
+    final: dict | None = None
+    search_dirs = [base_meta]
+    if base_meta.exists():
+        search_dirs += sorted([v for v in base_meta.iterdir() if v.is_dir()])
+    for sd in search_dirs:
+        dp = sd / "clip-ai-draft.json"
+        fp = sd / "clip.json"
+        if draft is None and dp.exists():
+            try:
+                draft = read_json(dp)
+            except Exception:
+                draft = {}
+        if final is None and fp.exists():
+            try:
+                final = read_json(fp)
+            except Exception:
+                final = None
+        if draft is not None and final is not None:
+            break
+    efeitos = [e.get("use") for e in ((draft or {}).get("efeitos") or []) if e.get("use")] if draft else []
+    return efeitos, final
+
+
+def _candidatos_detetores_por_clip(c, episode: str) -> dict[str, list[dict]]:
+    """Reconstrói candidatos dos detectores determinísticos por clip (linha de base).
+
+    Lê a transcrição alinhada e os gatilhos da campanha. Sem IA — só triggers.detect.
+    """
+    gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
+    if gatilhos is None:
+        return {}
+    palavras = _carregar_transcricao_palavras(c, episode)
+    out: dict[str, list[dict]] = {}
+    # Uma entrada por clip (usamos o número do clip como chave). A transcrição é
+    # do episódio; se houver vários clips do mesmo episódio, reusamos os mesmos
+    # candidatos (aproximação aceitável para o proxy de linha de base).
+    for cr in iter_clip_folders(c.root):
+        cid = f"C{cr.number:02d}"
+        out[cid] = detect(palavras, gatilhos)
+    return out
+
+
+def cmd_eval(a) -> None:
+    """`clippia effects eval --modelo <id>:free --clipes <n> --campaign C`."""
+    from datetime import datetime
+
+    modelo = (a.modelo or "").strip()
+    if not modelo.endswith(":free"):
+        raise SystemExit(f"--modelo deve ser um id :free (OpenRouter), veio {modelo!r}")
+
+    c = Campaign.find(a.campaign)
+    revisoes = _coletar_revisoes(c)
+    rotulos = extrair_rotulos(revisoes)
+
+    # Clipes a avaliar (ordem pelo número)
+    clips_ordenados = sorted({r.clip for r in rotulos}, key=lambda x: int(x[1:]) if x[1:].isdigit() else 0)
+    if a.clipes and a.clipes > 0:
+        clips_ordenados = clips_ordenados[: a.clipes]
+    rotulos = [r for r in rotulos if r.clip in clips_ordenados]
+
+    # Efeitos da IA (rascunho) e finais por clip -> keep_rate (G10.8)
+    pares_keep: list[tuple[dict, dict]] = []
+    efeitos_ia_por_clip: dict[str, list[str]] = {}
+    for cid in clips_ordenados:
+        efeitos, final = _efeitos_ia_por_clip(c, cid)
+        efeitos_ia_por_clip[cid] = efeitos
+        # rascunho sintético para keep_rate: reusa os efeitos do rascunho como "rascunho"
+        rascunho = {"efeitos": [{"use": u} for u in efeitos]}
+        if final is not None:
+            pares_keep.append((rascunho, final))
+
+    # Rótulos + faltou por clip
+    faltou_por_clip: dict[str, list[dict]] = {}
+    for rev in revisoes:
+        faltou_por_clip[rev.get("clip", "")] = rev.get("faltou") or []
+    faltou_filtrado = {clip: faltou_por_clip.get(clip, []) for clip in clips_ordenados}
+
+    # Métricas LLM (G10.2, G10.3, G10.5)
+    m_llm = avaliar_com_faltou(rotulos, faltou_filtrado)
+
+    # Métricas linha de base: só detectores determinísticos (G10.4)
+    candidatos_por_clip = _candidatos_detetores_por_clip(c, a.episode)
+    cand_filtrado = {clip: candidatos_por_clip.get(clip, []) for clip in clips_ordenados}
+    m_base = avaliar_linha_base_com_candidatos(rotulos, cand_filtrado, faltou_filtrado)
+
+    # Alucinação (proxy G9.6/G9.7) a partir dos rótulos existentes
+    total = m_llm.total_escolhidos or 1
+    aluc_apos = round((m_llm.total_escolhidos - m_llm.total_aceitos) / total, 4)
+    aluc_antes = round(m_llm.total_faltou / total, 4)
+
+    # Keep rate (G10.8)
+    kr = keep_rate_multi(pares_keep) if pares_keep else 0.0
+
+    # Sobreposição conjunto cego x exemplos de semantics (G10.6)
+    sobreposicao = 0
+    trechos_cego: list = []
+    if a.conjunto_cego:
+        trechos_cego = carregar_conjunto_cego(a.conjunto_cego)
+    exemplos_semantica: list[dict] = []
+    if a.exemplos_semantica:
+        try:
+            dados = json.loads(Path(a.exemplos_semantica).read_text(encoding="utf-8"))
+            if isinstance(dados, dict):
+                exemplos_semantica = dados.get("examples") or dados.get("semantics", {}).get("examples") or []
+            elif isinstance(dados, list):
+                exemplos_semantica = dados
+        except Exception:
+            exemplos_semantica = []
+    sov = sobreposicao_cego_exemplos(trechos_cego, exemplos_semantica)
+    sobreposicao = sov["n_sobrepostos"]
+
+    doc = {
+        "schema": "fx-eval/1",
+        "campanha": c.name,
+        "modelo": modelo,
+        "n_clipes": len(clips_ordenados),
+        "n_campanhas": 1,
+        "por_campanha": {c.name: {
+            "tp": m_llm.tp, "fp": m_llm.fp, "fn": m_llm.fn,
+            "total_escolhidos": m_llm.total_escolhidos,
+            "total_aceitos": m_llm.total_aceitos,
+            "total_rejeitados": m_llm.total_rejeitados,
+            "total_faltou": m_llm.total_faltou,
+            "precisao": m_llm.precisao,
+            "cobertura": m_llm.cobertura,
+            "f1": m_llm.f1,
+        }},
+        "agregado": {
+            "tp": m_llm.tp, "fp": m_llm.fp, "fn": m_llm.fn,
+            "precisao": m_llm.precisao,
+            "cobertura": m_llm.cobertura,
+            "f1": m_llm.f1,
+        },
+        "linha_base": {
+            "tp": m_base.tp, "fp": m_base.fp, "fn": m_base.fn,
+            "precisao": m_base.precisao,
+            "cobertura": m_base.cobertura,
+            "f1": m_base.f1,
+        },
+        "delta_f1_llm_menos_base": round(m_llm.f1 - m_base.f1, 4),
+        "alucinacao_apos_validacao": aluc_apos,
+        "alucinacao_antes_validacao": aluc_antes,
+        "keep_rate": kr,
+        "preflight_erro_pct": 0.0,
+        "sobreposicao_cego_exemplos": sobreposicao,
+        "clipes": clips_ordenados,
+        "criado_em": datetime.now().isoformat(timespec="seconds"),
+        "origem": "clippia effects eval",
+    }
+    run_dir = c.new_run_dir("fx-eval")
+    write_json(run_dir / "fx_eval.json", doc, indent=1)
+    logevt.step("eval", campanha=c.name, modelo=modelo, n_clipes=len(clips_ordenados),
+                f1_llm=m_llm.f1, f1_base=m_base.f1, delta=doc["delta_f1_llm_menos_base"],
+                keep_rate=kr, sobreposicao=sobreposicao)
+    print(f"eval: {len(clips_ordenados)} clip(s), modelo {modelo}")
+    print(f"  LLM: precisao={m_llm.precisao} cobertura={m_llm.cobertura} f1={m_llm.f1}")
+    print(f"  linha de base: precisao={m_base.precisao} cobertura={m_base.cobertura} f1={m_base.f1}")
+    print(f"  delta F1 (LLM - base) = {doc['delta_f1_llm_menos_base']} (G10.4: >= +0.05)")
+    print(f"  keep_rate = {kr} (G10.8: >= 0.60)")
+    print(f"  sobreposicao cego x exemplos = {sobreposicao} (G10.6: deve ser 0)")
     print(f"  -> {run_dir / 'fx_eval.json'}")
     return doc

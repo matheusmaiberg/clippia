@@ -37,6 +37,11 @@ DETECTORES = (
 UNIDADES_COMUM = {"kg", "lbs", "lb", "cm", "m", "s", "rounds", "round", "anos", "ano", "milhas", "mph", "kmh", "km/h"}
 
 
+def detectores_disponiveis() -> list[str]:
+    """Tipos de detector determinísticos (vocabulário fechado de triggers.py)."""
+    return list(DETECTORES)
+
+
 def _tok(s: str) -> list[str]:
     """Tokens minúsculos sem pontuação (mesma regra de people.tok, sem importar edit)."""
     out: list[str] = []
