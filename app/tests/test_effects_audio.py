@@ -119,9 +119,9 @@ class TestBedDucked(unittest.TestCase):
         self.assertIn("atrim=start=3.000", out.filters[0])
         self.assertIn("volume=0.251", out.filters[0])   # -12 dB -> linear
         self.assertIn("afade=t=in:st=0:d=1.0", out.filters[0])
-        self.assertIn("sidechaincompress=threshold=0.02:ratio=10", out.filters[1])
-        self.assertIn("attack=0.150", out.filters[1])
-        self.assertIn("release=0.300", out.filters[1])
+        self.assertIn("sidechaincompress=threshold=0.354813:ratio=10", out.filters[1])   # duck_db=-9 dB -> linear
+        self.assertIn("attack=150.000", out.filters[1])                                    # 0.15 s -> 150 ms
+        self.assertIn("release=300.000", out.filters[1])                                   # 0.3 s -> 300 ms
         self.assertEqual(out.inputs, [["-i", "sons/bed.mp3"]])
 
 

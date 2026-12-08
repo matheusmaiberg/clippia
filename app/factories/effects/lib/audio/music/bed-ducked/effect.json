@@ -19,7 +19,7 @@
       "type": "float",
       "minimum": 0,
       "x-tempo": "final",
-      "description": "inicio da trilha no v\u00eddeo FINAL (segundos)"
+      "description": "inicio da trilha no vídeo FINAL (segundos). Dominio final (não PRE): já está no domínio do slot A30, sem conversão de speed/offset de pré-domínio."
     },
     "gain_db": {
       "type": "float",

@@ -61,8 +61,13 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     st_out = max(final_dur - fade, start_s)
 
     start_f = ctx.fmt.fmt("start_s", start_s)
-    attack_f = ctx.fmt.fmt("attack_s", attack_s)
-    release_f = ctx.fmt.fmt("release_s", release_s)
+    # attack/release em segundos -> ms para o sidechaincompress
+    attack_ms = round(attack_s * 1000)
+    release_ms = round(release_s * 1000)
+    attack_f = ctx.fmt.fmt("attack_s", attack_ms)
+    release_f = ctx.fmt.fmt("release_s", release_ms)
+    # duck_db (dB) -> amplitude linear para o threshold do sidechaincompress
+    threshold_f = ctx.fmt.fmt("duck_db", 10 ** (duck_db / 20.0))
     st_out_f = ctx.fmt.fmt("start_s", st_out) if isinstance(st_out, float) else f"{st_out:.3f}"
 
     # Filtro da trilha: atrim + volume + fade in/out
@@ -73,7 +78,7 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
 
     # Sidechain: voz+sfx (entrada upstream) abaixa a trilha quando fala
     sidechain = (
-        f"sidechaincompress=threshold=0.02:ratio=10:"
+        f"sidechaincompress=threshold={threshold_f}:ratio=10:"
         f"attack={attack_f}:release={release_f}:makeup=1"
     )
 
