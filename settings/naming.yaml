@@ -7,12 +7,23 @@ fontes:
 
 # Clipes gerados em <campanha>/cortes/.
 clipes:
-  prefixo: "C"             # C01, C02, ...
-  metadados: "_fontes"     # JSONs de origem do clipe, dentro de cortes/<id>/
-  assets: "assets"         # B-rolls baixados para o clipe, dentro de cortes/<id>/
-  manifesto: "_manifest"   # sidecars (.meta.json) e folhas de quadros dos assets, dentro de cortes/<id>/assets/: a pasta assets/ fica só com os vídeos
+  prefixo: "C"                 # C01, C02, ... (layout legado)
+  metadados: "_fontes"         # JSONs de origem do clipe, dentro de cortes/<id>/
+  assets: "assets"             # B-rolls baixados para o clipe, dentro de cortes/<id>/
+  manifesto: "_manifest"       # sidecars (.meta.json) e folhas de quadros dos assets, dentro de cortes/<id>/assets/
+  # Layout novo (NNN Título):
+  pasta: "{num:03d} {titulo}"   # formato da pasta (SEM hífen)
+  titulo_max: 60               # máx. caracteres do título na pasta
+  caminho_max: 240             # máx. caracteres do caminho completo (raiz mais longa + pasta + arquivo)
+  nao_classificados: "zzz_unclassified"  # pasta para clipes sem número (não deve acontecer)
+  versao_arquivos: true        # se true, versões vão em _fontes/<v>/ (layout novo)
+
+# Nomes de artefatos (layout novo) — fixos, não configuráveis.
+# <receita>.mp4, <receita>.md, post.md, clip.json, recipe.json, filter.txt,
+# filter.final.txt, loudnorm.json, loudnorm.measured.json, track.json, saida.json,
+# preflight.md, review.json, score.json
 
 # Arquivos em <campanha>/documentos/.
 documentos:
   regras: "REGRAS.md"
-  fontes: "fontes.yaml"    # declara as lives; --episode é obrigatório com 2+ entradas
+  fontes: "fontes.yaml"        # declara as lives; --episode é obrigatório com 2+ entradas

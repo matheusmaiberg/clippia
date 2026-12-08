@@ -7,6 +7,8 @@ roots:
   saida: "C:/Users/mathe/Videos/Cortes"
   # Campanhas antigas. Somente leitura; mantido para não quebrar trabalho existente.
   legado: "content"
+  # Biblioteca global de assets (fora de campanhas). Opcional.
+  biblioteca: ""
 
 # Pastas visíveis ao usuário dentro de <raiz>/<influenciador>/<campanha>/.
 pastas:
@@ -14,6 +16,7 @@ pastas:
   cortes: "cortes"            # ÚNICO destino de clipes gerados (não existe cuts/ nem clips/)
   transcricao: "transcricao"  # texto com tempo, consultado pelo usuário
   documentos: "documentos"    # REGRAS.md, fontes.yaml
+  assets: "assets"            # B-rolls baixados para o clipe, dentro de cortes/<id>/
 
 # Estado interno e regenerável: fica escondido, fora da visão do usuário.
 interno: ".clippia"
