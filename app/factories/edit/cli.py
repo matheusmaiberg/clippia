@@ -17,6 +17,7 @@ from core.units_index import units_for
 from core.cliplayout import parse_clip_ref, clip_dir, layout_of, scan_clips, iter_clip_folders
 from factories import stages  # noqa: F401  (registra o estágio units, usado por units_for)
 from factories.edit import migrate as MG
+from . import review as RV
 from .helpers import _preflight, _score_clip
 
 
@@ -716,3 +717,19 @@ def register(sub) -> None:
     sp.add_argument("--rollback", default="", help="timestamp da migração para desfazer (YYYYMMDD-HHMMSS)")
     sp.add_argument("--check", action="store_true", help="só conta pastas legadas na campanha")
     sp.add_argument("--verbose", action="store_true", help="mostra mapeamento arquivo a arquivo no dry-run")
+
+    sp = sub.add_parser("clip-review", help="registra aprovação/rejeição de uma saída (somente usuário)")
+    add_campaign_args(sp)
+    sp.set_defaults(fn=RV.cmd_clip_review)
+    sp.add_argument("--clip", required=True, help="id do clipe (ex.: C01, 1, '001 Título')")
+    sp.add_argument("--saida", required=True, help="saída (ex.: simple-plus, simple-plus-a)")
+    sp.add_argument("--estado", required=True, choices=["aprovado", "rejeitado"], help="estado da saída")
+    sp.add_argument("--motivo", action="append", default=[], help="motivo de rejeição (obrigatório se --estado rejeitado)")
+    sp.add_argument("--nota", default="", help="nota livre (obrigatória com motivo 'outro')")
+    sp.add_argument(
+        "--fx", action="append", default=[], help="rótulo por efeito: fxNN=aceito ou fxNN=rejeitado:motivo"
+    )
+    sp.add_argument(
+        "--faltou", action="append", default=[], help="efeito faltante: unit:palavra:familia"
+    )
+    sp.add_argument("--reindex", action="store_true", help="regenera .clippia/avaliacao/revisoes.jsonl")
