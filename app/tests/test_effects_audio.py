@@ -78,22 +78,23 @@ class TestSfxCue(unittest.TestCase):
         self.assertIn("adelay=500|500|500", out.filters[0])
         self.assertIn("volume=1", out.filters[0])
 
-    def test_som_desconhecido_aviso(self):
-        """G4.3: som desconhecido -> AVISO fx_som_desconhecido (nao ERRO)."""
+    def test_som_desconhecido_erro(self):
+        """D13 (apos varredura G4.4 = 0): som desconhecido -> ERRO fx_som_desconhecido."""
         out = self.eff.build({"sound": "synth:inexistente", "at": 1.0}, self._ctx())
         self.assertEqual(out.filters, [])
         self.assertEqual(out.inputs, [])
         self.assertEqual(len(out.findings), 1)
         f = out.findings[0]
-        self.assertEqual(f["nivel"], "AVISO")
+        self.assertEqual(f["nivel"], "ERRO")
         self.assertEqual(f["codigo"], "fx_som_desconhecido")
         self.assertIn("synth:inexistente", f["msg"])
 
-    def test_asset_nao_resolvido_aviso(self):
+    def test_asset_nao_resolvido_erro(self):
+        """D13: som nao resolvido -> ERRO fx_som_desconhecido."""
         out = self.eff.build({"sound": "asset:abc123", "at": 1.0}, self._ctx())
         self.assertEqual(out.filters, [])
         f = out.findings[0]
-        self.assertEqual(f["nivel"], "AVISO")
+        self.assertEqual(f["nivel"], "ERRO")
         self.assertEqual(f["codigo"], "fx_som_desconhecido")
 
 

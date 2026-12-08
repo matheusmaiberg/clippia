@@ -19,7 +19,8 @@ COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind
                     "llm-models-refresh", "llm-ping", "prompts-check", "llm-budget", "llm-task-smoke",
                     "swarm-run", "swarm-status", "swarm-approve", "swarm-visual", "swarm-benchmark", "swarm-visual-plan", "swarm-make", "swarm-post", "swarm-interludes", "swarm-doctor",
                     "doctor", "status", "runs", "clip-audit", "faces", "post-seo", "clip-rename", "cortes-migrate",
-                    "campaign-tracking", "swarm"}
+                    "campaign-tracking", "swarm",
+                    "list", "show", "validate-effect", "index", "explain-order", "eval-effect", "scan-sounds"}
 
 
 def doc(nome, comandos):
