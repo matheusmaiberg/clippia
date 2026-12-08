@@ -23,6 +23,7 @@
     "recipe",
     "clip-score",
     "post-seo",
-    "clip-rename"
+    "clip-rename",
+    "cortes-migrate"
   ]
 }
