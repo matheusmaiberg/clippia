@@ -143,3 +143,137 @@ def usable(it: dict) -> list[str]:
     if it["tipo"] in ("gifs", "imagens") and it.get("contem_logo") is not False:
         why.append("logo não verificado" if it.get("contem_logo") is None else "contém logo (só o logo da campanha/`CampaignPolicy` é permitido)")
     return why
+
+
+# --- P2: assets-index e assets-scan para sons ---
+
+def scan_media_use_sounds(media_use_root: Path) -> list[dict]:
+    """Importa sons do media-use (19 sons do Pixabay) para a biblioteca global.
+    Retorna lista de itens para adicionar ao manifesto.
+    Cada item: fonte=media-use/Pixabay, licenca=livre, ia_gerado=null (até revisão manual)."""
+    from core.hashing import sha1_file
+    from core.atomicio import read_json
+    
+    manifest_path = media_use_root / "audio" / "assets" / "sfx" / "manifest.json"
+    if not manifest_path.exists():
+        raise SystemExit(f"manifesto do media-use não encontrado: {manifest_path}")
+    
+    media_manifest = read_json(manifest_path)
+    sounds = media_manifest.get("sounds", [])
+    
+    items = []
+    for s in sounds:
+        # Encontrar o arquivo real
+        rel_path = s.get("path", "")
+        if not rel_path:
+            continue
+        abs_path = media_use_root / rel_path
+        if not abs_path.exists():
+            # Tentar caminho relativo ao manifest.json
+            abs_path = manifest_path.parent / rel_path
+        if not abs_path.exists():
+            print(f"  aviso: arquivo não encontrado: {rel_path}")
+            continue
+        
+        sha1 = sha1_file(abs_path)
+        items.append({
+            "id": sha1,
+            "tipo": "sons",
+            "tags": ["media-use", "pixabay", s.get("name", "")],
+            "licenca": "livre",
+            "ia_gerado": None,  # bloqueia até revisão manual via assets-check
+            "contem_logo": False,
+            "fonte": "media-use/Pixabay",
+            "notas": s.get("description", ""),
+            "adicionado": datetime.now().isoformat(timespec="seconds"),
+            "path": f"sons/media-use/{abs_path.name}",
+            "nome": abs_path.name,
+            "ext": abs_path.suffix.lower(),
+            "bytes": abs_path.stat().st_size,
+            "mtime_ns": abs_path.stat().st_mtime_ns,
+            "s3_key": s3_key("sons", sha1, abs_path.suffix.lower()),
+            "ausente": False,
+        })
+    return items
+
+
+def scan_synthesized_sounds(sfx_bus_module) -> list[dict]:
+    """Importa sons sintetizados do sfx_bus.LIB/DB para a biblioteca global.
+    Cada item: synth:<nome>, licenca=propria, ia_gerado=false."""
+    from core.hashing import sha1_file
+    from pathlib import Path
+    import tempfile
+    
+    # O sfx_bus já tem a função synth_library que gera os arquivos
+    # Vamos usar um diretório temporário para gerar e calcular SHA1
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir)
+        lib = sfx_bus_module.synth_library(tmp_path)
+        
+        items = []
+        for name, f in lib.items():
+            sha1 = sha1_file(f)
+            items.append({
+                "id": sha1,
+                "tipo": "sons",
+                "tags": ["sintetizado", "ffmpeg", name],
+                "licenca": "propria",
+                "ia_gerado": False,
+                "contem_logo": False,
+                "fonte": f"synth:{name}",
+                "notas": f"Som sintetizado via ffmpeg lavfi: {sfx_bus_module.LIB[name]}",
+                "adicionado": datetime.now().isoformat(timespec="seconds"),
+                "path": f"sons/sintetizados/{name}.wav",
+                "nome": f"{name}.wav",
+                "ext": ".wav",
+                "bytes": f.stat().st_size,
+                "mtime_ns": f.stat().st_mtime_ns,
+                "s3_key": s3_key("sons", sha1, ".wav"),
+                "ausente": False,
+            })
+        return items
+
+
+def assets_index(campaign_root: Path) -> dict:
+    """Gera/atualiza manifesto.json por episódio em assets/<ep>/_manifest/manifesto.json
+    e lista duplicatas por sha1 (mesmo arquivo em episódios diferentes)."""
+    from core.settings import load as settings
+    from core.cliplayout import episode_manifest_dir
+    
+    s = settings()
+    assets_root = campaign_root / s.paths.pastas["assets"]
+    if not assets_root.exists():
+        return {"episodios": {}, "duplicatas": []}
+    
+    # Coletar todos os assets por SHA1
+    sha1_to_eps = {}
+    episodios = {}
+    
+    for ep_dir in assets_root.iterdir():
+        if not ep_dir.is_dir():
+            continue
+        episode = ep_dir.name
+        manifest_dir = episode_manifest_dir(campaign_root, episode)
+        manifest_path = manifest_dir / "manifesto.json"
+        
+        if manifest_path.exists():
+            import json
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        else:
+            manifest = {"schema": "episode-assets/1", "episode": episode, "itens": {}}
+        
+        # Indexar por SHA1
+        for sha1, item in manifest.get("itens", {}).items():
+            if sha1 not in sha1_to_eps:
+                sha1_to_eps[sha1] = []
+            sha1_to_eps[sha1].append(episode)
+        
+        episodios[episode] = manifest
+    
+    # Encontrar duplicatas
+    duplicatas = []
+    for sha1, eps in sha1_to_eps.items():
+        if len(eps) > 1:
+            duplicatas.append({"sha1": sha1, "episodios": eps})
+    
+    return {"episodios": episodios, "duplicatas": duplicatas}

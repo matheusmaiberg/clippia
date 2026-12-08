@@ -17,6 +17,7 @@
     "assets-scan",
     "assets-check",
     "assets-find",
-    "assets-fetch"
+    "assets-fetch",
+    "assets-index"
   ]
 }

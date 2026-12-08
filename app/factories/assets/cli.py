@@ -1,10 +1,12 @@
-"""Comandos da factory assets: assets-scan, assets-check, assets-find, assets-fetch (biblioteca global de elementos em content/assets/)."""
+"""Comandos da factory assets: assets-scan, assets-check, assets-find, assets-fetch, assets-index (biblioteca global de elementos em content/assets/)."""
 from __future__ import annotations
 
 from pathlib import Path
 
-from core.paths import ASSETS_ROOT
+from core.paths import ASSETS_ROOT, PROJECT_ROOT
+from core.settings import load as settings
 from . import manifest as assets_manifest
+from . import meta as assets_meta
 
 
 def _subdir(value: str, flag: str) -> Path:
@@ -21,12 +23,47 @@ def _subdir(value: str, flag: str) -> Path:
 
 
 def cmd_assets_scan(a) -> None:
+    """Scan da biblioteca global content/assets/ + importação opcional de sons do media-use e sons sintetizados."""
+    # Scan normal da biblioteca
     r = assets_manifest.scan(ASSETS_ROOT, do_probe=not a.no_probe)
     print(f"assets: {r['total']} itens | novos {len(r['novos'])}, movidos {len(r['movidos'])}, ausentes {len(r['ausentes'])}, "
           f"duplicados {len(r['duplicados'])}, ignorados {len(r['ignorados'])}, na _entrada {len(r['na_entrada'])}")
     for k in ("novos", "ausentes", "duplicados", "na_entrada"):
         for x in r[k][:20]:
             print(f"  {k}: {x}")
+    
+    # Importar sons do media-use se solicitado
+    if a.import_media_use:
+        media_use_root = PROJECT_ROOT.parent / ".claude" / "skills" / "media-use"
+        if not media_use_root.exists():
+            print("  media-use não encontrado em ~/.claude/skills/media-use")
+        else:
+            print("\n--- Importando sons do media-use (Pixabay) ---")
+            new_sounds = assets_manifest.scan_media_use_sounds(media_use_root)
+            itens = assets_manifest.load(ASSETS_ROOT)
+            added = 0
+            for s in new_sounds:
+                if s["id"] not in itens:
+                    itens[s["id"]] = s
+                    added += 1
+                    print(f"  + {s['nome']} (sha1: {s['id'][:12]})")
+            assets_manifest.save(ASSETS_ROOT, itens)
+            print(f"  {added} sons novos adicionados (licenca=livre, ia_gerado=null até revisão)")
+    
+    # Importar sons sintetizados se solicitado
+    if a.import_synth:
+        print("\n--- Importando sons sintetizados (sfx_bus) ---")
+        from factories.edit import sfx_bus
+        synth_sounds = assets_manifest.scan_synthesized_sounds(sfx_bus)
+        itens = assets_manifest.load(ASSETS_ROOT)
+        added = 0
+        for s in synth_sounds:
+            if s["id"] not in itens:
+                itens[s["id"]] = s
+                added += 1
+                print(f"  + {s['nome']} (sha1: {s['id'][:12]}, fonte: {s['fonte']})")
+        assets_manifest.save(ASSETS_ROOT, itens)
+        print(f"  {added} sons sintetizados adicionados (licenca=propria, ia_gerado=false)")
 
 
 def cmd_assets_check(a) -> None:
@@ -47,9 +84,8 @@ def cmd_assets_check(a) -> None:
 
 def cmd_assets_find(a) -> None:
     """Busca determinística por palavra-chave nos manifestos visuais (só imagens liberadas, a menos que --blocked)."""
-    from ..assets import meta
     itens = assets_manifest.load(ASSETS_ROOT)
-    res = meta.find(ASSETS_ROOT, itens, meta.terms(" ".join(a.q)), folder=a.folder, allow_blocked=a.blocked, limit=a.limit)
+    res = assets_meta.find(ASSETS_ROOT, itens, assets_meta.terms(" ".join(a.q)), folder=a.folder, allow_blocked=a.blocked, limit=a.limit)
     for sc, rel, m in res:
         v = m["visual"]
         print(f"  {sc:4.1f}  {rel}\n        {v['acao']}  [{', '.join(v['tags'][:6])}] foco=({v['foco']['x']},{v['foco']['y']})"
@@ -70,9 +106,39 @@ def cmd_assets_fetch(a) -> None:
     print(f"{len(got)} imagens novas em {dest} (com .meta.json; descrever o bloco 'visual' e rodar assets-scan)")
 
 
+def cmd_assets_index(a) -> None:
+    """Gera/atualiza manifesto.json por episódio em assets/<ep>/_manifest/manifesto.json e lista duplicatas por sha1."""
+    c_root = Path(a.campaign_root) if a.campaign_root else settings().paths.raiz_saida
+    # Se campaign_root não for absoluto, assumir que é relativo à raiz de saída
+    if not c_root.is_absolute():
+        c_root = settings().paths.raiz_saida / c_root
+    
+    if not c_root.exists():
+        raise SystemExit(f"raiz da campanha não encontrada: {c_root}")
+    
+    result = assets_manifest.assets_index(c_root)
+    
+    print(f"Campanha: {c_root}")
+    print(f"Episódios com manifesto: {len(result['episodios'])}")
+    for ep, manifest in result['episodios'].items():
+        count = len(manifest.get('itens', {}))
+        print(f"  {ep}: {count} assets")
+    
+    if result['duplicatas']:
+        print(f"\nDuplicatas (mesmo SHA1 em episódios diferentes): {len(result['duplicatas'])}")
+        for d in result['duplicatas']:
+            print(f"  {d['sha1'][:12]}: {', '.join(d['episodios'])}")
+    else:
+        print("\nNenhuma duplicata encontrada.")
+    
+    return result
+
+
 def register(sub) -> None:
     sp = sub.add_parser("assets-scan"); sp.set_defaults(fn=cmd_assets_scan)
     sp.add_argument("--no-probe", action="store_true")
+    sp.add_argument("--import-media-use", action="store_true", help="importa 19 sons do media-use (Pixabay) para content/assets/sons/")
+    sp.add_argument("--import-synth", action="store_true", help="importa sons sintetizados do sfx_bus (synth:<nome>) para content/assets/sons/")
     sp = sub.add_parser("assets-check"); sp.set_defaults(fn=cmd_assets_check)
     sp.add_argument("--only-ok", action="store_true")
     sp = sub.add_parser("assets-find"); sp.set_defaults(fn=cmd_assets_find)
@@ -83,3 +149,6 @@ def register(sub) -> None:
     sp.add_argument("--max", type=int, default=12); sp.add_argument("--must", default="", help="texto que o título do arquivo precisa conter")
     sp.add_argument("--min-w", type=int, default=700)
     sp.add_argument("--allow-cc-by", action="store_true", help="aceita CC BY (o crédito entra automático no .md do post)")
+    sp = sub.add_parser("assets-index", help="gera/atualiza manifesto.json por episódio e lista duplicatas")
+    sp.add_argument("--campaign-root", default="", help="raiz da campanha (padrão: settings/paths.yaml saida)")
+    sp.set_defaults(fn=cmd_assets_index)
