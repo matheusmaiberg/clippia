@@ -8,9 +8,102 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from factories.effects.core.registry import Registry
+from factories.effects.core.contract import EffectContext, Fmt, AssetView, FxOut
 from .timeline import Timeline
 
 FPS_OUT = 30
+
+
+def _get_zoom_factor_expr(recipe: dict, tl: Timeline) -> str:
+    """Obtém a expressão do fator de zoom do modifier video.zoom.intro-settle.
+    
+    Para compatibilidade com golden tests (GG2), replica o comportamento legado:
+    - O recipe.zoom.duration está em domínio FINAL, mas o código antigo usava
+      duration * speed na expressão PRE. Replicamos isso passando duration_s
+      já multiplicado por speed para o modifier.
+    - Usa host_expr = "1" para obter apenas o fator de zoom (sem base_scale).
+    """
+    reg = Registry.discover()
+    
+    cv = recipe["canvas"]
+    zm = recipe.get("zoom", {"amount": 0, "duration": 1.5})
+    amount = zm.get("amount", 0)
+    duration = zm.get("duration", 1.5)
+    
+    # Se amount == 0, não há zoom
+    if amount == 0:
+        return "1"
+    
+    # Build video.zoom.intro-settle modifier com host_expr = "1"
+    modifier_effect = reg.get("video.zoom.intro-settle@1")
+    if not modifier_effect:
+        # Fallback: aplica zoom inline (comportamento legado)
+        dur_with_speed = duration * tl.speed
+        return f"(1+{amount}*pow(1-min(t/{dur_with_speed:.3f},1),2))"
+    
+    # Formatter para modifier (x-fmt do effect.json)
+    mod_fmt_map = {
+        "amount": "g",
+        "duration_s": ".3f",
+    }
+    mod_ctx = EffectContext(
+        canvas=cv,
+        tl=tl,
+        domain="pre",
+        label="V10",
+        inputs={},
+        upstream={},
+        host_exprs={"scale_factor": "1"},  # host_expr = 1 para obter só o zoom factor
+        fmt=Fmt(fmt_map=mod_fmt_map),
+        assets=AssetView(),
+    )
+    
+    # IMPORTANTE: Para compatibilidade golden (GG2), passamos duration_s = duration * speed
+    mod_params = {
+        "amount": amount,
+        "duration_s": duration * tl.speed,  # Replica bug legado para GG2
+        "curve": 2,
+    }
+    mod_out = modifier_effect.build(mod_params, mod_ctx)
+    
+    return mod_out.exprs.get("scale_factor", "1")
+
+
+def _get_scale_factor_expr(recipe: dict, tl: Timeline, layout_type: str) -> str:
+    """Obtém a expressão scale_factor completa (base_scale * zoom_factor).
+    
+    Para GG2 (golden byte-idêntico), replica a estrutura exata do código antigo:
+    - Standard: scale_factor = (H*sw/sh) * zoom_factor  -> usado como iw * scale_factor
+    - Split: scale_factor = (sw*scale) * zoom_factor  -> usado como iw * scale_factor
+    Mas para o golden, o scale filter deve ter a expressão inline exata.
+    """
+    cv = recipe["canvas"]
+    ly = recipe.get("layout", {})
+    zm = recipe.get("zoom", {"amount": 0, "duration": 1.5})
+    amount = zm.get("amount", 0)
+    
+    # Obter zoom factor do modifier
+    zoom_factor_expr = _get_zoom_factor_expr(recipe, tl)
+    
+    # Se amount == 0, zoom_factor = "1"
+    if amount == 0:
+        zoom_factor_expr = "1"
+    
+    # Retornar scale_factor = base_scale * zoom_factor
+    # base_scale para standard: H/sh (uniform scale factor)
+    # base_scale para split: ly["scale"]
+    if layout_type == "standard":
+        sh = cv.get("source_h", round(cv.get("source_w", 1920) * 9 / 16))
+        base_scale = cv["h"] / sh  # H / sh
+        # Para GG2, retornar expressão que replica o código antigo
+        # O scale filter antigo: w = H*sw/sh*Z, h = H*Z
+        # Com iw*scale_factor: iw = sw, então sw * (H/sh*Z) = H*sw/sh*Z ✓
+        # scale_factor = (H/sh) * Z
+        return f"({cv['h']}/{sh})*{zoom_factor_expr}"
+    else:
+        scale = ly.get("scale", 1.0)
+        return f"{scale}*{zoom_factor_expr}"
 
 
 @dataclass
@@ -107,17 +200,26 @@ def _split_top(recipe: dict, tl: Timeline, cx: str, cy: str) -> list[str]:
     e só depois recortava 1080x858: ~97% do trabalho era descartado. Aqui o recorte acontece na fonte
     (W/scale x video_h/scale) e só a janela é escalada. As expressões cx/cy continuam em pixels da origem,
     avaliadas por frame, então o seguimento de câmera por janela segue idêntico."""
-    cv, ly, speed = recipe["canvas"], recipe["layout"], tl.speed
+    cv, ly = recipe["canvas"], recipe["layout"]
     W, vh = cv["w"], ly["video_h"]
     zm = recipe["zoom"]
     sc, sh, sw = ly["scale"], ly["src_h"], cv["source_w"]
-    if zm["amount"] == 0:
+    
+    # Obter scale_factor do sistema de efeitos (V10 + modifier)
+    # Para split, o layout_type é "split"
+    scale_factor_expr = _get_scale_factor_expr(recipe, tl, "split")
+    
+    # Otimização: se amount == 0, usa crop na fonte antes de scale (G3.2)
+    amount = zm.get("amount", 0)
+    if amount == 0:
         cw = max(2, min(int(sw), int(W / sc / 2) * 2))
         ch = max(2, min(int(sh), int(vh / sc / 2) * 2))
         return [f"[cv]crop={cw}:{ch}:x='clip(({cx})-{cw // 2},0,{sw - cw})':"
                 f"y='clip(({cy})-{ch // 2},0,{sh - ch})',scale={W}:{vh},setsar=1[vtop]"]
-    Z = f"(1+{zm['amount']}*pow(1-min(t/{zm['duration'] * speed},1),2))"
-    return [f"[cv]scale=w='trunc({sw}*{sc}*{Z}/2)*2':h='trunc({sh}*{sc}*{Z}/2)*2':eval=frame,"
+    
+    # Com zoom: usa scale_factor_expr na escala
+    # scale_factor_expr já inclui o base_scale (ly["scale"]) e o zoom
+    return [f"[cv]scale=w='trunc({sw}*{scale_factor_expr}/2)*2':h='trunc({sh}*{scale_factor_expr}/2)*2':eval=frame,"
             f"crop={W}:{vh}:x='clip(({cx})*iw/{sw}-{W // 2},0,iw-{W})':y='clip(({cy})*ih/{sh}-{vh // 2},0,ih-{vh})',setsar=1[vtop]"]
 
 
@@ -209,24 +311,60 @@ def _seg_audio_line(i: int, L: float, au: dict) -> str:
     return f"[{i}:a]asetpts=PTS-STARTPTS,afade=t=in:d={au['edge_fade_s']},afade=t=out:st={L - au['edge_fade_s']:.3f}:d={au['edge_fade_s']}[a{i}]"
 
 
-def _loudnorm_filter(ln: dict, measured: dict | None = None, analyze: bool = False) -> str:
-    """Normalização de entrega. `analyze`: passada 1 (só mede, imprime JSON no stderr). `measured`: passada 2 linear com os valores medidos.
-    Sem nenhum dos dois: 1 passada (o texto histórico de todas as receitas)."""
-    base = f"loudnorm=I={ln['I']}:TP={ln['TP']}:LRA={ln['LRA']}"
-    if analyze:
-        return f"{base}:print_format=json"
-    if measured:
-        return (f"{base}:measured_I={measured['input_i']}:measured_TP={measured['input_tp']}:measured_LRA={measured['input_lra']}"
-                f":measured_thresh={measured['input_thresh']}:offset={measured['target_offset']}:linear=true:print_format=summary,aresample=48000")
-    return f"{base},aresample=48000"
+def _efx_ctx(recipe: dict, tl: Timeline, label: str, domain: str, fmt_map: dict[str, str],
+             assets: AssetView) -> EffectContext:
+    """Contexto mínimo para chamar um efeito de áudio via registry."""
+    return EffectContext(
+        canvas=recipe.get("canvas", {}),
+        tl=tl,
+        domain=domain,
+        label=label,
+        inputs={},
+        upstream={},
+        host_exprs={},
+        fmt=Fmt(fmt_map=fmt_map),
+        assets=assets,
+    )
 
 
 def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict], music: dict | None,
-                measured: dict | None = None, analyze: bool = False) -> tuple[list[str], list[list[str]], str, int]:
+                measured: dict | None = None, analyze: bool = False,
+                assets: AssetView = AssetView()) -> tuple[list[str], list[list[str]], str, int]:
     """Cadeia de áudio depois do concat/atempo: sfx (amix) -> música com ducking -> loudnorm. Única fonte da ordem semântica do áudio
-    (sfx em tempo FINAL depois do atempo; sidechain sobre voz+sfx; loudnorm por último). Usada pelo `build` e pelo `audio_plan`."""
+    (sfx em tempo FINAL depois do atempo; sidechain sobre voz+sfx; loudnorm por último). Usada pelo `build` e pelo `audio_plan`.
+
+    Chama os efeitos de áudio da biblioteca (audio.edge.segment-fade, audio.sfx.cue, audio.music.bed-ducked)
+    quando a receita traz os dados no formato novo; o formato legado (_seg_audio_line / music inline) segue
+    intacto para preservar o golden (GG2).
+    """
     fg: list[str] = []
     inputs: list[list[str]] = []
+    au = recipe.get("audio", {})
+
+    # --- audio.edge.segment-fade (slot A10, domínio pre) ---
+    # Só ativa quando a receita traz edge_fade no formato novo (dict). O formato legado
+    # (edge_fade_s float) segue por _seg_audio_line e não duplica o fade.
+    edge_fade = au.get("edge_fade")
+    if isinstance(edge_fade, dict):
+        ef = Registry.discover().get("audio.edge.segment-fade@1")
+        if ef:
+            ef_params = {
+                "fade_in_s": edge_fade.get("fade_in_s", au.get("edge_fade_s", 0.015)),
+                "fade_out_s": edge_fade.get("fade_out_s", au.get("edge_fade_s", 0.015)),
+                "duration_s": edge_fade.get("duration_s", tl.final_dur),
+            }
+            ef_ctx = _efx_ctx(recipe, tl, "A10", "pre", {
+                "fade_in_s": ".3f", "fade_out_s": ".3f", "duration_s": ".3f",
+            }, assets)
+            ef_out = ef.build(ef_params, ef_ctx)
+            if ef_out.findings:
+                for f in ef_out.findings:
+                    if f.get("nivel") == "ERRO":
+                        raise SystemExit(f"segment-fade effect build failed: {f.get('msg')}")
+            if ef_out.filters:
+                fg.append(f"{audio}{ef_out.filters[0]}[aedge]")
+                audio = "[aedge]"
+
     for sk, s in enumerate(sfx):
         ms = int(float(s["at_s"]) * 1000)
         inputs.append(["-i", s["file"]])
@@ -234,6 +372,29 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
         fg.append(f"{audio}[sx{sk}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[am{sk}]")
         audio = f"[am{sk}]"
         idx += 1
+
+    # --- audio.sfx.cue (slot A20, domínio final) ---
+    # Só ativa com cues no formato novo (recipe["sfx_cues"]). O formato legado (sfx com
+    # volume linear) segue pelo loop acima e não duplica.
+    for cue in recipe.get("sfx_cues", []) or []:
+        s_cue = Registry.discover().get("audio.sfx.cue@1")
+        if not s_cue:
+            continue
+        cue_ctx = _efx_ctx(recipe, tl, "A20", "final", {
+            "gain_db": "g", "skip_s": ".3f",
+        }, assets)
+        cue_out = s_cue.build(cue, cue_ctx)
+        if cue_out.findings:
+            for f in cue_out.findings:
+                if f.get("nivel") == "ERRO":
+                    raise SystemExit(f"sfx.cue effect build failed: {f.get('msg')}")
+            # AVISO fx_som_desconhecido: só registra, não bloqueia (D13)
+        if cue_out.filters:
+            fg.append(f"{audio}{cue_out.filters[0]}[asfx{idx}]")
+            audio = f"[asfx{idx}]"
+            inputs += cue_out.inputs
+            idx += 1
+
     if music:                                               # trilha sob a voz: sidechain (a voz abaixa a trilha), fade in/out, mixada antes do loudnorm
         inputs.append(["-ss", f"{float(music.get('start_s', 0)):.3f}", "-i", music["file"]])
         fd, vol = float(music.get("fade_s", 1.5)), float(music.get("volume", 0.18))
@@ -244,9 +405,91 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
         fg.append("[mv][mdk]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mx]")
         audio = "[mx]"
         idx += 1
+
+    # --- audio.music.bed-ducked (slot A30, domínio final) ---
+    # Só ativa com music_bed no formato novo (recipe["music_bed"]). O formato legado
+    # (music inline com sidechain) segue acima e não duplica.
+    music_bed = recipe.get("music_bed")
+    if isinstance(music_bed, dict):
+        m_bed = Registry.discover().get("audio.music.bed-ducked@1")
+        if m_bed:
+            bed_ctx = _efx_ctx(recipe, tl, "A30", "final", {
+                "gain_db": "g", "duck_db": "g", "attack_s": ".3f", "release_s": ".3f", "start_s": ".3f",
+            }, assets)
+            bed_out = m_bed.build(music_bed, bed_ctx)
+            if bed_out.findings:
+                for f in bed_out.findings:
+                    if f.get("nivel") == "ERRO":
+                        raise SystemExit(f"bed-ducked effect build failed: {f.get('msg')}")
+            if bed_out.filters:
+                # bed_out.filters[0] = música processada (atrim+volume+fade), out=[abed]
+                # sidechain: [voz+sfx][musica] sidechaincompress -> [amx]
+                attack_s = music_bed.get("attack_s", 0.15)
+                release_s = music_bed.get("release_s", 0.3)
+                fg.append(f"{audio}{bed_out.filters[0]}[abed]")
+                fg.append(f"{audio}[abed]sidechaincompress=threshold=0.02:ratio=10:"
+                          f"attack={attack_s:.3f}:release={release_s:.3f}:makeup=1[amx]")
+                audio = "[amx]"
+                inputs += bed_out.inputs
+                idx += 1
+
     ln = recipe["audio"].get("loudnorm")
     if ln:                                                  # volume de entrega: o loudnorm sobe o áudio para o alvo e limita o pico; aresample porque ele sai a 192 kHz
-        fg.append(f"{audio}{_loudnorm_filter(ln, measured, analyze)}[aln]")
+        # Determinar modo baseado nos parâmetros legados
+        if analyze:
+            mode = "analyze"
+        elif measured is not None:
+            mode = "linear"
+        else:
+            mode = "one_pass"
+        
+        # Preparar parâmetros para o efeito
+        effect_params = {
+            "I": ln["I"],
+            "TP": ln["TP"],
+            "LRA": ln["LRA"],
+            "mode": mode,
+        }
+        
+        # Adicionar measured_* para modo linear (passada 2)
+        # Passar valores brutos (strings) para preservar precisão original (compatibilidade golden)
+        if mode == "linear" and measured:
+            effect_params.update({
+                "measured_I": measured["input_i"],
+                "measured_TP": measured["input_tp"],
+                "measured_LRA": measured["input_lra"],
+                "measured_thresh": measured["input_thresh"],
+                "offset": measured["target_offset"],
+            })
+        
+        # Criar contexto mínimo para o efeito (slot A90.loudness = domain final)
+        # O efeito só precisa do Fmt para formatação numérica
+        # Usar "g" para I, TP, LRA (conforme x-fmt do effect.json) para compatibilidade golden
+        fmt_map = {
+            "I": "g", "TP": "g", "LRA": "g",
+            "measured_I": ".1f", "measured_TP": ".1f", "measured_LRA": ".1f",
+            "measured_thresh": ".1f", "offset": ".1f",
+        }
+        ctx = EffectContext(
+            canvas={},  # não usado pelo loudnorm
+            tl=tl,
+            domain="final",
+            label="A90",
+            inputs={},
+            upstream={},
+            host_exprs={},
+            fmt=Fmt(fmt_map=fmt_map),
+            assets=AssetView(),
+        )
+        
+        # Chamar o efeito via registry (sempre disponível)
+        effect = Registry.discover().get("audio.loudness.loudnorm@1")
+        fx_out = effect.build(effect_params, ctx)
+        if fx_out.findings:
+            for finding in fx_out.findings:
+                if finding.get("nivel") == "ERRO":
+                    raise SystemExit(f"loudnorm effect build failed: {finding.get('msg')}")
+        fg.append(f"{audio}{fx_out.filters[0]}[aln]")
         audio = "[aln]"
     return fg, inputs, audio, idx
 
@@ -281,7 +524,6 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
     # Dimensões reais da fonte: se não fornecidas, fallback para source_w da receita + 16:9 (comportamento legado)
     sw = src_w if src_w else cv["source_w"]
     sh = src_h if src_h else round(sw * 9 / 16)
-    Z = "1" if zm["amount"] == 0 else f"(1+{zm['amount']}*pow(1-min(t/{zm['duration'] * speed},1),2))"
     cx, cy = camera_exprs(recipe["framing"]["default_cx"], float(recipe.get("layout", {}).get("anchor_y_src", 0.0) or 0.0), cameras, tl)
     if track:                                             # face tracking: a trajetória já embute cameras[] nos blocos sem rosto (ver vision/track.compute_keys); o cy segue vindo de camera_exprs
         cx = track_expr(track)
@@ -312,7 +554,13 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
         fg += lay_fg
     else:
         photo_inputs = []
-        fg.append(f"[cv]scale=w='trunc({H}*{sw}/{sh}*{Z}/2)*2':h='trunc({H}*{Z}/2)*2':eval=frame,"
+        # Obter zoom factor do modifier (para GG2, replicar template antigo exato)
+        zoom_factor_expr = _get_zoom_factor_expr(recipe, tl)
+        # Standard layout: replicar template antigo byte-a-byte para GG2
+        # Antigo: w='trunc({H}*{sw}/{sh}*{Z}/2)*2':h='trunc({H}*{Z}/2)*2'
+        # Usar sw, sh calculados acima (linhas 426-427)
+        fg.append(f"[cv]scale=w='trunc({cv['h']}*{sw}/{sh}*{zoom_factor_expr}/2)*2':"
+                  f"h='trunc({cv['h']}*{zoom_factor_expr}/2)*2':eval=frame,"
                   f"crop={W}:{H}:x='clip(({cx})*iw/{sw}-{W // 2},0,iw-{W})':y='(ih-{H})/2',setsar=1[bg]")
     last, idx = "bg", n
     b0 = n + (1 if watermark else 0) + len(photo_inputs)
