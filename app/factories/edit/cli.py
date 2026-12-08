@@ -1,7 +1,11 @@
-"""Comandos da factory edit: clip, render, seams, clip-score (montar, renderizar e medir clipes). Usam os módulos do motor desta mesma pasta."""
+"""Comandos da factory edit: clip, render, seams, clip-score, clip-rename (montar, renderizar, medir e renomear clipes). Usam os módulos do motor desta mesma pasta."""
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import time
+from datetime import datetime
 from pathlib import Path
 
 from core import log as logevt, sources
@@ -338,6 +342,141 @@ def cmd_recipe(a) -> None:
     return {"receita": nome, "extends": raw.get("extends")}
 
 
+def _validar_clip_ref(valor: str) -> str:
+    """Referência de clipe: C01, c1, 1, 001, '001 Título', caminho. Nunca separador perigoso."""
+    v = str(valor or "").strip()
+    if not v or v in (".", "..") or ".." in Path(v).parts or "/" in v or "\\" in v:
+        raise SystemExit(f"--clip {valor!r} inválido: use C01, 1, 001 ou '001 Título'")
+    return v
+
+
+def cmd_clip_rename(a) -> None:
+    """Renomeia a pasta do clipe (apenas layout novo: NNN Título).
+    - Só usuário roda; diário em .clippia/renames/<ts>.jsonl
+    - --from-title: usa clip.json.title como novo título
+    - Rename atômico (.tmp + rename), 3 tentativas WinError 5/32
+    - Atualiza tracking.md se houver caminho velho (confirmação separada)
+    """
+    from core.cliplayout import parse_clip_ref, clip_dir, safe_title, folder_name
+    c = Campaign.find(a.campaign)
+    clip_ref = _validar_clip_ref(a.clip)
+    
+    # Resolver a pasta atual
+    cr = parse_clip_ref(c.root, clip_ref)
+    if cr.layout != "novo":
+        raise SystemExit("clip-rename só funciona no layout novo (NNN Título). Pasta legada C## não é renomeada.")
+    
+    old_folder = cr.folder
+    if not old_folder.exists():
+        raise SystemExit(f"pasta do clipe não existe: {old_folder}")
+    
+    # Determinar novo título
+    if a.from_title:
+        # Ler clip.json da versão atual (última versão em _fontes/)
+        metadados = settings().naming.clipes["metadados"]
+        fontes_dir = old_folder / metadados
+        clip_json_path = None
+        # Procurar clip.json na versão mais recente
+        for v_dir in sorted(fontes_dir.glob("*"), reverse=True):
+            if v_dir.is_dir():
+                cand = v_dir / "clip.json"
+                if cand.exists():
+                    clip_json_path = cand
+                    break
+        if not clip_json_path:
+            # Fallback: clip.json na raiz de _fontes (legado)
+            cand = fontes_dir / "clip.json"
+            if cand.exists():
+                clip_json_path = cand
+        if not clip_json_path:
+            raise SystemExit("clip.json não encontrado para extrair título")
+        spec = read_json(clip_json_path)
+        new_title = spec.get("title", "").strip()
+        if not new_title:
+            raise SystemExit("clip.json não tem title preenchido")
+    else:
+        if not a.new_title:
+            raise SystemExit("informe --new-title ou use --from-title")
+        new_title = a.new_title.strip()
+    
+    new_title_safe = safe_title(new_title)
+    if not new_title_safe:
+        raise SystemExit("título resultante vazio após sanitização")
+    
+    # Nova pasta: mesmo número, novo título
+    new_folder_name = folder_name(cr.number, new_title_safe)
+    new_folder = old_folder.parent / new_folder_name
+    
+    if new_folder.exists():
+        raise SystemExit(f"pasta de destino já existe: {new_folder}")
+    
+    if old_folder == new_folder:
+        print("Nada a fazer: título já é o mesmo")
+        return
+    
+    # Diário de renames
+    rename_log_dir = c.interno / "renames"
+    rename_log_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    log_file = rename_log_dir / f"{ts}.jsonl"
+    
+    log_entry = {
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "campaign": c.name,
+        "clip_number": cr.number,
+        "old_folder": old_folder.name,
+        "new_folder": new_folder.name,
+        "old_title": cr.title,
+        "new_title": new_title_safe,
+        "from_title_flag": a.from_title
+    }
+    
+    # Rename atômico com retry (WinError 5/32 = acesso negado / arquivo em uso)
+    max_attempts = 3
+    for attempt in range(max_attempts):
+        try:
+            # Usar nome temporário para rename atômico
+            tmp_name = f"{new_folder_name}.tmp.{attempt}"
+            tmp_folder = old_folder.parent / tmp_name
+            old_folder.rename(tmp_folder)
+            tmp_folder.rename(new_folder)
+            break
+        except OSError as e:
+            if attempt == max_attempts - 1:
+                raise SystemExit(f"falha ao renomear após {max_attempts} tentativas: {e}")
+            time.sleep(0.5 * (attempt + 1))
+    else:
+        raise SystemExit("falha ao renomear")
+    
+    # Escrever diário
+    with log_file.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
+    
+    # Atualizar tracking.md se solicitado
+    if a.update_tracking:
+        tracking_path = c.tracking_path
+        if tracking_path.exists():
+            content = tracking_path.read_text(encoding="utf-8")
+            # Substituir referências à pasta antiga
+            old_ref = f"cortes/{old_folder.name}"
+            new_ref = f"cortes/{new_folder.name}"
+            if old_ref in content:
+                confirm = input(f"Atualizar tracking.md? Substituir '{old_ref}' por '{new_ref}'? [s/N] ").strip().lower()
+                if confirm == "s":
+                    content = content.replace(old_ref, new_ref)
+                    write_text(tracking_path, content)
+                    print("tracking.md atualizado")
+                else:
+                    print("tracking.md não alterado (confirmação negada)")
+            else:
+                print("tracking.md não contém referência à pasta antiga")
+        else:
+            print("tracking.md não encontrado")
+    
+    print(f"Renomeado: {old_folder.name} -> {new_folder.name}")
+    print(f"Diário: {log_file}")
+
+
 def register(sub) -> None:
     sp = sub.add_parser("recipe", help="lista receitas ou mostra uma resolvida")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_recipe, campaign=None)
@@ -378,3 +517,10 @@ def register(sub) -> None:
     sp.add_argument("--clip", required=True, help="id do clipe, ex.: C01"); sp.add_argument("--version", default="", help="versão da variante A/B (padrão: próxima letra livre; use v1, a, b...)")
     sp = sub.add_parser("clip-score"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_score)
     sp.add_argument("--clip", default=""); sp.add_argument("--recipe", default="", help="nome do arquivo sem .mp4 (ex.: split-video-a)"); sp.add_argument("--all", action="store_true")
+    sp = sub.add_parser("clip-rename", help="renomeia a pasta do clipe (layout novo: NNN Título)")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_rename)
+    sp.add_argument("--clip", required=True, help="id do clipe (ex.: C01, 1, 001, '001 Título')")
+    g = sp.add_mutually_exclusive_group(required=True)
+    g.add_argument("--new-title", default="", help="novo título para a pasta")
+    g.add_argument("--from-title", action="store_true", help="usa clip.json.title como novo título")
+    sp.add_argument("--update-tracking", action="store_true", help="atualiza tracking.md se houver referência à pasta antiga (pede confirmação)")
