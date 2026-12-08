@@ -6,38 +6,56 @@
     "homeAria": "Clippia - Página inicial",
     "navAria": "Navegação principal",
     "footerNavAria": "Links do rodapé",
-    "internalTool": "Ferramenta interna — não aberta ao público.",
+    "internalTool": "Todos os direitos reservados.",
     "contactEmail": "contato@suevich.com",
     "bySuevich": "by Suevich"
   },
   "index": {
     "title": "Clippia (by Suevich)",
-    "description": "Ferramenta interna de organização, agendamento e publicação automatizada de vídeos curtos em contas próprias/gerenciadas via APIs oficiais.",
+    "description": "O Clippia permite que criadores e equipes conectem suas próprias contas do YouTube, TikTok, Instagram, Facebook e X para agendar e publicar vídeos curtos e acompanhar o desempenho básico.",
     "heroTitle": "Clippia",
-    "tagline": "Ferramenta interna de organização, agendamento e publicação automatizada de vídeos curtos",
-    "description1": "O Clippia é uma ferramenta privada operada pela <strong>Suevich</strong> para gerenciar a publicação de conteúdos em vídeo nas contas próprias e gerenciadas pela equipe. A integração com plataformas como TikTok, Instagram Reels, YouTube Shorts, Facebook Reels e X (Twitter) ocorre exclusivamente via <strong>APIs oficiais</strong> (OAuth 2.0), respeitando os escopos de permissão autorizados pelo operador humano em cada conta conectada.",
-    "description2": "Não há coleta de dados de terceiros, não há painel público, não há cadastro de usuários externos. É uma automação interna para fluxo de trabalho próprio: corte → legenda → agendamento → publicação → métricas básicas.",
-    "featuresTitle": "O que a ferramenta faz",
+    "tagline": "Agende e publique vídeos curtos nos seus próprios canais e acompanhe o desempenho",
+    "description1": "O Clippia é um aplicativo da <strong>Suevich</strong> que ajuda criadores e equipes a gerenciar a publicação de vídeos curtos. Você conecta suas próprias contas no YouTube (Shorts), TikTok, Instagram Reels, Facebook Reels e X pelo <strong>login oficial OAuth 2.0</strong> de cada plataforma, e o Clippia envia, agenda e publica os vídeos que você escolher, somente nas contas que você autorizou.",
+    "description2": "Você tem o controle: o Clippia só age quando você pede ou agenda uma ação, nunca publica em contas que você não conectou, e você pode desconectar qualquer conta a qualquer momento.",
+    "featuresTitle": "O que o Clippia faz",
     "features": [
       {
-        "title": "Agendamento inteligente",
-        "desc": "Fila de publicação com horários otimizados por plataforma"
+        "title": "Agendamento",
+        "desc": "Fila de publicação em que você define data, horário, título, descrição, hashtags e privacidade de cada vídeo"
       },
       {
-        "title": "Publicação via API oficial",
-        "desc": "OAuth 2.0 com escopos mínimos necessários (upload, legenda, agendamento)"
+        "title": "Publicação via APIs oficiais",
+        "desc": "Os vídeos são enviados aos seus canais pela YouTube Data API v3 e pelas APIs oficiais das demais plataformas, usando somente as permissões que você concede"
       },
       {
-        "title": "Organização de cortes",
-        "desc": "Metadados, legendas, hashtags e rastreamento de status por clip"
+        "title": "Painel de desempenho",
+        "desc": "Nome do canal, vídeos publicados e métricas básicas de desempenho e engajamento, visíveis somente para você"
       },
       {
-        "title": "Logs e auditoria",
-        "desc": "Histórico completo de publicações, erros e respostas das APIs"
+        "title": "Histórico e logs",
+        "desc": "Registro de cada publicação, seu status e eventuais erros, para diagnóstico"
       }
     ],
-    "techNoteTitle": "Observação técnica",
-    "techNote": "O Clippia <strong>não</strong> gera vídeo, imagem ou voz por IA. Todo material é produzido ou selecionado por operadores humanos. A ferramenta apenas orquestra o fluxo: transcrição → seleção de trechos → montagem → exportação → publicação agendada."
+    "dataTitle": "Como o Clippia usa seus dados do Google e do YouTube",
+    "dataIntro": "Ao conectar um canal do YouTube, o Clippia solicita apenas as permissões abaixo e usa cada uma somente para a finalidade descrita:",
+    "dataScopes": [
+      {
+        "title": "youtube.upload",
+        "desc": "Enviar ao seu canal os vídeos que você escolher e definir título, descrição e privacidade."
+      },
+      {
+        "title": "youtube.readonly",
+        "desc": "Ler o perfil do canal (ID, nome, avatar), a lista de vídeos e métricas básicas de desempenho, para exibi-los no seu painel."
+      },
+      {
+        "title": "youtube",
+        "desc": "Gerenciar vídeos que o Clippia enviou por você, como editar metadados ou agendamento."
+      }
+    ],
+    "dataLimited": "O uso e a transferência para qualquer outro aplicativo de informações recebidas das APIs do Google pelo Clippia obedecem à <a href=\"https://developers.google.com/youtube/terms/api-services-terms-of-service#agreement\" target=\"_blank\" rel=\"noopener\">Política de Dados de Usuário dos Serviços de API do Google</a>, incluindo os requisitos de Uso Limitado (<em>Limited Use</em>). Não vendemos dados de usuários do Google, não os usamos para publicidade e não os usamos para treinar modelos de IA. Ao usar o Clippia, você também concorda com os <a href=\"https://www.youtube.com/t/terms\" target=\"_blank\" rel=\"noopener\">Termos de Serviço do YouTube</a>; veja também a <a href=\"https://policies.google.com/privacy\" target=\"_blank\" rel=\"noopener\">Política de Privacidade do Google</a>. Você pode revogar o acesso do Clippia a qualquer momento em <a href=\"https://myaccount.google.com/permissions\" target=\"_blank\" rel=\"noopener\">myaccount.google.com/permissions</a>.",
+    "dataLinks": "Leia nossa <a href=\"/pt/privacy/\">Política de Privacidade</a> e os <a href=\"/pt/terms/\">Termos de Serviço</a>. Dúvidas: <a href=\"mailto:contato@suevich.com\">contato@suevich.com</a>.",
+    "techNoteTitle": "Observação sobre o conteúdo",
+    "techNote": "O Clippia <strong>não</strong> gera vídeo, imagem ou voz por IA. Os vídeos são os que você fornece; o Clippia apenas os organiza, agenda e publica."
   },
   "privacy": {
     "title": "Política de Privacidade",
@@ -94,17 +112,17 @@
   "terms": {
     "title": "Termos de Serviço",
     "description": "Termos de Serviço - Clippia (by Suevich)",
-    "lastUpdated": "Última atualização: 15 de janeiro de 2025",
+    "lastUpdated": "Última atualização: 8 de dezembro de 2026",
     "sections": [
       {
         "id": "acceptance",
         "title": "1. Aceitação dos termos",
-        "content": "<p>Ao utilizar o Clippia, você concorda com estes Termos de Serviço. A ferramenta é de uso interno da equipe Suevich e contas gerenciadas por ela. Não é um serviço aberto ao público.</p>"
+        "content": "<p>Ao usar o Clippia, você concorda com estes Termos de Serviço e com os <a href=\"https://www.youtube.com/t/terms\" target=\"_blank\" rel=\"noopener\">Termos de Serviço do YouTube</a>. O Clippia é um aplicativo da Suevich que permite publicar vídeos em contas que você possui ou está autorizado a gerenciar.</p>"
       },
       {
         "id": "usage",
         "title": "2. Uso da ferramenta",
-        "content": "<p>O Clippia destina-se exclusivamente a:</p><ul><li>Organizar, agendar e publicar vídeos curtos em contas próprias ou gerenciadas pela Suevich.</li><li>Operar via APIs oficiais das plataformas (TikTok, Instagram, YouTube, Facebook, X) com escopos OAuth autorizados.</li><li>Manter logs de auditoria das publicações realizadas.</li></ul><p>É proibido usar a ferramenta para:</p><ul><li>Publicar conteúdo que viole leis, direitos de terceiro ou diretrizes das plataformas conectadas.</li><li>Automatizar interações inautênticas (curtidas, comentários, seguidores artificiais).</li><li>Burlar limites de taxa, moderação ou sistemas de segurança das plataformas.</li><li>Compartilhar credenciais ou tokens de acesso com terceiros.</li></ul>"
+        "content": "<p>O Clippia destina-se exclusivamente a:</p><ul><li>Organizar, agendar e publicar vídeos curtos em contas que você possui ou está autorizado a gerenciar.</li><li>Operar via APIs oficiais das plataformas (TikTok, Instagram, YouTube, Facebook, X) com escopos OAuth autorizados.</li><li>Manter logs de auditoria das publicações realizadas.</li></ul><p>É proibido usar a ferramenta para:</p><ul><li>Publicar conteúdo que viole leis, direitos de terceiro ou diretrizes das plataformas conectadas.</li><li>Automatizar interações inautênticas (curtidas, comentários, seguidores artificiais).</li><li>Burlar limites de taxa, moderação ou sistemas de segurança das plataformas.</li><li>Compartilhar credenciais ou tokens de acesso com terceiros.</li></ul>"
       },
       {
         "id": "responsibility",
@@ -119,7 +137,7 @@
       {
         "id": "data-api",
         "title": "5. Dados e acesso via API",
-        "content": "<p>O Clippia armazena tokens OAuth criptografados para operar nas plataformas. O acesso é revogável a qualquer momento (ver <a href=\"/privacy\">Política de Privacidade</a>, seção 6). A Suevich não acessa, lê ou exporta dados privados das contas além do necessário para a publicação autorizada.</p>"
+        "content": "<p>O Clippia armazena tokens OAuth criptografados para operar nas plataformas. O acesso é revogável a qualquer momento (ver <a href=\"/pt/privacy/\">Política de Privacidade</a>, seção 6). A Suevich não acessa, lê ou exporta dados privados das contas além do necessário para os recursos que você solicitar. O uso de informações recebidas das APIs do Google segue a <a href=\"https://developers.google.com/youtube/terms/api-services-terms-of-service#agreement\" target=\"_blank\" rel=\"noopener\">Política de Dados de Usuário dos Serviços de API do Google</a>, incluindo os requisitos de Uso Limitado.</p>"
       },
       {
         "id": "availability",

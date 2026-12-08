@@ -5,25 +5,25 @@ interface Props {
   lang?: 'pt' | 'en';
 }
 
-const { title, description = 'Clippia - Internal tool for organizing, scheduling, and automated publishing of short-form videos', lang = 'en' } = Astro.props;
+const { title, description = 'Clippia - Schedule and publish short-form videos to your own channels', lang = 'en' } = Astro.props;
 
 const canonicalURL = new URL(Astro.url.pathname, Astro.site);
 
 // hreflang: EN at root, PT at /pt/
 const currentPath = Astro.url.pathname;
-let enHref = 'https://clippia.suevich.com/';
-let ptHref = 'https://clippia.suevich.com/pt/';
+let enHref = 'https://suevich.com/';
+let ptHref = 'https://suevich.com/pt/';
 
 if (currentPath === '/' || currentPath === '/privacy/' || currentPath === '/terms/') {
   // EN pages (root)
   const suffix = currentPath === '/' ? '' : currentPath.slice(1);
-  enHref = `https://clippia.suevich.com/${suffix}`;
-  ptHref = `https://clippia.suevich.com/pt/${suffix}`;
+  enHref = `https://suevich.com/${suffix}`;
+  ptHref = `https://suevich.com/pt/${suffix}`;
 } else if (currentPath.startsWith('/pt/')) {
   // PT pages
   const suffix = currentPath === '/pt/' ? '' : currentPath.slice(4);
-  enHref = `https://clippia.suevich.com/${suffix}`;
-  ptHref = `https://clippia.suevich.com/pt/${suffix}`;
+  enHref = `https://suevich.com/${suffix}`;
+  ptHref = `https://suevich.com/pt/${suffix}`;
 }
 
 const xDefaultHref = enHref;

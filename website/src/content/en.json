@@ -6,38 +6,56 @@
     "homeAria": "Clippia - Home page",
     "navAria": "Main navigation",
     "footerNavAria": "Footer links",
-    "internalTool": "Internal tool — not open to the public.",
+    "internalTool": "All rights reserved.",
     "contactEmail": "contato@suevich.com",
     "bySuevich": "by Suevich"
   },
   "index": {
     "title": "Clippia (by Suevich)",
-    "description": "Internal tool for organizing, scheduling, and automated publishing of short-form videos to owned/managed accounts via official APIs.",
+    "description": "Clippia lets creators and teams connect their own YouTube, TikTok, Instagram, Facebook and X accounts to schedule and publish short-form videos and track basic performance.",
     "heroTitle": "Clippia",
-    "tagline": "Internal tool for organizing, scheduling, and automated publishing of short-form videos",
-    "description1": "Clippia is a private tool operated by <strong>Suevich</strong> to manage video publishing on owned and team-managed accounts. Integration with platforms such as TikTok, Instagram Reels, YouTube Shorts, Facebook Reels, and X (Twitter) occurs exclusively via <strong>official APIs</strong> (OAuth 2.0), respecting the permission scopes authorized by the human operator for each connected account.",
-    "description2": "No third-party data collection, no public dashboard, no external user signup. It is internal automation for a proprietary workflow: clip → caption → schedule → publish → basic metrics.",
-    "featuresTitle": "What the tool does",
+    "tagline": "Schedule and publish short-form videos to your own channels, and track how they perform",
+    "description1": "Clippia is an application by <strong>Suevich</strong> that helps creators and teams manage short-form video publishing. You connect your own accounts on YouTube (Shorts), TikTok, Instagram Reels, Facebook Reels and X through the platforms' <strong>official OAuth 2.0 sign-in</strong>, and Clippia then uploads, schedules and publishes the videos you choose, only on the accounts you authorized.",
+    "description2": "You stay in control: Clippia only acts when you ask or schedule an action, it never publishes on accounts you have not connected, and you can disconnect any account at any time.",
+    "featuresTitle": "What Clippia does",
     "features": [
       {
-        "title": "Smart scheduling",
-        "desc": "Publishing queue with platform-optimized time slots"
+        "title": "Scheduling",
+        "desc": "A publishing queue where you pick the date, time, title, description, hashtags and privacy setting of each video"
       },
       {
-        "title": "Publishing via official API",
-        "desc": "OAuth 2.0 with minimal required scopes (upload, caption, scheduling)"
+        "title": "Publishing via official APIs",
+        "desc": "Videos are uploaded to your channels through the YouTube Data API v3 and the other platforms' official APIs, using only the permissions you grant"
       },
       {
-        "title": "Clip organization",
-        "desc": "Metadata, captions, hashtags, and per-clip status tracking"
+        "title": "Performance dashboard",
+        "desc": "Your channel name, published videos and basic performance and engagement metrics, shown only to you"
       },
       {
-        "title": "Logs & audit",
-        "desc": "Full history of publications, errors, and API responses"
+        "title": "History and logs",
+        "desc": "A record of each publication, its status and any errors, for troubleshooting"
       }
     ],
-    "techNoteTitle": "Technical note",
-    "techNote": "Clippia does <strong>not</strong> generate video, images, or voice via AI. All material is produced or selected by human operators. The tool only orchestrates the workflow: transcription → clip selection → assembly → export → scheduled publishing."
+    "dataTitle": "How Clippia uses your Google and YouTube data",
+    "dataIntro": "When you connect a YouTube channel, Clippia requests only the permissions below, and uses each one only for the purpose described:",
+    "dataScopes": [
+      {
+        "title": "youtube.upload",
+        "desc": "Upload the videos you choose to your channel and set their title, description and privacy."
+      },
+      {
+        "title": "youtube.readonly",
+        "desc": "Read your channel profile (ID, name, avatar), your list of videos and basic performance metrics, to show them on your dashboard."
+      },
+      {
+        "title": "youtube",
+        "desc": "Manage videos Clippia has uploaded for you, such as editing their metadata or schedule."
+      }
+    ],
+    "dataLimited": "Clippia's use and transfer to any other app of information received from Google APIs adheres to the <a href=\"https://developers.google.com/youtube/terms/api-services-terms-of-service#agreement\" target=\"_blank\" rel=\"noopener\">Google API Services User Data Policy</a>, including the Limited Use requirements. We do not sell Google user data, do not use it for advertising, and do not use it to train AI models. By using Clippia you also agree to be bound by the <a href=\"https://www.youtube.com/t/terms\" target=\"_blank\" rel=\"noopener\">YouTube Terms of Service</a>; see also the <a href=\"https://policies.google.com/privacy\" target=\"_blank\" rel=\"noopener\">Google Privacy Policy</a>. You can revoke Clippia's access at any time at <a href=\"https://myaccount.google.com/permissions\" target=\"_blank\" rel=\"noopener\">myaccount.google.com/permissions</a>.",
+    "dataLinks": "Read our <a href=\"/privacy/\">Privacy Policy</a> and <a href=\"/terms/\">Terms of Service</a>. Questions: <a href=\"mailto:contato@suevich.com\">contato@suevich.com</a>.",
+    "techNoteTitle": "A note on content",
+    "techNote": "Clippia does <strong>not</strong> generate video, images or voice with AI. The videos are the ones you provide; Clippia only organizes, schedules and publishes them."
   },
   "privacy": {
     "title": "Privacy Policy",
@@ -94,17 +112,17 @@
   "terms": {
     "title": "Terms of Service",
     "description": "Terms of Service - Clippia (by Suevich)",
-    "lastUpdated": "Last updated: January 15, 2025",
+    "lastUpdated": "Last updated: December 8, 2026",
     "sections": [
       {
         "id": "acceptance",
         "title": "1. Acceptance of Terms",
-        "content": "<p>By using Clippia, you agree to these Terms of Service. The tool is for internal use by the Suevich team and managed accounts. It is not a public service.</p>"
+        "content": "<p>By using Clippia, you agree to these Terms of Service and to the <a href=\"https://www.youtube.com/t/terms\" target=\"_blank\" rel=\"noopener\">YouTube Terms of Service</a>. Clippia is an application by Suevich that lets you publish videos to accounts you own or are authorized to manage.</p>"
       },
       {
         "id": "usage",
         "title": "2. Tool Usage",
-        "content": "<p>Clippia is intended exclusively for:</p><ul><li>Organizing, scheduling, and publishing short-form videos to owned or Suevich-managed accounts.</li><li>Operating via official platform APIs (TikTok, Instagram, YouTube, Facebook, X) with authorized OAuth scopes.</li><li>Maintaining audit logs of performed publications.</li></ul><p>It is prohibited to use the tool for:</p><ul><li>Publishing content that violates laws, third-party rights, or connected platform guidelines.</li><li>Automating inauthentic interactions (fake likes, comments, followers).</li><li>Bypassing rate limits, moderation, or platform security systems.</li><li>Sharing credentials or access tokens with third parties.</li></ul>"
+        "content": "<p>Clippia is intended exclusively for:</p><ul><li>Organizing, scheduling, and publishing short-form videos to accounts that you own or are authorized to manage.</li><li>Operating via official platform APIs (TikTok, Instagram, YouTube, Facebook, X) with authorized OAuth scopes.</li><li>Maintaining audit logs of performed publications.</li></ul><p>It is prohibited to use the tool for:</p><ul><li>Publishing content that violates laws, third-party rights, or connected platform guidelines.</li><li>Automating inauthentic interactions (fake likes, comments, followers).</li><li>Bypassing rate limits, moderation, or platform security systems.</li><li>Sharing credentials or access tokens with third parties.</li></ul>"
       },
       {
         "id": "responsibility",
@@ -119,7 +137,7 @@
       {
         "id": "data-api",
         "title": "5. Data and API Access",
-        "content": "<p>Clippia stores encrypted OAuth tokens to operate on platforms. Access is revocable at any time (see <a href=\"/privacy\">Privacy Policy</a>, section 6). Suevich does not access, read, or export private account data beyond what is necessary for authorized publishing.</p>"
+        "content": "<p>Clippia stores encrypted OAuth tokens to operate on platforms. Access is revocable at any time (see <a href=\"/privacy/\">Privacy Policy</a>, section 6). Suevich does not access, read, or export private account data beyond what is necessary for the features you request. Use of information received from Google APIs follows the <a href=\"https://developers.google.com/youtube/terms/api-services-terms-of-service#agreement\" target=\"_blank\" rel=\"noopener\">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>"
       },
       {
         "id": "availability",

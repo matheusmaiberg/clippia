@@ -24,10 +24,10 @@ const page = content.index;
         </p>
         <div class="max-w-2xl mx-auto text-left space-y-6 text-base sm:text-lg">
           <p class="text-clippia-fg leading-relaxed">
-            {page.description1}
+            <Fragment set:html={page.description1} />
           </p>
           <p class="text-clippia-fg leading-relaxed">
-            {page.description2}
+            <Fragment set:html={page.description2} />
           </p>
         </div>
       </div>
@@ -49,13 +49,30 @@ const page = content.index;
       </div>
     </section>
 
+    <section class="data-use py-12 px-5 sm:px-6 border-b border-clippia-border">
+      <div class="container">
+        <h2 class="text-xl sm:text-2xl font-semibold mb-4 text-clippia-fg">{page.dataTitle}</h2>
+        <p class="text-clippia-fg-muted mb-6">{page.dataIntro}</p>
+        <ul class="space-y-4 mb-8" role="list">
+          {page.dataScopes.map(scope => (
+            <li class="card">
+              <strong class="block text-clippia-fg mb-1"><code>{scope.title}</code></strong>
+              <span class="text-clippia-fg-muted">{scope.desc}</span>
+            </li>
+          ))}
+        </ul>
+        <p class="text-clippia-fg leading-relaxed mb-4" set:html={page.dataLimited} />
+        <p class="text-clippia-fg leading-relaxed" set:html={page.dataLinks} />
+      </div>
+    </section>
+
     <section class="tech-note py-12 px-5 sm:px-6 text-center">
       <div class="container">
         <h3 class="text-sm font-semibold text-clippia-fg-muted uppercase tracking-wider mb-3">
           {page.techNoteTitle}
         </h3>
         <p class="text-clippia-fg max-w-2xl mx-auto leading-relaxed">
-          {page.techNote}
+          <Fragment set:html={page.techNote} />
         </p>
       </div>
     </section>
