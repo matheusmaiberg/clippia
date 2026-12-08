@@ -19,11 +19,18 @@ def _overlays(eff: Any) -> int:
     return int((getattr(eff, "cost", None) or {}).get("extra_overlays") or 0)
 
 
-def _janela(fx: dict) -> tuple[float, float]:
+def _janela(fx: dict, eff: Any = None) -> tuple[float, float]:
     t0, t1 = fx.get("t0"), fx.get("t1")
     if not isinstance(t0, (int, float)):
         return -_INF, _INF                                  # estilo fixo: vale o clipe todo
-    return float(t0), float(t1 if isinstance(t1, (int, float)) else t0)
+    if isinstance(t1, (int, float)):
+        return float(t0), float(t1)
+    # Efeito pontual (só t0): inferir duração de typical_dur_s[0] ou 0.5s
+    if eff is not None:
+        typ = (getattr(eff, "semantics", None) or {}).get("typical_dur_s")
+        dur = typ[0] if isinstance(typ, list) and typ and isinstance(typ[0], (int, float)) else 0.5
+        return float(t0), float(t0 + dur)
+    return float(t0), float(t0)
 
 
 def pilha(efeitos: list[dict], registry: Any) -> dict:
@@ -38,7 +45,7 @@ def pilha(efeitos: list[dict], registry: Any) -> dict:
         if eff is None:
             linhas.append({"use": use, "ausente": True, "overlays": 0, "janela": _janela(fx)})
             continue
-        janela = _janela(fx)
+        janela = _janela(fx, eff)
         if eff.kind != "macro":
             linhas.append({"use": eff.id, "slot": eff.slot, "domain": eff.domain, "kind": eff.kind,
                            "overlays": _overlays(eff), "janela": janela})
@@ -47,9 +54,22 @@ def pilha(efeitos: list[dict], registry: Any) -> dict:
         filhos = []
         for at in atomicos:
             sub = registry.get(at.use)
+            # Para atômicos expandidos, a janela vem do anchor (offset_s, dur)
+            # Usar a janela base do macro + offset/dur do atômico
+            at_t0 = fx.get("t0")
+            at_t1 = fx.get("t1")
+            if isinstance(at_t0, (int, float)) and at.anchor:
+                off = float(at.anchor.get("offset_s") or 0.0)
+                d = at.anchor.get("dur")
+                if isinstance(d, (int, float)):
+                    at_janela = (float(at_t0) + off, float(at_t0) + off + d)
+                else:
+                    at_janela = janela
+            else:
+                at_janela = janela
             filhos.append({"use": at.use, "slot": getattr(sub, "slot", None), "domain": getattr(sub, "domain", None),
                            "kind": getattr(sub, "kind", None), "overlays": _overlays(sub) if sub else 0,
-                           "janela": janela, "macro": eff.id})
+                           "janela": at_janela, "macro": eff.id})
         # sem filhos resolvidos (erro de expansão) cai no custo declarado do macro; com filhos o custo é o deles
         linhas.append({"use": eff.id, "slot": None, "domain": None, "kind": "macro",
                        "overlays": 0 if filhos else _overlays(eff), "janela": janela, "filhos": len(filhos),

@@ -168,8 +168,18 @@ def ativos_do_clip(spec: dict, registry: Any = None) -> list[dict]:
         t0 = fx.get("t0") if isinstance(fx.get("t0"), (int, float)) else None
         params = fx.get("params") or {}
         if eff.kind != "macro":
+            # Inferir duração para efeitos pontuais (só t0): typical_dur_s[0] ou 0.5s
+            t1_raw = fx.get("t1")
+            if isinstance(t1_raw, (int, float)):
+                t1 = float(t1_raw)
+            elif t0 is not None:
+                typ = (eff.semantics or {}).get("typical_dur_s")
+                dur = typ[0] if isinstance(typ, list) and typ and isinstance(typ[0], (int, float)) else 0.5
+                t1 = t0 + dur
+            else:
+                t1 = t0
             ativos.append({"id": eff.id, "slot": eff.slot, "conflicts": list(eff.conflicts), "instance": fid,
-                           "t0": t0, "t1": fx.get("t1") if isinstance(fx.get("t1"), (int, float)) else t0})
+                           "t0": t0, "t1": t1})
             continue
         typ = (eff.semantics or {}).get("typical_dur_s")
         dur = params.get("dur_s")

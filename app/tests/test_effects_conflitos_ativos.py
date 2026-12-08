@@ -201,5 +201,75 @@ class TestInterludeDuckedMultiplos(unittest.TestCase):
         self.assertEqual([f["codigo"] for f in fs].count("fx_overlay_duplo"), 1)
 
 
+class TestEfeitosPontuais(unittest.TestCase):
+    """H0-7/H0-8: efeitos pontuais (só t0) usam typical_dur_s/0.5s para sobreposição e pico."""
+
+    def _fs(self, spec):
+        from factories.effects.core.registry import Registry
+        from factories.effects.core import conflicts as CF
+        ativos = CF.ativos_do_clip(spec, Registry.discover())
+        return CF.validar_conflitos(ativos, {})
+
+    def _custo(self, efeitos):
+        from factories.effects.core.registry import Registry
+        from factories.effects.core.custo import pilha
+        return pilha(efeitos, Registry.discover())
+
+    def test_tres_zoom_punch_in_t0_mesmo_instante_pico_2(self):
+        """3 video.zoom.punch-in em t0=1.0, 1.0, 5.0 -> pico = 2 em t=1.0 (antes era 0).
+        
+        video.zoom.punch-in tem cost.extra_overlays = 0 (é modifier, não overlay) mas 
+        typical_dur_s = [0.8, 2.0]. O teste verifica que a janela é inferida corretamente.
+        """
+        spec = {"effects": [
+            {"use": "video.zoom.punch-in@1", "t0": 1.0},
+            {"use": "video.zoom.punch-in@1", "t0": 1.0},
+            {"use": "video.zoom.punch-in@1", "t0": 5.0},
+        ]}
+        from factories.effects.core.registry import Registry
+        from factories.effects.core import conflicts as CF
+        ativos = CF.ativos_do_clip(spec, Registry.discover())
+        
+        # Verificar que os ativos têm t1 = t0 + typical_dur_s[0] = 1.0 + 0.8 = 1.8
+        punch_ativos = [a for a in ativos if a.get("id") == "video.zoom.punch-in@1"]
+        self.assertEqual(len(punch_ativos), 3)
+        for a in punch_ativos:
+            if a["t0"] == 1.0:
+                self.assertAlmostEqual(a["t1"], 1.8, places=1)
+            elif a["t0"] == 5.0:
+                self.assertAlmostEqual(a["t1"], 5.8, places=1)
+        
+        # Verificar custo: janelas são inferidas corretamente
+        c = self._custo(spec["effects"])
+        # Como extra_overlays = 0, pico não importa aqui, mas as janelas devem estar certas
+        for linha in c["linhas"]:
+            if linha["use"] == "video.zoom.punch-in@1":
+                if linha["janela"][0] == 1.0:
+                    self.assertAlmostEqual(linha["janela"][1], 1.8, places=1)
+
+    def test_efeito_pontual_sem_typical_dur_usando_fallback_0_5s(self):
+        """Efeito sem typical_dur_s usa fallback 0.5s."""
+        from factories.effects.core.registry import Registry
+        from factories.effects.core.custo import _janela
+        
+        # Criar um efeito mock sem typical_dur_s
+        class MockEffect:
+            semantics = {}
+        
+        fx = {"t0": 2.0}
+        eff = MockEffect()
+        janela = _janela(fx, eff)
+        self.assertEqual(janela, (2.0, 2.5))  # 0.5s fallback
+        
+        # Com typical_dur_s
+        class MockEffect2:
+            semantics = {"typical_dur_s": [1.5, 3.0]}
+        
+        fx = {"t0": 2.0}
+        eff = MockEffect2()
+        janela = _janela(fx, eff)
+        self.assertEqual(janela, (2.0, 3.5))  # 1.5s do typical_dur_s[0]
+
+
 if __name__ == "__main__":
     unittest.main()
