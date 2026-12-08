@@ -258,61 +258,60 @@ def check_plan(env: IEnv, plan, n_new: int, accepted: dict | None = None, final:
             novos[n["nome"]] = n
     if not final and len(novos) < n_new:
         err("poucos_tipos_novos", f"pedi {n_new} tipo(s) novo(s) válidos em `novos_tipos` e vieram {len(novos)}")
-    stubs = []
-    try:
-        for nm, n in novos.items():
-            if nm not in MI.CATALOG:
-                MI.CATALOG[nm] = _stub(n)
-                stubs.append(nm)
-        items, used = [], []
-        for k, it in enumerate(plan["interludes"], 1):
-            iid = f"i{k}"
-            if not isinstance(it, dict):
-                err("item", f"{iid}: não é objeto")
-                continue
-            t, p = str(it.get("tipo", "")), it.get("params") if isinstance(it.get("params"), dict) else {}
-            if not str(it.get("start_say", "")).strip():
-                err("sem_say", f"{iid}: falta start_say (frase literal do roteiro)")
-                continue
-            if t not in MI.CATALOG and t not in novos and t != "lower-card":
-                err("tipo_desconhecido", f"{iid}: tipo «{t}» não existe nem foi declarado em novos_tipos (existentes: {', '.join(MI.CATALOG)})")
-                continue
-            if t == "lower-card":
-                err("tipo_desconhecido", f"{iid}: lower-card vai em `lower_cards`, não em `interludes`")
-                continue
-            sp_ = _spec_from_novo(novos[t])["params"] if t in novos else (MI.CATALOG[t]["template"].get("params", {}) if MI.CATALOG.get(t, {}).get("meta", {}).get("ai") else None)
-            p = {k2: (v.strip().upper() if isinstance(v, str) and k2 != "quote_say" and (sp_ is None or sp_.get(k2, {}).get("type") == "text") else v) for k2, v in p.items()}
-            if t == "title-slam" and not all(isinstance(p.get(k2), str) and p.get(k2) for k2 in ("name", "sub", "stamp")):
-                err("params", f"{iid}: title-slam exige name, sub e stamp")
-            elif t == "title-slam" and any(len(p[k2]) > creator.LIM["title-slam"][k2] for k2 in ("name", "sub", "stamp")):
-                err("params", f"{iid}: title-slam: name <= 22, sub <= 28, stamp <= 18 caracteres")
-            elif t == "speech-bubbles":
-                bs = [b for b in p.get("bubbles", []) if isinstance(b, dict) and isinstance(b.get("text"), str)]
-                if not bs:
-                    err("params", f"{iid}: speech-bubbles exige bubbles [{{text, quote_say?}}]")
-                else:
-                    p["bubbles"] = [{k2: (v.strip().upper() if k2 == "text" else v) for k2, v in b.items()} for b in bs][:3]
-                    for b in p["bubbles"]:
-                        if b.get("quote_say") and cards_ok(env, b["quote_say"]):
-                            b["text"] = str(b["quote_say"]).strip().upper()
-                    if len(str(p.get("tag", ""))) > 14:
-                        err("params", f"{iid}: tag com mais de 14 caracteres")
-            elif t == "quote-torn" and p.get("quote_say") and cards_ok(env, p["quote_say"]):
-                p["quote"] = str(p["quote_say"]).strip().upper()          # a citação na tela é a fala literal (o validador confere de novo)
-            elif t == "map-hop" and not all(str(p.get(k2, "")).upper() in map_hop.PLACES for k2 in ("from", "to")):
-                err("params", f"{iid}: map-hop exige from/to em {sorted(map_hop.PLACES)}")
-            elif t in novos:
-                for pn, ps_ in _spec_from_novo(novos[t])["params"].items():
-                    if ps_.get("type") == "enum" and isinstance(p.get(pn), str):
-                        p[pn] = p[pn].strip().lower()
-                for e in AT.check_params(_spec_from_novo(novos[t]), p, f"{iid} ({t}): "):
-                    err("params", e)
-            elif MI.CATALOG.get(t, {}).get("meta", {}).get("ai"):
-                for e in AT.check_params(MI.CATALOG[t]["template"], p, f"{iid} ({t}): "):
-                    err("params", e)
-            end = {"say": str(it["end_say"]).strip(), "lead_s": 0.06} if it.get("end_say") else {"dur_s": float(it["dur_s"]) if isinstance(it.get("dur_s"), (int, float)) else 2.0}
-            items.append({"id": iid, "type": f"{t}@1", "start": {"say": str(it["start_say"]).strip(), "lead_s": 0.1}, "end": end, "params": p, "_porque": str(it.get("porque", ""))[:200]})
-            used.append(t)
+    stubs: dict[str, dict] = {}  # stubs locais, NÃO adicionados a MI.CATALOG (G8.5)
+    for nm, n in novos.items():
+        if nm not in MI.CATALOG:
+            stubs[nm] = _stub(n)
+    catalog_view = {**MI.CATALOG, **stubs}
+    items, used = [], []
+    for k, it in enumerate(plan["interludes"], 1):
+        iid = f"i{k}"
+        if not isinstance(it, dict):
+            err("item", f"{iid}: não é objeto")
+            continue
+        t, p = str(it.get("tipo", "")), it.get("params") if isinstance(it.get("params"), dict) else {}
+        if not str(it.get("start_say", "")).strip():
+            err("sem_say", f"{iid}: falta start_say (frase literal do roteiro)")
+            continue
+        if t not in catalog_view and t not in novos and t != "lower-card":
+            err("tipo_desconhecido", f"{iid}: tipo «{t}» não existe nem foi declarado em novos_tipos (existentes: {', '.join(catalog_view)})")
+            continue
+        if t == "lower-card":
+            err("tipo_desconhecido", f"{iid}: lower-card vai em `lower_cards`, não em `interludes`")
+            continue
+        sp_ = _spec_from_novo(novos[t])["params"] if t in novos else (catalog_view[t]["template"].get("params", {}) if catalog_view.get(t, {}).get("meta", {}).get("ai") else None)
+        p = {k2: (v.strip().upper() if isinstance(v, str) and k2 != "quote_say" and (sp_ is None or sp_.get(k2, {}).get("type") == "text") else v) for k2, v in p.items()}
+        if t == "title-slam" and not all(isinstance(p.get(k2), str) and p.get(k2) for k2 in ("name", "sub", "stamp")):
+            err("params", f"{iid}: title-slam exige name, sub e stamp")
+        elif t == "title-slam" and any(len(p[k2]) > creator.LIM["title-slam"][k2] for k2 in ("name", "sub", "stamp")):
+            err("params", f"{iid}: title-slam: name <= 22, sub <= 28, stamp <= 18 caracteres")
+        elif t == "speech-bubbles":
+            bs = [b for b in p.get("bubbles", []) if isinstance(b, dict) and isinstance(b.get("text"), str)]
+            if not bs:
+                err("params", f"{iid}: speech-bubbles exige bubbles [{{text, quote_say?}}]")
+            else:
+                p["bubbles"] = [{k2: (v.strip().upper() if k2 == "text" else v) for k2, v in b.items()} for b in bs][:3]
+                for b in p["bubbles"]:
+                    if b.get("quote_say") and cards_ok(env, b["quote_say"]):
+                        b["text"] = str(b["quote_say"]).strip().upper()
+                if len(str(p.get("tag", ""))) > 14:
+                    err("params", f"{iid}: tag com mais de 14 caracteres")
+        elif t == "quote-torn" and p.get("quote_say") and cards_ok(env, p["quote_say"]):
+            p["quote"] = str(p["quote_say"]).strip().upper()          # a citação na tela é a fala literal (o validador confere de novo)
+        elif t == "map-hop" and not all(str(p.get(k2, "")).upper() in map_hop.PLACES for k2 in ("from", "to")):
+            err("params", f"{iid}: map-hop exige from/to em {sorted(map_hop.PLACES)}")
+        elif t in novos:
+            for pn, ps_ in _spec_from_novo(novos[t])["params"].items():
+                if ps_.get("type") == "enum" and isinstance(p.get(pn), str):
+                    p[pn] = p[pn].strip().lower()
+            for e in AT.check_params(_spec_from_novo(novos[t]), p, f"{iid} ({t}): "):
+                err("params", e)
+        elif catalog_view.get(t, {}).get("meta", {}).get("ai"):
+            for e in AT.check_params(catalog_view[t]["template"], p, f"{iid} ({t}): "):
+                err("params", e)
+        end = {"say": str(it["end_say"]).strip(), "lead_s": 0.06} if it.get("end_say") else {"dur_s": float(it["dur_s"]) if isinstance(it.get("dur_s"), (int, float)) else 2.0}
+        items.append({"id": iid, "type": f"{t}@1", "start": {"say": str(it["start_say"]).strip(), "lead_s": 0.1}, "end": end, "params": p, "_porque": str(it.get("porque", ""))[:200]})
+        used.append(t)
         # texto de tela só com fala/ficha/título (fatos do roteiro)
         for it in items:
             for k2, v in it["params"].items():
@@ -329,9 +328,7 @@ def check_plan(env: IEnv, plan, n_new: int, accepted: dict | None = None, final:
                 err(f["codigo"], f["msg"])
         stats["share_s"] = round(sum(w["dur"] for w in wins), 2)
         clean["interludes"] = items
-    finally:
-        for nm in stubs:
-            MI.CATALOG.pop(nm, None)
+    # stubs são locais (catalog_view), não mutam MI.CATALOG (G8.5)
     cards, drops = creator.clean_cards(plan.get("lower_cards"), env) if plan.get("lower_cards") else ([], [])
     for d in drops:
         err("card_descartado", f"lower-card «{d['texto']}»: {d['motivo']}")
@@ -641,7 +638,7 @@ def save_accepted(c, name: str, tpl: dict) -> Path:
 
 def register_accepted(tpl: dict) -> None:
     MI.AI_TEMPLATES[tpl["name"]] = tpl
-    MI.CATALOG[tpl["name"]] = AT.catalog_entry(tpl)
+    # NÃO mutar MI.CATALOG (G8.5: catálogo imutável em tempo de execução)
 
 
 def drop_items_by_errors(clean: dict, errs: list[str]) -> list[str]:

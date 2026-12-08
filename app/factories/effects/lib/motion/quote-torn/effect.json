@@ -1,0 +1,61 @@
+{
+  "schema": "effect/1",
+  "id": "motion.quote-torn@1",
+  "version": "1.0.0",
+  "slot": "V30",
+  "domain": "final",
+  "title": "Quote Torn",
+  "description": "Citação literal em folha rasgada com fita e aspas grandes. Interlúdio de motion via HyperFrames.",
+  "kind": "layer",
+  "params": {
+    "quote": {"type": "string", "description": "Texto <= 60 (a fala, igual a quote_say)"},
+    "quote_say": {"type": "string", "description": "Fala literal do roteiro (o pré-voo confere)"},
+    "who": {"type": "string", "description": "Texto <= 24 (QUEM DISSE)"},
+    "about": {"type": "string", "description": "Opçãol: texto <= 28 (SOBRE QUEM/O QUÊ)"},
+    "accent": {"type": "string", "description": "Opcional: palavra(s) da citação para marca-texto"}
+  },
+  "inputs": {},
+  "assets": [],
+  "backends": {
+    "hyperframes": {"motion_type": "quote-torn"}
+  },
+  "validation": {
+    "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+    "conflicts_with": [],
+    "min_chain_rank": 30
+  },
+  "cost": {
+    "render": "high",
+    "eval_frame": false,
+    "extra_overlays": 1,
+    "notes": "HyperFrames ~90 s sem cache"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": true,
+    "campaign_scoped": false
+  },
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Citação literal em papel rasgado com fita e aspas grandes.",
+    "llm_summary": "interlúdio animado ~2s: citação literal",
+    "use_when": ["frase curta e forte dita pelo falante", "citação que resume o momento"],
+    "avoid_when": ["no gancho ou no payoff", "sem citação literal na fala"],
+    "triggers": {"detectors": ["quote_literal", "emphasis_word"]},
+    "typical_dur_s": [1.4, 2.5],
+    "density": {"min_gap_s": 3.0, "max_share": 0.30},
+    "examples": [
+      {"fala": "yo champ, it's not fair", "ancora": "it's not fair", "decisao": "usar", "porque": "citação literal"},
+      {"fala": "power is the last thing to go", "ancora": "power is the last thing to go", "decisao": "usar", "porque": "frase forte"}
+    ],
+    "counter_examples": [{"fala": "I think that matters", "decisao": "não usar", "porque": "sem citação forte"}],
+    "risks": ["quote não literal", "texto fora do inglês"]
+  },
+  "temporal": {
+    "min_gap_s": 3.0,
+    "max_dur_s": 2.5
+  },
+  "legacy": {
+    "recipe_path": "motion.quote_torn"
+  }
+}

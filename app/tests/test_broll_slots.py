@@ -23,7 +23,7 @@ def fala(n=50, termos=None):
 class Slots(unittest.TestCase):
     def test_evento_e_pessoa_viram_slot_com_lead_e_teto(self):
         ws = fala(40, {10: "hyperbaric", 11: "chamber", 25: "Jose", 26: "Benavidez"})
-        r = B.plan(ws, Timeline([(0, 40)]), REG)
+        r = B.plan(ws, Timeline([(0, 40)]), REG, sufixo="boxing", convidado="David Benavidez")
         por_termo = {c["termo"]: c for c in r["slots"]}
         h = por_termo["hyperbaric chamber"]
         self.assertAlmostEqual(h["janela"][0], 9.8, places=1)          # 0,2 s antes da palavra

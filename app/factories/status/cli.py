@@ -47,13 +47,28 @@ def cmd_status(a) -> None:
     else:
         print("\n  runs: (nenhum)")
 
-    # cortes - usar cliplayout para listar clipes
+    # cortes - usar cliplayout para listar clipes + estado da saída (clip-review)
     clips = scan_clips(c.root)
     if clips:
+        # Estados das saídas via clip-review (derivado: aprovado/rejeitado/desatualizado/postado/rascunho)
+        try:
+            from factories.edit import review as RV
+            revisoes = {e["saida"]: e for e in RV.gerar_revisoes(c)}
+        except Exception:
+            revisoes = {}
         print(f"\n  cuts ({len(clips)}):")
         for cr in clips[:5]:
-            mp4s = list(cr.folder.glob("*.mp4"))
-            print(f"    {cr.folder.name}: {len(mp4s)} mp4")
+            mp4s = sorted(cr.folder.glob("*.mp4"))
+            estados = []
+            for mp4 in mp4s:
+                saida = mp4.stem
+                rev = revisoes.get(saida)
+                if rev:
+                    estados.append(f"{saida}={rev['estado']}")
+                else:
+                    estados.append(f"{saida}=rascunho")
+            est_txt = " | ".join(estados) if estados else "sem mp4"
+            print(f"    {cr.folder.name}: {len(mp4s)} mp4  [{est_txt}]")
     else:
         print("\n  cuts: (nenhum)")
 

@@ -1,0 +1,110 @@
+{
+  "schema": "effect/1",
+  "id": "V10.layout-split@1",
+  "version": "1.0.0",
+  "slot": "V10",
+  "domain": "pre",
+  "title": "Layout Split (v\u00eddeo em cima, fotos embaixo)",
+  "description": "Layout split: v\u00eddeo (1080 x video_h) em cima, fotos (1080 x 1920-video_h) embaixo; fotos trocam por corte seco. Slot V10 (filtro, owner=effects).",
+  "kind": "filter",
+  "params": {
+    "scale": {
+      "type": "float",
+      "minimum": 0.1,
+      "maximum": 10.0,
+      "default": 1.0,
+      "x-fmt": "g",
+      "description": "Fator de escala do layout split"
+    },
+    "photo_zoom": {
+      "type": "float",
+      "minimum": 0.0,
+      "maximum": 2.0,
+      "default": 0.0,
+      "x-fmt": "g",
+      "description": "Zoom das fotos (split)"
+    },
+    "photo_bg": {
+      "type": "color",
+      "default": "#000000",
+      "description": "Cor de fundo da \u00e1rea de fotos"
+    },
+    "cutout_h": {
+      "type": "float",
+      "minimum": 1,
+      "default": 258,
+      "x-fmt": ".0f",
+      "description": "Altura do cutout (foto vertical no rodap\u00e9)"
+    },
+    "cutout_bottom": {
+      "type": "float",
+      "minimum": 0,
+      "default": 0,
+      "x-fmt": ".0f",
+      "description": "Margem inferior do cutout"
+    },
+    "default_cx": {
+      "type": "float",
+      "minimum": 0,
+      "default": 960,
+      "x-fmt": ".0f",
+      "description": "Centro X padr\u00e3o do enquadramento (pixels da fonte)"
+    },
+    "default_cy": {
+      "type": "float",
+      "minimum": 0,
+      "default": 0.0,
+      "x-fmt": ".0f",
+      "description": "Centro Y padr\u00e3o (offset em rela\u00e7\u00e3o ao topo da fonte)"
+    },
+    "video_h": {
+      "type": "float",
+      "minimum": 1,
+      "default": 858,
+      "x-fmt": ".0f",
+      "description": "Altura da \u00e1rea de v\u00eddeo na parte superior (px)"
+    }
+  },
+  "inputs": {},
+  "assets": [],
+  "host": {
+    "family": "video.layout",
+    "inject": "scale_factor",
+    "requires": []
+  },
+  "validation": {
+    "requires_layout": [
+      "split"
+    ],
+    "conflicts_with": [],
+    "min_chain_rank": 10
+  },
+  "build": "factories.effects.lib.video.layout.split.build.build",
+  "cost": {
+    "render": "medium",
+    "eval_frame": true,
+    "extra_overlays": 0,
+    "notes": "v\u00eddeo em cima + fotos embaixo (split)"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": false,
+    "campaign_scoped": false
+  },
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Layout split: v\u00eddeo em cima, fotos embaixo.",
+    "llm_summary": "layout split (v\u00eddeo + fotos)",
+    "use_when": [
+      "receitas split com fotos"
+    ],
+    "avoid_when": []
+  },
+  "temporal": {
+    "max_dur_s": null,
+    "min_gap_s": null
+  },
+  "legacy": {
+    "recipe_path": "layout"
+  }
+}

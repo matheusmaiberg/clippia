@@ -74,7 +74,18 @@ def load(name: str, overrides: dict[str, Any] | None = None) -> dict:
             _drop(base, k)
         r = deep_merge(base, r)
     r["name"] = name
-    return apply_presets(deep_merge(r, overrides or {}))
+    r = apply_presets(deep_merge(r, overrides or {}))
+
+    # --- D14: overlay duplo = ERRO imediato no recipe.load (sem junção) ---
+    overlay = r.get("overlay") or {}
+    engine = overlay.get("engine") if isinstance(overlay, dict) else None
+    interludes = r.get("interludes")
+    if engine and interludes:
+        raise SystemExit(
+            "fx_overlay_duplo: a receita declara overlay.engine e interludes juntos. "
+            "Escolha apenas uma fonte de overlay por clipe (D14)."
+        )
+    return r
 
 
 def identity_dir(c: Campaign) -> Path:

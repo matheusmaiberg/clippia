@@ -99,6 +99,32 @@
    ],
    "additionalProperties": false
   },
+  "effects": {
+   "type": "array",
+   "description": "Efeitos declarados na receita (RF6). Cada item referencia um efeito da biblioteca por id@major.",
+   "items": {
+    "type": "object",
+    "properties": {
+     "use": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+@\\d+$",
+      "description": "Efeito da biblioteca, ex.: 'video.broll.fullscreen@1' ou 'macro.broll.smooth@1'"
+     },
+     "params": {
+      "type": "object",
+      "description": "Parâmetros sobrescritos para este efeito na receita"
+     },
+     "role": {
+      "type": "string",
+      "description": "Papel do efeito na receita, ex.: 'default_for:video.broll.fullscreen'"
+     }
+    },
+    "required": [
+     "use"
+    ],
+    "additionalProperties": false
+   }
+  },
   "framing": {
    "type": "object",
    "properties": {

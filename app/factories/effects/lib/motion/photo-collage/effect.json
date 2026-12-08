@@ -1,0 +1,64 @@
+{
+  "schema": "effect/1",
+  "id": "motion.photo-collage@1",
+  "version": "1.0.0",
+  "slot": "V30",
+  "domain": "final",
+  "title": "Photo Collage",
+  "description": "Recorte em meio-tom de um quadro do próprio episódio numa moldura de papel. Interlúdio de motion via HyperFrames.",
+  "kind": "layer",
+  "params": {
+    "t_src": {"type": "float", "description": "Segundos de origem do quadro (apenas à mão)"},
+    "photo_say": {"type": "string", "description": "Frase literal do roteiro (o quadro sai desse instante)"},
+    "crop": {"type": "string", "description": "[x0,y0,x1,y1] normalizado para o recorte"},
+    "ref": {"type": "string", "description": "Câmera/pessoa da campanha para recorte automático do rosto"},
+    "label": {"type": "string", "description": "Texto <= 24 (nome, opcional)"},
+    "sub": {"type": "string", "description": "Texto <= 30 (cargo/fato, opcional)"},
+    "side": {"type": "string", "enum": ["esq", "dir"], "description": "De onde a foto desliza"},
+    "rot": {"type": "float", "description": "Graus de rotação, -6 a 6"}
+  },
+  "inputs": {},
+  "assets": [],
+  "backends": {
+    "hyperframes": {"motion_type": "photo-collage"}
+  },
+  "validation": {
+    "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+    "conflicts_with": [],
+    "min_chain_rank": 30
+  },
+  "cost": {
+    "render": "high",
+    "eval_frame": false,
+    "extra_overlays": 1,
+    "notes": "HyperFrames ~90 s sem cache + sprite assado do episódio"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": true,
+    "campaign_scoped": false
+  },
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Foto em meio-tom de um quadro do próprio episódio, numa moldura de papel com fitas.",
+    "llm_summary": "interlúdio animado ~2s: foto em meio-tom",
+    "use_when": ["apresentar quem é a pessoa ou dar respiro visual", "primeira menção de um convidado famoso"],
+    "avoid_when": ["ridicularizar alguém", "imagem negativa do convidado"],
+    "triggers": {"detectors": ["person_first_mention", "topic_shift"]},
+    "typical_dur_s": [1.4, 2.5],
+    "density": {"min_gap_s": 3.0, "max_share": 0.30},
+    "examples": [
+      {"fala": "the former champ", "ancora": "former champ", "decisao": "usar", "porque": "apresentar a pessoa"},
+      {"fala": "Shannon Briggs in the house", "ancora": "Shannon Briggs", "decisao": "usar", "porque": "primeira menção do convidado"}
+    ],
+    "counter_examples": [{"fala": "and I just smiled", "decisao": "não usar", "porque": "sem pessoa para identificar"}],
+    "risks": ["imagem negativa do convidado", "texto fora do inglês"]
+  },
+  "temporal": {
+    "min_gap_s": 3.0,
+    "max_dur_s": 2.5
+  },
+  "legacy": {
+    "recipe_path": "motion.photo_collage"
+  }
+}

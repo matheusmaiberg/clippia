@@ -1,0 +1,36 @@
+{
+  "schema": "effect/1",
+  "id": "video.transition.fade-out@1",
+  "version": "1.0.0",
+  "status": "stable",
+  "kind": "modifier",
+  "slot": "V20",
+  "domain": "pre",
+  "title": "Transição fade-out",
+  "description": "Aplica fade to black no final do B-roll tela cheia (host video.broll.fullscreen).",
+  "params": {
+    "out_s": {"type": "float", "minimum": 0, "default": 0.15, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do fade to black no final (domínio final)"}
+  },
+  "host": {"family": "video.broll.fullscreen", "inject": "fade_out", "requires": ["video.broll.fullscreen"]},
+  "backends": {"ffmpeg": {"entry": "build.py:build"}},
+  "build": "factories.effects.lib.video.transition.fade-out.build.build",
+  "cardinality": {"min": 0, "max": 1},
+  "conflicts": [],
+  "cost": {"render": "low", "eval_frame": false, "extra_overlays": 0, "notes": "fade to black nos ultimos out_s segundos"},
+  "compliance": {"screen_text_lang": "en", "brand_check": false, "campaign_scoped": false},
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Desvanecer o B-roll para preto no final, evitando corte brusco de saida.",
+    "llm_summary": "Fade to black na saida do B-roll",
+    "use_when": ["saida de B-roll que precisa ser suave sem corte seco"],
+    "avoid_when": ["saida brusca desejada (exit=cut)", "B-roll muito curto para o fade"],
+    "triggers": {"detectors": ["broll_exit"]},
+    "typical_dur_s": [0.1, 0.3],
+    "density": {"min_gap_s": 4.0, "max_per_min": 8},
+    "examples": [{"fala": "and she just said no. NO!", "ancora": "NO", "decisao": "usar", "porque": "saida de B-roll apos punchline"}],
+    "counter_examples": [{"fala": "we did the weigh in at the MGM", "decisao": "não usar", "porque": "corte seco na transicao"}],
+    "risks": ["fade muito longo escurece antes da hora"]
+  },
+  "legacy": {"recipe_path": "broll.out_s", "map": {"out_s": "out_s"}},
+  "proof": {"params": {"out_s": 0.15}, "timeline": {"segments": [[10.0, 14.0], [20.0, 26.0]], "speed": 1.15}}
+}

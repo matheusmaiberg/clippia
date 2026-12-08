@@ -1,0 +1,75 @@
+{
+  "schema": "effect/1",
+  "id": "V70.text-captions-word-highlight@1",
+  "version": "1.0.0",
+  "slot": "V70",
+  "domain": "pre",
+  "title": "Captions com Destaque de Palavra",
+  "description": "Legenda com destaque palavra-a-palavra (word highlight) via arquivo .ass. Slot V70 (layer, owner=effects).",
+  "kind": "layer",
+  "params": {
+    "ass_file": {
+      "type": "path",
+      "x-tempo": "pre",
+      "description": "Caminho do arquivo .ass com estilos de destaque de palavra"
+    },
+    "style": {
+      "type": "string",
+      "enum": [
+        "limpa-1p",
+        "colorida",
+        "roda-cores"
+      ],
+      "default": "limpa-1p",
+      "description": "Estilo de legenda (preset da receita)"
+    }
+  },
+  "inputs": {},
+  "assets": [
+    {
+      "id": "ass_file",
+      "kind": "subtitle",
+      "required": true,
+      "description": "arquivo .ass de captions"
+    }
+  ],
+  "validation": {
+    "requires_layout": [
+      "standard",
+      "split",
+      "split-video",
+      "split-cards",
+      "split-stage"
+    ],
+    "conflicts_with": [],
+    "min_chain_rank": 70
+  },
+  "build": "factories.effects.lib.text.captions.word-highlight.build.build",
+  "cost": {
+    "render": "low",
+    "eval_frame": false,
+    "extra_overlays": 0,
+    "notes": "filtro ass= com estilos word-highlight"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": false,
+    "campaign_scoped": false
+  },
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Legenda com destaque palavra-a-palavra.",
+    "llm_summary": "captions word-highlight",
+    "use_when": [
+      "legenda com destaque de palavra falada"
+    ],
+    "avoid_when": []
+  },
+  "temporal": {
+    "max_dur_s": null,
+    "min_gap_s": null
+  },
+  "legacy": {
+    "recipe_path": "captions.word_highlight"
+  }
+}

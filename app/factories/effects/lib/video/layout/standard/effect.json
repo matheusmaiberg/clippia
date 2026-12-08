@@ -1,0 +1,97 @@
+{
+  "schema": "effect/1",
+  "id": "V10.layout-standard@1",
+  "version": "1.0.0",
+  "slot": "V10",
+  "domain": "pre",
+  "title": "Layout Standard (9:16)",
+  "description": "Concatena os segmentos e aplica zoom/crop 9:16. Slot V10 (filtro, owner=effects). Produz [bg].",
+  "kind": "filter",
+  "params": {
+    "base_scale": {
+      "type": "float",
+      "minimum": 0.1,
+      "maximum": 10.0,
+      "default": 1.0,
+      "x-fmt": ".3f",
+      "description": "Escala base do layout (H/sh para standard)"
+    },
+    "zoom_amount": {
+      "type": "float",
+      "minimum": 0.0,
+      "maximum": 5.0,
+      "default": 0.0,
+      "x-fmt": ".3f",
+      "description": "Quantidade de zoom-out inicial (0 = sem zoom)"
+    },
+    "zoom_duration": {
+      "type": "float",
+      "minimum": 0.1,
+      "maximum": 30.0,
+      "default": 2.0,
+      "x-tempo": "pre",
+      "x-fmt": ".3f",
+      "description": "Dura\u00e7\u00e3o do zoom-out em segundos (dom\u00ednio PRE)"
+    },
+    "default_cx": {
+      "type": "float",
+      "minimum": 0,
+      "default": 960,
+      "x-fmt": ".0f",
+      "description": "Centro X padr\u00e3o do enquadramento (pixels da fonte)"
+    },
+    "default_cy": {
+      "type": "float",
+      "minimum": 0,
+      "default": 0.0,
+      "x-fmt": ".0f",
+      "description": "Centro Y padr\u00e3o (offset em rela\u00e7\u00e3o ao topo da fonte)"
+    }
+  },
+  "inputs": {},
+  "assets": [],
+  "host": {
+    "family": "video.layout",
+    "inject": "scale_factor",
+    "requires": []
+  },
+  "validation": {
+    "requires_layout": [
+      "standard",
+      "split",
+      "split-video",
+      "split-cards",
+      "split-stage"
+    ],
+    "conflicts_with": [],
+    "min_chain_rank": 10
+  },
+  "build": "factories.effects.lib.video.layout.standard.build.build",
+  "cost": {
+    "render": "medium",
+    "eval_frame": true,
+    "extra_overlays": 0,
+    "notes": "concat dos segmentos + layout (standard: zoom+crop 9:16)"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": false,
+    "campaign_scoped": false
+  },
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Layout base do podcast: concatena segmentos e aplica escala 9:16 com zoom de abertura.",
+    "llm_summary": "layout base 9:16 (concat + zoom)",
+    "use_when": [
+      "toda receita de v\u00eddeo"
+    ],
+    "avoid_when": []
+  },
+  "temporal": {
+    "max_dur_s": null,
+    "min_gap_s": null
+  },
+  "legacy": {
+    "recipe_path": "layout"
+  }
+}

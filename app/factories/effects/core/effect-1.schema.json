@@ -1,0 +1,352 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://clippia.dev/schemas/effect-1.schema.json",
+  "title": "Effect Definition (effect/1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "version", "params"],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "effect/1",
+      "description": "Identificador do schema para versionamento"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^(?:macro\\.|[VA]\\d+\\.)[a-z_]+@\\d+$",
+      "description": "ID único do efeito: V##.nome@major (video), A##.nome@major (audio) ou macro.familia.nome@major (macro). Ex.: V10.scale@1, macro.broll.smooth@1"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Versão semântica do efeito (major.minor.patch)"
+    },
+    "slot": {
+      "type": "string",
+      "pattern": "^[VA]\\d+$",
+      "description": "Slot de pipeline ao qual este efeito pertence (ex.: V10, V20, A30). Deve existir em slots.json"
+    },
+    "domain": {
+      "type": "string",
+      "enum": ["origem", "pre", "final", "asset"],
+      "description": "Domínio de tempo dos parâmetros deste efeito. 'origem' = arquivo fonte bruto, 'pre' = linha concatenada pré-speed, 'final' = vídeo final pós-speed, 'asset' = tempo no arquivo do asset"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["stable", "lab", "deprecated"],
+      "description": "Maturidade do efeito: stable = pronto p/ produção, lab = em validação, deprecated = não usar"
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["filter", "layer", "modifier", "event", "macro"],
+      "description": "Classe do efeito: filter/filtro, layer/camada, modifier/injeção no host, event/evento áudio/vídeo, macro=composição de efeitos"
+    },
+    "title": {
+      "type": "string",
+      "description": "Nome legível do efeito"
+    },
+    "description": {
+      "type": "string",
+      "description": "Descrição do que o efeito faz"
+    },
+    "params": {
+      "type": "object",
+      "description": "Parâmetros do efeito (chave = nome do parâmetro). Cada valor é um objeto com validação e x-fmt.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["float", "int", "bool", "string", "color", "path", "asset_ref"],
+            "description": "Tipo do parâmetro"
+          },
+          "default": {
+            "description": "Valor padrão (opcional). Se ausente, parâmetro é obrigatório."
+          },
+          "min": {
+            "type": "number",
+            "description": "Valor mínimo (para float/int)"
+          },
+          "max": {
+            "type": "number",
+            "description": "Valor máximo (para float/int)"
+          },
+          "enum": {
+            "type": "array",
+            "description": "Valores permitidos (para string/enum)"
+          },
+          "x-fmt": {
+            "type": "string",
+            "description": "Formato numérico para saída ffmpeg (ex.: '.3f', '.2f', 'g', '.0f'). Aplicado via ctx.fmt.fmt(param, value)."
+          },
+          "x-tempo": {
+            "type": "string",
+            "enum": ["origem", "pre", "final", "asset"],
+            "description": "Domínio de tempo específico deste parâmetro (sobrescreve effect.domain se diferente). 'asset' = tempo no arquivo fonte do asset."
+          },
+          "x-set-by": {
+            "type": "string",
+            "description": "Quem define o valor (ex.: 'anchor', 'engine', 'recipe'). Se definido, a IA não deve escolher."
+          },
+          "x-asset": {
+            "description": "Marca que o parâmetro é um id de manifesto de asset (ex.: {'media': 'video', 'tipo': 'broll'}), nunca caminho direto."
+          },
+          "x-enum-from": {
+            "type": "string",
+            "description": "Fonte dinâmica do enum (ex.: 'registry:motion.*')."
+          },
+          "description": {
+            "type": "string",
+            "description": "Descrição do parâmetro"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "description": "Declaração de entradas ffmpeg que este efeito precisa (além das upstream). Chave = label interno.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["video", "audio", "image", "overlay", "asset"],
+            "description": "Tipo de entrada"
+          },
+          "label": {
+            "type": "string",
+            "description": "Label ffmpeg a usar (ex.: '[v1]', '[a2]'). Se omitido, registry aloca."
+          },
+          "source": {
+            "type": "string",
+            "description": "Fonte: 'upstream' (vem de slot anterior), 'asset:<id>' (asset declarado), 'file:<path>' (arquivo direto)"
+          },
+          "description": {
+            "type": "string",
+            "description": "Descrição da entrada"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "assets": {
+      "type": "array",
+      "description": "Assets referenciados pelo efeito (baixados via clippia download-asset). Cada entry vira entry em ctx.assets.",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ID do asset (chave em ctx.assets.paths/sha1s)"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["broll", "overlay", "watermark", "image", "video", "audio", "font", "data"],
+            "description": "Tipo do asset"
+          },
+          "required": {
+            "type": "boolean",
+            "default": true,
+            "description": "Se true, efeito falha se asset não encontrado"
+          },
+          "description": {
+            "type": "string",
+            "description": "Descrição do asset"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "host": {
+      "type": "object",
+      "description": "Contrato com o host (pipeline) para injeção de expressões/valores. Só para modifiers.",
+      "properties": {
+        "family": {
+          "type": "string",
+          "description": "Família do host (ex.: 'video.layout' para V10.scale_factor). Registry resolve expressão do slot dono."
+        },
+        "inject": {
+          "type": "string",
+          "description": "Nome da expressão injetada pelo host (ex.: 'scale_factor'). Fica disponível em ctx.host_exprs[inject]."
+        },
+        "requires": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Slots que devem existir antes deste (além da ordem natural de chain_rank)"
+        },
+        "accepts": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Famílias de efeitos filhos que este host aceita (ex.: layer aceita transições)"
+        },
+        "combine": {
+          "type": "string",
+          "enum": ["multiply", "add", "replace"],
+          "description": "Como múltiplos modifiers se combinam na expressão do host"
+        }
+      },
+      "additionalProperties": false
+    },
+    "backends": {
+      "type": "object",
+      "description": "Backends que implementam este efeito (ex.: ffmpeg, ass, hyperframes).",
+      "additionalProperties": true
+    },
+    "build": {
+      "type": "string",
+      "description": "Caminho do módulo Python com a função build(params, ctx) -> FxOut. Ex.: 'effects.lib.V10.scale.build'"
+    },
+    "anchor": {
+      "type": "object",
+      "description": "Como a IA posiciona este efeito no tempo (âncora por unidade ou palavra, nunca segundos).",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["word", "unit"],
+          "description": "Tipo de âncora: 'word' = palavra dita, 'unit' = ID de unidade u####"
+        },
+        "lead_s": {
+          "type": "number",
+          "description": "Avanço/atraso em relação à âncora (segundos)"
+        },
+        "align": {
+          "type": "string",
+          "enum": ["start", "center", "end"],
+          "description": "Alinhamento do efeito em relação à âncora"
+        },
+        "dur_s": {
+          "description": "Duração (número ou [min, max])"
+        }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "cardinality": {
+      "type": "object",
+      "description": "Quantidade mínima/máxima deste efeito por clipe.",
+      "properties": {
+        "min": {"type": "integer", "minimum": 0},
+        "max": {"type": "integer", "minimum": 0}
+      },
+      "required": ["min", "max"],
+      "additionalProperties": false
+    },
+    "requires": {
+      "type": "array",
+      "description": "Requisitos de composição (layout, slot etc.). O mais severo vence.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "description": "Conflitos com outros efeitos/slots.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "children": {
+      "type": "array",
+      "description": "Filhos de um macro (kind == macro): cada um referencia um efeito via `use` e pode trazer `bind`, `when`, `host`, `params`, `at`.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "default_for": {
+      "type": "string",
+      "description": "Efeito atômico para o qual este macro é o padrão (ex.: 'video.broll.fullscreen'). Apenas documentação/orientação de uso."
+    },
+    "temporal": {
+      "type": "object",
+      "description": "Regras temporais (guards, min_gap_s, max_dur_s, overlap_with). Usado no cruzamento G6.4.",
+      "additionalProperties": true
+    },
+    "cost": {
+      "type": "object",
+      "description": "Custo de render/avaliação para o explain-order somar.",
+      "properties": {
+        "render": {"type": "string"},
+        "eval_frame": {"type": "boolean"},
+        "extra_overlays": {"type": "integer", "minimum": 0},
+        "notes": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "compliance": {
+      "type": "object",
+      "description": "Regras de compliance de texto de tela.",
+      "properties": {
+        "screen_text_lang": {"type": "string"},
+        "brand_check": {"type": "boolean"},
+        "campaign_scoped": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "ai_selectable": {
+      "type": "boolean",
+      "description": "Se a IA pode escolher este efeito. Se true, `semantics` é obrigatório (G6.2)."
+    },
+    "semantics": {
+      "type": "object",
+      "description": "Camada de intenção (PRD §9). Obrigatório quando ai_selectable=true. Detalhes em validate.py (G6.2-G6.4).",
+      "properties": {
+        "intent": {"type": "string"},
+        "llm_summary": {"type": "string"},
+        "use_when": {"type": "array", "items": {"type": "string"}},
+        "avoid_when": {"type": "array", "items": {"type": "string"}},
+        "examples": {"type": "array", "items": {"type": "object"}},
+        "counter_examples": {"type": "array", "items": {"type": "object"}},
+        "typical_dur_s": {"description": "Duração típica (número ou [min, max])"},
+        "density": {"type": "object"},
+        "triggers": {
+          "type": "object",
+          "description": "Detectores que disparam este efeito. Só TIPOS de detector (lexicon:*, person_first_mention, ...), nunca lista de termos (G6.3).",
+          "properties": {
+            "detectors": {"type": "array", "items": {"type": "string"}}
+          },
+          "additionalProperties": true
+        },
+        "risks": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "legacy": {
+      "type": "object",
+      "description": "Mapeamento para receita/clip legado (migração RF5/RF6).",
+      "additionalProperties": true
+    },
+    "proof": {
+      "type": "object",
+      "description": "Fixture do golden do efeito (params + timeline usados nos testes de render).",
+      "additionalProperties": true
+    },
+    "validation": {
+      "type": "object",
+      "description": "Regras de validação customizadas (além do schema de params).",
+      "properties": {
+        "requires_layout": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Layouts de receita onde este efeito é válido (ex.: ['standard', 'split'])"
+        },
+        "conflicts_with": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "IDs de efeitos que não podem coexistir no mesmo clip"
+        },
+        "min_chain_rank": {
+          "type": "integer",
+          "description": "chain_rank mínimo do slot para este efeito ser aplicável"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

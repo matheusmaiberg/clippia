@@ -1,0 +1,40 @@
+{
+  "schema": "effect/1",
+  "id": "audio.music.duck-window@1",
+  "version": "1.0.0",
+  "status": "stable",
+  "kind": "event",
+  "slot": "A30",
+  "domain": "final",
+  "title": "Janela de ducking da trilha",
+  "description": "Abaixa o volume da trilha numa janela temporizada (ataque/release), para sons de um interlúdio ou evento aparecerem por cima.",
+  "params": {
+    "at": {"type": "float", "minimum": 0, "x-tempo": "final", "x-set-by": "anchor", "x-fmt": ".4f", "description": "Início da janela de ducking no domínio final"},
+    "dur": {"type": "float", "minimum": 0.2, "default": 2.0, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração da janela de ducking (domínio final)"},
+    "gain_db": {"type": "float", "minimum": -30, "maximum": 0, "default": -9, "x-fmt": "g", "description": "Ganho da trilha dentro da janela (dB, negativo = abaixa)"},
+    "attack_s": {"type": "float", "minimum": 0, "maximum": 2, "default": 0.15, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do ataque (entrada no duck)"},
+    "release_s": {"type": "float", "minimum": 0, "maximum": 2, "default": 0.3, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração da liberação (saída do duck)"}
+  },
+  "anchor": {"type": "word", "lead_s": 0.0, "align": "start"},
+  "cardinality": {"min": 0, "max": 20},
+  "temporal": {"min_gap_s": 0.5, "max_per_min": 30},
+  "conflicts": [],
+  "backends": {"ffmpeg": {"entry": "build.py:build"}},
+  "build": "factories.effects.lib.audio.music.duck-window.build.build",
+  "cost": {"render": "low", "eval_frame": false, "extra_overlays": 0, "notes": "um filtro de volume com enable temporizado"},
+  "compliance": {"screen_text_lang": "en", "brand_check": false, "campaign_scoped": false},
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Abaixar a trilha numa janela para sons de um interlúdio sobressaírem.",
+    "llm_summary": "janela de ducking da trilha (ataque/release)",
+    "use_when": ["interlúdio ou evento sonoro por cima da fala contínua"],
+    "avoid_when": ["sem trilha (ducking não faz efeito)", "janela muito curta para o ataque/release"],
+    "triggers": {"detectors": []},
+    "typical_dur_s": [1.4, 2.5],
+    "density": {"min_gap_s": 0.5, "max_per_min": 30},
+    "examples": [{"fala": "I went from Brooklyn to Tokyo", "ancora": "u0233", "decisao": "usar", "porque": "interlúdio map-hop"}, {"fala": "four title fights in two years", "ancora": "u0301", "decisao": "usar", "porque": "interlúdio stat-counter"}],
+    "counter_examples": [{"fala": "and I just smiled", "decisao": "não usar", "porque": "sem trilha ou evento"}],
+    "risks": ["ducking longo cansa a audição da trilha"]
+  },
+  "proof": {"params": {"at": 3.0, "dur": 2.0, "gain_db": -9}, "timeline": {"segments": [[10.0, 14.0], [20.0, 26.0]], "speed": 1.15}}
+}

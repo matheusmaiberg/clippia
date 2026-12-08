@@ -1,0 +1,95 @@
+{
+  "schema": "effect/1",
+  "id": "V40.overlay-watermark@1",
+  "version": "1.0.0",
+  "slot": "V40",
+  "domain": "final",
+  "title": "Marca d'\u00e1gua",
+  "description": "Logo PNG: posi\u00e7\u00e3o bottom-center (logo pequeno) ou tela cheia 1080x1920. Slot V40 (layer, owner=effects).",
+  "kind": "layer",
+  "params": {
+    "position": {
+      "type": "string",
+      "enum": [
+        "bottom-center",
+        "full"
+      ],
+      "default": "bottom-center",
+      "description": "bottom-center = logo pequeno centrado embaixo; full = PNG tela cheia 1080x1920"
+    },
+    "width": {
+      "type": "float",
+      "minimum": 1,
+      "default": 318,
+      "x-fmt": ".0f",
+      "description": "Largura do logo (para bottom-center)"
+    },
+    "margin_bottom": {
+      "type": "float",
+      "minimum": 0,
+      "default": 160,
+      "x-fmt": ".0f",
+      "description": "Margem inferior do logo (para bottom-center)"
+    },
+    "file": {
+      "type": "path",
+      "x-tempo": "pre",
+      "description": "Caminho do arquivo PNG da marca d'água"
+    }
+  },
+  "inputs": {
+    "watermark": {
+      "type": "image",
+      "label": "",
+      "source": "asset:<file>",
+      "description": "arquivo PNG da marca d'\u00e1gua"
+    }
+  },
+  "assets": [
+    {
+      "id": "file",
+      "kind": "watermark",
+      "required": true,
+      "description": "arquivo PNG da marca d'\u00e1gua"
+    }
+  ],
+  "validation": {
+    "requires_layout": [
+      "standard",
+      "split",
+      "split-video",
+      "split-cards",
+      "split-stage"
+    ],
+    "conflicts_with": [],
+    "min_chain_rank": 40
+  },
+  "build": "factories.effects.lib.video.overlay.watermark.build.build",
+  "cost": {
+    "render": "low",
+    "eval_frame": false,
+    "extra_overlays": 0,
+    "notes": "1 decodifica\u00e7\u00e3o extra para o logo PNG"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": true,
+    "campaign_scoped": false
+  },
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Marca d'\u00e1gua (logo) sobre o v\u00eddeo.",
+    "llm_summary": "logo PNG (marca d'\u00e1gua)",
+    "use_when": [
+      "campanha exige marca d'\u00e1gua"
+    ],
+    "avoid_when": []
+  },
+  "temporal": {
+    "max_dur_s": null,
+    "min_gap_s": null
+  },
+  "legacy": {
+    "recipe_path": "watermark"
+  }
+}

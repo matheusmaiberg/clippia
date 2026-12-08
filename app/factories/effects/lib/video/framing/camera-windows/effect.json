@@ -1,0 +1,79 @@
+{
+  "schema": "effect/1",
+  "id": "V10.framing-camera-windows@1",
+  "version": "1.0.0",
+  "slot": "V10",
+  "domain": "pre",
+  "title": "Enquadramento: C\u00e2meras (janelas)",
+  "description": "Centro X/Y por plano via c\u00e2meras (janelas [de, ate, cx] ou [de, ate, cx, cy]). Produz express\u00f5es cx_expr, cy_expr para o host V10. Slot V10 (modifier, owner=effects).",
+  "kind": "modifier",
+  "host": {
+    "family": "video.layout",
+    "inject": "cx_expr",
+    "requires": []
+  },
+  "params": {
+    "default_cx": {
+      "type": "float",
+      "minimum": 0,
+      "default": 960,
+      "x-fmt": ".0f",
+      "description": "Centro X padr\u00e3o (pixels da fonte)"
+    },
+    "default_cy": {
+      "type": "float",
+      "minimum": 0,
+      "default": 0.0,
+      "x-fmt": ".0f",
+      "description": "Centro Y padr\u00e3o (pixels da fonte)"
+    },
+    "cameras": {
+      "type": "string",
+      "x-tempo": "origem",
+      "description": "JSON das janelas de c\u00e2mera: [[de, ate, cx], ...] ou [[de, ate, cx, cy], ...]"
+    }
+  },
+  "inputs": {},
+  "assets": [],
+  "validation": {
+    "requires_layout": [
+      "standard",
+      "split",
+      "split-video",
+      "split-cards",
+      "split-stage"
+    ],
+    "conflicts_with": [],
+    "min_chain_rank": 10
+  },
+  "build": "factories.effects.lib.video.framing.camera-windows.build.build",
+  "cost": {
+    "render": "low",
+    "eval_frame": true,
+    "extra_overlays": 0,
+    "notes": "express\u00f5es cx/cy por janela de c\u00e2mera"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": false,
+    "campaign_scoped": false
+  },
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Enquadramento por c\u00e2mera: segue o falante ativo em cada segmento.",
+    "llm_summary": "enquadramento por janelas de c\u00e2mera",
+    "use_when": [
+      "v\u00e1rias c\u00e2meras no epis\u00f3dio"
+    ],
+    "avoid_when": [
+      "c\u00e2mera \u00fanica fixa"
+    ]
+  },
+  "temporal": {
+    "max_dur_s": null,
+    "min_gap_s": null
+  },
+  "legacy": {
+    "recipe_path": "framing.cameras"
+  }
+}

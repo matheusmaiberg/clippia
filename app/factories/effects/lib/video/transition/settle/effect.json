@@ -1,0 +1,37 @@
+{
+  "schema": "effect/1",
+  "id": "video.transition.settle@1",
+  "version": "1.0.0",
+  "status": "stable",
+  "kind": "modifier",
+  "slot": "V20",
+  "domain": "pre",
+  "title": "Transição settle",
+  "description": "Aplica escala que retorna a 1.0 ao longo de settle_s sobre o B-roll tela cheia (host video.broll.fullscreen).",
+  "params": {
+    "scale": {"type": "float", "minimum": 1.0, "maximum": 2.0, "default": 1.04, "x-fmt": ".4f", "description": "Escala inicial (ampliado), converge para 1.0"},
+    "settle_s": {"type": "float", "minimum": 0, "default": 0.4, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do assentamento da escala (domínio final)"}
+  },
+  "host": {"family": "video.broll.fullscreen", "inject": "scale_settle", "requires": ["video.broll.fullscreen"]},
+  "backends": {"ffmpeg": {"entry": "build.py:build"}},
+  "build": "factories.effects.lib.video.transition.settle.build.build",
+  "cardinality": {"min": 0, "max": 1},
+  "conflicts": [],
+  "cost": {"render": "low", "eval_frame": true, "extra_overlays": 0, "notes": "escala converge para 1.0 sem custo extra depois de settle_s"},
+  "compliance": {"screen_text_lang": "en", "brand_check": false, "campaign_scoped": false},
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "B-roll começa ligeiramente ampliado e assenta para o tamanho natural, suavizando a entrada.",
+    "llm_summary": "Escala que assenta para 1.0 (B-roll começa ampliado e volta ao normal)",
+    "use_when": ["entrada de B-roll que precisa de leve destaque visual inicial"],
+    "avoid_when": ["B-roll ja esta no tamanho correto", "settle muito longo atrasa a leitura"],
+    "triggers": {"detectors": ["broll_entry"]},
+    "typical_dur_s": [0.3, 0.6],
+    "density": {"min_gap_s": 4.0, "max_per_min": 8},
+    "examples": [{"fala": "I grew up in Phoenix", "ancora": "Phoenix", "decisao": "usar", "porque": "lugar concreto com destaque inicial"}],
+    "counter_examples": [{"fala": "it's all about respect", "decisao": "não usar", "porque": "palavra abstrata, sem B-roll"}],
+    "risks": ["escala inicial muito grande distorce o rosto"]
+  },
+  "legacy": {"recipe_path": "broll.settle", "map": {"scale": "settle_scale", "settle_s": "settle_s"}},
+  "proof": {"params": {"scale": 1.04, "settle_s": 0.4}, "timeline": {"segments": [[10.0, 14.0], [20.0, 26.0]], "speed": 1.15}}
+}

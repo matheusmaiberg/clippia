@@ -16,6 +16,17 @@ def _slugify(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
 
 
+def _fx_conflitos(spec: dict, recipe: dict, registry=None) -> list[dict]:
+    """Etapa 6 da validação de efeitos (PRD §8.5, G7.3/G7.5): conflitos entre os efeitos ATIVOS do clip + D13/D14.
+    Fonte única do `fx_overlay_duplo` no pré-voo. Devolve achados no formato do pré-voo (com `t`), mesclados (o mais severo vence)."""
+    from factories.effects.core import conflicts as CF
+    from factories.effects.core.registry import get_registry
+
+    registry = registry or get_registry()
+    novos = CF.validar_conflitos(CF.ativos_do_clip(spec, registry), recipe, spec)
+    return [{**f, "t": float(f.get("t", 0.0) or 0.0)} for f in CF.mesclar_achados([], novos)]
+
+
 def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir: Path, a, *, policy=None) -> None:
     """Pré-voo: roteiro como espectador frio + achados determinísticos. ERRO bloqueia, a menos que --ignore-preflight."""
     from factories.edit import people, preflight
@@ -35,11 +46,26 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         cs, cw = RD1.resolve_cards(spec, recipe, words, tl, c)
     screen_txt = [x for c_ in (cs or []) for x in (c_.get("eyebrow", ""), c_.get("title", "")) if x] or list(spec.get("hook", []))
     early = list(spec.get("hook", [])) + [x for c_ in (cs or []) if c_["start"] < 3.0 for x in (c_.get("eyebrow", ""), c_.get("title", "")) if x]     # o que está na tela nos 3 s iniciais
-    fs = preflight.findings(script, (early if cs else screen_txt)[:4], people.load_registry(), policy=policy)
+
+    # Gatilhos da campanha (F9): pessoas, busca.sufixo e broll_eventos vêm de documentos/gatilhos.yaml.
+    from factories.effects.core.triggers import carregar_gatilhos
+    gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
+    pessoas_campanha = gatilhos.pessoas if gatilhos else None
+    sufixo = gatilhos.busca_sufixo if gatilhos else ""
+    convidado = gatilhos.pessoas[0]["nome"] if (gatilhos and gatilhos.pessoas) else ""
+    reg_efetiva, _ = people.registro_efetivo(c)             # a MESMA fonte que o render usa para fotos/pops
+
+    fs = preflight.findings(script, (early if cs else screen_txt)[:4], reg_efetiva, policy=policy)
     fs += [{"nivel": "AVISO", "codigo": "card_duracao", "t": 0.0, "msg": w} for w in cw]
     from . import validar
     fs += [{"nivel": f["nivel"], "codigo": f["codigo"], "t": 0.0, "msg": f["msg"]}
            for f in validar.validate_clip(spec) + validar.validate_recipe(recipe)]            # contrato (schema) primeiro: erro de digitação aparece antes de qualquer render
+
+    # --- etapa 6 (PRD §8.5): conflitos entre efeitos ativos + D14 (overlay duplo = ERRO, sem junção) ---
+    from factories.effects.core.conflicts import mesclar_achados
+    fx_novos = _fx_conflitos(spec, recipe)
+    fx_cod = {f["codigo"] for f in fx_novos}
+    fs = [f for f in fs if f["codigo"] not in fx_cod] + mesclar_achados([f for f in fs if f["codigo"] in fx_cod], fx_novos)
     fs += preflight.logo_findings(spec, tl, recipe, read_json(cams) if cams.exists() else {})
     _, idx = units_for(c, c.episode_id(spec.get("episode", "")))
     segs_t = [tuple(s) for s in spec["segments"]]
@@ -56,7 +82,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         fs += preflight.broll_findings(spec, recipe, tl.final_dur)         # só `broll_receita_sem_suporte` (B-roll no spec de uma receita sem suporte)
     else:
         from . import broll_slots
-        pl = broll_slots.plan(words, tl, people.load_registry(), recipe, spec)
+        pl = broll_slots.plan(words, tl, reg_efetiva, recipe, spec, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
         seams = [pl_z[0] + broll_slots.params(recipe)["seam_guard_s"] for pl_z in pl["zonas"][2:]]
         fs += preflight.broll_findings(spec, recipe, tl.final_dur, broll_slots.format_slots(pl), seams, broll_slots.hook_end(recipe))
     if recipe.get("broll", {}).get("enabled") and spec.get("broll"):
@@ -78,10 +104,13 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         elif "split_auto" in spec:
             photos, pw = spec["split_auto"], spec.get("split_auto_warnings", [])
         else:
-            photos, pw = people.plan_photos(words, tl, people.load_registry(), AM.load(ASSETS_ROOT), recipe["layout"], spec.get("hook", []))
+            photos, pw = people.plan_photos_da_campanha(c, words, tl, recipe["layout"], spec.get("hook", []))
         fs += preflight.photo_findings(photos, pw)
     ws_final = scorecard.played_words(words, tl)
-    fs += preflight.hook_findings(ws_final, screen_txt, people.load_registry())
+    fs += preflight.hook_findings(ws_final, screen_txt, reg_efetiva)
+    for pid in people.famosos_nao_declarados(c, words, tl, spec.get("hook", [])):
+        fs.append({"nivel": "AVISO", "codigo": "famoso_nao_declarado", "t": 0.0,
+                   "msg": f"famoso '{pid}' é nomeado mas não está em documentos/gatilhos.yaml da campanha: sem foto/pop automático (declare-o ou ignore)"})
     fields = {"title": spec.get("title", ""), "overlay": " / ".join(spec.get("hook", [])), "cta": spec.get("cta_question", ""),
               "cards": " / ".join(screen_txt) if cs else ""}
     fs += compliance.text_findings(fields, screen={"overlay", "cards"}, brands=compliance.load_brands(campaign=c))

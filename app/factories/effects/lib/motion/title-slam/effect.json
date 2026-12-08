@@ -1,0 +1,59 @@
+{
+  "schema": "effect/1",
+  "id": "motion.title-slam@1",
+  "version": "1.0.0",
+  "slot": "V30",
+  "domain": "final",
+  "title": "Title Slam",
+  "description": "Nome grande com franja prisma, etiqueta de cargo e carimbo que cai. Interlúdio de motion via HyperFrames.",
+  "kind": "layer",
+  "params": {
+    "name": {"type": "string", "description": "Texto <= 22 (nome)"},
+    "sub": {"type": "string", "description": "Texto <= 28 (cargo)"},
+    "stamp": {"type": "string", "description": "Texto <= 18 (carimbo)"}
+  },
+  "inputs": {},
+  "assets": [],
+  "backends": {
+    "hyperframes": {"motion_type": "title-slam"}
+  },
+  "validation": {
+    "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+    "conflicts_with": [],
+    "min_chain_rank": 30
+  },
+  "cost": {
+    "render": "high",
+    "eval_frame": false,
+    "extra_overlays": 1,
+    "notes": "HyperFrames ~90 s sem cache"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": true,
+    "campaign_scoped": false
+  },
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Nome do convidado em letras grandes com franja vermelho/azul, etiqueta de cargo e carimbo.",
+    "llm_summary": "interlúdio animado ~2s: nome do convidado",
+    "use_when": ["apresentar uma pessoa/fato-chave", "primeira menção de um convidado famoso"],
+    "avoid_when": ["no gancho ou no payoff", "o rosto já é o conteúdo principal"],
+    "triggers": {"detectors": ["person_first_mention", "topic_shift"]},
+    "typical_dur_s": [1.6, 2.6],
+    "density": {"min_gap_s": 3.0, "max_share": 0.30},
+    "examples": [
+      {"fala": "I'm Shannon Briggs", "ancora": "Shannon Briggs", "decisao": "usar", "porque": "primeira menção do convidado"},
+      {"fala": "the former heavyweight champion", "ancora": "former champion", "decisao": "usar", "porque": "apresentar a pessoa"}
+    ],
+    "counter_examples": [{"fala": "and I just smiled", "decisao": "não usar", "porque": "o rosto é o conteúdo"}],
+    "risks": ["texto de tela fora do inglês", "marca bloqueada no rótulo"]
+  },
+  "temporal": {
+    "min_gap_s": 3.0,
+    "max_dur_s": 2.6
+  },
+  "legacy": {
+    "recipe_path": "motion.title_slam"
+  }
+}

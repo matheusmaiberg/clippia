@@ -267,6 +267,79 @@
     "additionalProperties": false
    }
   },
+  "effects": {
+   "type": "array",
+   "description": "Efeitos posicionados no clipe (RF6). Cada item referencia um efeito da biblioteca por id@major, com âncora por unidade/palavra (nunca segundos).",
+   "items": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Id do efeito no clipe (ex.: fx01)"
+     },
+     "use": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+@\\d+$",
+      "description": "Efeito da biblioteca, ex.: 'video.broll.fullscreen@1' ou 'macro.broll.smooth@1'"
+     },
+     "anchor": {
+      "type": "object",
+      "properties": {
+       "unit": {
+        "type": "string",
+        "pattern": "^u\\d+$",
+        "description": "ID da unidade (u####) ou palavra de âncora"
+       },
+       "word": {
+        "type": "string",
+        "description": "Palavra de âncora (quando unit não é usada)"
+       }
+      },
+      "additionalProperties": false
+     },
+     "params": {
+      "type": "object",
+      "description": "Parâmetros deste efeito no clipe"
+     },
+     "porque": {
+      "type": "string",
+      "description": "Justificativa da aplicação do efeito"
+     },
+     "origem": {
+      "type": "string",
+      "enum": [
+       "ia",
+       "manual"
+      ],
+      "description": "Origem da aplicação: 'ia' (sugerida pela IA) ou 'manual' (escolha do editor)"
+     }
+    },
+    "required": [
+     "use"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "effects_lock": {
+   "type": "object",
+   "description": "Trava de versão dos efeitos (RF12): id@major -> {minor, sha1 do effect.json+build.py}.",
+   "additionalProperties": {
+    "type": "object",
+    "properties": {
+     "minor": {
+      "type": "integer"
+     },
+     "sha1": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "minor",
+     "sha1"
+    ],
+    "additionalProperties": false
+   }
+  },
   "music": {
    "type": "object",
    "properties": {

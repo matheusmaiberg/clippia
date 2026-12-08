@@ -30,6 +30,16 @@ def load_registry(path: Path = REGISTRY) -> dict[str, dict]:
     return read_json(path)["pessoas"] if path.exists() else {}
 
 
+def registro_efetivo(c) -> tuple[dict[str, dict], list[dict] | None]:
+    """FONTE ÚNICA das pessoas de uma campanha, usada pelo pré-voo e pelo render: (registro filtrado pelos gatilhos, pessoas dos gatilhos).
+    Sem `documentos/gatilhos.yaml` (ou sem pessoas) o registro vem completo e `pessoas_campanha` fica None/vazio (sem filtro)."""
+    from factories.effects.core.triggers import carregar_gatilhos
+    gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
+    pessoas_campanha = gatilhos.pessoas if gatilhos else None
+    base = load_registry()
+    return (filtrar_registro_por_pessoas(base, pessoas_campanha) if pessoas_campanha else base), pessoas_campanha
+
+
 def pop_image(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT) -> str | None:
     """Caminho relativo (a content/assets/) do recorte liberado da pessoa; None se não houver."""
     if not person.get("pasta"):
@@ -44,6 +54,36 @@ def pop_image(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT) ->
             continue
         cands.append(it["path"])
     return sorted(cands)[0] if cands else None
+
+
+def pessoas_da_campanha(pessoas_campanha: list[dict] | None) -> set[str]:
+    """Conjunto de nomes/apelidos declarados nos gatilhos da campanha (quem conta como pessoa)."""
+    nomes: set[str] = set()
+    if not pessoas_campanha:
+        return nomes
+    for pe in pessoas_campanha:
+        nome = str(pe.get("nome", "") or "").strip()
+        if nome:
+            nomes.add(nome.lower())
+        for al in pe.get("alias") or []:
+            al = str(al).strip()
+            if al:
+                nomes.add(al.lower())
+    return nomes
+
+
+def filtrar_registro_por_pessoas(registry: dict[str, dict], pessoas_campanha: list[dict] | None) -> dict[str, dict]:
+    """Filtra o registro de fotos para apenas as pessoas declaradas nos gatilhos da campanha."""
+    alvos = pessoas_da_campanha(pessoas_campanha)
+    if not alvos:
+        return registry
+    out: dict[str, dict] = {}
+    for pid, p in registry.items():
+        for n in p.get("nomes", []):
+            if n.lower() in alvos:
+                out[pid] = p
+                break
+    return out
 
 
 def first_mentions(words: list[dict], segments: list[tuple[float, float]], registry: dict[str, dict]) -> list[tuple[float, str, str]]:
@@ -92,11 +132,17 @@ def all_mentions(words: list[dict], segments: list[tuple[float, float]], registr
 
 def plan_pops(words: list[dict], tl, registry: dict[str, dict], itens: dict[str, dict], pop_cfg: dict,
               skip_files: set[str] = frozenset(), busy: list[tuple[float, float]] = (), max_shift_s: float = 1.0,
-              overlay: list[str] = ()) -> tuple[list[dict], list[str]]:
+              overlay: list[str] = (), pessoas_campanha: list[dict] | None = None) -> tuple[list[dict], list[str]]:
     """Pops automáticos (tempos em segundos do vídeo FINAL) e avisos. `skip_files`: arquivos que já têm pop manual;
-    `busy`: janelas (início, fim) já ocupadas por pops manuais."""
+    `busy`: janelas (início, fim) já ocupadas por pops manuais.
+    `pessoas_campanha`: nomes/declarações de pessoas dos gatilhos da campanha (sem arquivo -> AVISO, sem pop novo)."""
     pops, warns = [], []
     taken = list(busy)
+    if pessoas_campanha is not None:
+        antes = len(registry)
+        registry = filtrar_registro_por_pessoas(registry, pessoas_campanha)
+        if not registry and antes:
+            warns.append("fx_sem_gatilhos: campanha sem fotos das pessoas declaradas nos gatilhos; sem pop de pessoa novo")
     ov = overlay_mentions(list(overlay), registry) if overlay else []
     events = [(0.7, pid, name) for pid, name in ov]                       # nome no texto da tela: aparece em ~0,7 s
     events += [(fin, pid, name) for src_t, pid, name in first_mentions(words, tl.segments, registry)
@@ -119,6 +165,31 @@ def plan_pops(words: list[dict], tl, registry: dict[str, dict], itens: dict[str,
         pops.append({"file": "{assets}/" + rel, "at": round(at, 3), "duration": pop_cfg["duration_s"], "side": pop_cfg["side"],
                      "height": pop_cfg["height"], "y": pop_cfg["y"], "person": pid, "said": name})
     return pops, warns
+
+
+def plan_pops_da_campanha(c, words: list[dict], tl, pop_cfg: dict, skip_files: set[str] = frozenset(),
+                          busy: list[tuple[float, float]] = (), overlay: list[str] = ()) -> tuple[list[dict], list[str]]:
+    """`plan_pops` com o registro e as pessoas da campanha (mesma fonte do pré-voo). Usado pelo render."""
+    reg, pc = registro_efetivo(c)
+    return plan_pops(words, tl, reg, AM.load(ASSETS_ROOT), pop_cfg, skip_files, busy, overlay=overlay, pessoas_campanha=pc)
+
+
+def plan_photos_da_campanha(c, words: list[dict], tl, layout: dict, overlay: list[str] = ()) -> tuple[list[dict], list[str]]:
+    """`plan_photos` com o registro e as pessoas da campanha. Usado pelo pré-voo E pelo render (mesmo plano)."""
+    reg, pc = registro_efetivo(c)
+    return plan_photos(words, tl, reg, AM.load(ASSETS_ROOT), layout, overlay, pessoas_campanha=pc)
+
+
+def famosos_nao_declarados(c, words: list[dict], tl, overlay: list[str] = ()) -> list[str]:
+    """Ids de famosos do registro geral que são NOMEADOS (fala que toca ou texto de tela) mas não estão nos gatilhos da campanha:
+    o plano não lhes dá foto/pop (a campanha manda em quem conta como pessoa), então o pré-voo os aponta para a regra
+    "famoso nomeado ganha foto" não falhar em silêncio. Sem gatilhos declarados, nada a apontar."""
+    efetivo, pc = registro_efetivo(c)
+    if not pc:
+        return []
+    base = load_registry()
+    citados = {pid for _, pid, _ in all_mentions(words, tl.segments, base)} | {pid for pid, _ in overlay_mentions(list(overlay), base)}
+    return sorted(citados - set(efetivo))
 
 
 def cover_images(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT) -> list[str]:
@@ -147,11 +218,17 @@ def _entry(rel: str, root: Path, start: float, end: float, person: str, why: str
 
 
 def plan_photos(words: list[dict], tl, registry: dict[str, dict], itens: dict[str, dict], layout: dict, overlay: list[str] = (),
-                root: Path = ASSETS_ROOT) -> tuple[list[dict], list[str]]:
+                root: Path = ASSETS_ROOT, pessoas_campanha: list[dict] | None = None) -> tuple[list[dict], list[str]]:
     """Fotos da metade de baixo do split, determinístico: a foto de cada famoso entra quando ele é NOMEADO (texto de tela = desde o 0 s),
     a 1ª ocupa o início, cada foto fica >= min_hold_s e, se passar de max_hold_s, troca por outra foto da mesma pessoa.
+    `pessoas_campanha`: nomes das pessoas dos gatilhos da campanha (sem arquivo -> AVISO, sem foto nova).
     Sem famoso com foto: foto genérica de boxe (tags de `fallback_q`) com aviso. Devolve (entradas em segundos FINAIS, avisos)."""
     warns: list[str] = []
+    if pessoas_campanha is not None:
+        antes = len(registry)
+        registry = filtrar_registro_por_pessoas(registry, pessoas_campanha)
+        if not registry and antes:
+            warns.append("fx_sem_gatilhos: campanha sem fotos das pessoas declaradas nos gatilhos; sem foto de pessoa nova")
     events = [(0.0, pid, n) for pid, n in overlay_mentions(list(overlay), registry)]
     for src_t, pid, n in all_mentions(words, tl.segments, registry):
         fin = tl.to_final(src_t)

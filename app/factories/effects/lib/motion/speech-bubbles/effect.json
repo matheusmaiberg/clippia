@@ -1,0 +1,58 @@
+{
+  "schema": "effect/1",
+  "id": "motion.speech-bubbles@1",
+  "version": "1.0.0",
+  "slot": "V30",
+  "domain": "final",
+  "title": "Speech Bubbles",
+  "description": "Balões de fala desenhados à mão com citações literais. Interlúdio de motion via HyperFrames.",
+  "kind": "layer",
+  "params": {
+    "bubbles": {"type": "string", "description": "lista de objetos {text, quote_say?} + balões de pontuação (!!, ?!)"},
+    "tag": {"type": "string", "description": "Texto <= 14"}
+  },
+  "inputs": {},
+  "assets": [],
+  "backends": {
+    "hyperframes": {"motion_type": "speech-bubbles"}
+  },
+  "validation": {
+    "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+    "conflicts_with": [],
+    "min_chain_rank": 30
+  },
+  "cost": {
+    "render": "high",
+    "eval_frame": false,
+    "extra_overlays": 1,
+    "notes": "HyperFrames ~90 s sem cache"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": true,
+    "campaign_scoped": false
+  },
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Três balões de fala escritos à mão entram em sequência (citação literal + pontuação) e uma etiqueta.",
+    "llm_summary": "interlúdio animado ~2s: balões de fala",
+    "use_when": ["citação forte que merece destaque visual", "palavra de impacto seguida de reação"],
+    "avoid_when": ["no gancho ou no payoff", "sem citação literal na fala"],
+    "triggers": {"detectors": ["quote_literal", "emphasis_word"]},
+    "typical_dur_s": [1.5, 2.6],
+    "density": {"min_gap_s": 3.0, "max_share": 0.30},
+    "examples": [
+      {"fala": "yo champ, it's not fair", "ancora": "it's not fair", "decisao": "usar", "porque": "citação literal forte"},
+      {"fala": "he said I'm the greatest", "ancora": "I'm the greatest", "decisao": "usar", "porque": "afirmação forte"}
+    ],
+    "counter_examples": [{"fala": "and I just smiled", "decisao": "não usar", "porque": "sem citação"}],
+    "risks": ["quote não literal", "texto fora do inglês"]
+  },
+  "temporal": {
+    "min_gap_s": 3.0,
+    "max_dur_s": 2.6
+  },
+  "legacy": {
+    "recipe_path": "motion.speech_bubbles"
+  }
+}

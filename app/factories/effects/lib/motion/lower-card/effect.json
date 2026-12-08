@@ -1,0 +1,61 @@
+{
+  "schema": "effect/1",
+  "id": "motion.lower-card@1",
+  "version": "1.0.0",
+  "slot": "V30",
+  "domain": "final",
+  "title": "Lower Card",
+  "description": "Cartão de papel com fita no terço de baixo: etiqueta + título, citação ou contador. Interlúdio de motion via HyperFrames.",
+  "kind": "layer",
+  "params": {
+    "kind": {"type": "string", "enum": ["card", "quote", "counter"], "description": "Tipo do cartão"},
+    "eyebrow": {"type": "string", "description": "Etiqueta amarela acima do título"},
+    "title": {"type": "string", "description": "Título do cartão"},
+    "from": {"type": "int", "description": "Valor inicial (para counter)"},
+    "to": {"type": "int", "description": "Valor final (para counter)"}
+  },
+  "inputs": {},
+  "assets": [],
+  "backends": {
+    "hyperframes": {"motion_type": "lower-card"}
+  },
+  "validation": {
+    "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+    "conflicts_with": [],
+    "min_chain_rank": 30
+  },
+  "cost": {
+    "render": "high",
+    "eval_frame": false,
+    "extra_overlays": 1,
+    "notes": "HyperFrames ~90 s sem cache"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": true,
+    "campaign_scoped": false
+  },
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Cartão de papel com fita no terço de baixo: etiqueta amarela + título (card), citação entre aspas (quote) ou contador que sobe (counter).",
+    "llm_summary": "interlúdio animado ~2s: cartão lower-third",
+    "use_when": ["identificar falante, citação ou número importante", "apresentar um convidado com título"],
+    "avoid_when": ["no gancho ou no payoff", "sem dado relevante na fala"],
+    "triggers": {"detectors": ["person_first_mention", "number_with_unit", "quote_literal"]},
+    "typical_dur_s": [1.0, 8.0],
+    "density": {"min_gap_s": 3.0, "max_share": 0.30},
+    "examples": [
+      {"fala": "I'm 54 years old", "ancora": "54", "decisao": "usar", "porque": "número com unidade"},
+      {"fala": "the legendary Muhammad Ali", "ancora": "Muhammad Ali", "decisao": "usar", "porque": "apresentar o convidado"}
+    ],
+    "counter_examples": [{"fala": "and I just smiled", "decisao": "não usar", "porque": "sem dado relevante"}],
+    "risks": ["texto fora do inglês", "marca bloqueada"]
+  },
+  "temporal": {
+    "min_gap_s": 3.0,
+    "max_dur_s": 8.0
+  },
+  "legacy": {
+    "recipe_path": "motion.lower_card"
+  }
+}

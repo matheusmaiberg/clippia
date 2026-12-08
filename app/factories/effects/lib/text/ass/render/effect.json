@@ -1,0 +1,65 @@
+{
+  "schema": "effect/1",
+  "id": "V70.text-ass-render@1",
+  "version": "1.0.0",
+  "slot": "V70",
+  "domain": "pre",
+  "title": "Render ASS (legendas/hook/cart\u00f5es)",
+  "description": "Aplica arquivo .ass como legenda sobre o v\u00eddeo. Slot V70 (layer, owner=effects).",
+  "kind": "layer",
+  "params": {
+    "ass_file": {
+      "type": "path",
+      "x-tempo": "pre",
+      "description": "Caminho do arquivo .ass (legenda, hook, cart\u00f5es)"
+    }
+  },
+  "inputs": {},
+  "assets": [
+    {
+      "id": "ass_file",
+      "kind": "subtitle",
+      "required": true,
+      "description": "arquivo .ass"
+    }
+  ],
+  "validation": {
+    "requires_layout": [
+      "standard",
+      "split",
+      "split-video",
+      "split-cards",
+      "split-stage"
+    ],
+    "conflicts_with": [],
+    "min_chain_rank": 70
+  },
+  "build": "factories.effects.lib.text.ass.render.build.build",
+  "cost": {
+    "render": "low",
+    "eval_frame": false,
+    "extra_overlays": 0,
+    "notes": "filtro ass= do ffmpeg (arquivo .ass externo)"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": false,
+    "campaign_scoped": false
+  },
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Render de legendas/hook/cart\u00f5es via arquivo .ass.",
+    "llm_summary": "legendas ASS",
+    "use_when": [
+      "receita com legenda ou hook"
+    ],
+    "avoid_when": []
+  },
+  "temporal": {
+    "max_dur_s": null,
+    "min_gap_s": null
+  },
+  "legacy": {
+    "recipe_path": "captions"
+  }
+}
