@@ -28,6 +28,7 @@ def fake_runner(calls, info=None, fail=False):
 
 class FakeCampaign:
     def __init__(self, root: Path):
+        self.root = root
         self.cortes = root / "cortes"
         self.bruto = root / "bruto"
         self.cortes.mkdir(); self.bruto.mkdir()
@@ -77,10 +78,14 @@ class Adaptador(unittest.TestCase):
 
 class Asset(unittest.TestCase):
     def test_clip_so_id(self):
-        for ruim in ("../x", "C1/..", "c01", ""):
+        for ruim in ("../x", "C1/..", ""):
             with self.assertRaises(SystemExit):
                 asset.validar_clip(ruim)
+        # Novos formatos aceitos: C02, c01, 1, 001, "001 Título"
         self.assertEqual(asset.validar_clip("C02"), "C02")
+        self.assertEqual(asset.validar_clip("c01"), "c01")  # lowercase agora é aceito
+        self.assertEqual(asset.validar_clip("1"), "1")      # número simples
+        self.assertEqual(asset.validar_clip("001"), "001")  # zero-padded
 
     def test_download_gera_video_sidecar_nulo_e_limita_dur(self):
         c = FakeCampaign(Path(tempfile.mkdtemp()))
@@ -88,11 +93,13 @@ class Asset(unittest.TestCase):
         dl = ytdlp.YtDlp(fake_runner(calls))
         with self.assertRaises(SystemExit):
             asset.download_asset(c, "C02", "u", 0, 99, dl=dl, runner=fake_runner(calls))
-        r = asset.download_asset(c, "C02", "https://y/abc123", 20, 4, "Cejudo treinando", dl=dl, runner=fake_runner(calls))
+        from core.cliplayout import clip_dir
+        clip_folder = clip_dir(c, "2 Teste")  # novo layout: 002 Teste
+        r = asset.download_asset(c, "2 Teste", "https://y/abc123", 20, 4, "Cejudo treinando", dl=dl, runner=fake_runner(calls))
         self.assertEqual(r["arquivo"].name, "cejudo-sparring-abc123-20s.mp4")
-        self.assertEqual(r["arquivo"].parent, c.cortes / "C02" / "assets")
-        self.assertEqual(r["sidecar"].parent, c.cortes / "C02" / "assets" / "_manifest")          # assets/ só com vídeos
-        self.assertEqual(r["sheet"].parent, c.cortes / "C02" / "assets" / "_manifest")
+        self.assertEqual(r["arquivo"].parent, clip_folder / "assets")
+        self.assertEqual(r["sidecar"].parent, clip_folder / "assets" / "_manifest")          # assets/ só com vídeos
+        self.assertEqual(r["sheet"].parent, clip_folder / "assets" / "_manifest")
         self.assertEqual(sorted(p.name for p in r["arquivo"].parent.iterdir() if p.is_file()), [r["arquivo"].name])
         m = json.loads(r["sidecar"].read_text(encoding="utf-8"))
         self.assertEqual((m["schema"], m["defaults"]["licenca"], m["fonte"]["canal"]), ("video-meta/1", "terceiros", "Canal"))

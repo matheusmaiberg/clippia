@@ -143,6 +143,32 @@ class TestDependencias(unittest.TestCase):
                         ruins.append(f"{p}: {m}")
         self.assertEqual(ruins, [])
 
+    def test_gp1_2_porta_unica_cliplayout(self):
+        """GP1.2: Fora de core/cliplayout.py, zero `c.cortes /` e zero `re.fullmatch(r"C\d+")` no código fonte (factories/core)."""
+        import re
+        ruins_cortes = []
+        ruins_regex = []
+        cliplayout_path = APP / "core" / "cliplayout.py"
+        # Verificar apenas código fonte (factories e core), não testes
+        source_dirs = [APP / "core", APP / "factories"]
+        for src_dir in source_dirs:
+            for p in py_files(src_dir):
+                if p == cliplayout_path:
+                    continue
+                text = p.read_text(encoding="utf-8")
+                # c.cortes /
+                for m in re.finditer(r"c\.cortes\s*/\s*", text):
+                    line_no = text[:m.start()].count("\n") + 1
+                    ruins_cortes.append(f"{p.relative_to(APP)}:{line_no}: c.cortes /")
+                # re.fullmatch(r"C\d+")
+                for m in re.finditer(r're\.fullmatch\(r?"C\\\\d+"\)', text):
+                    line_no = text[:m.start()].count("\n") + 1
+                    ruins_regex.append(f"{p.relative_to(APP)}:{line_no}: re.fullmatch C\\d+")
+        if ruins_cortes:
+            self.fail("GP1.2 violado: c.cortes / fora de cliplayout.py:\n  " + "\n  ".join(ruins_cortes))
+        if ruins_regex:
+            self.fail("GP1.2 violado: re.fullmatch C\\d+ fora de cliplayout.py:\n  " + "\n  ".join(ruins_regex))
+
 
 if __name__ == "__main__":
     unittest.main()

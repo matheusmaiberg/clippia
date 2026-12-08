@@ -136,27 +136,32 @@ class EpisodeTests(unittest.TestCase):
 class RelativePathTests(unittest.TestCase):
     def test_creator_grava_caminho_relativo(self):
         from factories.agents.swarm.agentes import creator
+        from core.cliplayout import clip_dir
         with tempfile.TemporaryDirectory() as td:
             c = campanha(td)
-            p = c.cortes / "C01" / "clip.json"
+            clip_folder = clip_dir(c, "1 Teste")  # novo layout: 001 Teste
+            p = clip_folder / "clip.json"
             ctx = SimpleNamespace(c=c)
-            self.assertEqual(creator._rel(ctx, p), "cortes/C01/clip.json")
+            self.assertEqual(creator._rel(ctx, p), "cortes/001 Teste/clip.json")
             self.assertNotIn(":", creator._rel(ctx, p))
 
     def test_resolve_path_relativo_absoluto_e_pasta_movida(self):
         from factories.agents.swarm.make import resolve_path
+        from core.cliplayout import clip_dir
         with tempfile.TemporaryDirectory() as td_a, tempfile.TemporaryDirectory() as td_b:
             a = campanha(td_a)
-            alvo = a.cortes / "C01" / S.naming.clipes["metadados"] / "clip-ai-draft.json"
+            clip_folder = clip_dir(a, "1 Teste")  # novo layout: 001 Teste
+            alvo = clip_folder / S.naming.clipes["metadados"] / "clip-ai-draft.json"
             alvo.parent.mkdir(parents=True)
             alvo.write_text("{}", encoding="utf-8")
-            self.assertEqual(resolve_path(a, "cortes/C01/" + S.naming.clipes["metadados"] + "/clip-ai-draft.json"), alvo)
+            self.assertEqual(resolve_path(a, "cortes/001 Teste/" + S.naming.clipes["metadados"] + "/clip-ai-draft.json"), alvo)
             self.assertEqual(resolve_path(a, str(alvo)), alvo)
             # campanha mudou de lugar: o absoluto antigo não existe, mas o sufixo a partir de cortes/ sim
             b = campanha(td_b)
             shutil.move(str(a.cortes), str(b.cortes))
+            b_clip_folder = clip_dir(b, "1 Teste")
             achado = resolve_path(b, str(alvo))
-            self.assertEqual(achado, b.cortes / "C01" / S.naming.clipes["metadados"] / "clip-ai-draft.json")
+            self.assertEqual(achado, b_clip_folder / S.naming.clipes["metadados"] / "clip-ai-draft.json")
             self.assertTrue(achado.exists())
 
 

@@ -99,11 +99,12 @@ class ClipIds(unittest.TestCase):
         import json, tempfile
         from core.paths import Campaign
         from factories.edit.render import next_clip_id
+        from core.cliplayout import clip_dir
         with tempfile.TemporaryDirectory() as d:
             c = Campaign(Path(d))
-            (c.cortes / "C03").mkdir(parents=True)       # settings/paths.yaml -> pastas.cortes
-            (c.cortes / "outra-coisa").mkdir()
-            self.assertEqual(next_clip_id(c), "C04")
+            clip_dir(c, "3 Teste")       # cria pasta via cliplayout (novo layout: 003 Teste)
+            clip_dir(c, "5 Outro")       # outra pasta com prefixo numérico (novo layout: 005 Outro)
+            self.assertEqual(next_clip_id(c), "C06")
             (c.runs / "blind_x").mkdir(parents=True)     # settings/paths.yaml -> internas.runs
             (c.runs / "blind_x" / "chave.json").write_text(json.dumps({"itens": {"C01": {}, "C21": {}}}), encoding="utf-8")
             self.assertEqual(next_clip_id(c), "C22")
