@@ -14,6 +14,7 @@ super-vl 9).
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -61,12 +62,13 @@ class ReplayClient:
 
     def complete_chain(self, models: list[str], **kw) -> tuple[LLMResult, list[dict]]:
         base = str(kw.get("prompt_id", "")).rsplit("_v", 1)[0]
+        want = _batch_ids(kw.get("user"))
         with self._lock:
             for m in models:
                 q = self.fixtures.get((base, m))
                 if not q:
                     continue
-                fx = q.pop(0)
+                fx = _pick(q, want)                       # lote pedido decide a fixture: os lotes do crítico rodam em paralelo
                 res = LLMResult(fx["text"], fx.get("data"), m, "replay", fx.get("usage") or {}, True, 0, 1, 0.0)
                 self.calls.append({"prompt": base, "model": m})
                 return res, [{"model": m, "ok": True, "cache": True, "requisicoes": 0, "fallback": False}]
@@ -82,6 +84,33 @@ def _first_id(doc: dict) -> str:
             if isinstance(x, dict) and x.get("id"):
                 return str(x["id"])
     return ""
+
+
+_BATCH_ID = re.compile(r"^## (\S+) \|", re.M)
+
+
+def _batch_ids(user: str | None) -> set[str]:
+    """ids dos candidatos citados no prompt do lote (linha `## k001 | ...`)."""
+    return set(_BATCH_ID.findall(user or ""))
+
+
+def _fixture_ids(fx: dict) -> set[str]:
+    out: set[str] = set()
+    for k in ("reviews", "decisions"):
+        for x in (fx.get("data") or {}).get(k) or []:
+            if isinstance(x, dict) and x.get("id"):
+                out.add(str(x["id"]))
+    return out
+
+
+def _pick(q: list[dict], want: set[str]) -> dict:
+    """Serve a fixture cujo lote casa com as ids pedidas (os lotes do crítico rodam em paralelo);
+    sem ids no prompt, mantém a ordem do arquivo."""
+    if want:
+        for i, fx in enumerate(q):
+            if _fixture_ids(fx) & want:
+                return q.pop(i)
+    return q.pop(0)
 
 
 def load(fixture_dir: Path = GOLDEN_DIR) -> dict:

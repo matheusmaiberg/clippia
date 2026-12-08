@@ -71,7 +71,10 @@ def merge_risks(arbiter: list[dict], code: list[dict]) -> tuple[list[dict], list
 
 
 def aggravate(verdict: str, code: list[dict]) -> tuple[str, bool]:
-    """Risco de código impede `aprovado` (piso `ajustar`); o árbitro pode subir para `rejeitado`, nunca descer abaixo do piso."""
+    """Risco de código impede `aprovado` (piso `ajustar`); o árbitro pode subir para `rejeitado`, nunca descer abaixo do piso.
+    Veredito ausente ou fora do contrato nunca aprova: cai no piso `ajustar`."""
+    if verdict not in VERDICTS:
+        verdict = "ajustar"
     if code and SEVERITY[verdict] < SEVERITY["ajustar"]:
         return "ajustar", True
     return verdict, False
@@ -220,7 +223,7 @@ def run(ctx: Ctx) -> dict:
         d = dec.get(c["id"], {}) or {}
         rv = reviews.get(c["id"], {})
         # não contestado: o veredito do árbitro é o do crítico (não foi ao árbitro)
-        arb_verdict = d.get("verdict") or rv.get("verdict", "-")
+        arb_verdict = d.get("verdict") or rv.get("verdict") or "ajustar"    # sem crítica nem árbitro não há aprovação
         risks, omitted = merge_risks(_risks(d.get("risks")), cr_code[c["id"]])
         verdict, just = arb_verdict, str(d.get("justification", ""))[:600]
         fail = objective_failure(ctx, c)
