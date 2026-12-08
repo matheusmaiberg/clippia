@@ -31,7 +31,7 @@
 
 | Fase | Status | Gate | Evidência | Commit |
 |---|---|---|---|---|
-| F-1 alinhamento docs | em andamento | docs consistentes com PRD rev3 | — | — |
+| F-1 alinhamento docs | concluída | 25 checks da F-1; diff do PRD só no hífen do layout | 15db743, 6307540 |
 | F0 rede de proteção | pendente | G0 + G0.6 | — | — |
 | P1 porta `core.cliplayout` (leitura dupla) | pendente | GP1 | — | — |
 | P2 escrita nova (layout + assets) | pendente | GP2 | — | — |
