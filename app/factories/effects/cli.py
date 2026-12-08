@@ -1,16 +1,27 @@
 """Entry point `clippia effects <subcomando>` — delega para módulos core da biblioteca de efeitos."""
 from __future__ import annotations
 
+import glob
 import json
 import sys
 from pathlib import Path
 
 from core import log as logevt
-from core.atomicio import read_json
+from core.atomicio import read_json, write_text
 from core.paths import Campaign
 from core.cliplayout import scan_clips
+from core.schemas import check_schema
 
 APP_ROOT = Path(__file__).resolve().parents[3]
+
+EFFECTS_LIB = APP_ROOT / "app" / "factories" / "effects" / "lib"
+INDEX_PATH = APP_ROOT / "app" / "factories" / "effects" / "index.compact.txt"
+
+# Limites do índice para LLM (G6.5 / G6.6).
+INDEX_MAX_CHARS = 6000
+INDEX_MAX_LINE = 160
+INDEX_MAX_LINES = 40
+SHOW_LLM_MAX_CHARS = 2500
 
 # Sons sintetizados conhecidos (sfx_bus.LIB) — lista espelhada no build do sfx.cue.
 # Mantida aqui para que o cli da effects nao precise importar factories.effects.lib (GG3: effects so importa core).
@@ -25,51 +36,225 @@ def _load_registry():
     return Registry.discover()
 
 
+def _ler_effectos_brutos() -> list[dict]:
+    """Lê todos os effect.json brutos (inclui efeitos que o registry ainda não parseia)."""
+    out: list[dict] = []
+    for path in sorted(EFFECTS_LIB.rglob("effect.json")):
+        try:
+            out.append(read_json(path))
+        except Exception as e:
+            logevt.step("effects.validate", f"falha ao ler {path}: {e}", nivel="ERROR")
+    return out
+
+
+# ---------------------------------------------------------------- list
+
 def cmd_list(a) -> None:
-    """Lista todos os efeitos descobertos (id@major)."""
+    """Lista todos os efeitos descobertos (id@major, slot, domain, kind, ai_selectable, params)."""
     reg = _load_registry()
+    dados = []
     for eid in sorted(reg.effects.keys()):
         eff = reg.effects[eid]
-        print(f"{eid:30} slot={eff.slot:8} domain={eff.domain:6} params={len(eff.params)}")
+        dados.append({
+            "id": eid,
+            "slot": eff.slot,
+            "domain": eff.domain,
+            "kind": eff.kind,
+            "ai_selectable": eff.ai_selectable,
+            "params": list(eff.params.keys()),
+        })
+        print(f"{eid:38} slot={eff.slot:6} domain={eff.domain:6} kind={eff.kind:9} ai={eff.ai_selectable} params={len(eff.params)}")
+    if getattr(a, "json", False):
+        return {"efeitos": dados, "total": len(dados)}
+
+
+# ---------------------------------------------------------------- show
+
+def _resumo_param(pname: str, pdef) -> str:
+    partes = [pname, pdef.type]
+    if pdef.default is not None:
+        partes.append(f"d={pdef.default}")
+    if pdef.min is not None:
+        partes.append(f"min={pdef.min}")
+    if pdef.max is not None:
+        partes.append(f"max={pdef.max}")
+    if pdef.x_tempo:
+        partes.append(f"x-tempo={pdef.x_tempo}")
+    if pdef.x_fmt != "g":
+        partes.append(f"x-fmt={pdef.x_fmt}")
+    return " ".join(partes)
 
 
 def cmd_show(a) -> None:
-    """Mostra o effect.json resolvido de um efeito (id@major)."""
+    """Mostra o effect.json resolvido de um efeito (id@major). Use --llm para detalhe compacto (≤ 2.500 chars, G6.6)."""
     reg = _load_registry()
     eff = reg.get(a.id)
     if not eff:
         raise SystemExit(f"efeito {a.id!r} não encontrado")
+
+    if getattr(a, "llm", False):
+        texto = _show_llm(eff)
+        if len(texto) > SHOW_LLM_MAX_CHARS:
+            texto = texto[:SHOW_LLM_MAX_CHARS - 1] + "…"
+        print(texto)
+        return {"id": eff.id, "chars": len(texto), "limite": SHOW_LLM_MAX_CHARS, "texto": texto}
     print(json.dumps(eff.to_dict(), ensure_ascii=False, indent=1))
 
 
+def _show_llm(eff) -> str:
+    """Detalhe compacto do efeito para consumo de modelo pequeno (G6.6)."""
+    linhas: list[str] = []
+    linhas.append(f"{eff.id} | slot={eff.slot} | domain={eff.domain} | kind={eff.kind} | ai_selectable={eff.ai_selectable} | status={eff.status}")
+    if eff.params:
+        linhas.append("Params: " + "; ".join(_resumo_param(k, v) for k, v in eff.params.items()))
+    if eff.assets:
+        linhas.append("Assets: " + "; ".join(f"{a.id}({a.kind}, obrigatório={a.required})" for a in eff.assets))
+    if eff.host and (eff.host.family or eff.host.inject):
+        linhas.append(f"Host: family={eff.host.family} inject={eff.host.inject}")
+    sem = eff.semantics
+    if sem:
+        linhas.append("Semantica:")
+        linhas.append(f"  intent: {sem.get('intent', '')}")
+        linhas.append(f"  llm_summary: {sem.get('llm_summary', '')}")
+        uw = sem.get("use_when") or []
+        aw = sem.get("avoid_when") or []
+        linhas.append(f"  use_when: {' | '.join(uw)}")
+        linhas.append(f"  avoid_when: {' | '.join(aw)}")
+        tr = sem.get("triggers") or {}
+        det = tr.get("detectors") or []
+        linhas.append(f"  triggers.detectors: {', '.join(det)}")
+        td = sem.get("typical_dur_s")
+        if td is not None:
+            linhas.append(f"  typical_dur_s: {td}")
+        den = sem.get("density")
+        if den:
+            linhas.append(f"  density: gap={den.get('min_gap_s','-')} max_per_min={den.get('max_per_min','-')}")
+        ex = sem.get("examples") or []
+        if ex:
+            linhas.append(f"  examples: {len(ex)} (ex.: {ex[0].get('fala','')[:60]})")
+        ce = sem.get("counter_examples") or []
+        if ce:
+            linhas.append(f"  counter_examples: {len(ce)}")
+    temp = eff.temporal
+    if temp:
+        linhas.append(f"Temporal: max_dur_s={temp.get('max_dur_s','-')} min_gap_s={temp.get('min_gap_s','-')}")
+    return "\n".join(linhas)
+
+
+# ---------------------------------------------------------------- validate
+
+def _schema_finding(eid: str, path: Path, err: Exception) -> dict:
+    return {"nivel": "ERRO", "codigo": "fx_schema", "campo": "effect.json",
+            "msg": f"{eid or path.name}: schema effect/1 inválido — {err}"}
+
+
 def cmd_validate_effect(a) -> None:
-    """Valida todos os effect.json contra o schema effect/1."""
-    reg = _load_registry()
-    ok = 0
-    errs = []
-    for eid, eff in reg.effects.items():
-        for f in eff.validation_findings:
+    """Valida todos os effect.json contra schema effect/1 + semântica (G6.1–G6.4)."""
+    erros: list[dict] = []
+    avisos: list[dict] = []
+    efeitos_validados = 0
+    ai_selectaveis = 0
+
+    for data in _ler_effectos_brutos():
+        eid = data.get("id", "?")
+        efeitos_validados += 1
+        if bool(data.get("ai_selectable", False)):
+            ai_selectaveis += 1
+
+        # Schema effect/1 (checa o campo schema; contrato completo em effect-1.schema.json)
+        try:
+            check_schema(data, "effect/1", f"effect.json de {eid}")
+        except Exception as e:
+            erros.append(_schema_finding(eid, Path("<desconhecido>"), e))
+            continue
+
+        # Semântica (G6.2, G6.3, G6.4) — só para ai_selectable: true
+        from .core.validate import validar_semanticas
+        for f in validar_semanticas(data):
             if f["nivel"] == "ERRO":
-                errs.append(f"{eid}: {f['msg']}")
+                erros.append(f)
             else:
-                print(f"  AVISO {eid}: {f['msg']}")
-        ok += 1
-    print(f"validate: {ok} efeito(s), {len(errs)} ERRO")
-    for e in errs:
-        print(f"  ERRO {e}")
-    if errs:
+                avisos.append(f)
+
+    logevt.step(f"effects.validate: validados {efeitos_validados} efeito(s), {ai_selectaveis} ai_selectable; {len(erros)} ERRO, {len(avisos)} AVISO")
+
+    print(f"validate: {efeitos_validados} efeito(s), {ai_selectaveis} ai_selectable, {len(erros)} ERRO, {len(avisos)} AVISO")
+    for f in erros:
+        print(f"  ERRO [{f['codigo']}] {f['msg']}")
+    for f in avisos:
+        print(f"  AVISO [{f['codigo']}] {f['msg']}")
+    if erros:
         raise SystemExit(1)
+    return {"efeitos": efeitos_validados, "ai_selectable": ai_selectaveis, "erros": len(erros), "avisos": len(avisos), "status": "ok"}
+
+
+# ---------------------------------------------------------------- index
+
+def _gerar_indice_texto(reg) -> str:
+    """Gera o índice compacto para LLM (uma linha por efeito)."""
+    linhas: list[str] = []
+    linhas.append("# Índice de efeitos para LLM (effect/1) — gerado por `clippia effects index`.")
+    linhas.append("# Formato: id@major | slot | domain | kind | ai_selectable | resumo (≤ 60 chars)")
+    for eid in sorted(reg.effects.keys()):
+        eff = reg.effects[eid]
+        resumo = (eff.description or eff.title or "").replace("\n", " ").strip()[:60]
+        linhas.append(f"{eid} | slot={eff.slot} | domain={eff.domain} | kind={eff.kind or '-'} | ai={eff.ai_selectable} | {resumo}")
+    return "\n".join(linhas) + "\n"
+
+
+def _check_indice(texto: str) -> list[dict]:
+    """Verifica limites do índice (G6.5): ≤ 6000 chars, ≤ 160 chars/linha, ≤ 40 linhas."""
+    achados: list[dict] = []
+    linhas = texto.split("\n")
+    # Ignorar a linha vazia final gerada pelo split do \n terminal
+    while linhas and linhas[-1] == "":
+        linhas.pop()
+    total_chars = len(texto)
+    if total_chars > INDEX_MAX_CHARS:
+        achados.append({"nivel": "ERRO", "codigo": "fx_index_grande",
+                        "campo": "index.compact.txt",
+                        "msg": f"índice com {total_chars} chars > {INDEX_MAX_CHARS} (G6.5)"})
+    if len(linhas) > INDEX_MAX_LINES:
+        achados.append({"nivel": "ERRO", "codigo": "fx_index_muitas_linhas",
+                        "campo": "index.compact.txt",
+                        "msg": f"índice com {len(linhas)} linhas > {INDEX_MAX_LINES} (G6.5)"})
+    for i, linha in enumerate(linhas, 1):
+        if len(linha) > INDEX_MAX_LINE:
+            achados.append({"nivel": "ERRO", "codigo": "fx_index_linha_grande",
+                            "campo": f"index.compact.txt:{i}",
+                            "msg": f"linha {i} com {len(linha)} chars > {INDEX_MAX_LINE} (G6.5)"})
+    return achados
 
 
 def cmd_index(a) -> None:
-    """Exporta índice JSON dos efeitos (para consumo externo)."""
+    """Exporta o índice compacto dos efeitos para LLM (index.compact.txt). Com --check verifica os limites (G6.5)."""
     reg = _load_registry()
-    out = {eid: {"slot": eff.slot, "domain": eff.domain, "params": list(eff.params.keys()), "version": eff.version} for eid, eff in reg.effects.items()}
-    if a.output:
-        Path(a.output).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    else:
-        print(json.dumps(out, ensure_ascii=False, indent=1))
+    texto = _gerar_indice_texto(reg)
 
+    if getattr(a, "check", False):
+        alvo = Path(a.output) if getattr(a, "output", None) else INDEX_PATH
+        if not alvo.exists():
+            raise SystemExit(f"índice não encontrado em {alvo}; rode `clippia effects index` primeiro")
+        texto_check = alvo.read_text(encoding="utf-8")
+        achados = _check_indice(texto_check)
+        linhas = texto_check.split("\n")
+        while linhas and linhas[-1] == "":
+            linhas.pop()
+        print(f"index --check: {len(linhas)} linha(s), {len(texto_check)} char(es), linha máx. {max((len(l) for l in linhas), default=0)}")
+        for f in achados:
+            print(f"  ERRO [{f['codigo']}] {f['msg']}")
+        if achados:
+            raise SystemExit(1)
+        print("index --check: OK (dentro dos limites G6.5)")
+        return {"ok": True, "chars": len(texto_check), "linhas": len(linhas), "max_linha": max((len(l) for l in linhas), default=0)}
+
+    out_path = Path(a.output) if getattr(a, "output", None) else INDEX_PATH
+    write_text(out_path, texto)
+    print(texto, end="")
+    return {"caminho": str(out_path), "chars": len(texto), "linhas": texto.count("\n")}
+
+
+# ---------------------------------------------------------------- explain-order
 
 def cmd_explain_order(a) -> None:
     """Explica a ordem dos slots (video + audio) conforme slots.json ↔ graph.py."""
@@ -79,7 +264,7 @@ def cmd_explain_order(a) -> None:
     for s in sm.video_slots():
         hosts = ", ".join(s.hosts) if s.hosts else "(nenhum)"
         agg = f" aggregator={s.aggregator}" if s.aggregator else ""
-        req = " requires_layout" if s.requires_layout else ""
+        req = f" requires_layout={','.join(s.requires_layout)}" if s.requires_layout else ""
         print(f"  {s.chain_rank:3d} | {s.id:20} | input_rank={s.input_rank} | domain={s.domain:6} | cardinality={s.cardinality} | owner={s.owner}{agg}{req} | hosts=[{hosts}]")
         if s.nota:
             print(f"       NOTE: {s.nota}")
@@ -87,11 +272,13 @@ def cmd_explain_order(a) -> None:
     for s in sm.audio_slots():
         hosts = ", ".join(s.hosts) if s.hosts else "(nenhum)"
         agg = f" aggregator={s.aggregator}" if s.aggregator else ""
-        req = " requires_layout" if s.requires_layout else ""
+        req = f" requires_layout={','.join(s.requires_layout)}" if s.requires_layout else ""
         print(f"  {s.chain_rank:3d} | {s.id:20} | input_rank={s.input_rank} | domain={s.domain:6} | cardinality={s.cardinality} | owner={s.owner}{agg}{req} | hosts=[{hosts}]")
         if s.nota:
             print(f"       NOTE: {s.nota}")
 
+
+# ---------------------------------------------------------------- eval-effect
 
 def cmd_eval_effect(a) -> None:
     """Avalia um efeito com parâmetros de teste (dry-run do build)."""
@@ -115,15 +302,19 @@ def cmd_eval_effect(a) -> None:
         assets=AssetView(paths={}, sha1s={}),
     )
     out = eff.build(params, ctx)
-    print(json.dumps({
+    resultado = {
         "filters": out.filters,
         "inputs": out.inputs,
         "out_label": out.out,
         "exprs": out.exprs,
         "events": out.events,
         "findings": out.findings,
-    }, ensure_ascii=False, indent=1))
+    }
+    print(json.dumps(resultado, ensure_ascii=False, indent=1))
+    return resultado
 
+
+# ---------------------------------------------------------------- scan-sounds
 
 def _recipe_sounds(recipe: dict) -> list[str]:
     """Extrai ids/caminhos de som de uma receita (sfx[] e music)."""
@@ -158,14 +349,6 @@ def _classificar_som(som: str) -> tuple[str, str | None]:
         return "pendente", "asset:<sha1> depende de resolução por episódio"
     # caminho de arquivo legado: considerado conhecido (não se aplica ao D13)
     return "ok", None
-
-
-def cmd_validate(a) -> None:
-    """`clippia effects validate [--sounds --scan-clips --campaign C]`."""
-    if getattr(a, "sounds", False) and getattr(a, "scan_clips", False):
-        _cmd_validate_sounds(a.campaign)
-        return
-    cmd_validate_effect(a)
 
 
 def scan_sons_em_clipes(cortes_root: Path) -> tuple[dict[str, list[dict]], int, int, int]:
@@ -252,13 +435,16 @@ def register(sub) -> None:
     sp = sub.add_parser("show", help="mostra effect.json de um efeito")
     sp.set_defaults(fn=cmd_show)
     sp.add_argument("id", help="ex.: V10.scale@1")
+    sp.add_argument("--llm", action="store_true", help="detalhe compacto para LLM (≤ 2.500 chars, G6.6)")
 
-    sp = sub.add_parser("validate-effect", help="valida todos os effect.json contra schema")
+    sp = sub.add_parser("validate-effect", help="valida todos os effect.json contra schema + semântica")
     sp.set_defaults(fn=cmd_validate_effect)
+    sp.add_argument("--all", action="store_true", help="validar todos os effect.json (padrão)")
 
-    sp = sub.add_parser("index", help="exporta índice JSON dos efeitos")
+    sp = sub.add_parser("index", help="exporta índice compacto dos efeitos para LLM (index.compact.txt)")
     sp.set_defaults(fn=cmd_index)
-    sp.add_argument("--output", default="", help="arquivo de saída (padrão: stdout)")
+    sp.add_argument("--output", default="", help="caminho de saída (padrão: app/factories/effects/index.compact.txt)")
+    sp.add_argument("--check", action="store_true", help="verifica limites do índice (≤ 6.000 chars, ≤ 160/linha, ≤ 40 linhas, G6.5)")
 
     sp = sub.add_parser("explain-order", help="explica ordem dos slots (video + audio)")
     sp.set_defaults(fn=cmd_explain_order)
@@ -273,3 +459,11 @@ def register(sub) -> None:
     sp.add_argument("--sounds", action="store_true", help="varrer sons referenciados nos clipes")
     sp.add_argument("--scan-clips", action="store_true", help="varrer clip.json/recipe.json dos clipes da campanha")
     sp.add_argument("--campaign", default="", help="apelido da campanha (settings/campaigns.yaml)")
+
+
+def cmd_validate(a) -> None:
+    """`clippia effects validate [--sounds --scan-clips --campaign C]`."""
+    if getattr(a, "sounds", False) and getattr(a, "scan_clips", False):
+        _cmd_validate_sounds(a.campaign)
+        return
+    cmd_validate_effect(a)
