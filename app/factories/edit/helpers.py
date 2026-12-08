@@ -40,6 +40,15 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     from . import validar
     fs += [{"nivel": f["nivel"], "codigo": f["codigo"], "t": 0.0, "msg": f["msg"]}
            for f in validar.validate_clip(spec) + validar.validate_recipe(recipe)]            # contrato (schema) primeiro: erro de digitação aparece antes de qualquer render
+
+    # --- D14: overlay duplo = ERRO no pre-voo (sem junção) ---
+    overlay = recipe.get("overlay") or {}
+    engine = overlay.get("engine") if isinstance(overlay, dict) else None
+    interludes = bool(recipe.get("interludes") or spec.get("interludes"))
+    if engine and interludes:
+        fs.append({"nivel": "ERRO", "codigo": "fx_overlay_duplo", "t": 0.0,
+                   "msg": "receita tem overlay.engine e interludes juntos: sobreposicao de fontes de overlay (D14). "
+                          "Escolha apenas uma fonte de overlay por clipe."})
     fs += preflight.logo_findings(spec, tl, recipe, read_json(cams) if cams.exists() else {})
     _, idx = units_for(c, c.episode_id(spec.get("episode", "")))
     segs_t = [tuple(s) for s in spec["segments"]]
