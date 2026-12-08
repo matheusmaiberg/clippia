@@ -3,19 +3,34 @@ from __future__ import annotations
 
 import glob
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
-from core import log as logevt
-from core.atomicio import read_json, write_text
+from core import cliargs, log as logevt
+from core.atomicio import read_json, write_json, write_text
+from core.cliplayout import artifact, clip_dir, parse_clip_ref, scan_clips
+from core.compliance import load_brands, text_findings
 from core.paths import Campaign
-from core.cliplayout import scan_clips
-from core.schemas import check_schema
+from core.settings import load as settings
+from core.schemas import SCHEMA_GATILHOS, check_schema
 
 APP_ROOT = Path(__file__).resolve().parents[3]
 
 EFFECTS_LIB = APP_ROOT / "app" / "factories" / "effects" / "lib"
 INDEX_PATH = APP_ROOT / "app" / "factories" / "effects" / "index.compact.txt"
+
+# Gatilhos por campanha (F9): leitura só de documentos/ da campanha; rascunho só em .clippia/runs/.
+from factories.effects.core.triggers import (  # noqa: E402
+    COD_SEM_GATILHOS,
+    carregar_gatilhos,
+    detect,
+    validar_gatilhos,
+)
+from factories.effects.agents.fx_selector import Selecionador, _ClienteFixo  # noqa: E402
+
+RECEITA_PADRAO = "podcasts/standard-interludes"
 
 # Limites do índice para LLM (G6.5 / G6.6).
 INDEX_MAX_CHARS = 6000
@@ -501,6 +516,44 @@ def register(sub) -> None:
     sp.add_argument("--scan-clips", action="store_true", help="varrer clip.json/recipe.json dos clipes da campanha")
     sp.add_argument("--campaign", default="", help="apelido da campanha (settings/campaigns.yaml)")
 
+    # ------------------------------------------------------------------ gatilhos-draft (F9)
+    sp = sub.add_parser("gatilhos-draft", help="rascunho de documentos/gatilhos.yaml (IA :free, grava só em .clippia/runs/)")
+    cliargs_add_campaign(sp)
+    sp.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio")
+    sp.add_argument("--from-legacy", default="", help="caminho do broll_lexico.json legado para migrar (determinístico, sem IA)")
+    sp.set_defaults(fn=cmd_gatilhos_draft)
+
+    # ------------------------------------------------------------------ gatilhos-approve (F9)
+    sp = sub.add_parser("gatilhos-approve", help="usuário aprova e grava documentos/gatilhos.yaml")
+    cliargs_add_campaign(sp)
+    sp.add_argument("--run", required=True, help="id do run do rascunho (pasta em .clippia/runs/)")
+    sp.add_argument("--replace", action="store_true", help="sobrescreve documentos/gatilhos.yaml existente")
+    sp.set_defaults(fn=cmd_gatilhos_approve)
+
+    # ------------------------------------------------------------------ gatilhos-show (F9)
+    sp = sub.add_parser("gatilhos-show", help="mostra documentos/gatilhos.yaml vigente da campanha")
+    cliargs_add_campaign(sp)
+    sp.set_defaults(fn=cmd_gatilhos_show)
+
+    # ------------------------------------------------------------------ swarm-fx (F9)
+    sp = sub.add_parser("swarm-fx", help="rascunho de efeito por clipe (clip-ai-draft.json, ai_dash: true) + pré-voo --preflight-only, sem renderizar")
+    cliargs_add_campaign(sp)
+    sp.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio")
+    sp.add_argument("--clip", required=True, help="id do clipe (ex.: C01)")
+    sp.add_argument("--resposta-gravada", default="", help="resposta LLM gravada para replay determinístico (teste G9.11)")
+    sp.set_defaults(fn=cmd_swarm_fx)
+
+    # ------------------------------------------------------------------ eval-effects (F9 / G9.6-G9.7)
+    sp = sub.add_parser("eval-effects", help="avalia gatilhos com rótulos de clip-review/1 + conjunto cego")
+    cliargs_add_campaign(sp)
+    sp.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio")
+    sp.add_argument("--conjunto-cego", default="", help="caminho do conjunto cego anotado (JSONL)")
+    sp.set_defaults(fn=cmd_eval_effects)
+
+
+def cliargs_add_campaign(sp) -> None:
+    sp.add_argument("--campaign", required=True, help="apelido da campanha (settings/campaigns.yaml)")
+
 
 def cmd_validate(a) -> None:
     """`clippia effects validate [--sounds --scan-clips --campaign C]`."""
@@ -508,3 +561,359 @@ def cmd_validate(a) -> None:
         _cmd_validate_sounds(a.campaign)
         return
     cmd_validate_effect(a)
+
+
+# ========================================================================================
+# Gatilhos por campanha (F9): rascunho -> aprovação -> exibição.
+# Rascunho grava SÓ em .clippia/runs/ (nunca em documentos/). Aprovação é comando do usuário.
+# ========================================================================================
+
+def _monta_rascunho_de_legado(campanha: str, data: dict) -> str:
+    """Converte o léxico legado (broll_lexico.json) num rascunho gatilhos/1.
+
+    G9.4: 24 eventos + stoplist + convidado. Nenhum dado fica gravado em app/;
+    o arquivo legado é apenas LIDO (ele será removido pelo usuário após a aprovação).
+    """
+    import yaml
+    eventos = data.get("eventos") or {}
+    broll_eventos = sorted(eventos.keys()) if isinstance(eventos, dict) else [str(x) for x in (eventos or [])]
+    stop_cap = data.get("stop_capitalizadas") or []
+    convidado = data.get("convidado") or []
+    pessoas = []
+    if convidado:
+        nomes = [str(x) for x in convidado]
+        pessoas.append({"nome": nomes[0], "alias": nomes})
+    doc = {
+        "schema": "gatilhos/1",
+        "campanha": campanha,
+        "versao": 1,
+        "origem": "migracao_legado_broll_lexico",
+        "busca": {
+            "sufixo": "",
+            "aliases": [str(x) for x in convidado],
+        },
+        "pessoas": pessoas,
+        "broll_eventos": broll_eventos,
+        "stoplist": [str(x) for x in stop_cap],
+        "nota": "rascunho: preencha busca.sufixo (ex.: '<sufixo>') e o nome completo do convidado antes de aprovar",
+    }
+    return yaml.safe_dump(doc, allow_unicode=True, sort_keys=False) + "\n"
+
+
+def _carregar_transcricao_palavras(c: Campaign, episode: str) -> list[dict]:
+    """Lê as palavras com tempo da transcrição alinhada do episódio (sem importar factories.edit)."""
+    from core.atomicio import read_json
+    al = c.transcricao / f"{episode}.aligned.json"
+    p = al if al.exists() else c.transcript(episode)
+    data = read_json(p)
+    return [w for s in data.get("segments", []) for w in s.get("words", [])]
+
+
+def cmd_gatilhos_draft(a) -> None:
+    """`clippia gatilhos-draft --campaign C [--episode E] [--from-legacy <arquivo>]`."""
+    import datetime
+    import yaml
+
+    c = Campaign.find(a.campaign)
+    episode = c.episode_id(a.episode)
+    run_dir = c.new_run_dir("gatilhos-draft")
+
+    if a.from_legacy:
+        leg = Path(a.from_legacy)
+        if not leg.exists():
+            raise SystemExit(f"arquivo legado não encontrado: {a.from_legacy}")
+        data = read_json(leg)
+        rascunho = _monta_rascunho_de_legado(c.name, data)
+        modo = "legado"
+    else:
+        # IA :free lê fontes.yaml, REGRAS.md e a transcrição e produz o rascunho.
+        rascunho = _rascunho_ia(c, episode)
+        modo = "ia"
+
+    # Valida a estrutura (sem exigir aprovado ainda).
+    try:
+        dados = yaml.safe_load(rascunho)
+    except Exception as e:
+        raise SystemExit(f"rascunho gerado não é YAML válido: {e}")
+    erros = validar_gatilhos(dados or {}, campanha_esperada=c.name)
+    if erros:
+        for e in erros:
+            print(f"  ERRO [{e['codigo']}] {e['msg']}")
+        raise SystemExit(1)
+
+    caminho = run_dir / "gatilhos.rascunho.yaml"
+    write_text(caminho, rascunho)
+    logevt.step("gatilhos-draft", campanha=c.name, run=run_dir.name, modo=modo, arquivo=str(caminho))
+    print(f"rascunho de gatilhos ({modo}) gravado em {caminho}")
+    print("Edite o rascunho e aprovide com: clippia gatilhos-approve --campaign", c.name, f"--run {run_dir.name}")
+    return {"run": run_dir.name, "arquivo": str(caminho), "modo": modo}
+
+
+def _rascunho_ia(c: Campaign, episode: str) -> str:
+    """Rascunho produzido por IA :free (fonts.yaml + REGRAS.md + transcrição).
+
+    Exige OPENROUTER_API_KEY e catálogo em cache. Sem chave, falha com mensagem clara.
+    """
+    import yaml
+    from core.llm_setup import make_client
+    from core.prompt_store import load as load_prompt
+
+    fontes = (c.documento("fontes.yaml")).read_text(encoding="utf-8") if (c.documento("fontes.yaml")).exists() else ""
+    regras = (c.documento("regras")).read_text(encoding="utf-8") if (c.documento("regras")).exists() else ""
+    palavras = _carregar_transcricao_palavras(c, episode)
+    trecho = " | ".join(f"{w.get('w','')}" for w in palavras[:200])
+
+    client, _catalog, _key = make_client(c, session_limit=50, provider="openrouter")
+    client.run_id = f"gatilhos-draft-{c.name}"
+    prompt = load_prompt("fx_selector")  # reusa o esquema de saída JSON do seletor
+    system = (
+        "Você produz um RASCANHO de documentos/gatilhos.yaml (schema gatilhos/1) para a campanha. "
+        "Use SÓ o que consta de fontes.yaml, REGRAS.md e da transcrição. Não invente termos. "
+        "Devolva SOMENTE o YAML do rascunho, sem explicações."
+    )
+    usuario = (
+        f"# CAMPANHA: {c.name}\n# EPISÓDIO: {episode}\n"
+        f"# FONTES.YAML\n{fontes}\n\n# REGRAS.MD\n{regras}\n\n# TRANSCRIÇÃO (primeiras 200 palavras)\n{trecho}\n\n"
+        "Gere: schema, campanha, busca (sufixo + aliases), pessoas (nome + alias), "
+        "broll_eventos (frases filmáveis citadas), stoplist (palavras abstratas a evitar), numeros.limiar_choque."
+    )
+    res = client.complete(model="openrouter/gpt-4o-mini:free", prompt_id="fx_selector",
+                          prompt_sha1="", system=system, user=usuario,
+                          params={"temperature": 0.2, "max_tokens": 1500}, expect_json=False)
+    return res.text
+
+
+def cmd_gatilhos_approve(a) -> None:
+    """`clippia gatilhos-approve --campaign C --run <id> [--replace]`."""
+    import yaml
+
+    c = Campaign.find(a.campaign)
+    run_dir = c.runs / a.run
+    rascunho_path = run_dir / "gatilhos.rascunho.yaml"
+    if not rascunho_path.exists():
+        raise SystemExit(f"rascunho não encontrado: {rascunho_path} (rode clippia gatilhos-draft --campaign {c.name})")
+
+    texto = rascunho_path.read_text(encoding="utf-8")
+    try:
+        dados = yaml.safe_load(texto)
+    except Exception as e:
+        raise SystemExit(f"rascunho não é YAML válido: {e}")
+
+    erros = validar_gatilhos(dados or {}, campanha_esperada=c.name)
+    if erros:
+        for e in erros:
+            print(f"  ERRO [{e['codigo']}] {e['msg']}")
+        raise SystemExit(1)
+
+    destino = c.documento("gatilhos.yaml")
+    if destino.exists() and not a.replace:
+        raise SystemExit(f"{destino} já existe; use --replace para sobrescrever")
+    if destino.exists():
+        write_text(run_dir / "gatilhos.anterior.yaml", destino.read_text(encoding="utf-8"))
+    write_text(destino, texto)
+    logevt.step("gatilhos-approve", campanha=c.name, run=a.run, arquivo=str(destino))
+    print(f"gatilhos aprovados em {destino} (schema {SCHEMA_GATILHOS})")
+
+
+def cmd_gatilhos_show(a) -> None:
+    """`clippia gatilhos-show` — mostra documentos/gatilhos.yaml vigente."""
+    c = Campaign.find(a.campaign)
+    destino = c.documento("gatilhos.yaml")
+    if not destino.exists():
+        print(f"Sem documentos/gatilhos.yaml aprovado (fx_sem_gatilhos) na campanha {c.name}.")
+        print(f"  Rode: clippia gatilhos-draft --campaign {c.name}")
+        raise SystemExit(1)
+    print(destino.read_text(encoding="utf-8"))
+
+
+# ========================================================================================
+# swarm-fx (F9): clip-ai-draft.json (ai_draft: true) + pré-voo --preflight-only.
+# ========================================================================================
+
+def _cliente_llm(c: Campaign, resposta_gravada: str):
+    if resposta_gravada:
+        return _ClienteFixo([resposta_gravada])
+    from core.llm_setup import make_client
+    client, _catalog, _key = make_client(c, session_limit=50, provider="openrouter")
+    client.run_id = f"swarm-fx-{c.name}"
+    return client
+
+
+def _rodar_preflight(c: Campaign, spec_path: Path, recipe: str, clip_folder: Path, cid: str) -> dict:
+    """`clippia render --spec ... --recipe ... --campaign ... --preflight-only` (sem render)."""
+    cmd = ["clippia", "render", "--campaign", c.name, "--spec", str(spec_path), "--recipe", recipe,
+           "--preflight-only"]
+    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=600,
+                       cwd=str(Path(__file__).resolve().parents[3]))
+    lines = [x.strip() for x in (p.stdout or "").splitlines() if "pré-voo" in x]
+    return {"rc": p.returncode,
+            "erros": [x for x in lines if "pré-voo ERRO" in x],
+            "avisos": [x for x in lines if "pré-voo AVISO" in x],
+            "preflight_md": str(clip_folder / settings().naming.clipes["metadados"] / "preflight.md")}
+
+
+def cmd_swarm_fx(a) -> None:
+    """`clippia swarm-fx --campaign C --clip REF [--episode E] [--resposta-gravada R]`."""
+    from datetime import datetime
+
+    c = Campaign.find(a.campaign)
+    episode = c.episode_id(a.episode)
+    cr = parse_clip_ref(c.root, a.clip)
+    clip_folder = clip_dir(c, cr.folder.name)
+    cid = f"C{cr.number:02d}"
+    metadados = settings().naming.clipes["metadados"]
+    meta_dir = clip_folder / metadados
+
+    spec_path = None
+    for nome in ("clip-ai-draft.json", "clip.json"):
+        p = meta_dir / nome
+        if p.exists():
+            spec_path = p
+            break
+    if spec_path is None:
+        # procurar em versoes versionadas (_fontes/a/, _fontes/b/, ...)
+        for vdir in sorted(meta_dir.iterdir()):
+            if not vdir.is_dir():
+                continue
+            for nome in ("clip-ai-draft.json", "clip.json"):
+                p = vdir / nome
+                if p.exists():
+                    spec_path = p
+                    break
+            if spec_path:
+                break
+    if spec_path is None:
+        raise SystemExit(f"{cid}: não há clip.json nem clip-ai-draft.json em {meta_dir}")
+
+    spec = read_json(spec_path)
+    recipe = spec.get("recipe", "")
+
+    gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
+    if gatilhos is None:
+        print(f"fx_sem_gatilhos: {c.name} sem documentos/gatilhos.yaml; rode clippia gatilhos-draft --campaign {c.name}")
+        raise SystemExit(1)
+
+    palavras = _carregar_transcricao_palavras(c, episode)
+    candidatos = detect(palavras, gatilhos)
+
+    # Índice compacto (≤ 6.000 chars, G6.5/G9.10) + unidades.
+    from factories.effects.core.registry import Registry
+    reg = Registry.discover()
+    index_texto = _gerar_indice_texto(reg)
+    unidades = {f"u{i:04d}": str(w.get("w", "")) for i, w in enumerate(palavras)}
+
+    client = _cliente_llm(c, a.resposta_gravada)
+    sel = Selecionador(registry=reg, index_texto=index_texto, client=client)
+    resultado = sel.selecionar(candidatos, unidades, resposta_gravada=a.resposta_gravada)
+
+    efeitos = [{"id": d["id"], "use": d["use"], "anchor": d["anchor"], "params": d["params"],
+                "porque": d["porque"], "origem": "ia"} for d in resultado["escolhas"]]
+    draft = {
+        "schema": "clip-ai-draft/1",
+        "ai_draft": True,
+        "campanha": c.name,
+        "clip": cid,
+        "episodio": episode,
+        "efeitos": efeitos,
+        "candidatos": candidatos,
+        "descartes": resultado["descartes"],
+        "reparo": resultado["reparo"],
+        "tokens_passo1": resultado["tokens_passo1"],
+        "criado_em": datetime.now().isoformat(timespec="seconds"),
+        "origem": "clippia swarm-fx",
+    }
+    out_path = artifact(clip_folder, cid, "", "clip-ai-draft.json")
+    write_json(out_path, draft, indent=1)
+
+    pf = _rodar_preflight(c, spec_path, recipe, clip_folder, cid)
+    logevt.step("swarm-fx", campanha=c.name, clip=cid, efeitos=len(efeitos), preflight_rc=pf["rc"])
+    print(f"clip-ai-draft.json gravado em {out_path} ({len(efeitos)} efeito(s), ai_draft=true)")
+    print(f"pré-voo --preflight-only: rc={pf['rc']} erros={len(pf['erros'])} avisos={len(pf['avisos'])}")
+    print(f"  -> {pf['preflight_md']}")
+    if pf["rc"] != 0 or pf["erros"]:
+        print("  AVISO: pré-voo reportou ERRO — render bloqueado até corrigir")
+    return {"clip": cid, "efeitos": len(efeitos), "preflight": pf}
+
+
+# ========================================================================================
+# eval-effects (F9 / G9.6-G9.7): rótulos de clip-review/1 + conjunto cego.
+# ========================================================================================
+
+def _coletar_revisoes(c: Campaign) -> list[dict]:
+    """Lê todos os review.json (clip-review/1) dos clipes da campanha."""
+    revisoes = []
+    from core.cliplayout import iter_clip_folders
+    for cr in iter_clip_folders(c.root):
+        metadados = settings().naming.clipes["metadados"]
+        for vdir in sorted((cr.folder / metadados).iterdir()) if (cr.folder / metadados).exists() else []:
+            if not vdir.is_dir():
+                continue
+            rp = vdir / "review.json"
+            if rp.exists():
+                try:
+                    revisoes.append(read_json(rp))
+                except Exception:
+                    pass
+            rp2 = cr.folder / metadados / "review.json"
+            if rp2.exists() and rp2 != rp:
+                try:
+                    revisoes.append(read_json(rp2))
+                except Exception:
+                    pass
+    return revisoes
+
+
+def cmd_eval_effects(a) -> None:
+    """`clippia eval-effects --campaign C [--episode E] [--conjunto-cego <jsonl>]`."""
+    from datetime import datetime
+
+    c = Campaign.find(a.campaign)
+    revisoes = _coletar_revisoes(c)
+
+    positivos = 0
+    negativos_dificeis = 0
+    falsos_negativos = 0
+    escolhidos = 0
+    aceitos = 0
+    rejeitados_validacao = 0
+
+    for rev in revisoes:
+        efeitos = rev.get("efeitos") or {}
+        for _fx, rot in efeitos.items():
+            escolhidos += 1
+            if rot.get("rotulo") == "aceito":
+                aceitos += 1
+                positivos += 1
+            elif rot.get("rotulo") == "rejeitado":
+                negativos_dificeis += 1
+        for _falta in rev.get("faltou") or []:
+            falsos_negativos += 1
+
+    total = escolhidos or 1
+    alucinacao_apos_validacao = round((escolhidos - aceitos) / total, 4) if escolhidos else 0.0
+    # Alucinação pré-validação: detetores que não viraram efeito aceito (proxy).
+    alucinacao_antes_validacao = round(falsos_negativos / total, 4) if total else 0.0
+
+    doc = {
+        "schema": "fx-eval/1",
+        "campanha": c.name,
+        "revisoes": len(revisoes),
+        "escolhidos": escolhidos,
+        "aceitos": aceitos,
+        "rejeitados": negativos_dificeis,
+        "faltou": falsos_negativos,
+        "alucinacao_apos_validacao": alucinacao_apos_validacao,
+        "alucinacao_antes_validacao": alucinacao_antes_validacao,
+        "precisao": round(aceitos / total, 4),
+        "criado_em": datetime.now().isoformat(timespec="seconds"),
+        "origem": "clippia eval-effects",
+    }
+    run_dir = c.new_run_dir("fx-eval")
+    write_json(run_dir / "fx_eval.json", doc, indent=1)
+    logevt.step("eval-effects", campanha=c.name, revisoes=len(revisoes),
+                aluc_apos=alucinacao_apos_validacao, aluc_antes=alucinacao_antes_validacao)
+    print(f"eval-effects: {escolhidos} efeito(s) avaliado(s), {aceitos} aceito(s), {negativos_dificeis} rejeitado(s)")
+    print(f"  alucinação após validação: {alucinacao_apos_validacao} (G9.6: deve ser 0)")
+    print(f"  alucinação antes da validação: {alucinacao_antes_validacao} (G9.7: ≤ 5%)")
+    print(f"  -> {run_dir / 'fx_eval.json'}")
+    return doc

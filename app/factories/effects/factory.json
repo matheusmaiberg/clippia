@@ -21,6 +21,21 @@
     "index",
     "explain-order",
     "eval-effect",
-    "scan-sounds"
+    "scan-sounds",
+    "gatilhos-draft",
+    "gatilhos-approve",
+    "gatilhos-show",
+    "swarm-fx",
+    "eval-effects"
+  ],
+  "entradas_adicionais_f9": [
+    "<campanha>/documentos/gatilhos.yaml (aprovado pelo usuário; nunca em app/)",
+    "app/prompts/fx_selector_v1.md"
+  ],
+  "saidas_adicionais_f9": [
+    "<campanha>/.clippia/runs/<run>/gatilhos.rascunho.yaml",
+    "<campanha>/documentos/gatilhos.yaml (apenas por gatilhos-approve)",
+    "<campanha>/cortes/<id>/_fontes/clip-ai-draft.json (ai_draft: true, via swarm-fx)",
+    "<campanha>/.clippia/runs/<run>/fx_eval.json (via eval-effects)"
   ]
 }
