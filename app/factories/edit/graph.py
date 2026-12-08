@@ -407,7 +407,7 @@ def _efx_ctx(recipe: dict, tl: Timeline, label: str, domain: str, fmt_map: dict[
 
 def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict], music: dict | None,
                 measured: dict | None = None, analyze: bool = False,
-                assets: AssetView = AssetView()) -> tuple[list[str], list[list[str]], str, int]:
+                assets: AssetView = AssetView(), findings_out: list[dict] | None = None) -> tuple[list[str], list[list[str]], str, int, AssetView]:
     """Cadeia de áudio depois do concat/atempo: sfx (amix) -> música com ducking -> loudnorm. Única fonte da ordem semântica do áudio
     (sfx em tempo FINAL depois do atempo; sidechain sobre voz+sfx; loudnorm por último). Usada pelo `build` e pelo `audio_plan`.
 
@@ -418,6 +418,7 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
     Resolve sons `synth:`/`asset:` do manifesto ANTES de chamar os efeitos, populando ctx.assets.
     """
     from .sfx_bus import resolve_sounds_from_manifest
+    from types import SimpleNamespace
     
     fg: list[str] = []
     inputs: list[list[str]] = []
@@ -444,7 +445,12 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
                 sound_keys.append(file_id)
     
     if sound_names:
-        resolved = resolve_sounds_from_manifest(sound_names)
+        resolved, findings = resolve_sounds_from_manifest(sound_names)
+        if findings_out is not None:
+            findings_out.extend(findings)
+        # AssetView é frozen; criar cópia mutável para uso interno
+        assets_dict = {"paths": dict(assets.paths), "sha1s": dict(assets.sha1s)}
+        assets = SimpleNamespace(**assets_dict, get_path=lambda k: assets_dict["paths"].get(k), get_sha1=lambda k: assets_dict["sha1s"].get(k))
         # Popular ctx.assets com os sons resolvidos, usando a chave completa (synth:name, asset:sha1)
         for name, path in resolved.items():
             # Encontrar a chave correspondente
@@ -612,7 +618,10 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
                     raise SystemExit(f"loudnorm effect build failed: {finding.get('msg')}")
         fg.append(f"{audio}{fx_out.filters[0]}[aln]")
         audio = "[aln]"
-    return fg, inputs, audio, idx
+    # Converter assets mutável de volta para AssetView imutável
+    if isinstance(assets, SimpleNamespace):
+        assets = AssetView(paths=assets.paths, sha1s=assets.sha1s)
+    return fg, inputs, audio, idx, assets
 
 
 def audio_plan(recipe: dict, tl: Timeline, src: Path, sfx: list[dict], music: dict | None = None) -> Plan:
@@ -630,7 +639,7 @@ def audio_plan(recipe: dict, tl: Timeline, src: Path, sfx: list[dict], music: di
     if speed != 1.0:
         fg.append(f"[ca]atempo={speed}[cas]")
         audio = "[cas]"
-    lines, extra, audio, _ = _audio_tail(recipe, tl, audio, n, sfx, music, analyze=True)
+    lines, extra, audio, _, _ = _audio_tail(recipe, tl, audio, n, sfx, music, analyze=True)
     return Plan(";\n".join(fg + lines), inputs + extra, audio)
 
 
@@ -783,6 +792,6 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
     fg.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[cv][ca]")
     fg, inputs, last, idx = _pipe_video_slots(fg, inputs, last, idx, recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, overlay, broll, pops, speed, ass_name)
     audio = "[cas]" if speed != 1.0 else "[ca]"
-    tail, tail_inputs, audio, idx = _audio_tail(recipe, tl, audio, idx, sfx, music, measured=loudnorm_measured)
+    tail, tail_inputs, audio, idx, _ = _audio_tail(recipe, tl, audio, idx, sfx, music, measured=loudnorm_measured)
     fg += tail; inputs += tail_inputs
     return Plan(";\n".join(fg), inputs, audio)

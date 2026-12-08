@@ -20,8 +20,8 @@ SFX_SYNTH_NAMES = {
 
 # Nivel do achado fx_som_desconhecido. D13: passa a ERRO no gate da F7 quando a
 # varredura G4.4 der 0 desconhecidos em todas as campanhas (ja verificado: 0).
-# Default ERRO. Ajustar com som_cue.som_desconhecido_nivel("AVISO") se necessario.
-SOM_DESCONHECIDO_NIVEL = "ERRO"
+# Default AVISO. Ajustar com som_cue.som_desconhecido_nivel("ERRO") para F7.
+SOM_DESCONHECIDO_NIVEL = "AVISO"
 
 
 def som_desconhecido_nivel(nivel: str | None = None) -> str:

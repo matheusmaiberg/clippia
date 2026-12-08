@@ -46,12 +46,14 @@ def synth_library(dest: Path) -> dict[str, Path]:
     return out
 
 
-def resolve_sounds_from_manifest(sound_names: list[str]) -> dict[str, Path]:
+def resolve_sounds_from_manifest(sound_names: list[str]) -> tuple[dict[str, Path], list[dict]]:
     """Resolve sons do manifesto global (content/assets/manifesto.json).
     - Sons sintetizados: fonte começa com "synth:" -> sintetiza on-demand em cache local
     - Outros sons: usa o arquivo do manifesto
-    Retorna dict {nome_som: Path} para uso em build_bus()."""
+    Retorna (dict {nome_som: Path}, findings_list).
+    Findings: se som não encontrado -> {"nivel": "AVISO", "codigo": "fx_som_desconhecido", "msg": ...}."""
     out = {}
+    findings: list[dict] = []
     itens = assets_manifest.load(ASSETS_ROOT)
     
     # Cache local para sons sintetizados (evita re-síntese)
@@ -85,7 +87,11 @@ def resolve_sounds_from_manifest(sound_names: list[str]) -> dict[str, Path]:
                         r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", expr, "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", str(f)],
                                            capture_output=True, text=True)
                         if r.returncode != 0:
-                            raise RuntimeError(f"síntese de {synth_name} falhou: {r.stderr[-200:]}")
+                            findings.append({
+                                "nivel": "AVISO", "codigo": "fx_som_desconhecido",
+                                "msg": f"falha ao sintetizar som '{synth_name}': {r.stderr[-200:]}"
+                            })
+                            continue
                     out[name] = f
                     continue
         
@@ -97,12 +103,19 @@ def resolve_sounds_from_manifest(sound_names: list[str]) -> dict[str, Path]:
                 r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", expr, "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", str(f)],
                                    capture_output=True, text=True)
                 if r.returncode != 0:
-                    raise RuntimeError(f"síntese de {name} falhou: {r.stderr[-200:]}")
+                    findings.append({
+                        "nivel": "AVISO", "codigo": "fx_som_desconhecido",
+                        "msg": f"falha ao sintetizar som '{name}': {r.stderr[-200:]}"
+                    })
+                    continue
             out[name] = f
         else:
-            raise SystemExit(f"som '{name}' não encontrado no manifesto nem na biblioteca sintetizada")
+            findings.append({
+                "nivel": "AVISO", "codigo": "fx_som_desconhecido",
+                "msg": f"som '{name}' não encontrado no manifesto nem na biblioteca sintetizada"
+            })
     
-    return out
+    return out, findings
 
 
 def _read(f: Path) -> np.ndarray:

@@ -369,7 +369,9 @@ def make_overlay(c: Campaign, spec: dict, recipe: dict, words: list[dict], tl: T
     advanced.write_project(proj, html, sp_src)
     # Resolver sons do manifesto global
     sfx_names = list({e["som"] for e in resolved["sfx"]})
-    lib = sfx_bus.resolve_sounds_from_manifest(sfx_names)
+    lib, findings = sfx_bus.resolve_sounds_from_manifest(sfx_names)
+    if findings:
+        resolved.setdefault("warnings", []).extend(findings)
     bus = sfx_bus.build_bus(resolved["sfx"], tl.final_dur, lib, fonts / f"{rn}.sfxbus.wav")
     info = {"schema": "overlay/1", "engine": f"hyperframes@{advanced.HF_VERSION}", "pack": ocfg["pack"], "frames": resolved["frames"], "itens": len(resolved["items"]),
             "cenas": [s["id"] for s in resolved["scenes"]], "sfx": bus, "avisos": resolved["warnings"]}
@@ -463,7 +465,11 @@ def make_interludes(c: Campaign, spec: dict, recipe: dict, wins: list[dict], tl:
     cached = c.cache_dir / "interludes" / f"{key}.webm"
     # Resolver sons do manifesto global
     sfx_names = list({e["som"] for e in cues})
-    lib = sfx_bus.resolve_sounds_from_manifest(sfx_names)
+    lib, findings = sfx_bus.resolve_sounds_from_manifest(sfx_names)
+    if findings:
+        awarns = info.get("avisos", [])
+        awarns.extend(findings)
+        info["avisos"] = awarns
     bus = sfx_bus.build_bus(cues, tl.final_dur, lib, fonts / f"{rn}.sfxbus.wav")
     info = {"schema": "interludes-run/1", "engine": f"hyperframes@{MI.HF_VERSION}", "janelas": [{"id": w["id"], "type": w["type"], "t0": w["t0"], "t1": w["t1"]} for w in wins], "sfx": bus}
     if assets or awarns:
