@@ -9,6 +9,9 @@ from pathlib import Path
 
 import numpy as np
 
+from core.paths import ASSETS_ROOT
+from factories.assets import manifest as assets_manifest
+
 SR = 48000
 LEAD_S = 0.03
 LIB = {   # nome -> argumentos lavfi (sem vírgula dentro de expressão aevalsrc)
@@ -27,6 +30,8 @@ DB = {"tape_rip": -14, "pop": -16, "type_key": -22, "marker": -18, "thud": -6, "
 
 
 def synth_library(dest: Path) -> dict[str, Path]:
+    """Gera biblioteca de sons sintetizados no destino especificado (para compatibilidade legada).
+    O novo fluxo usa `resolve_sounds_from_manifest()` que usa o manifesto global."""
     dest.mkdir(parents=True, exist_ok=True)
     out = {}
     for name, expr in LIB.items():
@@ -38,6 +43,65 @@ def synth_library(dest: Path) -> dict[str, Path]:
                 raise RuntimeError(f"síntese de {name} falhou: {r.stderr[-200:]}")
             (dest / f"{name}.meta.json").write_text(json.dumps({"licenca": "propria", "ia_gerado": False, "fonte": f"ffmpeg lavfi: {expr}"}, indent=1), encoding="utf-8")
         out[name] = f
+    return out
+
+
+def resolve_sounds_from_manifest(sound_names: list[str]) -> dict[str, Path]:
+    """Resolve sons do manifesto global (content/assets/manifesto.json).
+    - Sons sintetizados: fonte começa com "synth:" -> sintetiza on-demand em cache local
+    - Outros sons: usa o arquivo do manifesto
+    Retorna dict {nome_som: Path} para uso em build_bus()."""
+    out = {}
+    itens = assets_manifest.load(ASSETS_ROOT)
+    
+    # Cache local para sons sintetizados (evita re-síntese)
+    synth_cache = ASSETS_ROOT / "sons" / "_synth_cache"
+    synth_cache.mkdir(parents=True, exist_ok=True)
+    
+    for name in sound_names:
+        # Procurar no manifesto
+        found = None
+        for item in itens.values():
+            if item.get("tipo") == "sons" and (item.get("nome") == f"{name}.wav" or item.get("fonte", "").endswith(f":{name}") or item.get("fonte") == f"synth:{name}"):
+                found = item
+                break
+        
+        if found:
+            # Verificar se arquivo existe no caminho do manifesto
+            rel_path = found.get("path", "")
+            if rel_path:
+                abs_path = ASSETS_ROOT / rel_path
+                if abs_path.exists():
+                    out[name] = abs_path
+                    continue
+            
+            # Se é som sintetizado (fonte synth:), sintetizar no cache
+            if found.get("fonte", "").startswith("synth:"):
+                synth_name = found["fonte"].split(":", 1)[1]
+                if synth_name in LIB:
+                    f = synth_cache / f"{synth_name}.wav"
+                    if not f.exists():
+                        expr = LIB[synth_name]
+                        r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", expr, "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", str(f)],
+                                           capture_output=True, text=True)
+                        if r.returncode != 0:
+                            raise RuntimeError(f"síntese de {synth_name} falhou: {r.stderr[-200:]}")
+                    out[name] = f
+                    continue
+        
+        # Fallback: se não encontrado no manifesto, tentar sintetizar se for som conhecido
+        if name in LIB:
+            f = synth_cache / f"{name}.wav"
+            if not f.exists():
+                expr = LIB[name]
+                r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", expr, "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", str(f)],
+                                   capture_output=True, text=True)
+                if r.returncode != 0:
+                    raise RuntimeError(f"síntese de {name} falhou: {r.stderr[-200:]}")
+            out[name] = f
+        else:
+            raise SystemExit(f"som '{name}' não encontrado no manifesto nem na biblioteca sintetizada")
+    
     return out
 
 
