@@ -78,23 +78,23 @@ class TestSfxCue(unittest.TestCase):
         self.assertIn("adelay=500|500|500", out.filters[0])
         self.assertIn("volume=1", out.filters[0])
 
-    def test_som_desconhecido_erro(self):
-        """D13 (apos varredura G4.4 = 0): som desconhecido -> ERRO fx_som_desconhecido."""
+    def test_som_desconhecido_aviso(self):
+        """Default AVISO (ate F7 quando varredura G4.4 = 0 passa a ERRO)."""
         out = self.eff.build({"sound": "synth:inexistente", "at": 1.0}, self._ctx())
         self.assertEqual(out.filters, [])
         self.assertEqual(out.inputs, [])
         self.assertEqual(len(out.findings), 1)
         f = out.findings[0]
-        self.assertEqual(f["nivel"], "ERRO")
+        self.assertEqual(f["nivel"], "AVISO")
         self.assertEqual(f["codigo"], "fx_som_desconhecido")
         self.assertIn("synth:inexistente", f["msg"])
 
-    def test_asset_nao_resolvido_erro(self):
-        """D13: som nao resolvido -> ERRO fx_som_desconhecido."""
+    def test_asset_nao_resolvido_aviso(self):
+        """Default AVISO: som nao resolvido -> AVISO fx_som_desconhecido."""
         out = self.eff.build({"sound": "asset:abc123", "at": 1.0}, self._ctx())
         self.assertEqual(out.filters, [])
         f = out.findings[0]
-        self.assertEqual(f["nivel"], "ERRO")
+        self.assertEqual(f["nivel"], "AVISO")
         self.assertEqual(f["codigo"], "fx_som_desconhecido")
 
 
@@ -166,11 +166,11 @@ class TestSynthResolution(unittest.TestCase):
         assets = AssetView()
         
         # Chamar _audio_tail - isso deve resolver o som e popular ctx.assets
-        fg, inputs, audio, idx = graph._audio_tail(recipe, tl, "[ca]", 1, [], None, assets=assets)
+        fg, inputs, audio, idx, assets_updated = graph._audio_tail(recipe, tl, "[ca]", 1, [], None, assets=assets)
         
-        # Verificar que o asset foi resolvido e adicionado
-        self.assertIn("asset:thud", assets.paths)
-        thud_path = assets.paths["asset:thud"]
+        # Verificar que o asset foi resolvido e adicionado (no assets retornado)
+        self.assertIn("asset:thud", assets_updated.paths)
+        thud_path = assets_updated.paths["asset:thud"]
         self.assertTrue(thud_path.exists())
         self.assertTrue(thud_path.suffix == ".wav")
         

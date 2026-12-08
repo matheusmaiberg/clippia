@@ -70,13 +70,13 @@ class TestOverlayDuplo(unittest.TestCase):
 
 
 class TestSomDesconhecido(unittest.TestCase):
-    """D13: fx_som_desconhecido = ERRO apos varredura G4.4 = 0."""
+    """D13: fx_som_desconhecido = AVISO por default; passa a ERRO na F7 apos varredura G4.4 = 0."""
 
-    def test_nivel_erro_por_default(self):
-        self.assertEqual(som_desconhecido_nivel(), "ERRO")
+    def test_nivel_aviso_por_default(self):
+        self.assertEqual(som_desconhecido_nivel(), "AVISO")
 
-    def test_build_som_desconhecido_gera_erro(self):
-        """Som nao encontrado -> finding nivel ERRO (D13 ativa)."""
+    def test_build_som_desconhecido_gera_aviso(self):
+        """Som nao encontrado -> finding nivel AVISO (default ate F7)."""
         ctx = EffectContext(
             canvas={"w": 1080, "h": 1920, "fps": 30},
             tl=None, domain="final", label="t", inputs={}, upstream={},
@@ -86,7 +86,7 @@ class TestSomDesconhecido(unittest.TestCase):
         self.assertEqual(len(out.findings), 1)
         f = out.findings[0]
         self.assertEqual(f["codigo"], "fx_som_desconhecido")
-        self.assertEqual(f["nivel"], "ERRO")  # D13
+        self.assertEqual(f["nivel"], "AVISO")  # Default ate F7
 
     def test_build_som_conhecido_sem_finding(self):
         """Som conhecido com caminho resolvido -> sem finding."""

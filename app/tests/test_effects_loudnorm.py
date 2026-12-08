@@ -31,7 +31,7 @@ class TestEffectsLoudnorm(unittest.TestCase):
     def test_loudnorm_one_pass_golden(self):
         """G2.1: graph._audio_tail usa registry para one_pass."""
         audio = "[ca]"
-        fg, inputs, audio_out, idx = graph._audio_tail(
+        fg, inputs, audio_out, idx, _ = graph._audio_tail(
             self.recipe, self.tl, audio, 2, self.sfx, self.music
         )
         # Verifica que o filtro loudnorm está presente com one_pass
@@ -59,7 +59,7 @@ class TestEffectsLoudnorm(unittest.TestCase):
             "input_lra": "9.40", "input_thresh": "-27.60", "target_offset": "0.20",
         }
         audio = "[ca]"
-        fg, inputs, audio_out, idx = graph._audio_tail(
+        fg, inputs, audio_out, idx, _ = graph._audio_tail(
             self.recipe, self.tl, audio, 2, self.sfx, self.music, measured=measured
         )
         # Verifica que o filtro loudnorm está presente com linear + measured_*

@@ -53,7 +53,7 @@ class TestAudioTailSfxMusic(unittest.TestCase):
 
     def test_sfx_cue_filtra_o_som_e_mistura_na_voz(self):
         r = _recipe(sfx_cues=[{"sound": "synth:thud", "at": 2.0, "gain_db": -3}])
-        fg, inputs, audio, idx = graph._audio_tail(r, self.tl, "[ca]", 1, [], None, assets=self.assets)
+        fg, inputs, audio, idx, _ = graph._audio_tail(r, self.tl, "[ca]", 1, [], None, assets=self.assets)
         self.assertEqual(inputs, [["-i", "thud.wav"]])
         self.assertEqual(idx, 2)
         som = [l for l in fg if l.startswith("[1:a]")]
@@ -69,7 +69,7 @@ class TestAudioTailSfxMusic(unittest.TestCase):
 
     def test_music_bed_voz_comprime_a_trilha_e_rotulo_unico(self):
         r = _recipe(music_bed={"file": "asset:aaaaaaaaaaaa", "start_s": 1.0})
-        fg, inputs, audio, idx = graph._audio_tail(r, self.tl, "[ca]", 1, [], None, assets=self.assets)
+        fg, inputs, audio, idx, _ = graph._audio_tail(r, self.tl, "[ca]", 1, [], None, assets=self.assets)
         self.assertEqual(inputs, [["-i", "trilha.wav"]])
         self.assertEqual(idx, 2)
         self.assertTrue(any(l.startswith("[1:a]") and "atrim=start=1" in l for l in fg), fg)
@@ -86,7 +86,7 @@ class TestAudioTailSfxMusic(unittest.TestCase):
     def test_cue_e_bed_juntos_encadeiam_indices(self):
         r = _recipe(sfx_cues=[{"sound": "synth:thud", "at": 1.0}],
                     music_bed={"file": "asset:aaaaaaaaaaaa", "start_s": 0.0})
-        fg, inputs, audio, idx = graph._audio_tail(r, self.tl, "[ca]", 3, [], None, assets=self.assets)
+        fg, inputs, audio, idx, _ = graph._audio_tail(r, self.tl, "[ca]", 3, [], None, assets=self.assets)
         self.assertEqual(len(inputs), 2)
         self.assertEqual(idx, 5)
         self.assertTrue(any(l.startswith("[3:a]") for l in fg))
@@ -94,15 +94,22 @@ class TestAudioTailSfxMusic(unittest.TestCase):
         _check_labels(self, fg, {"ca"})
 
     def test_som_desconhecido_nao_avanca_indice(self):
+        """Som desconhecido -> finding AVISO em findings_out, grafo segue sem o som."""
         r = _recipe(sfx_cues=[{"sound": "synth:naoexiste", "at": 1.0}])
-        with self.assertRaises(SystemExit):
-            graph._audio_tail(r, self.tl, "[ca]", 1, [], None, assets=self.assets)
+        findings_out = []
+        fg, inputs, audio, idx, _ = graph._audio_tail(r, self.tl, "[ca]", 1, [], None, assets=self.assets, findings_out=findings_out)
+        # Finding deve estar em findings_out
+        self.assertEqual(len(findings_out), 1)
+        self.assertEqual(findings_out[0]["codigo"], "fx_som_desconhecido")
+        self.assertEqual(findings_out[0]["nivel"], "AVISO")
+        # Grafo não deve ter entrada para o som inexistente
+        self.assertEqual(len(inputs), 0)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg ausente")
     def test_ffmpeg_aceita_o_grafo(self):
         r = _recipe(sfx_cues=[{"sound": "synth:thud", "at": 1.0, "gain_db": -3}],
                     music_bed={"file": "asset:aaaaaaaaaaaa", "start_s": 0.0})
-        fg, inputs, audio, idx = graph._audio_tail(r, self.tl, "[ca]", 1, [], None, assets=self.assets)
+        fg, inputs, audio, idx, _ = graph._audio_tail(r, self.tl, "[ca]", 1, [], None, assets=self.assets)
         cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-t", "4", "-i", "sine=frequency=220"]
         for _ in inputs:
             cmd += ["-f", "lavfi", "-t", "4", "-i", "sine=frequency=880"]
