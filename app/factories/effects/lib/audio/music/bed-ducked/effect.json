@@ -39,17 +39,17 @@
     },
     "attack_s": {
       "type": "float",
-      "minimum": 0.01,
+      "minimum": 0.001,
       "maximum": 2,
-      "default": 0.15,
+      "default": 0.015,
       "x-fmt": ".3f",
       "description": "ataque do ducking (segundos)"
     },
     "release_s": {
       "type": "float",
-      "minimum": 0.05,
+      "minimum": 0.01,
       "maximum": 5,
-      "default": 0.3,
+      "default": 0.45,
       "x-fmt": ".3f",
       "description": "liberacao do ducking (segundos)"
     }

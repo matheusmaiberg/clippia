@@ -113,15 +113,15 @@ class TestBedDucked(unittest.TestCase):
         assets = AssetView(paths={"asset:aaaa0000": Path("sons/bed.mp3")}, sha1s={"asset:aaaa0000": "aaaa0000"})
         out = self.eff.build({
             "file": "asset:aaaa0000", "start_s": 3.0, "gain_db": -12, "duck_db": -9,
-            "attack_s": 0.15, "release_s": 0.3,
+            "attack_s": 0.015, "release_s": 0.45,
         }, self._ctx(assets))
         self.assertEqual(len(out.filters), 2)
         self.assertIn("atrim=start=3.000", out.filters[0])
         self.assertIn("volume=0.251", out.filters[0])   # -12 dB -> linear
         self.assertIn("afade=t=in:st=0:d=1.0", out.filters[0])
         self.assertIn("sidechaincompress=threshold=0.354813:ratio=10", out.filters[1])   # duck_db=-9 dB -> linear
-        self.assertIn("attack=150.000", out.filters[1])                                    # 0.15 s -> 150 ms
-        self.assertIn("release=300.000", out.filters[1])                                   # 0.3 s -> 300 ms
+        self.assertIn("attack=15.000", out.filters[1])                                     # 0.015 s -> 15 ms
+        self.assertIn("release=450.000", out.filters[1])                                   # 0.45 s -> 450 ms
         self.assertEqual(out.inputs, [["-i", "sons/bed.mp3"]])
 
 

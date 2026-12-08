@@ -16,20 +16,20 @@ DEFAULT_FADE_S = 1.0
 def build(params: dict, ctx: EffectContext) -> FxOut:
     """Gera o filtro de trilha com ducking.
 
-    Params:
+    Params (validados e com defaults do schema):
       file     — id da trilha (asset:<sha1[:12]>)
       start_s  — inicio da trilha em segundos (dominio final, x-tempo: final)
       gain_db  — ganho da trilha em dB (default -12, x-fmt: g) -> linear
       duck_db  — abaixamento da trilha na fala (default -9, x-fmt: g)
-      attack_s — ataque do ducking (segundos)
-      release_s — liberacao do ducking (segundos)
+      attack_s — ataque do ducking em segundos (default 0.015)
+      release_s — liberacao do ducking em segundos (default 0.45)
     """
     file_id = params["file"]
     start_s = params.get("start_s", 0.0)
-    gain_db = params.get("gain_db", -12)
-    duck_db = params.get("duck_db", -9)
-    attack_s = params.get("attack_s", DEFAULT_FADE_S)
-    release_s = params.get("release_s", 0.3)
+    gain_db = params["gain_db"]
+    duck_db = params["duck_db"]
+    attack_s = params["attack_s"]
+    release_s = params["release_s"]
 
     # Arquivo da trilha (resolvido pelo registry em ctx.assets)
     music_path = ctx.assets.get_path(file_id)

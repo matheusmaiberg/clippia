@@ -505,13 +505,9 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
                 # filters[0] = cadeia da TRILHA (atrim+volume+fade), aplicada à entrada [idx:a];
                 # filters[1] = sidechaincompress. A voz (+sfx) é dividida: uma cópia vai à mixagem final, a outra é a
                 # chave do sidechain (a voz comprime a trilha, nunca o contrário). Cada rótulo é consumido uma só vez.
-                attack_s = music_bed.get("attack_s", 0.15)
-                release_s = music_bed.get("release_s", 0.3)
-                sidechain = bed_out.filters[1] if len(bed_out.filters) > 1 else (
-                    f"sidechaincompress=threshold=0.02:ratio=10:attack={round(attack_s * 1000)}:release={round(release_s * 1000)}:makeup=1")
                 fg.append(f"{audio}asplit=2[bv{idx}][bk{idx}]")
                 fg.append(f"[{idx}:a]{bed_out.filters[0]}[abed{idx}]")
-                fg.append(f"[abed{idx}][bk{idx}]{sidechain}[bdk{idx}]")
+                fg.append(f"[abed{idx}][bk{idx}]{bed_out.filters[1]}[bdk{idx}]")
                 fg.append(f"[bv{idx}][bdk{idx}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[amx{idx}]")
                 audio = f"[amx{idx}]"
                 inputs += bed_out.inputs
