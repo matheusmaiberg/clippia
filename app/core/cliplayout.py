@@ -171,29 +171,46 @@ def version_dir(clip_folder: Path, version: str) -> Path:
 def artifact(clip_folder: Path, ref: str, version: str, name: str) -> Path:
     """
     Nomes fixos novos (layout novo):
-      <receita>.mp4, <receita>.md, post.md  -> raiz do clipe
-      clip.json, recipe.json, filter.txt, filter.final.txt, loudnorm.json,
-      loudnorm.measured.json, track.json, saida.json, preflight.md,
-      review.json, score.json  -> _fontes/<v>/
+      <receita>-<v>.mp4, <receita>-<v>.md, post.md  -> raiz do clipe
+      clip.json, <receita>-<v>.recipe.json, <receita>-<v>.filter.txt,
+      <receita>-<v>.filter.final.txt, <receita>-<v>.loudnorm.json,
+      <receita>-<v>.loudnorm.measured.json, <receita>-<v>.track.json,
+      saida.json, preflight.md, review.json, score.json  -> _fontes/<v>/
     Nomes legados (<rn>.<ext>): mantidos para leitura.
     """
     layout = layout_of(clip_folder)
     s = _settings()
     metadados = s.naming.clipes["metadados"]
 
-    # Para layout novo: apenas MP4, MD e post.md na raiz
+    # Arquivos que SEMPRE vão para _fontes/<v>/ no layout novo
+    METADATA_FILES = {
+        "clip.json", "recipe.json", "filter.txt", "filter.final.txt",
+        "loudnorm.json", "loudnorm.measured.json", "track.json",
+        "saida.json", "preflight.md", "review.json", "score.json"
+    }
+    
+    # Para layout novo
     if layout == "novo":
-        if name.endswith(".mp4") or name.endswith(".md") or name == "post.md":
+        # post.md sempre na raiz
+        if name == "post.md":
             return clip_folder / name
+        # Arquivos de metadados conhecidos vão para _fontes/<v>/
+        if name in METADATA_FILES:
+            return version_dir(clip_folder, version) / name
+        # MP4 e MD com prefixo de receita (ex: simple-a.mp4, simple-a.md) -> raiz
+        # Padrão: <receita>-<v>.<ext> ou <receita>.<ext>
+        if name.endswith(".mp4") or name.endswith(".md"):
+            # Se tem versão no nome (ex: simple-a.mp4) ou é um nome de receita conhecido
+            # Heurística: se contém hífen seguido de letra/dígito antes da extensão, é versão de receita
+            import re
+            if re.match(r".+-[a-z0-9]+\.(mp4|md)$", name) or name in ("simple.md", "interlude.md", "split.md"):
+                return clip_folder / name
+            # Caso contrário, vai para _fontes (ex: preflight.md já pego acima)
+            return version_dir(clip_folder, version) / name
         # Demais vão em _fontes/<version>/
         return version_dir(clip_folder, version) / name
 
     # Layout legado: mp4/md na raiz, resto em _fontes/
-    if name.endswith(".mp4") or name.endswith(".md"):
-        return clip_folder / name
-    return clip_folder / metadados / name
-
-    # Layout legado: tudo em _fontes/ (ou raiz para mp4/md antigos)
     if name.endswith(".mp4") or name.endswith(".md"):
         return clip_folder / name
     return clip_folder / metadados / name
@@ -271,25 +288,32 @@ def folder_name(number: int, title: str) -> str:
     return f"{number:03d} {t}"
 
 
-def resolve_asset(campaign_root: Path, ref: str) -> Path:
+def resolve_asset(campaign_root: Path, ref: str, episode: str = "") -> Path:
     """Resolve asset:<sha1[:12]> ou nome simples legado -> caminho real.
     Ordem: episódio atual -> outros episódios da campanha -> biblioteca global (settings/paths.yaml roots.biblioteca).
     """
     s = _settings()
     cortes_root = campaign_root / s.paths.pastas["cortes"]
+    assets_root = campaign_root / s.paths.pastas["assets"]
 
     # asset:<sha1[:12]>
     if ref.startswith("asset:"):
         sha = ref[6:].strip()
-        # Procurar em assets/ de todos os clipes da campanha
-        for clip_dir in cortes_root.glob("*"):
-            if not clip_dir.is_dir():
-                continue
-            assets_dir = clip_dir / s.naming.clipes["assets"]
-            for f in assets_dir.glob("*"):
+        # 1) Episódio atual
+        if episode:
+            ep_assets = assets_root / episode / s.naming.clipes["assets"]
+            for f in ep_assets.glob("*"):
                 if f.is_file() and (f.stem.startswith(sha) or sha in f.name):
                     return f
-        # Biblioteca global
+        # 2) Outros episódios da campanha
+        for ep_dir in assets_root.iterdir():
+            if not ep_dir.is_dir() or ep_dir.name == episode:
+                continue
+            ep_assets = ep_dir / s.naming.clipes["assets"]
+            for f in ep_assets.glob("*"):
+                if f.is_file() and (f.stem.startswith(sha) or sha in f.name):
+                    return f
+        # 3) Biblioteca global
         biblioteca = s.paths.roots.get("biblioteca")
         if biblioteca:
             for f in Path(biblioteca).rglob("*"):
@@ -297,7 +321,7 @@ def resolve_asset(campaign_root: Path, ref: str) -> Path:
                     return f
         raise SystemExit(f"asset {sha!r} não encontrado na campanha nem na biblioteca global")
 
-    # Nome simples legado: procurar em assets/ dos clipes
+    # Nome simples legado: procurar em assets/ dos clipes (legado)
     for clip_dir in cortes_root.glob("*"):
         if not clip_dir.is_dir():
             continue
@@ -353,3 +377,106 @@ def iter_clip_folders(campaign_root: Path, layout: str | None = None):
             warnings.warn(f"pasta ignorada (sem prefixo numérico): {d.name}", UserWarning, stacklevel=2)
             continue
         yield _from_existing_folder(cortes_root, d)
+
+
+def is_valid_clip_ref(ref: str) -> bool:
+    """Verifica se a string é uma referência de clipe válida (formato C01, c1, 1, 001, '001 Título', etc.).
+    Não verifica se a pasta existe - apenas o formato da string."""
+    if not ref or not isinstance(ref, str):
+        return False
+    v = ref.strip()
+    if not v:
+        return False
+    # Padrões aceitos: C01, c1, 1, 001, "001 Título"
+    # Não aceita caminhos com separadores
+    if "/" in v or "\\" in v:
+        return False
+    # Regex para C01, c1, 1, 001, "001 Título"
+    if re.fullmatch(r"[Cc]?\d{1,4}(?:\s+.+)?$", v):
+        return True
+    return False
+
+
+def parse_clip_number(ref: str) -> int | None:
+    """Extrai o número do clipe de uma referência válida. Retorna None se inválido."""
+    if not is_valid_clip_ref(ref):
+        return None
+    m = re.fullmatch(r"[Cc]?(\d{1,4})(?:\s+.+)?$", ref.strip())
+    if m:
+        return int(m.group(1))
+    return None
+
+
+# --- Novas funções para layout novo (P2) ---
+
+def episode_assets_dir(campaign_root: Path, episode: str) -> Path:
+    """Pasta de assets do episódio: <campanha>/assets/<ep>/broll/"""
+    s = _settings()
+    return campaign_root / s.paths.pastas["assets"] / episode / "broll"
+
+
+def episode_manifest_dir(campaign_root: Path, episode: str) -> Path:
+    """Pasta do manifesto do episódio: <campanha>/assets/<ep>/_manifest/"""
+    s = _settings()
+    return campaign_root / s.paths.pastas["assets"] / episode / "_manifest"
+
+
+def asset_file_name(slug: str, video_id: str, start_s: float, ext: str) -> str:
+    """Nome do arquivo de asset: <slug>-<id>-<t0>s.<ext>"""
+    return f"{slug}-{video_id}-{start_s:g}s{ext}"
+
+
+def load_episode_manifest(campaign_root: Path, episode: str) -> dict:
+    """Carrega o manifesto do episódio (assets/<ep>/_manifest/manifesto.json)."""
+    import json
+    manifest_path = episode_manifest_dir(campaign_root, episode) / "manifesto.json"
+    if manifest_path.exists():
+        return json.loads(manifest_path.read_text(encoding="utf-8"))
+    return {"schema": "episode-assets/1", "episode": episode, "itens": {}}
+
+
+def save_episode_manifest(campaign_root: Path, episode: str, manifest: dict) -> None:
+    """Salva o manifesto do episódio."""
+    from core.atomicio import write_json
+    manifest_path = episode_manifest_dir(campaign_root, episode) / "manifesto.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(manifest_path, manifest, indent=1)
+
+
+def register_asset_use(campaign_root: Path, episode: str, asset_sha1: str, clip_ref: str) -> None:
+    """Registra que um asset foi usado em um clipe (atualiza usado_em no manifesto)."""
+    manifest = load_episode_manifest(campaign_root, episode)
+    if asset_sha1 not in manifest["itens"]:
+        manifest["itens"][asset_sha1] = {"usado_em": []}
+    if clip_ref not in manifest["itens"][asset_sha1]["usado_em"]:
+        manifest["itens"][asset_sha1]["usado_em"].append(clip_ref)
+    save_episode_manifest(campaign_root, episode, manifest)
+
+
+def find_asset_by_sha1(campaign_root: Path, sha1: str, episode: str = "") -> Path | None:
+    """Procura asset por SHA1: episódio atual -> outros episódios -> biblioteca global."""
+    s = _settings()
+    assets_root = campaign_root / s.paths.pastas["assets"]
+
+    # 1) Episódio atual
+    if episode:
+        for f in (assets_root / episode).rglob("*"):
+            if f.is_file() and (sha1 in f.name or f.stem.startswith(sha1)):
+                return f
+
+    # 2) Outros episódios
+    for ep_dir in assets_root.iterdir():
+        if not ep_dir.is_dir() or ep_dir.name == episode:
+            continue
+        for f in ep_dir.rglob("*"):
+            if f.is_file() and (sha1 in f.name or f.stem.startswith(sha1)):
+                return f
+
+    # 3) Biblioteca global
+    biblioteca = s.paths.roots.get("biblioteca")
+    if biblioteca:
+        for f in Path(biblioteca).rglob("*"):
+            if f.is_file() and (sha1 in f.name or f.stem.startswith(sha1)):
+                return f
+
+    return None
