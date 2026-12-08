@@ -47,10 +47,12 @@ class TestBrollLayerFallback(unittest.TestCase):
         broll = [{"file": "x.mp4", "src_start": 0.0, "start": 2.0, "end": 3.5}]
         orig = graph.Registry.discover
         graph.Registry.discover = staticmethod(lambda *a, **k: _FakeReg(effect))
+        graph.reset_registry()
         try:
             return graph._broll_layer(recipe, tl, broll, 3, "bg")
         finally:
             graph.Registry.discover = orig
+            graph.reset_registry()
 
     def _assert_ok(self, fg, last):
         self.assertEqual(len(fg), 2, fg)

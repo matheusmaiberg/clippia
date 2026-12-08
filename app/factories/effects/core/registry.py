@@ -365,3 +365,22 @@ class Registry:
                 findings_all.append({"nivel": "ERRO", "msg": f"{effect_json}: {e}", "campo": "discovery"})
 
         return cls(effects=effects, slots=SlotMap.load(), schema=schema)
+
+
+_CACHE: Registry | None = None
+
+
+def get_registry() -> Registry:
+    """Registry do processo: `Registry.discover()` (rglob + validação de schema de todos os effect.json) roda UMA vez.
+    O Registry é imutável (overlay() devolve nova instância), então compartilhar é seguro. Testes que mexem em
+    lib/ ou monkeypatcham `discover` chamam `reset_registry()`."""
+    global _CACHE
+    if _CACHE is None:
+        _CACHE = Registry.discover()
+    return _CACHE
+
+
+def reset_registry() -> None:
+    """Invalida o cache de `get_registry()` (próxima chamada redescobre)."""
+    global _CACHE
+    _CACHE = None

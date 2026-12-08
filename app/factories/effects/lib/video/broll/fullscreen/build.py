@@ -78,9 +78,6 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     H = cv["h"]
     fps = cv["fps"]   # ja convertido pelo graph.py (pre/speed), sem speed aqui (GG5)
 
-    # Indice do input ffmpeg: quantos inputs ja estao alocados upstream
-    input_index = len(ctx.inputs)
-
     # Cadeia de vídeo do B-roll (sem label de entrada; o graph.py adiciona [{i}:v])
     dur_f = format(dur, ".4f")
     start_f = _fmt(ctx, "start", start)

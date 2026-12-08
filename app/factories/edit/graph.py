@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from factories.effects.core.registry import Registry
+from factories.effects.core.registry import Registry, get_registry, reset_registry  # noqa: F401  (reset_registry: para testes)
 from factories.effects.core.contract import EffectContext, Fmt, AssetView, FxOut
 from .timeline import Timeline
 
@@ -24,7 +24,7 @@ def _get_zoom_factor_expr(recipe: dict, tl: Timeline) -> str:
       já multiplicado por speed para o modifier.
     - Usa host_expr = "1" para obter apenas o fator de zoom (sem base_scale).
     """
-    reg = Registry.discover()
+    reg = get_registry()
     
     cv = recipe["canvas"]
     zm = recipe.get("zoom", {"amount": 0, "duration": 1.5})
@@ -90,20 +90,10 @@ def _get_scale_factor_expr(recipe: dict, tl: Timeline, layout_type: str) -> str:
     if amount == 0:
         zoom_factor_expr = "1"
     
-    # Retornar scale_factor = base_scale * zoom_factor
-    # base_scale para standard: H/sh (uniform scale factor)
-    # base_scale para split: ly["scale"]
-    if layout_type == "standard":
-        sh = cv.get("source_h", round(cv.get("source_w", 1920) * 9 / 16))
-        base_scale = cv["h"] / sh  # H / sh
-        # Para GG2, retornar expressão que replica o código antigo
-        # O scale filter antigo: w = H*sw/sh*Z, h = H*Z
-        # Com iw*scale_factor: iw = sw, então sw * (H/sh*Z) = H*sw/sh*Z ✓
-        # scale_factor = (H/sh) * Z
-        return f"({cv['h']}/{sh})*{zoom_factor_expr}"
-    else:
-        scale = ly.get("scale", 1.0)
-        return f"{scale}*{zoom_factor_expr}"
+    # Só o split usa esta expressão (o standard monta o scale inline em _pipe_layout para o golden GG2):
+    # scale_factor = ly["scale"] * zoom_factor
+    scale = ly.get("scale", 1.0)
+    return f"{scale}*{zoom_factor_expr}"
 
 
 @dataclass
@@ -285,7 +275,7 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
     W, H = cv["w"], cv["h"]
     fg: list[str] = []
 
-    reg = Registry.discover()
+    reg = get_registry()
     broll_effect = reg.get("video.broll.fullscreen")
 
     # Contexto do efeito (slot V20, domínio pre; tempos start/end já em final)
@@ -360,18 +350,6 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
                 continue
             last = f"bo{k}"
             broll_inputs += fx_out.inputs
-            # Atualizar inputs do ctx para o próximo B-roll conhecer seu índice no array de -i
-            broll_ctx = EffectContext(
-                canvas=broll_ctx.canvas,
-                tl=broll_ctx.tl,
-                domain=broll_ctx.domain,
-                label=broll_ctx.label,
-                inputs={i: v for i, v in enumerate(list(broll_ctx.inputs.values()) + fx_out.inputs)},
-                upstream=broll_ctx.upstream,
-                host_exprs=broll_ctx.host_exprs,
-                fmt=broll_ctx.fmt,
-                assets=broll_ctx.assets,
-            )
         else:
             lines, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k)
             fg.extend(lines)
@@ -446,7 +424,7 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
     # (edge_fade_s float) segue por _seg_audio_line e não duplica o fade.
     edge_fade = au.get("edge_fade")
     if isinstance(edge_fade, dict):
-        ef = Registry.discover().get("audio.edge.segment-fade@1")
+        ef = get_registry().get("audio.edge.segment-fade@1")
         if ef:
             ef_params = {
                 "fade_in_s": edge_fade.get("fade_in_s", au.get("edge_fade_s", 0.015)),
@@ -477,7 +455,7 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
     # Só ativa com cues no formato novo (recipe["sfx_cues"]). O formato legado (sfx com
     # volume linear) segue pelo loop acima e não duplica.
     for cue in recipe.get("sfx_cues", []) or []:
-        s_cue = Registry.discover().get("audio.sfx.cue@1")
+        s_cue = get_registry().get("audio.sfx.cue@1")
         if not s_cue:
             continue
         cue_ctx = _efx_ctx(recipe, tl, "A20", "final", {
@@ -513,7 +491,7 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
     # (music inline com sidechain) segue acima e não duplica.
     music_bed = recipe.get("music_bed")
     if isinstance(music_bed, dict):
-        m_bed = Registry.discover().get("audio.music.bed-ducked@1")
+        m_bed = get_registry().get("audio.music.bed-ducked@1")
         if m_bed:
             bed_ctx = _efx_ctx(recipe, tl, "A30", "final", {
                 "gain_db": "g", "duck_db": "g", "attack_s": ".3f", "release_s": ".3f", "start_s": ".3f",
@@ -589,7 +567,7 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
         )
         
         # Chamar o efeito via registry (sempre disponível)
-        effect = Registry.discover().get("audio.loudness.loudnorm@1")
+        effect = get_registry().get("audio.loudness.loudnorm@1")
         fx_out = effect.build(effect_params, ctx)
         if fx_out.findings:
             for finding in fx_out.findings:

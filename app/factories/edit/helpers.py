@@ -20,9 +20,9 @@ def _fx_conflitos(spec: dict, recipe: dict, registry=None) -> list[dict]:
     """Etapa 6 da validação de efeitos (PRD §8.5, G7.3/G7.5): conflitos entre os efeitos ATIVOS do clip + D13/D14.
     Fonte única do `fx_overlay_duplo` no pré-voo. Devolve achados no formato do pré-voo (com `t`), mesclados (o mais severo vence)."""
     from factories.effects.core import conflicts as CF
-    from factories.effects.core.registry import Registry
+    from factories.effects.core.registry import get_registry
 
-    registry = registry or Registry.discover()
+    registry = registry or get_registry()
     novos = CF.validar_conflitos(CF.ativos_do_clip(spec, registry), recipe, spec)
     return [{**f, "t": float(f.get("t", 0.0) or 0.0)} for f in CF.mesclar_achados([], novos)]
 
