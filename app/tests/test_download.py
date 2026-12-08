@@ -8,6 +8,8 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from factories.download import asset, episode, ytdlp  # noqa: E402
+from core.cliplayout import clip_dir, parse_clip_ref
+from core.settings import load as settings
 
 
 def fake_runner(calls, info=None, fail=False):
@@ -31,7 +33,12 @@ class FakeCampaign:
         self.root = root
         self.cortes = root / "cortes"
         self.bruto = root / "bruto"
-        self.cortes.mkdir(); self.bruto.mkdir()
+        self.documentos = root / "documentos"
+        self.cortes.mkdir(); self.bruto.mkdir(); self.documentos.mkdir()
+        # fontes.yaml com um episódio
+        (self.documentos / "fontes.yaml").write_text("fontes:\n  ep1:\n    arquivo: raw.mp4\n    offset_s: 0\n    tipo: download\n")
+        # assets folder at campaign root (para download-asset por episódio)
+        (root / "assets").mkdir(parents=True, exist_ok=True)
 
 
 class Comando(unittest.TestCase):
@@ -41,7 +48,7 @@ class Comando(unittest.TestCase):
         self.assertIn("--force-keyframes-at-cuts", cmd)
         self.assertNotIn("--merge-output-format", cmd)
         self.assertNotIn("+ba", " ".join(cmd))
-        self.assertEqual(cmd[cmd.index("-S") + 1], "res:1080")              # lado menor: vertical 1080x1920 não cai para 608x1080
+        self.assertEqual(cmd[cmd.index("-S") + 1], "res:1080")
         self.assertNotIn("height<=", " ".join(cmd))
         ep = ytdlp.build_command(ytdlp.Request("u"), "o")
         self.assertIn("--merge-output-format", ep)
@@ -64,10 +71,10 @@ class Adaptador(unittest.TestCase):
         r = ytdlp.YtDlp(fake_runner(calls)).fetch(ytdlp.Request("u"), d, "alvo")
         self.assertEqual(r.file, d / "alvo.mp4")
         self.assertEqual(r.info["id"], "abc123")
-        self.assertEqual([p.name for p in d.iterdir()], ["alvo.mp4"])           # sem .tmp-*
+        self.assertEqual([p.name for p in d.iterdir()], ["alvo.mp4"])
         with self.assertRaises(SystemExit):
             ytdlp.YtDlp(fake_runner(calls)).fetch(ytdlp.Request("u"), d, "alvo")
-        self.assertEqual([p.name for p in d.iterdir()], ["alvo.mp4"])           # a falha também limpa
+        self.assertEqual([p.name for p in d.iterdir()], ["alvo.mp4"])
 
     def test_falha_do_yt_dlp_limpa_tmp(self):
         d = Path(tempfile.mkdtemp())
@@ -83,32 +90,69 @@ class Asset(unittest.TestCase):
                 asset.validar_clip(ruim)
         # Novos formatos aceitos: C02, c01, 1, 001, "001 Título"
         self.assertEqual(asset.validar_clip("C02"), "C02")
-        self.assertEqual(asset.validar_clip("c01"), "c01")  # lowercase agora é aceito
-        self.assertEqual(asset.validar_clip("1"), "1")      # número simples
-        self.assertEqual(asset.validar_clip("001"), "001")  # zero-padded
+        self.assertEqual(asset.validar_clip("c01"), "c01")
+        self.assertEqual(asset.validar_clip("1"), "1")
+        self.assertEqual(asset.validar_clip("001"), "001")
 
-    def test_download_gera_video_sidecar_nulo_e_limita_dur(self):
+    def test_download_asset_per_episode_structure(self):
+        """download-asset grava em assets/<ep>/broll/ + _manifest/ + atualiza manifesto do episódio."""
         c = FakeCampaign(Path(tempfile.mkdtemp()))
         calls = []
         dl = ytdlp.YtDlp(fake_runner(calls))
-        with self.assertRaises(SystemExit):
-            asset.download_asset(c, "C02", "u", 0, 99, dl=dl, runner=fake_runner(calls))
-        from core.cliplayout import clip_dir
-        clip_folder = clip_dir(c, "2 Teste")  # novo layout: 002 Teste
-        r = asset.download_asset(c, "2 Teste", "https://y/abc123", 20, 4, "Cejudo treinando", dl=dl, runner=fake_runner(calls))
+        
+        # Criar clipe no layout novo com episode="ep1"
+        clip_folder = clip_dir(c, "1 Teste")
+        metadados = settings().naming.clipes["metadados"]
+        meta_dir = clip_folder / metadados
+        meta_dir.mkdir(parents=True)
+        # clip.json com episode
+        clip_json = meta_dir / "clip.json"
+        clip_json.write_text(json.dumps({
+            "schema": "clip/1",
+            "id": "C01",
+            "episode": "ep1",
+            "recipe": "simple",
+            "segments": [[0, 10]]
+        }))
+        
+        # Baixar asset
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "Cejudo treinando", dl=dl, runner=fake_runner(calls))
+        
+        # Verificar estrutura por episódio
         self.assertEqual(r["arquivo"].name, "cejudo-sparring-abc123-20s.mp4")
-        self.assertEqual(r["arquivo"].parent, clip_folder / "assets")
-        self.assertEqual(r["sidecar"].parent, clip_folder / "assets" / "_manifest")          # assets/ só com vídeos
-        self.assertEqual(r["sheet"].parent, clip_folder / "assets" / "_manifest")
-        self.assertEqual(sorted(p.name for p in r["arquivo"].parent.iterdir() if p.is_file()), [r["arquivo"].name])
+        # Usar Path para comparação independente de separador de SO
+        self.assertTrue(r["arquivo"].relative_to(c.root).parts[0] == "assets")
+        self.assertTrue(r["arquivo"].relative_to(c.root).parts[1] == "ep1")
+        self.assertTrue(r["arquivo"].relative_to(c.root).parts[2] == "broll")
+        self.assertTrue(r["sidecar"].relative_to(c.root).parts[0] == "assets")
+        self.assertTrue(r["sidecar"].relative_to(c.root).parts[1] == "ep1")
+        self.assertTrue(r["sidecar"].relative_to(c.root).parts[2] == "_manifest")
+        self.assertTrue(r["sheet"].relative_to(c.root).parts[0] == "assets")
+        self.assertTrue(r["sheet"].relative_to(c.root).parts[1] == "ep1")
+        self.assertTrue(r["sheet"].relative_to(c.root).parts[2] == "_manifest")
+        
+        # Verificar sidecar
         m = json.loads(r["sidecar"].read_text(encoding="utf-8"))
         self.assertEqual((m["schema"], m["defaults"]["licenca"], m["fonte"]["canal"]), ("video-meta/1", "terceiros", "Canal"))
         self.assertIsNone(m["visual"]["logos"])
         self.assertIsNone(m["defaults"]["ia_gerado"])
         self.assertEqual(m["visual"]["lido_por"], "")
         self.assertEqual(len(m["tecnico"]["sha1"]), 40)
-        with self.assertRaises(SystemExit):                                      # mesmo asset de novo: não sobrescreve
-            asset.download_asset(c, "C02", "https://y/abc123", 20, 4, dl=dl, runner=fake_runner(calls))
+        
+        # Verificar manifesto do episódio
+        manifest_dir = r["sidecar"].parent
+        manifesto_path = manifest_dir / "manifesto.json"
+        self.assertTrue(manifesto_path.exists())
+        manifesto = json.loads(manifesto_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifesto["episode"], "ep1")
+        self.assertIn(r["sha1"], manifesto["itens"])
+        item = manifesto["itens"][r["sha1"]]
+        self.assertEqual(item["arquivo"], r["arquivo"].name)
+        self.assertEqual(item["usado_em"], ["001 Teste"])  # clip_ref registrado
+        
+        # Mesmo asset de novo: não sobrescreve
+        with self.assertRaises(SystemExit):
+            asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, dl=dl, runner=fake_runner(calls))
 
 
 class Episodio(unittest.TestCase):

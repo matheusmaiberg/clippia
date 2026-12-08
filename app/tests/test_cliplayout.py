@@ -23,6 +23,8 @@ from core.cliplayout import (
     resolve_asset,
     scan_clips,
     iter_clip_folders,
+    is_valid_clip_ref,
+    parse_clip_number,
 )
 from core.paths import Campaign
 
@@ -178,11 +180,11 @@ class ArtifactTests(unittest.TestCase):
         self.c = Campaign(self.tmp)
 
     def test_new_layout_mp4_in_root(self):
-        """Layout novo: MP4 na raiz do clipe."""
+        """Layout novo: MP4 na raiz do clipe (com versão)."""
         from core.cliplayout import clip_dir
         clip_folder = clip_dir(self.c, "1 Teste")
-        mp4 = artifact(clip_folder, "C01", "a", "standard.mp4")
-        self.assertEqual(mp4, clip_folder / "standard.mp4")
+        mp4 = artifact(clip_folder, "C01", "a", "standard-a.mp4")
+        self.assertEqual(mp4, clip_folder / "standard-a.mp4")
 
     def test_new_layout_metadados_in_version_dir(self):
         """Layout novo: metadados em _fontes/<v>/."""
@@ -300,6 +302,46 @@ class IterClipFoldersTests(unittest.TestCase):
         self.assertEqual(len(legados), 1)
         self.assertEqual(novos[0].number, 2)
         self.assertEqual(legados[0].number, 1)
+
+
+class ValidationTests(unittest.TestCase):
+    """Testes para as novas funções de validação."""
+
+    def test_is_valid_clip_ref_legacy_formats(self):
+        """Formatos legados válidos: C01, c1, 1, 001."""
+        self.assertTrue(is_valid_clip_ref("C01"))
+        self.assertTrue(is_valid_clip_ref("c1"))
+        self.assertTrue(is_valid_clip_ref("1"))
+        self.assertTrue(is_valid_clip_ref("001"))
+        self.assertTrue(is_valid_clip_ref("C14"))
+
+    def test_is_valid_clip_ref_new_format_with_title(self):
+        """Formato novo com título: '001 Título'."""
+        self.assertTrue(is_valid_clip_ref("001 Título"))
+        self.assertTrue(is_valid_clip_ref("1 Meu Clipe"))
+        self.assertTrue(is_valid_clip_ref("C01 Título"))
+
+    def test_is_valid_clip_ref_invalid(self):
+        """Formatos inválidos."""
+        self.assertFalse(is_valid_clip_ref(""))
+        self.assertFalse(is_valid_clip_ref("   "))
+        self.assertFalse(is_valid_clip_ref("outra-coisa"))
+        self.assertFalse(is_valid_clip_ref("C"))  # sem número
+        self.assertFalse(is_valid_clip_ref("C/01"))  # caminho
+        self.assertFalse(is_valid_clip_ref("C\\01"))  # caminho windows
+        self.assertFalse(is_valid_clip_ref("caminho/para/C01"))  # caminho relativo
+
+    def test_parse_clip_number(self):
+        """Extrai número do clipe de referências válidas."""
+        self.assertEqual(parse_clip_number("C01"), 1)
+        self.assertEqual(parse_clip_number("c1"), 1)
+        self.assertEqual(parse_clip_number("1"), 1)
+        self.assertEqual(parse_clip_number("001"), 1)
+        self.assertEqual(parse_clip_number("001 Título"), 1)
+        self.assertEqual(parse_clip_number("C14"), 14)
+        self.assertIsNone(parse_clip_number(""))
+        self.assertIsNone(parse_clip_number("outra-coisa"))
+        self.assertIsNone(parse_clip_number("C/01"))
 
 
 if __name__ == "__main__":

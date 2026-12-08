@@ -31,7 +31,7 @@ class TestIdentidade(unittest.TestCase):
         self.assertIn("--compact", ajuda)
         self.assertIn("--json", ajuda)
         self.assertNotIn("py -3.12", ajuda)
-        self.assertLess(len(ajuda), 4800)  # índice curto; subiu para acomodar swarm unificado (REQ-CLI-01), track e validate
+        self.assertLess(len(ajuda), 5500)  # índice curto; subiu para acomodar novos comandos (clip-rename, assets-index)
 
     def test_sem_comando_mostra_ajuda(self):
         buf = io.StringIO()
