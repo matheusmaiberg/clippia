@@ -4,6 +4,7 @@ Códigos esperados:
   fx_sem_semantica        ai_selectable=true sem bloco semantics completo
   fx_detector             triggers.detectors com tipo inválido ou lista de termos
   fx_semantica_divergente cruzamento semantics x contrato não confere
+  fx_param                parâmetro inválido (inclui x-enum-from)
 """
 import sys
 import unittest
@@ -12,7 +13,8 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
-from factories.effects.core.validate import validar_semanticas
+from factories.effects.core.validate import validar_semanticas, validar_x_enum_from
+from factories.effects.core.registry import Registry
 
 
 def _sem(**overrides) -> dict:
@@ -153,6 +155,36 @@ class TestCruzamentoContrato(unittest.TestCase):
         sem = _sem(typical_dur_s=[1.2, 2.0])
         fs = validar_semanticas(_eff(sem=sem, temporal={"max_dur_s": 2.0}))
         self.assertEqual([f["codigo"] for f in fs if f["codigo"] == "fx_semantica_divergente"], [])
+
+
+class TestXEnumFrom(unittest.TestCase):
+    """H0-11: validar_params_macro valida x-enum-from registry:motion.*."""
+
+    def setUp(self):
+        self.registry = Registry.discover()
+
+    def test_interlude_type_valido_existe_no_registry(self):
+        """motion.stat-counter existe -> OK."""
+        pdef = {"x-enum-from": "registry:motion.*"}
+        fs = validar_x_enum_from(self.registry, pdef, "motion.stat-counter@1", "type", "macro.interlude.ducked@1")
+        self.assertEqual(fs, [])
+
+    def test_interlude_type_inexistente_erro(self):
+        """motion.inexistente não existe -> ERRO fx_param."""
+        pdef = {"x-enum-from": "registry:motion.*"}
+        fs = validar_x_enum_from(self.registry, pdef, "motion.inexistente@1", "type", "macro.interlude.ducked@1")
+        self.assertEqual(len(fs), 1)
+        self.assertEqual(fs[0]["codigo"], "fx_param")
+        self.assertEqual(fs[0]["nivel"], "ERRO")
+        self.assertIn("motion.inexistente", fs[0]["msg"])
+
+    def test_interlude_type_prefixo_nao_motion_erro(self):
+        """video.broll.fullscreen não casa com motion.* -> ERRO."""
+        pdef = {"x-enum-from": "registry:motion.*"}
+        fs = validar_x_enum_from(self.registry, pdef, "video.broll.fullscreen@1", "type", "macro.interlude.ducked@1")
+        self.assertEqual(len(fs), 1)
+        self.assertEqual(fs[0]["codigo"], "fx_param")
+        self.assertEqual(fs[0]["nivel"], "ERRO")
 
 
 if __name__ == "__main__":

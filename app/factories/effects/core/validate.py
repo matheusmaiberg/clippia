@@ -7,6 +7,7 @@ Códigos:
   fx_sem_semantica        ai_selectable=true sem bloco `semantics` completo (G6.2)
   fx_detector             triggers usa lista de termos ou tipo de detector inválido (G6.3)
   fx_semantica_divergente validação cruzada semantics x contrato não confere (G6.4)
+  fx_param                parâmetro inválido (inclui x-enum-from) (G6.5)
 """
 from __future__ import annotations
 
@@ -31,10 +32,59 @@ DETECTORES_VALIDOS = {
 COD_SEM_SEMANTICA = "fx_sem_semantica"
 COD_DETECTOR = "fx_detector"
 COD_DIVERGENTE = "fx_semantica_divergente"
+COD_PARAM = "fx_param"
 
 
 def _detector_valido(d: str) -> bool:
     return isinstance(d, str) and (d.startswith("lexicon:") or d in DETECTORES_VALIDOS)
+
+
+def _detector_valido(d: str) -> bool:
+    return isinstance(d, str) and (d.startswith("lexicon:") or d in DETECTORES_VALIDOS)
+
+
+def validar_x_enum_from(registry, pdef: dict, value: Any, param_name: str, eid: str) -> list[dict]:
+    """Valida parâmetro com x-enum-from contra o registry.
+    
+    Suporta:
+    - "registry:motion.*" -> valida contra efeitos motion.* no registry
+    """
+    findings: list[dict] = []
+    x_enum_from = pdef.get("x-enum-from")
+    if not x_enum_from:
+        return findings
+    
+    if not isinstance(x_enum_from, str):
+        findings.append({
+            "nivel": "ERRO", "codigo": COD_PARAM, "campo": f"params.{param_name}.x-enum-from",
+            "msg": f"{eid}: x-enum-from deve ser string, recebeu {type(x_enum_from).__name__}",
+        })
+        return findings
+    
+    if x_enum_from.startswith("registry:"):
+        prefix = x_enum_from[len("registry:"):]  # ex.: "motion.*"
+        if prefix.endswith(".*"):
+            base_prefix = prefix[:-1]  # "motion."
+            valid_values = [eid for eid in registry.all_ids() if eid.startswith(base_prefix)]
+            if value not in valid_values:
+                findings.append({
+                    "nivel": "ERRO", "codigo": COD_PARAM, "campo": f"params.{param_name}",
+                    "msg": f"{eid}: {param_name}={value!r} não está em {prefix} (válidos: {sorted(valid_values)})",
+                })
+        else:
+            # Match exato
+            if value not in registry.all_ids():
+                findings.append({
+                    "nivel": "ERRO", "codigo": COD_PARAM, "campo": f"params.{param_name}",
+                    "msg": f"{eid}: {param_name}={value!r} não está no registry",
+                })
+    else:
+        findings.append({
+            "nivel": "ERRO", "codigo": COD_PARAM, "campo": f"params.{param_name}.x-enum-from",
+            "msg": f"{eid}: x-enum-from não suportado: {x_enum_from!r} (use registry:*)",
+        })
+    
+    return findings
 
 
 def _nao_vazio(v: Any) -> bool:
