@@ -141,7 +141,7 @@ def ativos_do_clip(spec: dict, registry: Any = None) -> list[dict]:
     Macros viram um registro da instância (com os `conflicts` do macro) mais os atômicos expandidos
     (`origin.macro`/`origin.instance`, tempos = t0 + offset). Sem registry, só os B-rolls.
     """
-    from .compose import expand
+    from .compose import expand_effect
 
     ativos: list[dict] = []
     reg_broll = registry.get("video.broll.fullscreen@1") if registry is not None else None
@@ -175,10 +175,13 @@ def ativos_do_clip(spec: dict, registry: Any = None) -> list[dict]:
         t1 = fx.get("t1") if isinstance(fx.get("t1"), (int, float)) else (None if t0 is None else t0 + dur)
         ativos.append({"id": eff.id, "slot": eff.slot, "conflicts": list(eff.conflicts), "instance": fid,
                        "origin": {"macro": eff.id, "instance": fid}, "t0": t0, "t1": t1})
-        atomicos, _ = expand({"id": eff.id,
-                              "params": {p: {"default": d.default} for p, d in eff.params.items() if d.default is not None},
-                              "children": eff.children, "anchor": eff.anchor},
-                             params, registry=registry, _instance=fid)
+        atomicos, findings = expand_effect(eff, params, registry=registry)
+        # Propagar findings da expansão (ex.: param obrigatório ausente) com origin.macro
+        for f in findings:
+            f = dict(f)
+            f["origin"] = {"macro": eff.id, "instance": fid}
+            ativos.append({"id": "fx_param", "slot": None, "conflicts": [], "instance": fid,
+                           "origin": {"macro": eff.id, "instance": fid}, "finding": f, "t0": t0, "t1": t1})
         for at in atomicos:
             sub = registry.get(at.use)
             off = ((at.anchor or {}).get("offset_s") or 0.0)
@@ -222,6 +225,12 @@ def validar_conflitos(
             "msg": s.get("msg", "som desconhecido"),
             "origin": s.get("origin"),
         })
+
+    # --- Findings de expansão de macro (params obrigatórios ausentes, etc.) ---
+    for a in ativos:
+        finding = a.get("finding")
+        if finding:
+            achados.append(finding)
 
     # --- Conflitos filho vs macro / entre efeitos (mais severo vence) ---
     achados.extend(_conflitos_filho_macro(ativos))

@@ -126,5 +126,24 @@ class TestPreflightWiring(unittest.TestCase):
         self.assertEqual([f["codigo"] for f in fs].count("fx_overlay_duplo"), 1)
 
 
+class TestMacroExpansaoFindings(unittest.TestCase):
+    """H0-4: macro com param obrigatório ausente reporta fx_param no pré-voo."""
+
+    def _fs(self, spec):
+        from factories.effects.core.registry import Registry
+        from factories.effects.core import conflicts as CF
+        ativos = CF.ativos_do_clip(spec, Registry.discover())
+        return CF.validar_conflitos(ativos, {})
+
+    def test_interlude_ducked_sem_type_gera_fx_param(self):
+        """macro.interlude.ducked sem 'type' obrigatório -> ERRO fx_param."""
+        spec = {"effects": [{"id": "fx01", "use": "macro.interlude.ducked@1", "t0": 2.0, "params": {}}]}
+        fs = self._fs(spec)
+        erros = [f for f in fs if f["codigo"] == "fx_param" and f["nivel"] == "ERRO"]
+        self.assertTrue(erros, fs)
+        # O erro deve ter origin.macro
+        self.assertTrue(any(f.get("origin", {}).get("macro") == "macro.interlude.ducked@1" for f in erros), erros)
+
+
 if __name__ == "__main__":
     unittest.main()
