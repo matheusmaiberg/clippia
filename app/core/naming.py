@@ -3,10 +3,14 @@
 O render (adapter) chama `output_stem`; a CLI e os testes usam a mesma função.
 O nome do arquivo é o caminho da receita sem a categoria, com `-` no lugar de `/`
 (`simple/title` -> `simple-title.mp4`, `interlude` -> `interlude.mp4`), mais a versão.
+
+Também re-exporta funções de `cliplayout` para título seguro e nome de pasta.
 """
 from __future__ import annotations
 
 import re
+
+from core.cliplayout import safe_title, folder_name
 
 
 # Receitas de podcast: 3 raízes (simple, interlude, split) e variantes de UM nível (<raiz>/<variante>).
@@ -58,3 +62,15 @@ def output_stem(recipe_name: str, version: str = "") -> str:
 
 def is_letter_version(version: str) -> bool:
     return bool(re.fullmatch(r"[a-z]", version or ""))
+
+
+# Re-exports from cliplayout (porta única)
+__all__ = [
+    "RECIPE_ALIASES",
+    "canonical",
+    "short_name",
+    "output_stem",
+    "is_letter_version",
+    "safe_title",
+    "folder_name",
+]
