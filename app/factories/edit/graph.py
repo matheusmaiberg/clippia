@@ -489,9 +489,11 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
                 if f.get("nivel") == "ERRO":
                     raise SystemExit(f"sfx.cue effect build failed: {f.get('msg')}")
             # AVISO fx_som_desconhecido: só registra, não bloqueia (D13)
-        if cue_out.filters:
-            fg.append(f"{audio}{cue_out.filters[0]}[asfx{idx}]")
-            audio = f"[asfx{idx}]"
+        if cue_out.filters and cue_out.inputs:
+            # a cadeia do efeito age sobre a ENTRADA do som ([idx:a]); depois o som é mixado na voz
+            fg.append(f"[{idx}:a]{cue_out.filters[0]}[cs{idx}]")
+            fg.append(f"{audio}[cs{idx}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[ac{idx}]")
+            audio = f"[ac{idx}]"
             inputs += cue_out.inputs
             idx += 1
 
@@ -521,15 +523,19 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
                 for f in bed_out.findings:
                     if f.get("nivel") == "ERRO":
                         raise SystemExit(f"bed-ducked effect build failed: {f.get('msg')}")
-            if bed_out.filters:
-                # bed_out.filters[0] = música processada (atrim+volume+fade), out=[abed]
-                # sidechain: [voz+sfx][musica] sidechaincompress -> [amx]
+            if bed_out.filters and bed_out.inputs:
+                # filters[0] = cadeia da TRILHA (atrim+volume+fade), aplicada à entrada [idx:a];
+                # filters[1] = sidechaincompress. A voz (+sfx) é dividida: uma cópia vai à mixagem final, a outra é a
+                # chave do sidechain (a voz comprime a trilha, nunca o contrário). Cada rótulo é consumido uma só vez.
                 attack_s = music_bed.get("attack_s", 0.15)
                 release_s = music_bed.get("release_s", 0.3)
-                fg.append(f"{audio}{bed_out.filters[0]}[abed]")
-                fg.append(f"{audio}[abed]sidechaincompress=threshold=0.02:ratio=10:"
-                          f"attack={attack_s:.3f}:release={release_s:.3f}:makeup=1[amx]")
-                audio = "[amx]"
+                sidechain = bed_out.filters[1] if len(bed_out.filters) > 1 else (
+                    f"sidechaincompress=threshold=0.02:ratio=10:attack={attack_s:.3f}:release={release_s:.3f}:makeup=1")
+                fg.append(f"{audio}asplit=2[bv{idx}][bk{idx}]")
+                fg.append(f"[{idx}:a]{bed_out.filters[0]}[abed{idx}]")
+                fg.append(f"[abed{idx}][bk{idx}]{sidechain}[bdk{idx}]")
+                fg.append(f"[bv{idx}][bdk{idx}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[amx{idx}]")
+                audio = f"[amx{idx}]"
                 inputs += bed_out.inputs
                 idx += 1
 
