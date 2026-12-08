@@ -5,7 +5,7 @@
   "slot": "A10",
   "domain": "pre",
   "title": "Edge Fade (segment borders)",
-  "description": "Aplica fade-in na borda inicial e fade-out na borda final de um trecho de áudio (domínio PRE, antes do speed). Produz afade=t=in:st=0:d=<fade_in_s>,afade=t=out:st=<dur-fade_out>:d=<fade_out_s>.",
+  "description": "Aplica fade-in na borda inicial e fade-out na borda final de um trecho de \u00e1udio (dom\u00ednio PRE, antes do speed). Produz afade=t=in:st=0:d=<fade_in_s>,afade=t=out:st=<dur-fade_out>:d=<fade_out_s>.",
   "params": {
     "fade_in_s": {
       "type": "float",
@@ -14,7 +14,7 @@
       "default": 0.015,
       "x-fmt": ".3f",
       "x-tempo": "pre",
-      "description": "Duração do fade-in na borda inicial (segundos, domínio pre)"
+      "description": "Dura\u00e7\u00e3o do fade-in na borda inicial (segundos, dom\u00ednio pre)"
     },
     "fade_out_s": {
       "type": "float",
@@ -23,7 +23,7 @@
       "default": 0.015,
       "x-fmt": ".3f",
       "x-tempo": "pre",
-      "description": "Duração do fade-out na borda final (segundos, domínio pre)"
+      "description": "Dura\u00e7\u00e3o do fade-out na borda final (segundos, dom\u00ednio pre)"
     },
     "duration_s": {
       "type": "float",
@@ -31,10 +31,10 @@
       "maximum": 3600,
       "x-fmt": ".3f",
       "x-tempo": "pre",
-      "description": "Duração total do trecho (segundos, domínio pre). Obrigatória quando não há valor upstream."
+      "description": "Dura\u00e7\u00e3o total do trecho (segundos, dom\u00ednio pre). Obrigat\u00f3ria quando n\u00e3o h\u00e1 valor upstream."
     }
   },
   "inputs": {},
   "assets": [],
-  "build": "factories.effects.lib.audio.edge.segment-fade.build"
+  "build": "factories.effects.lib.audio.edge.segment-fade.build.build"
 }

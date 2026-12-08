@@ -5,11 +5,14 @@
   "slot": "A20",
   "domain": "final",
   "title": "SFX Cue",
-  "description": "Pontua com um som curto (whoosh, thud, pop) colado num evento ou palavra. Som por id: `synth:nome` (10 sons de sfx_bus.LIB) ou `asset:<sha1[:12]>`. Som desconhecido gera AVISO fx_som_desconhecido (D13, não ERRO nesta fase).",
+  "description": "Pontua com um som curto (whoosh, thud, pop) colado num evento ou palavra. Som por id: `synth:nome` (10 sons de sfx_bus.LIB) ou `asset:<sha1[:12]>`. Som desconhecido gera AVISO fx_som_desconhecido (D13, n\u00e3o ERRO nesta fase).",
   "params": {
     "sound": {
       "type": "string",
-      "x-asset": {"media": "audio", "tipo": "som"},
+      "x-asset": {
+        "media": "audio",
+        "tipo": "som"
+      },
       "description": "id do som (sintetizado ou asset:<sha1[:12]>); desconhecido = fx_som_desconhecido"
     },
     "at": {
@@ -17,7 +20,7 @@
       "minimum": 0,
       "x-tempo": "final",
       "x-set-by": "anchor",
-      "description": "instante do disparo no vídeo FINAL (segundos), definido pela âncora"
+      "description": "instante do disparo no v\u00eddeo FINAL (segundos), definido pela \u00e2ncora"
     },
     "gain_db": {
       "type": "float",
@@ -32,12 +35,24 @@
       "minimum": 0,
       "default": 0,
       "x-tempo": "asset",
-      "description": "início da leitura dentro do arquivo do som (segundos, domínio asset)"
+      "description": "in\u00edcio da leitura dentro do arquivo do som (segundos, dom\u00ednio asset)"
     }
   },
   "inputs": {
-    "sound": {"type": "audio", "label": "", "source": "asset:<sound>", "description": "arquivo de áudio do som (sintetizado ou da biblioteca)"}
+    "sound": {
+      "type": "audio",
+      "label": "",
+      "source": "asset:<sound>",
+      "description": "arquivo de \u00e1udio do som (sintetizado ou da biblioteca)"
+    }
   },
-  "assets": [{"id": "sound", "kind": "audio", "required": true, "description": "arquivo do som cue"}],
-  "build": "factories.effects.lib.audio.sfx.cue.build"
+  "assets": [
+    {
+      "id": "sound",
+      "kind": "audio",
+      "required": true,
+      "description": "arquivo do som cue"
+    }
+  ],
+  "build": "factories.effects.lib.audio.sfx.cue.build.build"
 }

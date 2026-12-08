@@ -613,91 +613,113 @@ def audio_plan(recipe: dict, tl: Timeline, src: Path, sfx: list[dict], music: di
     return Plan(";\n".join(fg + lines), inputs + extra, audio)
 
 
-def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, watermark: Path | None,
-          pops: list[dict], sfx: list[dict], cameras: list[list[float]], photos: list[dict] | None = None,
-          vclips: list[dict] | None = None, overlay: Path | None = None,
-          src_w: int | None = None, src_h: int | None = None,
-          broll: list[dict] | None = None, music: dict | None = None, track: list[list[float]] | None = None,
-          loudnorm_measured: dict | None = None) -> Plan:
-    cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]
-    W, H = cv["w"], cv["h"]
-    # Dimensões reais da fonte: se não fornecidas, fallback para source_w da receita + 16:9 (comportamento legado)
-    sw = src_w if src_w else cv["source_w"]
-    sh = src_h if src_h else round(sw * 9 / 16)
-    cx, cy = camera_exprs(recipe["framing"]["default_cx"], float(recipe.get("layout", {}).get("anchor_y_src", 0.0) or 0.0), cameras, tl)
-    if track:                                             # face tracking: a trajetória já embute cameras[] nos blocos sem rosto (ver vision/track.compute_keys); o cy segue vindo de camera_exprs
-        cx = track_expr(track)
-    n = len(tl.segments)
-    fg: list[str] = []
-    inputs: list[list[str]] = []
-    for i, (s0, s1) in enumerate(tl.segments):
-        L = s1 - s0
-        inputs.append(["-ss", f"{s0:.3f}", "-t", f"{L:.3f}", "-i", str(src)])
-        fg.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}]")
-        fg.append(_seg_audio_line(i, L, au))
-    fg.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[cv][ca]")
+def _pipe_layout(recipe: dict, tl: Timeline, cx: str, cy: str,
+                 sw: int, sh: int, W: int, H: int,
+                 photos: list[dict] | None, vclips: list[dict] | None,
+                 watermark: Path | None) -> tuple[list[str], list[list[str]]]:
+    """Slots V10 (layout) — replica do graph.py original para GG2.
+    Retorna (fg_additions, photo_inputs)."""
     layout = recipe.get("layout", {"type": "standard"})["type"]
     if layout not in ("standard", "split", "split-video", "split-cards", "split-stage"):
         raise SystemExit(f"layout desconhecido: {layout}")
+    fg: list[str] = []
+    n = len(tl.segments)
+    wm = 1 if watermark else 0
     if layout in ("split-cards", "split-stage"):
         fg += _split_cards_layout(recipe, tl, cx, cy)
-        photo_inputs = []
+        photo_inputs: list[list[str]] = []
     elif layout == "split-video":
         if not vclips:
             raise SystemExit("layout split-video exige ao menos um trecho de vídeo (split_videos no clip.json)")
-        lay_fg, photo_inputs = _split_video_layout(recipe, tl, cx, cy, vclips, n + (1 if watermark else 0))
+        lay_fg, photo_inputs = _split_video_layout(recipe, tl, cx, cy, vclips, n + wm)
         fg += lay_fg
     elif layout == "split":
         if not photos:
             raise SystemExit("layout split exige ao menos uma foto (split_images no clip.json)")
-        lay_fg, photo_inputs = _split_layout(recipe, tl, cx, cy, photos, n + (1 if watermark else 0))
+        lay_fg, photo_inputs = _split_layout(recipe, tl, cx, cy, photos, n + wm)
         fg += lay_fg
     else:
-        photo_inputs = []
-        # Obter zoom factor do modifier (para GG2, replicar template antigo exato)
-        zoom_factor_expr = _get_zoom_factor_expr(recipe, tl)
         # Standard layout: replicar template antigo byte-a-byte para GG2
-        # Antigo: w='trunc({H}*{sw}/{sh}*{Z}/2)*2':h='trunc({H}*{Z}/2)*2'
-        # Usar sw, sh calculados acima (linhas 426-427)
-        fg.append(f"[cv]scale=w='trunc({cv['h']}*{sw}/{sh}*{zoom_factor_expr}/2)*2':"
-                  f"h='trunc({cv['h']}*{zoom_factor_expr}/2)*2':eval=frame,"
-                  f"crop={W}:{H}:x='clip(({cx})*iw/{sw}-{W // 2},0,iw-{W})':y='(ih-{H})/2',setsar=1[bg]")
-    last, idx = "bg", n
-    b0 = n + (1 if watermark else 0) + len(photo_inputs)
+        cv = recipe["canvas"]
+        zoom_factor_expr = _get_zoom_factor_expr(recipe, tl)
+        fg.append(
+            f"[cv]scale=w='trunc({cv['h']}*{sw}/{sh}*{zoom_factor_expr}/2)*2':"
+            f"h='trunc({cv['h']}*{zoom_factor_expr}/2)*2':eval=frame,"
+            f"crop={W}:{H}:x='clip(({cx})*iw/{sw}-{W // 2},0,iw-{W})':y='(ih-{H})/2',setsar=1[bg]"
+        )
+        photo_inputs = []
+    return fg, photo_inputs
+
+
+def _pipe_broll(recipe: dict, tl: Timeline, broll: list[dict],
+                n: int, watermark: Path | None, n_photo: int,
+                last: str) -> tuple[list[str], list[list[str]], str]:
+    """Slot V20 — B-roll em tela cheia (só layout standard). Retorna (fg, broll_inputs, last)."""
+    if not broll:
+        return [], [], last
+    if recipe.get("layout", {"type": "standard"})["type"] != "standard":
+        raise SystemExit("B-roll em tela cheia só no layout standard")
+    wm = 1 if watermark else 0
+    b0 = n + wm + n_photo
+    broll_assets = AssetView(paths={b["file"]: Path(b["file"]) for b in broll}, sha1s={})
+    b_fg, broll_inputs, last = _broll_layer(recipe, tl, broll, b0, last, assets=broll_assets)
+    return b_fg, broll_inputs, last
+
+
+def _pipe_overlay(recipe: dict, tl: Timeline, overlay: Path | None,
+                  speed: float, n: int, watermark: Path | None,
+                  n_photo: int, n_broll: int,
+                  last: str) -> tuple[list[str], str]:
+    """Slot V30 — overlay HyperFrames (vem antes da marca d'água).
+    Retorna (fg_additions, last). Não adiciona entrada -i (feito em build)."""
+    if not overlay:
+        return [], last
+    b0 = n + (1 if watermark else 0) + n_photo
+    ov_i = b0 + n_broll
+    fg: list[str] = []
+    fg.append(f"[{last}]fps={FPS_OUT / speed:.6f}[bgf]")
+    fg.append(f"[{ov_i}:v]format=rgba,setpts=(PTS-STARTPTS)*{speed}[ovr]")
+    fg.append("[bgf][ovr]overlay=0:0:format=auto:eof_action=pass[bgo]")
+    return fg, "bgo"
+
+
+def _pipe_video_slots(fg: list[str], inputs: list[list[str]], last: str, idx: int,
+                      recipe: dict, tl: Timeline, cx: str, cy: str, sw: int, sh: int,
+                      W: int, H: int, photos: list[dict] | None, vclips: list[dict] | None,
+                      watermark: Path | None, overlay: Path | None, broll: list[dict] | None,
+                      pops: list[dict], speed: float, ass_name: str) -> tuple[list[str], list[list[str]], str, int]:
+    """Slots V10→V80 — replica do graph.py original para GG2."""
+    # V10 layout
+    lay_fg, photo_inputs = _pipe_layout(recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark)
+    fg += lay_fg
+    # V20 broll
     broll = broll or []
-    broll_inputs: list[list[str]] = []
-    if broll:
-        if layout != "standard":
-            raise SystemExit("B-roll em tela cheia só no layout standard")
-        broll_assets = AssetView(paths={b["file"]: Path(b["file"]) for b in broll}, sha1s={})
-        b_fg, broll_inputs, last = _broll_layer(recipe, tl, broll, b0, last, assets=broll_assets)
-        fg += b_fg
-    ov_i = b0 + len(broll)
-    if overlay:                                           # camada HyperFrames (webm com alfa, 30 fps no tempo FINAL): [bg] vira 30/speed fps na linha pré-aceleração
-        fg.append(f"[{last}]fps={FPS_OUT / speed:.6f}[bgf]")
-        fg.append(f"[{ov_i}:v]format=rgba,setpts=(PTS-STARTPTS)*{speed}[ovr]")
-        fg.append("[bgf][ovr]overlay=0:0:format=auto:eof_action=pass[bgo]")
-        last = "bgo"
+    br_fg, br_inputs, last = _pipe_broll(recipe, tl, broll, len(tl.segments), watermark, len(photo_inputs), last)
+    fg += br_fg
+    # V30 overlay (fg apenas; entrada -i adicionada abaixo)
+    ov_fg, last = _pipe_overlay(recipe, tl, overlay, speed, len(tl.segments), watermark, len(photo_inputs), len(br_inputs), last)
+    fg += ov_fg
+    # V40 marca d'água
     if watermark:
         inputs.append(["-i", str(watermark)])
         wmc = recipe.get("watermark", {})
-        if wmc.get("position") == "bottom-center":        # logo pequeno (PNG com alfa) no centro, embaixo; sem `position` = PNG de tela cheia 1080x1920 (histórico)
+        if wmc.get("position") == "bottom-center":
             fg.append(f"[{idx}:v]scale={int(wmc['width'])}:-1,format=rgba[wm]")
             fg.append(f"[{last}][wm]overlay=x='(main_w-overlay_w)/2':y='main_h-overlay_h-{int(wmc.get('margin_bottom', 0))}':format=auto[o1]")
         else:
             fg.append(f"[{idx}:v]scale={W}:{H},format=rgba[wm]")
             fg.append(f"[{last}][wm]overlay=0:0:format=auto[o1]")
         last, idx = "o1", idx + 1
-    inputs += photo_inputs + broll_inputs
-    idx += len(photo_inputs) + len(broll_inputs)
+    inputs += photo_inputs + br_inputs
+    idx += len(photo_inputs) + len(br_inputs)
     if overlay:
-        inputs.append(["-c:v", "libvpx-vp9", "-i", str(overlay)])
-        idx += 1
+        inputs.append(["-c:v", "libvpx-vp9", "-i", str(overlay)]); idx += 1
+    # V50 pops
     pp = recipe["pop"]
     if pops and not pp.get("enabled", True):
         raise SystemExit("esta receita desliga o pop (pop.enabled=false), mas o clip.json traz pops/triggers")
     for pk, p in enumerate(pops):
-        ps, pd = p["at"] * speed, p["duration"] * speed            # 'at' e 'duration' são do vídeo FINAL
+        ps, pd = p["at"] * speed, p["duration"] * speed
         T, e = pp["slide_s"] * speed, ps + pd
         k = f"(1-pow(1-min(clip((t-{ps:.3f})/{T:.3f},0,1),clip(({e:.3f}-t)/{T:.3f},0,1)),2))"
         x = f"W-(w+{pp['margin']})*{k}" if p["side"] == "right" else f"-w+(w+{pp['margin']})*{k}"
@@ -705,20 +727,41 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
         fg.append(f"[{idx}:v]scale=-2:{int(p['height'])},format=rgba[pk{pk}]")
         fg.append(f"[{last}][pk{pk}]overlay=x='{x}':y={int(p['y'])}:enable='between(t,{ps:.3f},{e:.3f})':shortest=1:format=auto[op{pk}]")
         last, idx = f"op{pk}", idx + 1
+    # V60 progress bar
     pb = recipe["progress_bar"]
     if pb["enabled"]:
         fg.append(f"color=c=white@0.95:s={W}x{pb['height']}:d={tl.pre_dur:.3f},format=rgba[bar]")
         fg.append(f"[{last}][bar]overlay=x='-w+w*t/{tl.pre_dur:.3f}':y={pb['y']}:format=auto[o2]")
         last = "o2"
+    # V70 ASS + V80 speed
     if speed != 1.0:
         fg.append(f"[{last}]ass={ass_name}[vo]")
         fg.append(f"[vo]setpts=PTS/{speed}[v]")
         fg.append(f"[ca]atempo={speed}[cas]")
-        audio = "[cas]"
     else:
         fg.append(f"[{last}]ass={ass_name}[v]")
-        audio = "[ca]"
+    return fg, inputs, last, idx
+
+
+def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, watermark: Path | None,
+          pops: list[dict], sfx: list[dict], cameras: list[list[float]], photos: list[dict] | None = None,
+          vclips: list[dict] | None = None, overlay: Path | None = None,
+          src_w: int | None = None, src_h: int | None = None,
+          broll: list[dict] | None = None, music: dict | None = None, track: list[list[float]] | None = None,
+          loudnorm_measured: dict | None = None) -> Plan:
+    """Constrói o filter_complex delegando a Registry + efeitos (slots V10→V80, A10→A40)."""
+    cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]; W, H = cv["w"], cv["h"]
+    sw = src_w if src_w else cv["source_w"]; sh = src_h if src_h else round(sw * 9 / 16)
+    cx, cy = camera_exprs(recipe["framing"]["default_cx"], float(recipe.get("layout", {}).get("anchor_y_src", 0.0) or 0.0), cameras, tl)
+    if track: cx = track_expr(track)
+    n = len(tl.segments)
+    fg, inputs, last, idx = [], [], "bg", n
+    for i, (s0, s1) in enumerate(tl.segments):
+        L = s1 - s0; inputs.append(["-ss", f"{s0:.3f}", "-t", f"{L:.3f}", "-i", str(src)])
+        fg.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}]"); fg.append(_seg_audio_line(i, L, au))
+    fg.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[cv][ca]")
+    fg, inputs, last, idx = _pipe_video_slots(fg, inputs, last, idx, recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, overlay, broll, pops, speed, ass_name)
+    audio = "[cas]" if speed != 1.0 else "[ca]"
     tail, tail_inputs, audio, idx = _audio_tail(recipe, tl, audio, idx, sfx, music, measured=loudnorm_measured)
-    fg += tail
-    inputs += tail_inputs
+    fg += tail; inputs += tail_inputs
     return Plan(";\n".join(fg), inputs, audio)

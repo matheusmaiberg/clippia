@@ -9,14 +9,17 @@
   "params": {
     "file": {
       "type": "string",
-      "x-asset": {"media": "audio", "tipo": "sons"},
+      "x-asset": {
+        "media": "audio",
+        "tipo": "sons"
+      },
       "description": "arquivo da trilha (asset:<sha1[:12]>)"
     },
     "start_s": {
       "type": "float",
       "minimum": 0,
       "x-tempo": "final",
-      "description": "inicio da trilha no vídeo FINAL (segundos)"
+      "description": "inicio da trilha no v\u00eddeo FINAL (segundos)"
     },
     "gain_db": {
       "type": "float",
@@ -52,9 +55,28 @@
     }
   },
   "inputs": {
-    "file": {"type": "audio", "label": "", "source": "asset:<file>", "description": "arquivo de audio da trilha"}
+    "file": {
+      "type": "audio",
+      "label": "",
+      "source": "asset:<file>",
+      "description": "arquivo de audio da trilha"
+    }
   },
-  "assets": [{"id": "file", "kind": "audio", "required": true, "description": "arquivo da trilha de fundo"}],
-  "requires": [{"slot": "A40", "regra": "presente", "nivel": "AVISO", "msg": "sem trilha, o duck nao faz nada"}],
-  "build": "factories.effects.lib.audio.music.bed-ducked.build"
+  "assets": [
+    {
+      "id": "file",
+      "kind": "audio",
+      "required": true,
+      "description": "arquivo da trilha de fundo"
+    }
+  ],
+  "requires": [
+    {
+      "slot": "A40",
+      "regra": "presente",
+      "nivel": "AVISO",
+      "msg": "sem trilha, o duck nao faz nada"
+    }
+  ],
+  "build": "factories.effects.lib.audio.music.bed-ducked.build.build"
 }

@@ -169,6 +169,20 @@ class TestDependencias(unittest.TestCase):
         if ruins_regex:
             self.fail("GP1.2 violado: re.fullmatch C\\d+ fora de cliplayout.py:\n  " + "\n  ".join(ruins_regex))
 
+    def test_effects_imports_only_core(self):
+        """GG3: effects importa SÓ core; não importa factories.edit, factories.motion, cli."""
+        ruins = []
+        effects_dir = APP / "factories" / "effects"
+        if effects_dir.exists():
+            for p in py_files(effects_dir):
+                for m in imports_of(p, APP):
+                    partes = m.split(".")
+                    if partes[0] == "factories" and len(partes) >= 2 and partes[1] in ("edit", "motion", "agents", "campaign", "transcribe", "stages", "status", "cutout", "reference", "audit", "assets", "vision"):
+                        ruins.append(f"{p.relative_to(APP)} -> {m} (factory {partes[1]} não permitida)")
+                    elif partes[0] == "cli":
+                        ruins.append(f"{p.relative_to(APP)} -> {m} (camada cli não permitida)")
+        self.assertEqual(ruins, [])
+
 
 if __name__ == "__main__":
     unittest.main()

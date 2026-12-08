@@ -1,6 +1,20 @@
 # Índice de efeitos para LLM (effect/1) — gerado por `clippia effects index`.
 # Formato: id@major | slot | domain | kind | ai_selectable | resumo (≤ 60 chars)
+V10.framing-camera-windows@1 | slot=V10 | domain=pre | kind=modifier | ai=False | Centro X/Y por plano via câmeras (janelas [de, ate, cx] ou [
+V10.framing-face-track@1 | slot=V10 | domain=pre | kind=modifier | ai=False | Trajetória de rosto já embutida nos blocos sem rosto (via vi
+V10.layout-split-cards@1 | slot=V10 | domain=pre | kind=filter | ai=False | Layout split-cards: podcast em cima; embaixo só o fundo liso
+V10.layout-split-video@1 | slot=V10 | domain=pre | kind=filter | ai=False | Layout split-video: podcast em cima, trechos de vídeo extern
+V10.layout-split@1 | slot=V10 | domain=pre | kind=filter | ai=False | Layout split: vídeo (1080 x video_h) em cima, fotos (1080 x 
+V10.layout-standard@1 | slot=V10 | domain=pre | kind=filter | ai=False | Concatena os segmentos e aplica zoom/crop 9:16. Slot V10 (fi
 V10.scale@1 | slot=V10 | domain=pre | kind=- | ai=False | Define o scale_factor do layout (zoom inicial + follow camer
+V40.overlay-watermark@1 | slot=V40 | domain=final | kind=layer | ai=False | Logo PNG: posição bottom-center (logo pequeno) ou tela cheia
+V50.overlay-pop-slide@1 | slot=V50 | domain=final | kind=layer | ai=False | Imagem que desliza lateralmente sobre o vídeo (pop). Tempos 
+V60.overlay-progress-bar@1 | slot=V60 | domain=pre | kind=layer | ai=False | Barra de progresso (color + overlay). Duração em domínio PRE
+V70.text-ass-render@1 | slot=V70 | domain=pre | kind=layer | ai=False | Aplica arquivo .ass como legenda sobre o vídeo. Slot V70 (la
+V70.text-captions-word-highlight@1 | slot=V70 | domain=pre | kind=layer | ai=False | Legenda com destaque palavra-a-palavra (word highlight) via 
+V70.text-cards-lower-ass@1 | slot=V70 | domain=pre | kind=layer | ai=False | Cartões de identificação (lower-third) renderizados via ASS.
+V70.text-hook-two-line@1 | slot=V70 | domain=pre | kind=layer | ai=False | Hook (título de chamada) com 2 linhas de texto, renderizado 
+V80.video-speed@1 | slot=V80 | domain=pre | kind=filter | ai=False | Ajuste de velocidade do vídeo (setpts/atempo). Owner=engine 
 audio.edge.segment-fade@1 | slot=A10 | domain=pre | kind=- | ai=False | Aplica fade-in na borda inicial e fade-out na borda final de
 audio.loudness.loudnorm@1 | slot=A90 | domain=final | kind=- | ai=False | Normaliza volume de entrega para -14 LUFS com pico limitado 
 audio.music.bed-ducked@1 | slot=A30 | domain=final | kind=- | ai=False | Trilha de fundo com ducking (sidechaincompress sobre voz+sfx
@@ -9,6 +23,15 @@ audio.sfx.cue@1 | slot=A20 | domain=final | kind=- | ai=False | Pontua com um so
 macro.broll.smooth@1 | slot=None | domain=None | kind=macro | ai=True | B-roll tela cheia com entrada deslizante (+ whoosh opcional)
 macro.emphasis.punch-hit@1 | slot=None | domain=None | kind=macro | ai=True | Aproximação rápida da câmera (punch-in) mais um baque de sfx
 macro.interlude.ducked@1 | slot=None | domain=None | kind=macro | ai=True | Ilustra uma ideia com animação de motion de ~2 s por cima da
+motion.headline-stack@1 | slot=V30 | domain=final | kind=layer | ai=True | 2 a 4 frases curtas empilhadas como etiquetas rasgadas, entr
+motion.lower-card@1 | slot=V30 | domain=final | kind=layer | ai=True | Cartão de papel com fita no terço de baixo: etiqueta + títul
+motion.map-hop@1 | slot=V30 | domain=final | kind=layer | ai=True | Mapa-múndi vetorial com arco tracejado e avião de A para B. 
+motion.photo-collage@1 | slot=V30 | domain=final | kind=layer | ai=True | Recorte em meio-tom de um quadro do próprio episódio numa mo
+motion.quote-torn@1 | slot=V30 | domain=final | kind=layer | ai=True | Citação literal em folha rasgada com fita e aspas grandes. I
+motion.speech-bubbles@1 | slot=V30 | domain=final | kind=layer | ai=True | Balões de fala desenhados à mão com citações literais. Inter
+motion.stat-counter@1 | slot=V30 | domain=final | kind=layer | ai=True | Número grande que rola de `from` até `to` num bloco amarelo 
+motion.timeline-ruler@1 | slot=V30 | domain=final | kind=layer | ai=True | Régua/linha do tempo parametrizada com marcador que desliza.
+motion.title-slam@1 | slot=V30 | domain=final | kind=layer | ai=True | Nome grande com franja prisma, etiqueta de cargo e carimbo q
 video.broll.fullscreen@1 | slot=V20 | domain=pre | kind=layer | ai=True | Overlay de vídeo em tela cheia por 1,2 a 2 s, com entrada de
 video.transition.fade-out@1 | slot=V20 | domain=pre | kind=modifier | ai=False | Aplica fade to black no final do B-roll tela cheia (host vid
 video.transition.settle@1 | slot=V20 | domain=pre | kind=modifier | ai=False | Aplica escala que retorna a 1.0 ao longo de settle_s sobre o

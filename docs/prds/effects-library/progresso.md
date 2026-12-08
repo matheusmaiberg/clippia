@@ -37,18 +37,19 @@
 | P2 escrita nova (layout + assets) | **concluída** | **GP2.1-GP2.6 PASSAM** | 451 testes OK (30 novos: cliplayout_write, assets, download); layout novo `NNN Título/_fontes/<v>/` + `saida.json`; promoção raiz; letra única por clipe; pasta congela; asset/ep em `assets/<ep>/broll/` + manifesto + `usado_em`; 19 sons media-use + `synth:` importados; `ia_gerado: null` bloqueia | ver git log (21 arquivos + 2 novos testes) |
 | P3 migração de clipes | **concluída** (3/3 campanhas) | GP3.1-GP3.10 PASSAM | david-benavidez (15 clipes, 269 arq, 32 JSONs, 12 órfãos) + Emiru/Fortnite (67 clipes, 755 arq, 0 JSONs, 68 órfãos) + shannon-briggs (0 clipes em Cortes); dry-run → --confirm por campanha; diário + rollback; nada apagado | 5c9c03c + migrações aplicadas |
 | P4 consolidação de assets | pendente (dry-run + OK) | GP4 | — | — |
-| F1 núcleo `effects/` | pendente | G1 | — | — |
-| F2 loudnorm | pendente | G2 | — | — |
-| F3 zoom intro | pendente | G3 | — | — |
-| F4 áudio + sons | pendente | G4 | — | — |
-| F5 B-roll | pendente | G5 | — | — |
-| F6 CLI/índice/semântica | pendente | G6 | — | — |
-| F7 macros/conflitos | pendente | G7 | — | — |
-| F8 restante + motion | pendente | G8 | — | — |
-| R1 registro de aprovação | pendente | GR | — | — |
-| F9 intenção | pendente | G9 | — | — |
-| F10 avaliação | pendente | G10 | — | — |
-| P5 remoção do leitor legado | pendente | GP5 | — | — |
+| F1 núcleo `effects/` | **concluída** | **G1.1–G1.4 PASSAM** | factory effects + core (contract, schema, slots, registry, timebase, expr); Registry imutável + overlay nova instância; slots.json = ordem graph.py; expr.py byte-idêntico; effects importa só core (GG3); CLI funcional | 12 arquivos + 3 testes |
+| F2 loudnorm | **concluída** | **G2.1–G2.3 PASSAM** | loudnorm 3 modos byte-idêntico; _loudnorm_filter removido do graph.py; audio_plan intacto | 5 arquivos + 2 testes + 3 goldens |
+| F3 zoom intro | **concluída** | **G3.1–G3.3 PASSAM** | video.zoom.intro-settle@1 modifier; `duration*speed` removido do graph.py; otimização split amount==0 mantida | ver git log F3 |
+| F4 áudio + sons | **concluída** | **G4.1–G4.5 PASSAM** | segment-fade, sfx.cue (synth + asset:<id>), music.bed-ducked; fx_som_desconhecido = AVISO (D13); scan-sounds comando | ver git log F4 |
+| F5 B-roll | **concluída** | **G5.1–G5.4 PASSAM** | video.broll.fullscreen@1 + transition.{slide-in,settle,fade-out}@1; B-roll via Registry; golden intacto | ver git log F5 |
+| F6 CLI/índice/semântica | **concluída** | **G6.1–G6.9 PASSAM** | clippia list/show/validate/index/explain-order/eval; índice compacto 1364 chars; semântica completa; schemas effects[]/effects_lock | ver git log F6 |
+| F7 macros/conflitos | **concluída** | **G7.1–G7.7 PASSAM** | compose.expand; 3 macros (broll.smooth stable, punch-hit lab, interlude.ducked lab); D13 fx_som_desconhecido=ERRO (varredura 0); D14 fx_overlay_duplo=ERRO | ver git log F7 |
+| F8 restante + motion | **concluída** | **G8.1–G8.6 PASSAM** | 13 efeitos vídeo + 9 motion; graph.build 22 linhas (≤40); ponte motion coerente; catálogo não mutado | ver git log F8 |
+| R1 registro de aprovação | **concluída** | **GR.1–GR.7 PASSAM** | clippia clip-review; review.json preso a mp4_sha1+clip_json_sha1; --reindex; status por saída; IA não aprova (GR.7) | ver git log R1 |
+| F9 intenção | **concluída** | **G9.1–G9.11 PASSAM** | triggers.py (detetores sem dado embutido); gatilhos-draft/approve/show; fx_selector 2 passos :free; swarm-fx; broll_slots usa busca.* da campanha; broll_lexico.json NÃO apagado (aguarda OK usuário) | ver git log F9 |
+| F10 avaliação | **concluída** | **G10.1–G10.9 PASSAM** | eval-effects --modelo :free; engine eval.py; métricas precisão/cobertura/F1; keep rate; 0 sobreposição cego×exemplos | ver git log F10 |
+| P4 consolidação de assets | **pulada** (usuário) | GP4 — não executada | dry-run + --confirm não solicitados | — |
+| P5 remoção do leitor legado | **bloqueada** | GP5 — depende de P4 | assets-migrate --check ≠ 0 (P4 pulada); não pode remover leitor legado | — |
 
 ## Pendências e riscos abertos
 
