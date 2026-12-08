@@ -229,13 +229,22 @@ def validar_conflitos(
     return achados
 
 
+def _chave(a: dict) -> tuple:
+    """Identidade de um achado: (codigo, campo, origem, assunto). `assunto` = `valor` (par de instâncias, som...) ou,
+    para fx_som_desconhecido, a mensagem (cada som desconhecido é um achado). Sem assunto, mesmo código+campo+origem = o mesmo achado."""
+    o = a.get("origin")
+    origem = (o.get("macro"), o.get("instance")) if isinstance(o, dict) else o
+    assunto = a.get("valor")
+    if assunto is None and a.get("codigo") == COD_SOM_DESCONHECIDO:
+        assunto = a.get("msg")
+    return (a.get("codigo", "?"), a.get("campo"), origem, assunto)
+
+
 def mesclar_achados(existentes: list[dict], novos: list[dict]) -> list[dict]:
-    """Mescla dois conjuntos de achados; para mesmo código, mantém o mais severo."""
-    por_codigo: dict[str, dict] = {}
+    """Mescla dois conjuntos de achados; para o mesmo achado (ver `_chave`), mantém o mais severo.
+    Achados distintos do mesmo código (dois sons desconhecidos, origens diferentes) coexistem."""
+    por_chave: dict[tuple, dict] = {}
     for a in list(existentes) + list(novos):
-        cod = a.get("codigo", "?")
-        if cod in por_codigo:
-            por_codigo[cod] = _mais_severo(por_codigo[cod], a)
-        else:
-            por_codigo[cod] = a
-    return list(por_codigo.values())
+        k = _chave(a)
+        por_chave[k] = _mais_severo(por_chave[k], a) if k in por_chave else a
+    return list(por_chave.values())
