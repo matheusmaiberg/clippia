@@ -1,0 +1,60 @@
+{
+  "schema": "effect/1",
+  "id": "audio.music.bed-ducked@1",
+  "version": "1.0.0",
+  "slot": "A30",
+  "domain": "final",
+  "title": "Music Bed Ducked",
+  "description": "Trilha de fundo com ducking (sidechaincompress sobre voz+sfx) e fade in/out. Requer slot A40 (loudness) presente; sem trilha o duck nao faz nada.",
+  "params": {
+    "file": {
+      "type": "string",
+      "x-asset": {"media": "audio", "tipo": "sons"},
+      "description": "arquivo da trilha (asset:<sha1[:12]>)"
+    },
+    "start_s": {
+      "type": "float",
+      "minimum": 0,
+      "x-tempo": "final",
+      "description": "inicio da trilha no vídeo FINAL (segundos)"
+    },
+    "gain_db": {
+      "type": "float",
+      "minimum": -30,
+      "maximum": 6,
+      "default": -12,
+      "x-fmt": "g",
+      "description": "ganho da trilha em dB"
+    },
+    "duck_db": {
+      "type": "float",
+      "minimum": -18,
+      "maximum": -3,
+      "default": -9,
+      "x-fmt": "g",
+      "description": "abaixamento da trilha quando a voz fala (dB)"
+    },
+    "attack_s": {
+      "type": "float",
+      "minimum": 0.01,
+      "maximum": 2,
+      "default": 0.15,
+      "x-fmt": ".3f",
+      "description": "ataque do ducking (segundos)"
+    },
+    "release_s": {
+      "type": "float",
+      "minimum": 0.05,
+      "maximum": 5,
+      "default": 0.3,
+      "x-fmt": ".3f",
+      "description": "liberacao do ducking (segundos)"
+    }
+  },
+  "inputs": {
+    "file": {"type": "audio", "label": "", "source": "asset:<file>", "description": "arquivo de audio da trilha"}
+  },
+  "assets": [{"id": "file", "kind": "audio", "required": true, "description": "arquivo da trilha de fundo"}],
+  "requires": [{"slot": "A40", "regra": "presente", "nivel": "AVISO", "msg": "sem trilha, o duck nao faz nada"}],
+  "build": "factories.effects.lib.audio.music.bed-ducked.build"
+}

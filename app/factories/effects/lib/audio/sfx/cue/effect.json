@@ -1,0 +1,43 @@
+{
+  "schema": "effect/1",
+  "id": "audio.sfx.cue@1",
+  "version": "1.0.0",
+  "slot": "A20",
+  "domain": "final",
+  "title": "SFX Cue",
+  "description": "Pontua com um som curto (whoosh, thud, pop) colado num evento ou palavra. Som por id: `synth:nome` (10 sons de sfx_bus.LIB) ou `asset:<sha1[:12]>`. Som desconhecido gera AVISO fx_som_desconhecido (D13, não ERRO nesta fase).",
+  "params": {
+    "sound": {
+      "type": "string",
+      "x-asset": {"media": "audio", "tipo": "som"},
+      "description": "id do som (sintetizado ou asset:<sha1[:12]>); desconhecido = fx_som_desconhecido"
+    },
+    "at": {
+      "type": "float",
+      "minimum": 0,
+      "x-tempo": "final",
+      "x-set-by": "anchor",
+      "description": "instante do disparo no vídeo FINAL (segundos), definido pela âncora"
+    },
+    "gain_db": {
+      "type": "float",
+      "minimum": -30,
+      "maximum": 6,
+      "default": 0,
+      "x-fmt": "g",
+      "description": "ganho em dB (convertido para linear no filtro volume)"
+    },
+    "skip_s": {
+      "type": "float",
+      "minimum": 0,
+      "default": 0,
+      "x-tempo": "asset",
+      "description": "início da leitura dentro do arquivo do som (segundos, domínio asset)"
+    }
+  },
+  "inputs": {
+    "sound": {"type": "audio", "label": "", "source": "asset:<sound>", "description": "arquivo de áudio do som (sintetizado ou da biblioteca)"}
+  },
+  "assets": [{"id": "sound", "kind": "audio", "required": true, "description": "arquivo do som cue"}],
+  "build": "factories.effects.lib.audio.sfx.cue.build"
+}

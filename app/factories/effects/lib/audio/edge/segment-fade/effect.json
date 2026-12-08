@@ -1,0 +1,40 @@
+{
+  "schema": "effect/1",
+  "id": "audio.edge.segment-fade@1",
+  "version": "1.0.0",
+  "slot": "A10",
+  "domain": "pre",
+  "title": "Edge Fade (segment borders)",
+  "description": "Aplica fade-in na borda inicial e fade-out na borda final de um trecho de áudio (domínio PRE, antes do speed). Produz afade=t=in:st=0:d=<fade_in_s>,afade=t=out:st=<dur-fade_out>:d=<fade_out_s>.",
+  "params": {
+    "fade_in_s": {
+      "type": "float",
+      "minimum": 0,
+      "maximum": 60,
+      "default": 0.015,
+      "x-fmt": ".3f",
+      "x-tempo": "pre",
+      "description": "Duração do fade-in na borda inicial (segundos, domínio pre)"
+    },
+    "fade_out_s": {
+      "type": "float",
+      "minimum": 0,
+      "maximum": 60,
+      "default": 0.015,
+      "x-fmt": ".3f",
+      "x-tempo": "pre",
+      "description": "Duração do fade-out na borda final (segundos, domínio pre)"
+    },
+    "duration_s": {
+      "type": "float",
+      "minimum": 0,
+      "maximum": 3600,
+      "x-fmt": ".3f",
+      "x-tempo": "pre",
+      "description": "Duração total do trecho (segundos, domínio pre). Obrigatória quando não há valor upstream."
+    }
+  },
+  "inputs": {},
+  "assets": [],
+  "build": "factories.effects.lib.audio.edge.segment-fade.build"
+}
