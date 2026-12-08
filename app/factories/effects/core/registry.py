@@ -59,13 +59,13 @@ class EffectValidation:
 @dataclass(frozen=True, slots=True)
 class Effect:
     """Efeito carregado e validado."""
-    id: str                 # ex.: "V10.scale@1"
+    id: str                 # ex.: "V10.scale@1" ou "macro.broll.smooth@1"
     version: str            # ex.: "1.0.0"
-    slot: str               # ex.: "V10"
-    domain: str             # ex.: "pre"
+    slot: str | None        # ex.: "V10" (ausente em macros)
+    domain: str | None      # ex.: "pre" (ausente em macros)
     title: str
     description: str
-    kind: str               # filter | layer | modifier | event | macro (ausente em alguns legacy)
+    kind: str               # filter | layer | modifier | event | macro
     ai_selectable: bool     # se a IA pode escolher este efeito
     status: str             # stable | lab | deprecated
     params: dict[str, EffectParam]
@@ -73,9 +73,11 @@ class Effect:
     assets: list[EffectAsset]
     host: EffectHost
     validation: EffectValidation
-    build_module: str       # ex.: "effects.lib.V10.scale.build"
+    build_module: str | None  # ex.: "effects.lib.V10.scale.build" (ausente em macros)
     semantics: dict | None  # bloco de intenção (obrigatório se ai_selectable)
     temporal: dict | None   # regras temporais (ex.: max_dur_s) para cruzamento G6.4
+    children: list[dict] = field(default_factory=list)   # só preenchido para kind == "macro"
+    anchor: dict | None = None                              # âncora do macro (só para macros)
     _build_fn: Any = field(default=None, repr=False, compare=False)
     validation_findings: list[dict] = field(default_factory=list, repr=False, compare=False)
 
@@ -324,11 +326,14 @@ class Registry:
                     min_chain_rank=val_data.get("min_chain_rank"),
                 )
 
+                kind = data.get("kind", "")
+                kind_is_macro = kind == "macro"
+
                 effect = Effect(
                     id=data["id"],
                     version=data["version"],
-                    slot=data["slot"],
-                    domain=data["domain"],
+                    slot=data.get("slot"),          # None para macros
+                    domain=data.get("domain"),      # None para macros
                     title=data.get("title", ""),
                     description=data.get("description", ""),
                     kind=data.get("kind", ""),
@@ -339,9 +344,11 @@ class Registry:
                     assets=assets,
                     host=host,
                     validation=validation,
-                    build_module=data["build"],
+                    build_module=data.get("build"),  # None para macros
                     semantics=data.get("semantics"),
                     temporal=data.get("temporal"),
+                    children=data.get("children", []) if kind_is_macro else [],  # só macros têm children
+                    anchor=data.get("anchor") if kind_is_macro else None,        # âncora só de macros
                 )
                 effects[effect.id] = effect
             except Exception as e:

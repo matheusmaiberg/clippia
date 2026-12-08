@@ -4,7 +4,7 @@
   "title": "Effect Definition (effect/1)",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "id", "version", "slot", "domain", "params", "build"],
+  "required": ["schema", "id", "version", "params"],
   "properties": {
     "schema": {
       "type": "string",
@@ -13,8 +13,8 @@
     },
     "id": {
       "type": "string",
-      "pattern": "^[VA]\\d+\\.[a-z_]+@\\d+$",
-      "description": "ID único do efeito: V##.nome@major (video) ou A##.nome@major (audio). Ex.: V10.scale@1, A30.sfx.cue@1"
+      "pattern": "^(?:macro\\.|[VA]\\d+\\.)[a-z_]+@\\d+$",
+      "description": "ID único do efeito: V##.nome@major (video), A##.nome@major (audio) ou macro.familia.nome@major (macro). Ex.: V10.scale@1, macro.broll.smooth@1"
     },
     "version": {
       "type": "string",
@@ -250,6 +250,18 @@
         "type": "object",
         "additionalProperties": true
       }
+    },
+    "children": {
+      "type": "array",
+      "description": "Filhos de um macro (kind == macro): cada um referencia um efeito via `use` e pode trazer `bind`, `when`, `host`, `params`, `at`.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "default_for": {
+      "type": "string",
+      "description": "Efeito atômico para o qual este macro é o padrão (ex.: 'video.broll.fullscreen'). Apenas documentação/orientação de uso."
     },
     "temporal": {
       "type": "object",
