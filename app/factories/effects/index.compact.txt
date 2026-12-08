@@ -1,0 +1,11 @@
+# Índice de efeitos para LLM (effect/1) — gerado por `clippia effects index`.
+# Formato: id@major | slot | domain | kind | ai_selectable | resumo (≤ 60 chars)
+V10.scale@1 | slot=V10 | domain=pre | kind=- | ai=False | Define o scale_factor do layout (zoom inicial + follow camer
+audio.edge.segment-fade@1 | slot=A10 | domain=pre | kind=- | ai=False | Aplica fade-in na borda inicial e fade-out na borda final de
+audio.loudness.loudnorm@1 | slot=A90 | domain=final | kind=- | ai=False | Normaliza volume de entrega para -14 LUFS com pico limitado 
+audio.music.bed-ducked@1 | slot=A30 | domain=final | kind=- | ai=False | Trilha de fundo com ducking (sidechaincompress sobre voz+sfx
+audio.sfx.cue@1 | slot=A20 | domain=final | kind=- | ai=False | Pontua com um som curto (whoosh, thud, pop) colado num event
+video.broll.fullscreen@1 | slot=V20 | domain=pre | kind=layer | ai=True | Overlay de vídeo em tela cheia por 1,2 a 2 s, com entrada de
+video.transition.fade-out@1 | slot=V20 | domain=pre | kind=modifier | ai=False | Aplica fade to black no final do B-roll tela cheia (host vid
+video.transition.settle@1 | slot=V20 | domain=pre | kind=modifier | ai=False | Aplica escala que retorna a 1.0 ao longo de settle_s sobre o
+video.transition.slide-in@1 | slot=V20 | domain=pre | kind=modifier | ai=False | Aplica entrada deslizante com desfoque horizontal que decai 
