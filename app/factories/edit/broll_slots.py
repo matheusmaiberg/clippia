@@ -22,6 +22,20 @@ def load_lexico(path: Path = LEXICO) -> dict:
     return {"eventos": {k: (int(v[0]), v[1]) for k, v in d["eventos"].items()}, "stop": set(d["stop_capitalizadas"]), "convidado": set(d["convidado"])}
 
 
+def lex_do_gatilhos(gatilhos) -> dict:
+    """Constrói o léxico compatível a partir dos gatilhos da campanha (sem dado embutido).
+
+    `gatilhos`: objeto com atributos broll_eventos, stoplist, busca_aliases (ou dict equivalente).
+    """
+    eventos = {str(f): (3, str(f)) for f in (getattr(gatilhos, "broll_eventos", None) or [])}
+    stop = set(getattr(gatilhos, "stoplist", set()) or [])
+    convidado = set()
+    for pe in getattr(gatilhos, "pessoas", None) or []:
+        convidado.add(str(pe.get("nome", "")))
+        convidado.update(str(x) for x in (pe.get("alias") or []))
+    return {"eventos": eventos, "stop": stop, "convidado": convidado}
+
+
 def params(recipe: dict | None) -> dict:
     p = dict(DEFAULTS)
     p.update({k: v for k, v in ((recipe or {}).get("broll") or {}).items() if k in DEFAULTS})
@@ -74,10 +88,11 @@ def fit(t_word: float, zs: list[tuple[float, float]], dur: float, p: dict) -> tu
     return (s, round(e, 4)) if e - s >= p["min_s"] else None
 
 
-def candidates(pw: list[dict], registry: dict, zs, dur: float, p: dict, lex: dict, guest: str = "David Benavidez") -> list[dict]:
+def candidates(pw: list[dict], registry: dict, zs, dur: float, p: dict, lex: dict, sufixo: str = "", convidado: str = "") -> list[dict]:
     toks = [w["k"] for w in pw]
     phrases = sorted(((tok(n), pid, n, "pessoa") for pid, pr in registry.items() for n in pr.get("nomes", [])), key=lambda x: -len(x[0]))
     phrases += sorted(((tok(n), n, n, "evento") for n in lex["eventos"]), key=lambda x: -len(x[0]))
+    convidado_toks = set(tok(convidado)) if convidado else set(lex.get("convidado", set()))
     out, seen, last_person, k = [], set(), None, 0
     while k < len(pw):
         hit = next(((pt, key, n, kind) for pt, key, n, kind in phrases if pt and toks[k:k + len(pt)] == pt
@@ -86,7 +101,7 @@ def candidates(pw: list[dict], registry: dict, zs, dur: float, p: dict, lex: dic
             j = k
             while j < len(pw) and pw[j]["w"].strip()[:1].isupper() and pw[j]["k"] not in lex["stop"]:
                 j += 1
-            if j - k >= 2 and not set(toks[k:j]) <= lex["convidado"]:
+            if j - k >= 2 and not set(toks[k:j]) <= convidado_toks:
                 name = " ".join(w["w"].strip(" ,.?") for w in pw[k:j])
                 hit = (toks[k:j], "?" + name, name, "pessoa?")
         if not hit:
@@ -99,11 +114,11 @@ def candidates(pw: list[dict], registry: dict, zs, dur: float, p: dict, lex: dic
             last_person = (pw[k]["t"], name)
         if kind == "evento":
             tier, q = lex["eventos"][name]
-            subj = last_person[1].title() if last_person and pw[k]["t"] - last_person[0] <= p["context_s"] else guest
-            query = f"{subj} {q}"
+            subj = last_person[1].title() if last_person and pw[k]["t"] - last_person[0] <= p["context_s"] else (convidado or "").title()
+            query = f"{subj} {q}".strip()
         else:
             tier = (4 if len(pt) > 1 else 3) if kind == "pessoa" else 3
-            query = f"{name.title()} boxing"
+            query = f"{name.title()} {sufixo}".strip()
         out.append(dict(key=key, t=round(pw[k]["t"], 2), janela=fit(pw[k]["t"], zs, dur, p), tipo=kind.rstrip("?"), registrado=kind != "pessoa?",
                         termo=name, consulta=query, score=tier * 10 + (5 if first else 0) + round(5 * pw[k].get("p", 1), 1), primeira=first))
         k += len(pt)
@@ -145,12 +160,19 @@ def select(cands: list[dict], dur: float, p: dict, existing: list[tuple[float, f
     return sorted(chosen, key=lambda c: c["t"] if c["t"] is not None else 1e9)
 
 
-def plan(words: list[dict], tl, registry: dict, recipe: dict | None = None, spec: dict | None = None, lex: dict | None = None) -> dict:
-    """-> {"slots": [...], "descartados": [...]} em tempo final. B-rolls já presentes no `spec` contam na cobertura."""
+def plan(words: list[dict], tl, registry: dict, recipe: dict | None = None, spec: dict | None = None,
+         lex: dict | None = None, gatilhos=None, sufixo: str = "", convidado: str = "") -> dict:
+    """-> {"slots": [...], "descartados": [...]} em tempo final. B-rolls já presentes no `spec` contam na cobertura.
+
+    `gatilhos` (quando fornecido) define o léxico (broll_eventos/stoplist/pessoas) da campanha;
+    `sufixo` e `convidado` vêm de `busca.*` da campanha (não fixos no código).
+    """
+    if gatilhos is not None:
+        lex = lex_do_gatilhos(gatilhos)
     p, lex = params(recipe), lex or load_lexico()
     dur = tl.final_dur
     zs = zones(tl, dur, p, hook_end(recipe))
-    cs = candidates(played_words(words, tl), registry, zs, dur, p, lex)
+    cs = candidates(played_words(words, tl), registry, zs, dur, p, lex, sufixo=sufixo, convidado=convidado)
     existing = [(float(b["start"]), float(b["end"])) for b in (spec or {}).get("broll") or []]
     slots = select(cs, dur, p, existing)
     keep = {id(c) for c in slots}

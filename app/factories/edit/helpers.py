@@ -35,7 +35,17 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         cs, cw = RD1.resolve_cards(spec, recipe, words, tl, c)
     screen_txt = [x for c_ in (cs or []) for x in (c_.get("eyebrow", ""), c_.get("title", "")) if x] or list(spec.get("hook", []))
     early = list(spec.get("hook", [])) + [x for c_ in (cs or []) if c_["start"] < 3.0 for x in (c_.get("eyebrow", ""), c_.get("title", "")) if x]     # o que está na tela nos 3 s iniciais
-    fs = preflight.findings(script, (early if cs else screen_txt)[:4], people.load_registry(), policy=policy)
+
+    # Gatilhos da campanha (F9): pessoas, busca.sufixo e broll_eventos vêm de documentos/gatilhos.yaml.
+    from factories.effects.core.triggers import carregar_gatilhos
+    gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
+    pessoas_campanha = gatilhos.pessoas if gatilhos else None
+    sufixo = gatilhos.busca_sufixo if gatilhos else ""
+    convidado = gatilhos.pessoas[0]["nome"] if (gatilhos and gatilhos.pessoas) else ""
+    reg_base = people.load_registry()
+    reg_efetiva = people.filtrar_registro_por_pessoas(reg_base, pessoas_campanha) if pessoas_campanha else reg_base
+
+    fs = preflight.findings(script, (early if cs else screen_txt)[:4], reg_efetiva, policy=policy)
     fs += [{"nivel": "AVISO", "codigo": "card_duracao", "t": 0.0, "msg": w} for w in cw]
     from . import validar
     fs += [{"nivel": f["nivel"], "codigo": f["codigo"], "t": 0.0, "msg": f["msg"]}
@@ -65,7 +75,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         fs += preflight.broll_findings(spec, recipe, tl.final_dur)         # só `broll_receita_sem_suporte` (B-roll no spec de uma receita sem suporte)
     else:
         from . import broll_slots
-        pl = broll_slots.plan(words, tl, people.load_registry(), recipe, spec)
+        pl = broll_slots.plan(words, tl, reg_efetiva, recipe, spec, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
         seams = [pl_z[0] + broll_slots.params(recipe)["seam_guard_s"] for pl_z in pl["zonas"][2:]]
         fs += preflight.broll_findings(spec, recipe, tl.final_dur, broll_slots.format_slots(pl), seams, broll_slots.hook_end(recipe))
     if recipe.get("broll", {}).get("enabled") and spec.get("broll"):
@@ -87,10 +97,11 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         elif "split_auto" in spec:
             photos, pw = spec["split_auto"], spec.get("split_auto_warnings", [])
         else:
-            photos, pw = people.plan_photos(words, tl, people.load_registry(), AM.load(ASSETS_ROOT), recipe["layout"], spec.get("hook", []))
+            photos, pw = people.plan_photos(words, tl, reg_efetiva, AM.load(ASSETS_ROOT), recipe["layout"], spec.get("hook", []),
+                                            pessoas_campanha=pessoas_campanha)
         fs += preflight.photo_findings(photos, pw)
     ws_final = scorecard.played_words(words, tl)
-    fs += preflight.hook_findings(ws_final, screen_txt, people.load_registry())
+    fs += preflight.hook_findings(ws_final, screen_txt, reg_efetiva)
     fields = {"title": spec.get("title", ""), "overlay": " / ".join(spec.get("hook", [])), "cta": spec.get("cta_question", ""),
               "cards": " / ".join(screen_txt) if cs else ""}
     fs += compliance.text_findings(fields, screen={"overlay", "cards"}, brands=compliance.load_brands(campaign=c))
