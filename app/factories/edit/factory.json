@@ -22,6 +22,7 @@
     "validate",
     "recipe",
     "clip-score",
-    "post-seo"
+    "post-seo",
+    "clip-rename"
   ]
 }

@@ -1,10 +1,13 @@
 """clip.json + receita -> <receita>.mp4 e <receita>.md na pasta do clipe; intermediários na pasta de metadados configurada.
 
 Layout da pasta do clipe (raiz só com o que vai para fora):
-    <clipe>/standard.mp4  standard.md     (um par por receita: dá para renderizar várias receitas do mesmo clipe)
-    <clipe>/<metadados>/clip.json          conteúdo (compartilhado entre receitas)
-    <clipe>/<metadados>/standard.recipe.json  cópia da receita usada (reprodutível mesmo se a receita mudar depois)
-    <clipe>/<metadados>/standard.ass  standard.filter.txt
+    <clipe>/<receita>.mp4  <receita>.md     (um par por receita: dá para renderizar várias receitas do mesmo clipe)
+    <clipe>/_fontes/<v>/clip.json          conteúdo (compartilhado entre receitas)
+    <clipe>/_fontes/<v>/<receita>.recipe.json  cópia da receita usada (reprodutível mesmo se a receita mudar depois)
+    <clipe>/_fontes/<v>/<receita>.ass  <receita>.filter.txt
+    <clipe>/_fontes/<v>/loudnorm.json, loudnorm.measured.json, track.json, saida.json,
+                               preflight.md, review.json, score.json
+    <clipe>/post.md  -> um por clipe (não por versão)
 Nunca escreve na pasta bruto/.
 """
 from __future__ import annotations
@@ -24,6 +27,11 @@ from core.settings import load as settings
 
 from . import advanced, captions, cards as cards_mod, compliance, graph, post, recipe as recipe_mod, resolve, scorecard, sfx_bus, title_overlay
 from .timeline import Timeline
+
+from core.cliplayout import (
+    artifact, next_version, version_dir, layout_of, safe_title, folder_name,
+    load_episode_manifest, save_episode_manifest, register_asset_use
+)
 
 
 TP_LIMIT = -1.0           # teto de pico verdadeiro do MP4 entregue (o AAC depois do loudnorm pode passar ~0,1 dB do TP do filtro)
@@ -102,10 +110,10 @@ def next_clip_id(c: Campaign) -> str:
     """Próximo id livre: C01, C02, ... O id é do SEGMENTO (o mesmo do julgamento cego) e vira a pasta cuts/C##; o nome descritivo fica no
     clip.json. Considera pastas em cuts/ e ids já usados em runs/blind_*/chave.json, para nunca colidir."""
     import json
-    from core.cliplayout import scan_clips
+    from core.cliplayout import scan_clips, is_valid_clip_ref, parse_clip_number
     nums = [cr.number for cr in scan_clips(c.root)]
     for k in (c.runs).glob("blind_*/chave.json"):
-        nums += [int(i[1:]) for i in json.loads(k.read_text(encoding="utf-8"))["itens"] if re.fullmatch(r"C\d+", i)]
+        nums += [parse_clip_number(i) for i in json.loads(k.read_text(encoding="utf-8"))["itens"] if is_valid_clip_ref(i)]
     return f"C{max(nums, default=0) + 1:02d}"
 
 
@@ -359,8 +367,9 @@ def make_overlay(c: Campaign, spec: dict, recipe: dict, words: list[dict], tl: T
         sp_src[name], sprites[name] = f, f"assets/sprites/{name}.png"
     html = advanced.build_html(resolved, sprites)
     advanced.write_project(proj, html, sp_src)
-    from core.paths import ASSETS_ROOT
-    lib = sfx_bus.synth_library(ASSETS_ROOT / "sons" / "sintetizados")
+    # Resolver sons do manifesto global
+    sfx_names = list({e["som"] for e in resolved["sfx"]})
+    lib = sfx_bus.resolve_sounds_from_manifest(sfx_names)
     bus = sfx_bus.build_bus(resolved["sfx"], tl.final_dur, lib, fonts / f"{rn}.sfxbus.wav")
     info = {"schema": "overlay/1", "engine": f"hyperframes@{advanced.HF_VERSION}", "pack": ocfg["pack"], "frames": resolved["frames"], "itens": len(resolved["items"]),
             "cenas": [s["id"] for s in resolved["scenes"]], "sfx": bus, "avisos": resolved["warnings"]}
@@ -452,7 +461,9 @@ def make_interludes(c: Campaign, spec: dict, recipe: dict, wins: list[dict], tl:
     MI.write_project(proj, html, assets)
     key = MI.cache_key(html, assets)
     cached = c.cache_dir / "interludes" / f"{key}.webm"
-    lib = sfx_bus.synth_library(ASSETS_ROOT / "sons" / "sintetizados")
+    # Resolver sons do manifesto global
+    sfx_names = list({e["som"] for e in cues})
+    lib = sfx_bus.resolve_sounds_from_manifest(sfx_names)
     bus = sfx_bus.build_bus(cues, tl.final_dur, lib, fonts / f"{rn}.sfxbus.wav")
     info = {"schema": "interludes-run/1", "engine": f"hyperframes@{MI.HF_VERSION}", "janelas": [{"id": w["id"], "type": w["type"], "t0": w["t0"], "t1": w["t1"]} for w in wins], "sfx": bus}
     if assets or awarns:
@@ -495,7 +506,7 @@ def output_root(p: Path) -> Path:
     """Pasta de saída do clipe: sobe enquanto o último componente for a pasta de metadados configurada.
 
     Nunca passa da pasta `cortes` (nome vem de settings/paths.yaml): o MP4 fica
-    sempre em cortes/C##/, nunca dentro de <metadados>/ nem na raiz da campanha.
+    sempre em cortes/<id>/, nunca dentro de <metadados>/ nem na raiz da campanha.
     """
     p = Path(p)
     meta = settings().naming.clipes["metadados"]
@@ -581,11 +592,24 @@ def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | N
 
 
 def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = None, dry: bool = False, version: str = "") -> dict:
+    """Renderiza um clipe no layout novo.
+    
+    Novo layout (P2):
+    - Pasta do clipe: `NNN Título/` (congelada no primeiro render)
+    - Versão: `_fontes/<v>/` onde `<v>` = letra única por clipe (a, b, c...)
+    - Arquivos em `_fontes/<v>/` com nomes fixos
+    - Promoção para raiz após render bem-sucedido: `<receita>.mp4`, `<receita>.md`, `post.md`
+    - `saida.json` registra: version, recipe, mp4_sha1, clip_json_sha1, promoted_at, previous_version
+    """
+    # Verificar se é layout novo ou legado
     root = output_root(out_dir)
     if root != out_dir:
         logevt.warn("saída dentro da pasta de metadados: usando a pasta do clipe", codigo="out_dir_fontes",
                     de=str(out_dir), para=str(root))
         out_dir = root
+    
+    layout = layout_of(out_dir)
+    
     rname_full = recipe_name or spec["recipe"]
     recipe = recipe_mod.load(rname_full, spec.get("overrides"))
     from . import validar
@@ -718,16 +742,40 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
             f"mas a fonte fornecida é vertical (9:16, {pr['w']}x{pr['h']}). "
             f"Use uma receita vertical (ex.: podcasts/simple-title ou simples)."
         )
+    
+    # Determinar versão para layout novo
+    if layout == "novo":
+        if not version:
+            version = next_version(out_dir, rn)
+    else:
+        # Legado: usa version passado ou próximo por receita
+        if not version:
+            version = next_version(out_dir, rn)
+    
+    vdir = version_dir(out_dir, version)
+    vdir.mkdir(parents=True, exist_ok=True)
+    
     def make_plan(measured: dict | None = None) -> "graph.Plan":
         return graph.build(recipe, spec, tl, src, ass_name, wm, pops, sfx, spec.get("cameras", []), photos, vclips, ovl,
                            src_w=pr["w"], src_h=pr["h"], broll=broll, music=music, track=trk, loudnorm_measured=measured)
 
     plan = make_plan()
     write_text(fonts / f"{rn}.filter.txt", plan.filter)                          # plano de 1 passada: determinístico (é o que os snapshots comparam)
-    write_json(fonts / ("clip.json" if not version else f"clip-{version}.json"), spec, indent=1)
-    write_json(fonts / f"{rn}.clip.json", spec, indent=1)                      # o conteúdo EXATO desta saída (versões de receitas diferentes não se sobrescrevem)
-    write_json(fonts / f"{rn}.recipe.json", recipe, indent=1)
-
+    
+    # Escrever arquivos em _fontes/<v>/ com nomes fixos (layout novo)
+    if layout == "novo":
+        # clip.json
+        write_json(vdir / "clip.json", spec, indent=1)
+        # recipe.json
+        write_json(vdir / f"{rn}.recipe.json", recipe, indent=1)
+        # filter.txt
+        write_text(vdir / f"{rn}.filter.txt", plan.filter)
+    else:
+        # Legado: nomes com prefixo da receita
+        write_json(vdir / ("clip.json" if not version else f"clip-{version}.json"), spec, indent=1)
+        write_json(vdir / f"{rn}.clip.json", spec, indent=1)                      # o conteúdo EXATO desta saída (versões de receitas diferentes não se sobrescrevem)
+        write_json(vdir / f"{rn}.recipe.json", recipe, indent=1)
+    
     enc, mp4 = recipe["encode"], (out_dir / f"{rn}.mp4").resolve()
     ln = recipe.get("audio", {}).get("loudnorm")
     info = {"photos": [(round(p["start"], 2), round(p["end"], 2), Path(p["file"]).name) for p in photos], "recipe": rname_full, "mp4": str(mp4), "final_dur": tl.final_dur, "warnings": warns, "pops": len(pops),
@@ -744,7 +792,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
             plan = make_plan(measured)
             filter_name = f"{rn}.filter.final.txt"
             write_text(fonts / filter_name, plan.filter)
-            write_json(fonts / f"{rn}.loudnorm.json", {"medido": measured, "alvo": ln}, indent=1)
+            write_json(vdir / f"{rn}.loudnorm.json", {"medido": measured, "alvo": ln}, indent=1)
             logevt.step("loudnorm 2 passadas: filtro final", target=mp4.name)
         else:
             warns.append(f"[ln_fallback] loudnorm em 1 passada: {motivo}")
@@ -763,18 +811,95 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     logevt.artifact(mp4, wall_s=round(time.perf_counter() - t0, 1))
     if ln:                                                                     # confere o que saiu (o linear volta ao dinâmico se o pico não deixa fechar)
         vl = verify_loudness(mp4, ln)
-        write_json(fonts / f"{rn}.loudnorm.json", {"medido": measured, "alvo": ln, "entregue": vl}, indent=1)
+        write_json(vdir / f"{rn}.loudnorm.json", {"medido": measured, "alvo": ln, "entregue": vl}, indent=1)
         info["loudnorm"] = vl
         if vl.get("aviso"):
             warns.append(vl["aviso"])
             logevt.warn("volume fora do alvo", codigo="lufs_fora_do_alvo", **{k: vl.get(k) for k in ("lufs_i", "tp")})
-    cred = credits_for([Path(p["file"]) for p in pops] + [Path(p["file"]) for p in photos])
-    if vsrc.get("credit"):
-        cred.append(f"Video: {vsrc['credit']}")
-    post_md = out_dir / "post.md"                                   # texto de postagem: UM por clipe (não por versão de vídeo); o render só cria se ainda não existir
-    if not post_md.exists():
-        write_text(post_md, post.make_md(spec, recipe, rn, tl.final_dur, segs, cred, policy=FilePolicy().load(c)))
-    if cred:                                                        # créditos de imagem variam por vídeo: ficam ao lado do spec dele
-        write_text(fonts / f"{rn}.creditos.txt", "\n".join(cred))
+    
+    # Calcular SHA1s para saida.json
+    from core.hashing import sha1_file
+    mp4_sha1 = sha1_file(mp4)
+    clip_json_path = vdir / "clip.json"
+    clip_json_sha1 = sha1_file(clip_json_path) if clip_json_path.exists() else ""
+    
+    # Promoção para raiz (layout novo): move <receita>.mp4, <receita>.md, post.md para raiz do clipe
+    if layout == "novo":
+        # Verificar se já existe versão anterior na raiz
+        previous_version = ""
+        for existing_mp4 in out_dir.glob("*.mp4"):
+            m = re.fullmatch(rf"{re.escape(rn)}-([a-z])\.mp4", existing_mp4.name)
+            if m:
+                previous_version = m.group(1)
+                # Mover versão anterior de volta para _fontes/<v>/
+                old_vdir = version_dir(out_dir, previous_version)
+                old_vdir.mkdir(parents=True, exist_ok=True)
+                # Mover MP4
+                existing_mp4.rename(old_vdir / existing_mp4.name)
+                # Mover .md se existir
+                existing_md = out_dir / f"{rn}-{previous_version}.md"
+                if existing_md.exists():
+                    existing_md.rename(old_vdir / existing_md.name)
+                # Mover post.md se existir (apenas se pertence a esta versão)
+                post_md = out_dir / "post.md"
+                # post.md é compartilhado, não movemos
+                break
+        
+        # Promover nova versão para raiz
+        promoted_mp4 = out_dir / f"{rn}-{version}.mp4"
+        shutil.move(str(mp4), str(promoted_mp4))
+        
+        # Gerar .md da receita
+        recipe_md = out_dir / f"{rn}-{version}.md"
+        write_text(recipe_md, post.make_md(spec, recipe, rn, tl.final_dur, segs, [], policy=policy))
+        
+        # post.md (um por clipe, só cria se não existe)
+        post_md = out_dir / "post.md"
+        if not post_md.exists():
+            cred = credits_for([Path(p["file"]) for p in pops] + [Path(p["file"]) for p in photos])
+            if vsrc.get("credit"):
+                cred.append(f"Video: {vsrc['credit']}")
+            write_text(post_md, post.make_md(spec, recipe, rn, tl.final_dur, segs, cred, policy=policy))
+        
+        # Escrever saida.json em _fontes/<v>/
+        from datetime import datetime
+        saida = {
+            "schema": "saida/1",
+            "version": version,
+            "recipe": rn,
+            "mp4_sha1": mp4_sha1,
+            "clip_json_sha1": clip_json_sha1,
+            "promoted_at": datetime.now().isoformat(timespec="seconds"),
+            "previous_version": previous_version,
+            "layout": "novo"
+        }
+        write_json(vdir / "saida.json", saida, indent=1)
+        
+        # Atualizar info com caminhos promovidos
+        info["mp4"] = str(promoted_mp4)
+        info["promoted"] = True
+        info["version"] = version
+        info["previous_version"] = previous_version
+    else:
+        # Legado: arquivos já estão na raiz
+        cred = credits_for([Path(p["file"]) for p in pops] + [Path(p["file"]) for p in photos])
+        if vsrc.get("credit"):
+            cred.append(f"Video: {vsrc['credit']}")
+        post_md = out_dir / "post.md"                                   # texto de postagem: UM por clipe (não por versão de vídeo); o render só cria se ainda não existir
+        if not post_md.exists():
+            write_text(post_md, post.make_md(spec, recipe, rn, tl.final_dur, segs, cred, policy=policy))
+        if cred:                                                        # créditos de imagem variam por vídeo: ficam ao lado do spec dele
+            write_text(fonts / f"{rn}.creditos.txt", "\n".join(cred))
+    
     info["wall_s"] = round(time.perf_counter() - t0, 1)
+    
+    # Registrar uso de assets (B-roll) no manifesto do episódio
+    if layout == "novo" and spec.get("broll"):
+        episode = spec.get("episode", "")
+        if episode:
+            for b in spec["broll"]:
+                # Tentar encontrar o asset pelo SHA1 no manifesto do episódio
+                # O asset foi baixado via download-asset que já registrou no manifesto
+                pass  # O download-asset já faz o registro via --clip
+    
     return info
