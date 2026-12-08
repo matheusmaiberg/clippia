@@ -22,6 +22,8 @@ COD_CICLO = "fx_macro_ciclo"
 COD_PROFUNDIDADE = "fx_macro_profundidade"
 COD_WHEN_INVALIDO = "fx_when_invalido"
 COD_PARAM_FILHO = "fx_macro_param_filho_desconhecido"
+COD_PARAM = "fx_param"
+COD_PARAM_DESCONHECIDO = "fx_param_desconhecido"
 
 MAX_PROFUNDIDADE = 2
 
@@ -84,7 +86,52 @@ def _resolve_bind(value: Any, resolved_params: dict) -> Any:
     return value
 
 
-def _check_when(when: dict | None, resolved_params: dict) -> bool:
+_TIPOS = {
+    "float": (int, float), "number": (int, float), "int": (int,), "integer": (int,),
+    "bool": (bool,), "boolean": (bool,), "string": (str,), "asset_ref": (str,),
+    "object": (dict,), "list": (list,), "array": (list,),
+}
+
+
+def _limite(pdef: dict, curto: str, longo: str):
+    v = pdef.get(curto)
+    return pdef.get(longo) if v is None else v
+
+
+def validar_params_macro(mid: str, declared: dict, params: dict) -> list[dict]:
+    """Valida os params fornecidos pelo chamador contra o schema de params do macro (tipo, enum, min/max, nomes, obrigatórios).
+    Achados ERRO: `fx_param` (valor inválido/ausente) e `fx_param_desconhecido` (nome que o macro não declara)."""
+    out: list[dict] = []
+
+    def erro(codigo: str, campo: str, msg: str) -> None:
+        out.append({"nivel": "ERRO", "codigo": codigo, "campo": f"params.{campo}", "msg": f"{mid}: {msg}"})
+
+    for k, v in (params or {}).items():
+        pdef = declared.get(k)
+        if not isinstance(pdef, dict):
+            erro(COD_PARAM_DESCONHECIDO, k, f"parâmetro {k!r} não declarado pelo macro (declara: {sorted(declared)})")
+            continue
+        tipos = _TIPOS.get(pdef.get("type"))
+        if tipos and (not isinstance(v, tipos) or (isinstance(v, bool) and bool not in tipos)):
+            erro(COD_PARAM, k, f"{k}: esperado {pdef.get('type')}, recebeu {type(v).__name__} ({v!r})")
+            continue
+        if pdef.get("enum") is not None and v not in pdef["enum"]:
+            erro(COD_PARAM, k, f"{k}: {v!r} não está em {pdef['enum']}")
+            continue
+        lo, hi = _limite(pdef, "min", "minimum"), _limite(pdef, "max", "maximum")
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            if lo is not None and v < lo:
+                erro(COD_PARAM, k, f"{k}: {v} < min {lo}")
+            elif hi is not None and v > hi:
+                erro(COD_PARAM, k, f"{k}: {v} > max {hi}")
+    for k, pdef in declared.items():
+        if isinstance(pdef, dict) and pdef.get("default") is None and k not in (params or {}):
+            erro(COD_PARAM, k, f"parâmetro obrigatório ausente: {k}")
+            out[-1]["obrigatorio_ausente"] = True      # não aborta a expansão: o bind do filho também acusa (fx_when_invalido)
+    return out
+
+
+def _check_when(when: dict | None, resolved_params: dict, declared: dict | None = None) -> bool:
     """Retorna True se o child deve ser incluído (todas as condições de igualdade satisfazem).
 
     Levanta MacroExpandError(fx_when_invalido) se `when` referenciar parâmetro desconhecido
@@ -101,9 +148,26 @@ def _check_when(when: dict | None, resolved_params: dict) -> bool:
             raise MacroExpandError(
                 COD_WHEN_INVALIDO, "ERRO",
                 f"when referencia parâmetro desconhecido {key!r}")
+        enum = (declared or {}).get(key, {}).get("enum") if isinstance((declared or {}).get(key), dict) else None
+        if enum is not None and expected not in enum:
+            raise MacroExpandError(
+                COD_WHEN_INVALIDO, "ERRO",
+                f"when {key}={expected!r} nunca casa: valores válidos {enum}")
         if resolved_params[key] != expected:
             return False
     return True
+
+
+def _compor_anchor(pai: dict | None, filho: dict | None) -> dict | None:
+    """Compõe o `at` do pai com o do atômico do sub-macro: offsets somam, a dur própria vence, a do pai é herdada."""
+    if not pai:
+        return filho
+    if not filho:
+        return dict(pai)
+    off_p, off_f = pai.get("offset_s") or 0, filho.get("offset_s") or 0
+    soma = off_p + off_f if all(isinstance(x, (int, float)) for x in (off_p, off_f)) else off_f
+    dur = filho.get("dur") if filho.get("dur") is not None else pai.get("dur")
+    return {"anchor": pai.get("anchor") or filho.get("anchor"), "offset_s": soma, "dur": dur}
 
 
 def expand(
@@ -160,10 +224,15 @@ def expand(
             continue
         if "default" in pdef:
             resolved_params[pname] = pdef["default"]
+    # --- Params do chamador contra o schema do macro: erro claro com código, nunca descarte silencioso ---
+    achados_params = validar_params_macro(mid, declared, params or {})
+    invalidos = [a for a in achados_params if not a.get("obrigatorio_ausente")]
+    if invalidos:
+        return [], invalidos
     resolved_params.update(params or {})
 
     atomicos: list[Effect] = []
-    findings: list[dict] = []
+    findings: list[dict] = list(achados_params)        # só sobram os "obrigatório ausente"
 
     children = macro_effect.get("children", []) or []
     if not isinstance(children, list):
@@ -183,7 +252,7 @@ def expand(
 
         # --- when: condição de igualdade (todos os pares devem bater) ---
         try:
-            incluir = _check_when(child.get("when"), resolved_params)
+            incluir = _check_when(child.get("when"), resolved_params, declared)
         except MacroExpandError as e:
             findings.append({
                 "nivel": e.nivel, "codigo": e.codigo, "campo": "children.when",
@@ -336,6 +405,8 @@ def expand(
                 _instance=instance,
             )
             findings.extend(sub_findings)
+            for sa in sub_atomicos:           # o `at` do pai (âncora/offset/dur) vale para tudo que o sub-macro expandiu
+                sa.anchor = _compor_anchor(anchor, sa.anchor)
             atomicos.extend(sub_atomicos)
         else:
             atomicos.append(Effect(
