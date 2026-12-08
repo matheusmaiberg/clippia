@@ -24,6 +24,7 @@ from core.contracts import part_indices
 from core.paths import PROJECT_ROOT
 from core.settings import load as settings
 from core import prompt_store
+from core.cliplayout import clip_dir, parse_clip_ref
 
 from factories.edit import cards as cards_mod
 from core import compliance
@@ -554,12 +555,17 @@ def _moment_matches(c, m: dict, cid: str) -> bool:
     from core.atomicio import read_json
     from factories.eval import metrics
     from factories.edit import render as RD
+    from core.cliplayout import clip_dir, parse_clip_ref
     
     # Tenta ler o clip.json existente para comparar
-    clip_dir = c.cortes / cid
+    try:
+        cr = parse_clip_ref(c.root, cid)
+    except SystemExit:
+        return False
+    clip_folder = clip_dir(c, cr.folder.name)
     for meta_name in (RD.next_clip_id.__self__.naming.clipes["metadados"] if hasattr(RD.next_clip_id, '__self__') else "_fontes",
                       settings().naming.clipes["metadados"]):
-        spec_path = clip_dir / meta_name / "clip.json"
+        spec_path = clip_folder / meta_name / "clip.json"
         if spec_path.exists():
             try:
                 spec = read_json(spec_path)
@@ -754,7 +760,13 @@ def run(ctx: Ctx) -> dict:
         cid = segment_id(ctx.c, cand["moment"], taken, ctx.run_dir / "creator_ids.json", cand["id"])
         taken.add(cid)
         spec = draft_spec(ctx, cand, pk, env, cid)
-        spec_path = ctx.c.cortes / cid / settings().naming.clipes["metadados"] / "clip-ai-draft.json"
+        try:
+            cr = parse_clip_ref(ctx.c.root, cid)
+        except SystemExit as e:
+            raise SystemExit(f"{cid}: {e}")
+        clip_folder = clip_dir(ctx.c, cr.folder.name)
+        from core.cliplayout import artifact
+        spec_path = artifact(clip_folder, cid, "", "clip-ai-draft.json")
         write_json(spec_path, spec, indent=1)
         pf = preflight_cli(ctx.c, spec_path)
         pf["preflight_md"] = _rel(ctx, pf["preflight_md"])

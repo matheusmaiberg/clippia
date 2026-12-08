@@ -18,6 +18,7 @@ from core.atomicio import read_json, write_json, write_text
 from core.hashing import sha1_json
 from core.paths import PROJECT_ROOT, Campaign
 from core.settings import load as settings
+from core.cliplayout import clip_dir, parse_clip_ref, version_dir
 
 ADV = "podcasts/split/papel"
 
@@ -25,7 +26,12 @@ ADV = "podcasts/split/papel"
 # ---------------------------------------------------------------- utilitários
 def fontes(c: Campaign, cid: str) -> Path:
     """Única pasta de metadados do clipe: <campanha>/cortes/<id>/<metadados> (settings/naming.yaml)."""
-    return c.cortes / cid / settings().naming.clipes["metadados"]
+    try:
+        cr = parse_clip_ref(c.root, cid)
+    except SystemExit as e:
+        raise SystemExit(f"{cid}: {e}")
+    clip_folder = clip_dir(c, cr.folder.name)
+    return version_dir(clip_folder, "")  # _fontes/ para legado, _fontes/<v>/ para novo
 
 
 def find_draft(c: Campaign, cid: str) -> Path:
@@ -117,16 +123,28 @@ def render(c: Campaign, spec: Path, recipe: str, version: str, cid: str) -> dict
     t0 = time.perf_counter()
     p = app_cmd("render", "--campaign", c.name, "--spec", str(spec), "--recipe", recipe, "--version", version, timeout=5400)
     from core.naming import output_stem
+    from core.cliplayout import clip_dir, artifact
+    try:
+        cr = parse_clip_ref(c.root, cid)
+    except SystemExit as e:
+        return {"ok": False, "falha": str(e)}
+    clip_folder = clip_dir(c, cr.folder.name)
     rn = output_stem(recipe, version)
-    mp4 = c.cortes / cid / f"{rn}.mp4"
+    mp4 = artifact(clip_folder, cid, version, f"{rn}.mp4")
     ok = p.returncode == 0 and mp4.exists()
-    return {"ok": ok, "rn": rn, "mp4": str(mp4) if ok else None, "md": str(mp4.with_suffix(".md")) if ok and mp4.with_suffix(".md").exists() else None,
+    return {"ok": ok, "rn": rn, "mp4": str(mp4) if ok else None, "md": str(artifact(clip_folder, cid, version, f"{rn}.md")) if ok and artifact(clip_folder, cid, version, f"{rn}.md").exists() else None,
             "wall_s": round(time.perf_counter() - t0, 1), "falha": "" if ok else ((p.stderr or "") + (p.stdout or ""))[-600:]}
 
 
 def score(c: Campaign, cid: str, rn: str) -> dict:
     p = app_cmd("clip-score", "--campaign", c.name, "--clip", cid, "--recipe", rn, timeout=900)
-    f = fontes(c, cid) / f"{rn}.score.json"
+    from core.cliplayout import parse_clip_ref, artifact
+    try:
+        cr = parse_clip_ref(c.root, cid)
+    except SystemExit as e:
+        return {"ok": False, "falha": str(e)}
+    clip_folder = clip_dir(c, cr.folder.name)
+    f = artifact(clip_folder, cid, "", f"{rn}.score.json")
     if p.returncode != 0 or not f.exists():
         return {"ok": False, "falha": ((p.stderr or "") + (p.stdout or ""))[-400:]}
     d = read_json(f)
@@ -183,8 +201,14 @@ def make_one(c: Campaign, ctx, client, item: dict, a, run: Path, log=print) -> d
     if not a.render:
         return _finish(res, st, stf, client, r0)
     from core.naming import output_stem
+    from core.cliplayout import clip_dir, artifact, parse_clip_ref
     rn_ = output_stem(recipe, version)
-    mp4 = c.cortes / cid / f"{rn_}.mp4"
+    try:
+        cr = parse_clip_ref(c.root, cid)
+    except SystemExit as e:
+        return _finish({"...": res, "falha": str(e)}, st, stf, client, r0)
+    clip_folder = clip_dir(c, cr.folder.name)
+    mp4 = artifact(clip_folder, cid, version, f"{rn_}.mp4")
     if "render" in st["steps"] and st["steps"]["render"].get("ok") and mp4.exists():
         rd = {**st["steps"]["render"], "cache": True}
     else:
@@ -327,12 +351,13 @@ def pick_spec(c: Campaign, cid: str) -> Path:
 def next_letter(c: Campaign, cid: str, rn: str) -> str:
     """Próxima versão livre no stem real de output (`output_stem`), não no nome cravado da receita."""
     from core.naming import output_stem
-    stem = output_stem(rn, "x").removesuffix("-x")
-    used = {m.group(1) for p in (c.cortes / cid).glob(f"{stem}-*.mp4") if (m := re.fullmatch(rf"{re.escape(stem)}-([a-z])", p.stem))}
-    for ch in "abcdefghijklmnopqrstuvwxyz":
-        if ch not in used:
-            return ch
-    raise SystemExit(f"{cid}: sem letra livre para {stem}")
+    from core.cliplayout import clip_dir, parse_clip_ref, next_version
+    try:
+        cr = parse_clip_ref(c.root, cid)
+    except SystemExit as e:
+        raise SystemExit(f"{cid}: {e}")
+    clip_folder = clip_dir(c, cr.folder.name)
+    return next_version(clip_folder, rn)
 
 
 def contact_sheet(mp4: Path, out: Path) -> bool:
@@ -443,18 +468,25 @@ def mass_one(c: Campaign, ctx, client, catalog, cid: str, a, run: Path, log=prin
                 res["motivos"].append(f"interlúdios: {type(e).__name__}: {str(e)[:250]}")
             save()
     # ---- 3) post.md (uma vez por clipe)
-    pm = c.cortes / cid / "post.md"
-    if list(fontes(c, cid).glob("*.post.json")) and pm.exists() and pm.stat().st_size > 0:      # o render grava um post.md básico; o do swarm-post tem o .post.json ao lado
-        res["post"] = {"md": str(pm), "ja_existia": True}
-    elif a.post and any(x.get("mp4") for x in sd.values()):
-        try:
-            io = sd["standard-interludes"]
-            sname = Path(io["spec"]).stem if io.get("mp4") and io.get("spec") else spec.stem
-            pk = postpack.run(c, cid, sname, False, client, catalog, run, "episodio", log)
-            res["post"] = {"md": pk["md"], "requisicoes": pk["requisicoes_nesta_execucao"]}
-        except BaseException as e:
-            res["post"] = {"falhou": f"{type(e).__name__}: {str(e)[:250]}"}
-            res["motivos"].append(f"post: {res['post']['falhou']}")
+    from core.cliplayout import clip_dir, artifact, parse_clip_ref
+    try:
+        cr = parse_clip_ref(c.root, cid)
+    except SystemExit as e:
+        res["post"] = {"falhou": str(e)}
+    else:
+        clip_folder = clip_dir(c, cr.folder.name)
+        pm = artifact(clip_folder, cid, "", "post.md")
+        if list(fontes(c, cid).glob("*.post.json")) and pm.exists() and pm.stat().st_size > 0:      # o render grava um post.md básico; o do swarm-post tem o .post.json ao lado
+            res["post"] = {"md": str(pm), "ja_existia": True}
+        elif a.post and any(x.get("mp4") for x in sd.values()):
+            try:
+                io = sd["standard-interludes"]
+                sname = Path(io["spec"]).stem if io.get("mp4") and io.get("spec") else spec.stem
+                pk = postpack.run(c, cid, sname, False, client, catalog, run, "episodio", log)
+                res["post"] = {"md": pk["md"], "requisicoes": pk["requisicoes_nesta_execucao"]}
+            except BaseException as e:
+                res["post"] = {"falhou": f"{type(e).__name__}: {str(e)[:250]}"}
+                res["motivos"].append(f"post: {res['post']['falhou']}")
     # ---- 4) sheet 5x2
     mp4 = sd["standard-interludes"].get("mp4") or sd["standard"].get("mp4")
     if mp4 and Path(mp4).exists():

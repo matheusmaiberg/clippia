@@ -101,8 +101,9 @@ def verify_loudness(mp4: Path, ln: dict, tol_lufs: float = 0.3) -> dict:
 def next_clip_id(c: Campaign) -> str:
     """Próximo id livre: C01, C02, ... O id é do SEGMENTO (o mesmo do julgamento cego) e vira a pasta cuts/C##; o nome descritivo fica no
     clip.json. Considera pastas em cuts/ e ids já usados em runs/blind_*/chave.json, para nunca colidir."""
-    import json, re
-    nums = [int(m.group(1)) for d in c.cortes.glob("C*") if d.is_dir() and (m := re.fullmatch(r"C(\d+)", d.name))]
+    import json
+    from core.cliplayout import scan_clips
+    nums = [cr.number for cr in scan_clips(c.root)]
     for k in (c.runs).glob("blind_*/chave.json"):
         nums += [int(i[1:]) for i in json.loads(k.read_text(encoding="utf-8"))["itens"] if re.fullmatch(r"C\d+", i)]
     return f"C{max(nums, default=0) + 1:02d}"

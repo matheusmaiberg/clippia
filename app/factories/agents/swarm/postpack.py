@@ -14,6 +14,7 @@ from pathlib import Path
 from core import campaign_cfg
 from core.atomicio import read_json, write_json, write_text
 from core.paths import Campaign
+from core.cliplayout import clip_dir, parse_clip_ref, artifact
 
 from . import make
 from .agentes import creator, episode_map, seo
@@ -75,10 +76,16 @@ def clean(raw: dict, env: PostEnv, ev: set[str]) -> dict:
 
 
 def _mp4_stem(c: Campaign, cid: str, spec: dict) -> str:
+    from core.cliplayout import clip_dir, parse_clip_ref
+    try:
+        cr = parse_clip_ref(c.root, cid)
+    except SystemExit:
+        return str(spec.get("recipe", "clip")).split("/")[-1]
+    clip_folder = clip_dir(c, cr.folder.name)
     rn = str(spec.get("recipe", "clip")).split("/")[-1]
-    mp4s = sorted((c.cortes / cid).glob(f"{rn}*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+    mp4s = sorted(clip_folder.glob(f"{rn}*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not mp4s:                                                  # sem MP4 da receita do rascunho: o MP4 mais recente do clipe (ex.: advanced-papel-a)
-        mp4s = sorted((c.cortes / cid).glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+        mp4s = sorted(clip_folder.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
     return mp4s[0].stem if mp4s else rn
 
 
@@ -126,8 +133,14 @@ def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run
                "cta_question": pk.get("cta_question") or spec.get("cta_question", "")}
     rname = _mp4_stem(c, cid, spec)
     from core.policy import FilePolicy
+    from core.cliplayout import clip_dir, artifact, parse_clip_ref
     md = post.make_md(md_spec, recipe, rname, env.tl.final_dur, env.segs, policy=FilePolicy().load(env.c))
-    md_path = c.cortes / cid / "post.md"                 # gerado UMA vez por clipe (SEO); o render não sobrescreve
+    try:
+        cr = parse_clip_ref(c.root, cid)
+    except SystemExit as e:
+        raise SystemExit(f"{cid}: {e}")
+    clip_folder = clip_dir(c, cr.folder.name)
+    md_path = artifact(clip_folder, cid, "", "post.md")  # gerado UMA vez por clipe (SEO); o render não sobrescreve
     write_text(md_path, md)
     pk["md"], pk["pacote"] = str(md_path), str(side)
     pk["requisicoes_nesta_execucao"] = client.budget.session - req0

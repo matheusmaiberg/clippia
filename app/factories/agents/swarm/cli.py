@@ -21,6 +21,7 @@ from core import cliargs
 from core.paths import Campaign
 from core.policy import FilePolicy, resolve_t_min
 from core import sources
+from core.cliplayout import clip_dir, parse_clip_ref
 
 # Exit codes granulares (REQ-EXT-01, REQ-EXT-02)
 EXIT_OK = 0
@@ -249,7 +250,16 @@ def cmd_visual(a) -> None:
         raise SystemExit(exit_code)
     
     episode = _episodio_efetivo(c, a)
-    mp4 = Path(a.video) if a.video else c.cortes / "C14" / "standard-interludes-b.mp4"
+    if a.video:
+        mp4 = Path(a.video)
+    else:
+        # Fallback para teste: tenta encontrar um MP4 via cliplayout
+        try:
+            cr = parse_clip_ref(c.root, "C14")
+            clip_folder = clip_dir(c, cr.folder.name)
+            mp4 = clip_folder / "standard-interludes-b.mp4"
+        except SystemExit:
+            mp4 = Path("C14") / "standard-interludes-b.mp4"  # mantém erro original se não existir
     if not mp4.exists():
         raise SystemExit(f"MP4 não existe: {mp4} (a conferência visual só roda sobre um clipe JÁ renderizado)")
     run = runner.find_run(c, a.run)

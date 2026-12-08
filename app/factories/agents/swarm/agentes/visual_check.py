@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .common import Ctx
 from core import log as clog
+from core.cliplayout import clip_dir, parse_clip_ref
 
 VERSION = "1"
 PROMPTS = ["visual_check"]
@@ -77,6 +78,7 @@ def check_video(ctx: Ctx, mp4: Path, n: int = 10) -> dict:
 def run(ctx: Ctx) -> dict:
     import time
     from core import log as clog
+    from core.cliplayout import clip_dir, parse_clip_ref
     clog.step("iniciando visual_check")
     t0 = time.perf_counter()
     crt = ctx.inputs["creator"]
@@ -87,7 +89,11 @@ def run(ctx: Ctx) -> dict:
     
     vids = []
     for d in crt.get("drafts", []):
-        folder = ctx.c.cortes / d["segment_id"]
+        try:
+            cr = parse_clip_ref(ctx.c.root, d["segment_id"])
+        except SystemExit:
+            continue
+        folder = clip_dir(ctx.c, cr.folder.name)
         mp4s = sorted(folder.glob("interlude-*.mp4"), key=lambda p: p.stat().st_mtime)
         if mp4s:
             vids.append((d["id"], mp4s[-1]))
