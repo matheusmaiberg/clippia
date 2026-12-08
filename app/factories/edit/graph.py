@@ -275,35 +275,135 @@ def _split_layout(recipe: dict, tl: Timeline, cx: str, cy: str, photos: list[dic
     return fg, inputs
 
 
-def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: str) -> tuple[list[str], list[list[str]], str]:
+def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: str,
+                 assets: AssetView = AssetView()) -> tuple[list[str], list[list[str]], str]:
     """B-roll: trechos de vídeo externo em TELA CHEIA por cima do podcast (o áudio do podcast segue; o áudio do B-roll é descartado).
-    Tempos `start`/`end` são do vídeo FINAL; `src_start` é o ponto de entrada no arquivo. Fica abaixo de marca d'água, legenda e hook. `recipe.broll.in_s` > 0 faz o B-roll deslizar para dentro (swoosh: ver `resolve_extras`)."""
+    Tempos `start`/`end` são do vídeo FINAL; `src_start` é o ponto de entrada no arquivo. Fica abaixo de marca d'água, legenda e hook.
+    Usa o efeito video.broll.fullscreen via Registry; fallback para a cadeia inline se o efeito não for descoberto.
+    """
     cv, speed = recipe["canvas"], tl.speed
-    W, H, fps = cv["w"], cv["h"], cv["fps"]
+    W, H = cv["w"], cv["h"]
     fg: list[str] = []
-    inputs: list[list[str]] = []
+
+    reg = Registry.discover()
+    broll_effect = reg.get("video.broll.fullscreen")
+
+    # Contexto do efeito (slot V20, domínio pre; tempos start/end já em final)
+    broll_fmt_map = {
+        "asset": "g",
+        "src_start": ".3f",
+        "start": ".4f",
+        "end": ".4f",
+        "in_s": ".4f",
+        "in_curve": "g",
+        "blur_sigma": "g",
+        "settle_scale": ".4f",
+        "settle_s": ".4f",
+        "alpha_in_s": ".4f",
+    }
+    broll_ctx = EffectContext(
+        canvas={"w": W, "h": H, "fps": FPS_OUT / speed, "source_w": cv.get("source_w", W)},
+        tl=tl,
+        domain="pre",
+        label="V20",
+        inputs={},
+        upstream={},
+        host_exprs={},
+        fmt=Fmt(fmt_map=broll_fmt_map),
+        assets=assets,
+    )
+
+    broll_inputs: list[list[str]] = []
+    br = recipe.get("broll", {})
     for k, b in enumerate(broll):
-        s, e = b["start"] * speed, b["end"] * speed
-        inputs.append(["-ss", f"{b['src_start']:.3f}", "-t", f"{e - s + 0.3:.3f}", "-i", b["file"]])
-        br = recipe.get("broll", {})
-        T = float(br.get("in_s", 0.0)) * speed                              # entrada: desliza da direita; 0 = corte seco
-        curve = int(br.get("in_curve", 2))                                  # expoente do ease-out (2 = quadrático histórico; 3 = cúbico, mais suave)
-        sigma, settle, ain = float(br.get("blur_sigma", 0)), float(br.get("settle_scale", 1.0)), float(br.get("alpha_in_s", 0)) * speed
-        chain = f"[{b0 + k}:v]trim=duration={e - s:.4f},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1,fps={fps / speed:.6f},setpts=PTS-STARTPTS+{s:.4f}/TB"
-        if settle > 1.0:                                                    # assentamento: começa ampliado e converge para 1,0 (peso de câmera)
+        input_index = b0 + k
+        if broll_effect is not None:
+            s = b["start"] * speed          # domínio final (pós-speed)
+            e = b["end"] * speed            # domínio final (pós-speed)
+            T = float(br.get("in_s", 0.0)) * speed
+            curve = int(br.get("in_curve", 2))
+            sigma = float(br.get("blur_sigma", 0.0))
+            settle = float(br.get("settle_scale", 1.0))
+            ain = float(br.get("alpha_in_s", 0.0)) * speed
             Z = float(br.get("settle_s", 0.4)) * speed
-            chain += f",scale=w='trunc({W}*(1+{settle - 1:.4f}*pow(1-clip((t-{s:.4f})/{Z:.4f},0,1),3))/2)*2':h=-2:eval=frame:flags=bicubic,crop={W}:{H}"
-        if T > 0 and (sigma > 0 or ain > 0):
-            chain += ",format=yuva420p"
-            if sigma > 0:                                                   # rastro horizontal só durante o deslize (sem custo depois)
-                chain += f",gblur=sigma={sigma:g}:sigmaV=0:steps=2:enable='between(t,{s:.4f},{s + 0.6 * T:.4f})'"
+
+            params: dict = {
+                "asset": b["file"],
+                "src_start": float(b["src_start"]),
+                "start": s,
+                "end": e,
+            }
+            if T > 0:
+                params["in_s"] = T
+                params["in_curve"] = curve
+            if sigma > 0:
+                params["blur_sigma"] = sigma
+            if settle > 1.0:
+                params["settle_scale"] = settle
+                params["settle_s"] = Z
             if ain > 0:
-                chain += f",fade=t=in:st={s:.4f}:d={ain:.4f}:alpha=1"
-        fg.append(chain + f"[br{k}]")
-        x = f"W*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),{curve})" if T > 0 else "0"
-        fg.append(f"[{last}][br{k}]overlay=x='{x}':y=0:enable='between(t,{s:.4f},{e:.4f})':eof_action=pass:format=auto[bo{k}]")
-        last = f"bo{k}"
-    return fg, inputs, last
+                params["alpha_in_s"] = ain
+
+            fx_out = broll_effect.build(params, broll_ctx)
+            if fx_out.findings:
+                for f in fx_out.findings:
+                    if f.get("nivel") == "ERRO":
+                        raise SystemExit(f"broll.fullscreen effect build failed: {f.get('msg')}")
+            if len(fx_out.filters) >= 2:
+                fg.append(f"[{input_index}:v]{fx_out.filters[0]}[br{k}]")
+                fg.append(f"[{last}][br{k}]{fx_out.filters[1]}[bo{k}]")
+            else:
+                chain, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k)
+                fg.append(chain)
+                broll_inputs += bi
+                last = f"bo{k}"
+                continue
+            last = f"bo{k}"
+            broll_inputs += fx_out.inputs
+            # Atualizar inputs do ctx para o próximo B-roll conhecer seu índice no array de -i
+            broll_ctx = EffectContext(
+                canvas=broll_ctx.canvas,
+                tl=broll_ctx.tl,
+                domain=broll_ctx.domain,
+                label=broll_ctx.label,
+                inputs={i: v for i, v in enumerate(list(broll_ctx.inputs.values()) + fx_out.inputs)},
+                upstream=broll_ctx.upstream,
+                host_exprs=broll_ctx.host_exprs,
+                fmt=broll_ctx.fmt,
+                assets=broll_ctx.assets,
+            )
+        else:
+            chain, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k)
+            fg.append(chain)
+            broll_inputs += bi
+            last = f"bo{k}"
+    return fg, broll_inputs, last
+
+
+def _broll_inline(recipe: dict, tl: Timeline, b: dict, input_index: int, W: int, H: int,
+                  speed: float, fps_out: int, br: dict, last: str, k: int) -> tuple[str, list[list[str]]]:
+    """Cadeia inline do B-roll (fallback quando o efeito Registry não está disponível).
+    Retorna a linha de filtro e a entrada -i, sem tocar na lista global de inputs.
+    """
+    s, e = b["start"] * speed, b["end"] * speed
+    bi = [["-ss", f"{b['src_start']:.3f}", "-t", f"{e - s + 0.3:.3f}", "-i", b["file"]]]
+    T = float(br.get("in_s", 0.0)) * speed
+    curve = int(br.get("in_curve", 2))
+    sigma, settle, ain = float(br.get("blur_sigma", 0)), float(br.get("settle_scale", 1.0)), float(br.get("alpha_in_s", 0)) * speed
+    chain = f"[{input_index}:v]trim=duration={e - s:.4f},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1,fps={fps_out / speed:.6f},setpts=PTS-STARTPTS+{s:.4f}/TB"
+    if settle > 1.0:
+        Z = float(br.get("settle_s", 0.4)) * speed
+        chain += f",scale=w='trunc({W}*(1+{settle - 1:.4f}*pow(1-clip((t-{s:.4f})/{Z:.4f},0,1),3))/2)*2':h=-2:eval=frame:flags=bicubic,crop={W}:{H}"
+    if T > 0 and (sigma > 0 or ain > 0):
+        chain += ",format=yuva420p"
+        if sigma > 0:
+            chain += f",gblur=sigma={sigma:g}:sigmaV=0:steps=2:enable='between(t,{s:.4f},{s + 0.6 * T:.4f})'"
+        if ain > 0:
+            chain += f",fade=t=in:st={s:.4f}:d={ain:.4f}:alpha=1"
+    chain += f"[br{k}]"
+    x = f"W*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),{curve})" if T > 0 else "0"
+    chain += f"[{last}][br{k}]overlay=x='{x}':y=0:enable='between(t,{s:.4f},{e:.4f})':eof_action=pass:format=auto[bo{k}]"
+    return chain, bi
 
 
 def _seg_audio_line(i: int, L: float, au: dict) -> str:
@@ -569,7 +669,8 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
     if broll:
         if layout != "standard":
             raise SystemExit("B-roll em tela cheia só no layout standard")
-        b_fg, broll_inputs, last = _broll_layer(recipe, tl, broll, b0, last)
+        broll_assets = AssetView(paths={b["file"]: Path(b["file"]) for b in broll}, sha1s={})
+        b_fg, broll_inputs, last = _broll_layer(recipe, tl, broll, b0, last, assets=broll_assets)
         fg += b_fg
     ov_i = b0 + len(broll)
     if overlay:                                           # camada HyperFrames (webm com alfa, 30 fps no tempo FINAL): [bg] vira 30/speed fps na linha pré-aceleração
