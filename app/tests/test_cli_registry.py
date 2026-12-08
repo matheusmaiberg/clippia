@@ -20,7 +20,10 @@ COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind
                     "swarm-run", "swarm-status", "swarm-approve", "swarm-visual", "swarm-benchmark", "swarm-visual-plan", "swarm-make", "swarm-post", "swarm-interludes", "swarm-doctor",
                     "doctor", "status", "runs", "clip-audit", "faces", "post-seo", "clip-rename", "cortes-migrate",
                     "campaign-tracking", "swarm",
-                    "list", "show", "validate-effect", "index", "explain-order", "eval-effect", "scan-sounds"}
+                    "list", "show", "validate-effect", "index", "explain-order", "eval-effect", "scan-sounds",
+                    "clip-review",
+                    # F9: camada de intencao e gatilhos por campanha
+                    "gatilhos-draft", "gatilhos-approve", "gatilhos-show", "swarm-fx", "eval-effects"}
 
 
 def doc(nome, comandos):
