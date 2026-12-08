@@ -1,0 +1,355 @@
+"""Porta única de caminhos de clipes.
+
+Centraliza TODO acesso a pastas de clipes. Fora deste módulo, zero `c.cortes /`
+e zero `re.fullmatch(r"C\\d+")`. O layout legado (`C01/`) continua funcionando;
+o novo (`001 Título/`) é lido e escrito por esta porta.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import re
+import warnings
+
+from core.paths import Campaign
+from core.settings import load as _settings
+
+
+@dataclass(frozen=True)
+class ClipRef:
+    campaign_root: Path      # raiz da campanha (<raiz>/<influenciador>/<campanha>/)
+    number: int              # 1, 2, 3...
+    title: str               # título limpo (sem prefixo, sem caracteres proibidos)
+    layout: str              # "novo" | "legado"
+    folder: Path             # pasta real do clipe (existente ou onde será criado)
+
+
+def parse_clip_ref(campaign_root: Path, ref: str) -> ClipRef:
+    """
+    Aceita: "C01", "c1", "1", "001", "001 Título", caminho absoluto da pasta,
+            pasta legada "C01".
+    Regras:
+    - 2 pastas com mesmo número = ERRO clipe_ambiguo
+    - Pasta sem prefixo numérico = ignorada com AVISO (não conta)
+    - "001 Título" e "001" resolvem para o mesmo número
+    - Gerador NUNCA emite hífen (layout novo = "001 Título")
+    """
+    s = _settings()
+    cortes_root = campaign_root / s.paths.pastas["cortes"]
+
+    # 1) Caminho absoluto ou relativo de pasta existente
+    p = Path(ref)
+    if p.is_absolute() or ("/" in ref or "\\" in ref):
+        if p.exists() and p.is_dir():
+            return _from_existing_folder(cortes_root, p)
+        # caminho que não existe ainda: tentar inferir número/título do último componente
+        nome = p.name
+    else:
+        nome = ref.strip()
+
+    # 2) Referência direta: C01, c1, 1, 001, "001 Título"
+    m = re.fullmatch(r"[Cc]?(\d{1,4})(?:\s+(.+))?$", nome)
+    if m:
+        number = int(m.group(1))
+        title = (m.group(2) or "").strip()
+        return _resolve_by_number(cortes_root, number, title)
+
+    # 3) Não reconhecido
+    raise SystemExit(f"referência de clipe inválida: {ref!r} (use C01, 1, 001, '001 Título' ou caminho da pasta)")
+
+
+def _from_existing_folder(cortes_root: Path, folder: Path) -> ClipRef:
+    """Constrói ClipRef a partir de uma pasta que já existe."""
+    folder = folder.resolve()
+    try:
+        folder.relative_to(cortes_root.resolve())
+    except ValueError:
+        raise SystemExit(f"pasta {folder} não está dentro de {cortes_root}")
+
+    layout = layout_of(folder)
+    if not layout:
+        raise SystemExit(f"pasta {folder.name} não é um clipe válido (padrão não reconhecido)")
+
+    # Extrair número do nome da pasta
+    m = re.match(r"^(?:C|0*)?(\d+)", folder.name)
+    if not m:
+        raise SystemExit(f"pasta {folder.name} não tem prefixo numérico válido")
+    number = int(m.group(1))
+
+    # Título: para layout novo, remove prefixo "NNN "; para legado, vazio
+    if layout == "novo":
+        title = folder.name[len(m.group(0)):].strip()
+    else:
+        title = ""
+
+    return ClipRef(
+        campaign_root=cortes_root.parent,
+        number=number,
+        title=title,
+        layout=layout,
+        folder=folder,
+    )
+
+
+def _resolve_by_number(cortes_root: Path, number: int, title_hint: str = "") -> ClipRef:
+    """Resolve número para pasta existente ou onde será criada."""
+    if not cortes_root.exists():
+        # Pasta de cortes não existe ainda: será criada no layout novo
+        folder_name_ = folder_name(number, title_hint)
+        return ClipRef(
+            campaign_root=cortes_root.parent,
+            number=number,
+            title=safe_title(title_hint) if title_hint else "",
+            layout="novo",
+            folder=cortes_root / folder_name_,
+        )
+
+    # Procurar pastas existentes com este número
+    matches = []
+    for d in cortes_root.iterdir():
+        if not d.is_dir():
+            continue
+        m = re.match(r"^(?:C|0*)?(\d+)", d.name)
+        if m and int(m.group(1)) == number:
+            matches.append(d)
+
+    if len(matches) == 1:
+        # Encontrou exatamente uma
+        return _from_existing_folder(cortes_root, matches[0])
+
+    if len(matches) >= 2:
+        # Ambiguidade: duas pastas com mesmo número
+        raise SystemExit(
+            f"clipe_ambiguo: {len(matches)} pastas com número {number:03d} em {cortes_root}: "
+            + ", ".join(d.name for d in matches)
+        )
+
+    # Nenhuma pasta com este número: criar nova no layout novo
+    folder_name_ = folder_name(number, title_hint)
+    return ClipRef(
+        campaign_root=cortes_root.parent,
+        number=number,
+        title=safe_title(title_hint) if title_hint else "",
+        layout="novo",
+        folder=cortes_root / folder_name_,
+    )
+
+
+def clip_dir(c: Campaign, ref: str) -> Path:
+    """Pasta do clipe (criada se layout novo e não existe)."""
+    cr = parse_clip_ref(c.root, ref)
+    if cr.layout == "novo":
+        cr.folder.mkdir(parents=True, exist_ok=True)
+    return cr.folder
+
+
+def layout_of(folder: Path) -> str:
+    """Retorna "novo" se pasta tem padrão NNN Título, "legado" se C##, "" se não é clipe."""
+    name = folder.name
+    # Novo: 3 dígitos + espaço + título (sem hífen)
+    if re.match(r"^\d{3} .+", name):
+        return "novo"
+    # Legado: C seguido de dígitos
+    if re.match(r"^C\d+$", name):
+        return "legado"
+    return ""
+
+
+def version_dir(clip_folder: Path, version: str) -> Path:
+    """_fontes/<v>/ para layout novo; _fontes/ para legado."""
+    layout = layout_of(clip_folder)
+    s = _settings()
+    metadados = s.naming.clipes["metadados"]
+    if layout == "novo":
+        v = (version or "").strip()
+        if not v:
+            v = "a"
+        return clip_folder / metadados / v
+    return clip_folder / metadados
+
+
+def artifact(clip_folder: Path, ref: str, version: str, name: str) -> Path:
+    """
+    Nomes fixos novos (layout novo):
+      <receita>.mp4, <receita>.md, post.md  -> raiz do clipe
+      clip.json, recipe.json, filter.txt, filter.final.txt, loudnorm.json,
+      loudnorm.measured.json, track.json, saida.json, preflight.md,
+      review.json, score.json  -> _fontes/<v>/
+    Nomes legados (<rn>.<ext>): mantidos para leitura.
+    """
+    layout = layout_of(clip_folder)
+    s = _settings()
+    metadados = s.naming.clipes["metadados"]
+
+    # Para layout novo: apenas MP4, MD e post.md na raiz
+    if layout == "novo":
+        if name.endswith(".mp4") or name.endswith(".md") or name == "post.md":
+            return clip_folder / name
+        # Demais vão em _fontes/<version>/
+        return version_dir(clip_folder, version) / name
+
+    # Layout legado: mp4/md na raiz, resto em _fontes/
+    if name.endswith(".mp4") or name.endswith(".md"):
+        return clip_folder / name
+    return clip_folder / metadados / name
+
+    # Layout legado: tudo em _fontes/ (ou raiz para mp4/md antigos)
+    if name.endswith(".mp4") or name.endswith(".md"):
+        return clip_folder / name
+    return clip_folder / metadados / name
+
+
+def next_version(clip_folder: Path, recipe_stem: str) -> str:
+    """Letra única por CLIPE (não por receita). Layout novo: a, b, c...; legado: mantém letra por receita para compat."""
+    layout = layout_of(clip_folder)
+    if layout == "novo":
+        # Procura todas as versões existentes no clipe (qualquer receita)
+        used = set()
+        for f in clip_folder.glob("*-*.mp4"):
+            m = re.fullmatch(r".+-([a-z])\.mp4", f.name)
+            if m:
+                used.add(m.group(1))
+        for f in clip_folder.glob("*-*.md"):
+            m = re.fullmatch(r".+-([a-z])\.md", f.name)
+            if m:
+                used.add(m.group(1))
+        for ch in "abcdefghijklmnopqrstuvwxyz":
+            if ch not in used:
+                return ch
+        # Fallback: v1, v2...
+        n = 1
+        while True:
+            if not any(f.name.endswith(f"-v{n}.mp4") or f.name.endswith(f"-v{n}.md") for f in clip_folder.glob("*-v*.mp4")):
+                return f"v{n}"
+            n += 1
+
+    # Legado: por stem da receita
+    used = set()
+    for f in clip_folder.glob(f"{recipe_stem}-*.mp4"):
+        m = re.fullmatch(rf"{re.escape(recipe_stem)}-([a-z0-9]+)\.mp4", f.name)
+        if m:
+            used.add(m.group(1))
+    for ch in "abcdefghijklmnopqrstuvwxyz":
+        if ch not in used:
+            return ch
+    n = 1
+    while True:
+        if f"{recipe_stem}-v{n}.mp4" not in [f.name for f in clip_folder.glob(f"{recipe_stem}-v*.mp4")]:
+            return f"v{n}"
+        n += 1
+
+
+def safe_title(raw: str) -> str:
+    """Título válido no Windows: ≤ 60 chars, sem <>:"/\\|?*, sem ponto/espaço final, reservados (CON, PRN...) -> _"""
+    if not raw:
+        return ""
+    # Remover caracteres proibidos no Windows
+    cleaned = re.sub(r'[<>:"|?*]', "", raw)
+    # Substituir barra e contrabarra por espaço
+    cleaned = cleaned.replace("/", " ").replace("\\", " ")
+    # Normalizar espaços
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    # Remover ponto e espaço no final
+    cleaned = cleaned.rstrip(". ")
+    # Nomes reservados do Windows
+    reserved = {"CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+                "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"}
+    upper = cleaned.upper()
+    if upper in reserved or any(upper.startswith(r + ".") for r in reserved):
+        cleaned = "_" + cleaned + "_"
+    # Truncar a 60 chars
+    if len(cleaned) > 60:
+        cleaned = cleaned[:60].rstrip()
+    return cleaned
+
+
+def folder_name(number: int, title: str) -> str:
+    """Formato novo: '{num:03d} {titulo}' (SEM hífen)."""
+    t = safe_title(title)
+    if not t:
+        return f"{number:03d}"
+    return f"{number:03d} {t}"
+
+
+def resolve_asset(campaign_root: Path, ref: str) -> Path:
+    """Resolve asset:<sha1[:12]> ou nome simples legado -> caminho real.
+    Ordem: episódio atual -> outros episódios da campanha -> biblioteca global (settings/paths.yaml roots.biblioteca).
+    """
+    s = _settings()
+    cortes_root = campaign_root / s.paths.pastas["cortes"]
+
+    # asset:<sha1[:12]>
+    if ref.startswith("asset:"):
+        sha = ref[6:].strip()
+        # Procurar em assets/ de todos os clipes da campanha
+        for clip_dir in cortes_root.glob("*"):
+            if not clip_dir.is_dir():
+                continue
+            assets_dir = clip_dir / s.naming.clipes["assets"]
+            for f in assets_dir.glob("*"):
+                if f.is_file() and (f.stem.startswith(sha) or sha in f.name):
+                    return f
+        # Biblioteca global
+        biblioteca = s.paths.roots.get("biblioteca")
+        if biblioteca:
+            for f in Path(biblioteca).rglob("*"):
+                if f.is_file() and (f.stem.startswith(sha) or sha in f.name):
+                    return f
+        raise SystemExit(f"asset {sha!r} não encontrado na campanha nem na biblioteca global")
+
+    # Nome simples legado: procurar em assets/ dos clipes
+    for clip_dir in cortes_root.glob("*"):
+        if not clip_dir.is_dir():
+            continue
+        assets_dir = clip_dir / s.naming.clipes["assets"]
+        for f in assets_dir.glob("*"):
+            if f.is_file() and (f.name == ref or f.stem == ref):
+                return f
+
+    # Biblioteca global
+    biblioteca = s.paths.roots.get("biblioteca")
+    if biblioteca:
+        for f in Path(biblioteca).rglob("*"):
+            if f.is_file() and (f.name == ref or f.stem == ref):
+                return f
+
+    raise SystemExit(f"asset {ref!r} não encontrado")
+
+
+def scan_clips(campaign_root: Path) -> list[ClipRef]:
+    """Varre cortes/ e retorna ClipRefs ordenados por número (ignora pastas sem prefixo numérico com aviso)."""
+    s = _settings()
+    cortes_root = campaign_root / s.paths.pastas["cortes"]
+    if not cortes_root.exists():
+        return []
+
+    clips = []
+    for d in sorted(cortes_root.iterdir()):
+        if not d.is_dir():
+            continue
+        layout = layout_of(d)
+        if not layout:
+            warnings.warn(f"pasta ignorada (sem prefixo numérico): {d.name}", UserWarning, stacklevel=2)
+            continue
+        clips.append(_from_existing_folder(cortes_root, d))
+
+    clips.sort(key=lambda c: c.number)
+    return clips
+
+
+def iter_clip_folders(campaign_root: Path, layout: str | None = None):
+    """Itera pastas de clipes, opcionalmente filtrando por layout ('novo' | 'legado')."""
+    s = _settings()
+    cortes_root = campaign_root / s.paths.pastas["cortes"]
+    if not cortes_root.exists():
+        return
+    for d in sorted(cortes_root.iterdir()):
+        if not d.is_dir():
+            continue
+        l = layout_of(d)
+        if layout and l != layout:
+            continue
+        if not l:
+            warnings.warn(f"pasta ignorada (sem prefixo numérico): {d.name}", UserWarning, stacklevel=2)
+            continue
+        yield _from_existing_folder(cortes_root, d)
