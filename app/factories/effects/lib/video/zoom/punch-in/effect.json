@@ -1,0 +1,43 @@
+{
+  "schema": "effect/1",
+  "id": "video.zoom.punch-in@1",
+  "version": "1.0.0",
+  "status": "lab",
+  "kind": "modifier",
+  "slot": "V10",
+  "domain": "pre",
+  "title": "Punch-in de câmera",
+  "description": "Aproximação rápida da câmera (zoom) na palavra de maior impacto para marcar a punchline, injetada no scale_factor do layout V10.",
+  "params": {
+    "at": {"type": "float", "minimum": 0, "x-tempo": "final", "x-set-by": "anchor", "x-fmt": ".4f", "description": "Instante do punch-in no domínio final (pós-speed), definido pela âncora"},
+    "amount": {"type": "float", "minimum": 0.04, "maximum": 0.25, "default": 0.12, "x-fmt": ".4f", "description": "Fator de aproximação (0.04-0.25)"},
+    "in_s": {"type": "float", "minimum": 0.03, "maximum": 0.3, "default": 0.08, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração da subida do zoom (domínio final)"},
+    "hold_s": {"type": "float", "minimum": 0.2, "maximum": 3.0, "default": 1.2, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração que o zoom se mantém (domínio final)"},
+    "out_s": {"type": "float", "minimum": 0, "maximum": 0.6, "default": 0.25, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração da descida do zoom (domínio final)"}
+  },
+  "anchor": {"type": "word", "lead_s": 0.0, "align": "start"},
+  "cardinality": {"min": 0, "max": 6},
+  "temporal": {"min_gap_s": 6.0, "max_per_min": 4, "guards": ["seam"], "overlap_with": {"video.zoom.punch-in": "erro"}},
+  "conflicts": [{"id": "video.broll.fullscreen", "regra": "sobreposicao_temporal", "nivel": "AVISO"}],
+  "requires": [{"recipe_layout": ["standard"], "nivel": "ERRO"}],
+  "host": {"family": "video.layout", "inject": "scale_factor", "combine": "multiply", "requires": ["video.layout"]},
+  "backends": {"ffmpeg": {"entry": "build.py:build"}},
+  "build": "factories.effects.lib.video.zoom.punch-in.build.build",
+  "cost": {"render": "none", "eval_frame": true, "extra_overlays": 0, "notes": "entra na mesma expressão de scale do layout standard"},
+  "compliance": {"screen_text_lang": "en", "brand_check": false, "campaign_scoped": false},
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Aproximar a câmera de repente na palavra de maior impacto para marcar a punchline.",
+    "llm_summary": "zoom rápido no rosto na palavra de impacto (punchline, revelação)",
+    "use_when": ["revelação ou número chocante dito em voz alta", "punchline de piada", "grito ou reação forte"],
+    "avoid_when": ["fala calma explicativa", "menos de 6 s depois de outro punch-in", "B-roll na tela no mesmo instante"],
+    "triggers": {"detectors": ["emphasis_word", "audio_peak", "number_shock"]},
+    "typical_dur_s": [0.8, 2.0],
+    "density": {"min_gap_s": 6.0, "max_per_min": 4},
+    "examples": [{"fala": "he paid me eleven million dollars", "ancora": "eleven", "decisao": "usar", "porque": "número chocante"}, {"fala": "and she just said no. NO!", "ancora": "NO", "decisao": "usar", "porque": "grito"}],
+    "counter_examples": [{"fala": "so the training starts at six", "decisao": "não usar", "porque": "informativo"}],
+    "risks": ["perder o rosto se o tracking estiver na borda", "excesso cansa"]
+  },
+  "legacy": {"recipe_path": "zoom.punch_in"},
+  "proof": {"params": {"at": 2.0, "amount": 0.12}, "timeline": {"segments": [[10.0, 14.0], [20.0, 26.0]], "speed": 1.15}}
+}

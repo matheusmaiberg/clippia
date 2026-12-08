@@ -1,0 +1,38 @@
+{
+  "schema": "effect/1",
+  "id": "macro.interlude.ducked@1",
+  "version": "1.0.0",
+  "status": "lab",
+  "kind": "macro",
+  "title": "Interlúdio com trilha abaixada",
+  "description": "Ilustra uma ideia com animação de motion de ~2 s por cima da fala contínua, abaixando a trilha para os sons da animação aparecerem.",
+  "params": {
+    "type": {"type": "string", "x-enum-from": "registry:motion.*", "description": "tipo do catálogo motion (escrito à mão ou template de IA aceito, interlude-template/1)"},
+    "type_params": {"type": "object", "description": "parâmetros do tipo motion escolhido"},
+    "dur_s": {"type": "float", "minimum": 1.4, "maximum": 2.5, "default": 2.0, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do interlúdio (1.4-2.5 s, domínio final)"},
+    "duck_db": {"type": "float", "minimum": -18, "maximum": -3, "default": -9, "x-fmt": "g", "description": "Abaixamento da trilha em dB durante o interlúdio"}
+  },
+  "anchor": {"type": "unit", "lead_s": 0.1, "align": "start"},
+  "children": [
+    {"use": "motion.$type@1", "bind": {"params": "$type_params"}, "at": {"anchor": "start", "offset_s": 0, "dur": "$dur_s"}},
+    {"use": "audio.music.duck-window@1", "bind": {"gain_db": "$duck_db"}, "params": {"attack_s": 0.15, "release_s": 0.3}, "at": {"anchor": "start", "offset_s": -0.1, "dur": "$dur_s"}}
+  ],
+  "requires": [{"slot": "A40.music", "regra": "presente", "nivel": "AVISO", "msg": "sem trilha, o duck nao faz nada"}],
+  "conflicts": [{"slot": "V30.overlay", "regra": "fonte_unica", "nivel": "ERRO", "codigo": "fx_overlay_duplo", "msg": "a receita ja tem overlay proprio (advanced/titulo); interludio no mesmo clipe e bloqueado (D14)"}],
+  "cost": {"render": "high", "eval_frame": false, "extra_overlays": 1, "notes": "HyperFrames ~90 s sem cache"},
+  "compliance": {"screen_text_lang": "en", "brand_check": true, "campaign_scoped": false},
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Ilustrar uma ideia com animacao de ~2 s por cima da fala contínua, abaixando a trilha para os sons da animacao aparecerem.",
+    "llm_summary": "interludio animado 1.4-2.5s numa ideia + trilha abaixa",
+    "use_when": ["número, lugar, citação ou lista que vira imagem", "troca de assunto que merece título"],
+    "avoid_when": ["no gancho ou no payoff", "mais de 30% do clipe coberto", "o rosto é o conteúdo"],
+    "triggers": {"detectors": ["number_with_unit", "place_name", "quote_literal", "topic_shift"]},
+    "typical_dur_s": [1.4, 2.5],
+    "density": {"min_gap_s": 3.0, "max_share": 0.30},
+    "examples": [{"fala": "I went from Brooklyn to Tokyo", "ancora": "u0233", "decisao": "usar map-hop", "porque": "dois lugares"}, {"fala": "four title fights in two years", "ancora": "u0301", "decisao": "usar stat-counter", "porque": "número com unidade"}],
+    "counter_examples": [{"fala": "and I just smiled", "decisao": "não usar", "porque": "o rosto é o conteúdo"}],
+    "risks": ["texto de tela fora do inglês", "marca bloqueada no rótulo", "cobrir o payoff"]
+  },
+  "proof": {"params": {"type": "stat-counter", "type_params": {"from": 1, "to": 4, "label": "ROUNDS WON"}}, "anchors": {"start": 3.0}, "timeline": {"segments": [[10.0, 14.0], [20.0, 26.0]], "speed": 1.15}}
+}

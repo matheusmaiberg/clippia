@@ -1,0 +1,44 @@
+{
+  "schema": "effect/1",
+  "id": "macro.broll.smooth@1",
+  "version": "1.0.0",
+  "status": "stable",
+  "kind": "macro",
+  "title": "B-roll com entrada suave",
+  "description": "B-roll tela cheia com entrada deslizante (+ whoosh opcional) e assentamento de escala: a forma padrão de mostrar a coisa nomeada sem corte seco.",
+  "params": {
+    "asset": {"type": "string", "x-asset": {"media": "video", "tipo": "broll"}, "description": "asset:<sha1[:12]> do manifesto do episódio; nome legado aceito pelo adaptador"},
+    "src_start": {"type": "float", "minimum": 0, "default": 0, "x-tempo": "asset", "x-fmt": ".3f", "description": "Ponto de entrada no arquivo do asset (domínio asset)"},
+    "dur_s": {"type": "float", "minimum": 1.2, "maximum": 2.0, "default": 2.0, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do B-roll no domínio final (1.2-2.0 s)"},
+    "entry": {"type": "string", "enum": ["slide", "cut"], "default": "slide", "description": "Tipo de entrada: 'slide' (deslizante) ou 'cut' (corte seco)"},
+    "exit": {"type": "string", "enum": ["cut", "fade"], "default": "cut", "description": "Tipo de saída: 'cut' (corte) ou 'fade' (fade to black)"},
+    "whoosh": {"type": "bool", "default": true, "description": "Disparar whoosh de áudio na entrada"},
+    "whoosh_sound": {"type": "string", "x-asset": {"media": "audio", "tipo": "som"}, "default": "thud", "description": "Som do whoosh (synth:nome ou asset:<id>)"}
+  },
+  "anchor": {"type": "word", "lead_s": 0.2, "align": "start"},
+  "children": [
+    {"use": "video.broll.fullscreen@1", "bind": {"asset": "$asset", "src_start": "$src_start"}, "at": {"anchor": "start", "offset_s": 0, "dur": "$dur_s"}},
+    {"use": "video.transition.slide-in@1", "when": {"entry": "slide"}, "host": "video.broll.fullscreen", "params": {"in_s": 0.12, "curve": 3, "blur_sigma": 28, "alpha_in_s": 0.06}},
+    {"use": "video.transition.settle@1", "when": {"entry": "slide"}, "host": "video.broll.fullscreen", "params": {"scale": 1.04, "settle_s": 0.4}},
+    {"use": "video.transition.fade-out@1", "when": {"exit": "fade"}, "host": "video.broll.fullscreen", "params": {"out_s": 0.15}},
+    {"use": "audio.sfx.cue@1", "when": {"whoosh": true}, "bind": {"sound": "$whoosh_sound"}, "params": {"volume_linear": 0.7}, "at": {"anchor": "start", "offset_s": -0.15}}
+  ],
+  "conflicts": [{"id": "macro.broll.smooth", "regra": "min_gap_s", "valor": 4.0, "nivel": "AVISO", "codigo": "broll_proximo"}],
+  "default_for": "video.broll.fullscreen",
+  "cost": {"render": "medium", "eval_frame": true, "extra_overlays": 1, "notes": "blur só durante 60% do deslize"},
+  "compliance": {"screen_text_lang": "en", "brand_check": false, "campaign_scoped": false},
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "B-roll com entrada deslizante e whoosh: a forma padrão de mostrar a coisa nomeada sem corte seco.",
+    "llm_summary": "B-roll com entrada suave + whoosh (padrao do simple/plus)",
+    "use_when": ["mesmos gatilhos de video.broll.fullscreen", "receita com entrada suave ligada"],
+    "avoid_when": ["mesmos de video.broll.fullscreen", "dois B-rolls a menos de 4 s"],
+    "triggers": {"detectors": ["lexicon:broll_eventos", "person_first_mention", "proper_noun_sequence"]},
+    "typical_dur_s": [1.2, 2.0],
+    "density": {"min_gap_s": 4.0, "max_per_min": 8},
+    "examples": [{"fala": "we did the weigh in at the MGM", "ancora": "weigh", "decisao": "usar", "porque": "evento filmável"}, {"fala": "I grew up in Phoenix", "ancora": "Phoenix", "decisao": "usar", "porque": "lugar concreto"}],
+    "counter_examples": [{"fala": "that changed my whole mindset", "decisao": "não usar", "porque": "abstrato"}],
+    "risks": ["whoosh em cima de palavra importante"]
+  },
+  "proof": {"params": {"asset": "asset:000000000001", "src_start": 5.0}, "anchors": {"start": 2.0}, "timeline": {"segments": [[10.0, 14.0], [20.0, 26.0]], "speed": 1.15}}
+}

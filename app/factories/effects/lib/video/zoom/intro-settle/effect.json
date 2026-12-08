@@ -1,0 +1,29 @@
+{
+  "schema": "effect/1",
+  "id": "video.zoom.intro-settle",
+  "version": {"major": 1, "minor": 0},
+  "status": "stable",
+  "kind": "modifier",
+  "slot": "V10",
+  "host": {"family": "video.layout", "inject": "scale_factor", "combine": "multiply"},
+  "backends": {"ffmpeg": {"entry": "build.py:build"}},
+  "params": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["amount", "duration_s"],
+    "properties": {
+      "amount": {"type": "number", "minimum": 0, "maximum": 0.5, "default": 0.1, "x-fmt": "g", "description": "Zoom-out inicial (0 = sem zoom)"},
+      "duration_s": {"type": "number", "minimum": 0, "maximum": 5, "default": 1.5, "x-tempo": "pre", "x-fmt": ".3f", "description": "Duração do zoom-out em segundos (domínio PRE)"},
+      "curve": {"type": "integer", "enum": [2], "default": 2, "description": "Curva de easing (2 = ease-out quad)"}
+    }
+  },
+  "cardinality": {"min": 0, "max": 1},
+  "requires": [{"recipe_layout": ["standard", "split", "split-video", "split-cards", "split-stage"], "nivel": "ERRO"}],
+  "conflicts": [],
+  "cost": {"render": "medium", "eval_frame": true, "extra_overlays": 0, "notes": "no split, amount>0 tira a otimização de recorte na fonte"},
+  "compliance": {"screen_text_lang": "en", "brand_check": false, "campaign_scoped": false},
+  "ai_selectable": false,
+  "semantics": {"intent": "Abrir o clipe com um leve zoom-out que assenta.", "llm_summary": "estilo da receita: zoom-out de abertura", "use_when": ["receita com abertura dinâmica"], "avoid_when": ["fonte vertical já apertada no rosto"]},
+  "legacy": {"recipe_path": "zoom", "map": {"amount": "amount", "duration_s": "duration"}},
+  "proof": {"params": {"amount": 0.1, "duration_s": 1.5}, "timeline": {"segments": [[10.0, 14.0], [20.0, 26.0]], "speed": 1.15}}
+}
