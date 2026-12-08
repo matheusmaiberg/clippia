@@ -1,0 +1,93 @@
+{
+  "schema": "effect/1",
+  "id": "V70.text-hook-two-line@1",
+  "version": "1.0.0",
+  "slot": "V70",
+  "domain": "pre",
+  "title": "Hook de Duas Linhas",
+  "description": "Hook (t\u00edtulo de chamada) com 2 linhas de texto, renderizado via ASS. Slot V70 (layer, owner=effects).",
+  "kind": "layer",
+  "params": {
+    "ass_file": {
+      "type": "path",
+      "x-tempo": "pre",
+      "description": "Caminho do arquivo .ass do hook (gerado a partir de line1/line2)"
+    },
+    "line1": {
+      "type": "string",
+      "description": "Primeira linha do hook (ingl\u00eas, \u2264 24 chars)"
+    },
+    "line2": {
+      "type": "string",
+      "description": "Segunda linha do hook (ingl\u00eas, \u2264 24 chars)"
+    },
+    "font": {
+      "type": "string",
+      "default": "Arial",
+      "description": "Fonte do hook"
+    },
+    "duration_s": {
+      "type": "float",
+      "minimum": 0,
+      "default": 2.6,
+      "x-tempo": "pre",
+      "x-fmt": ".2f",
+      "description": "Dura\u00e7\u00e3o do hook na tela (segundos, dom\u00ednio PRE)"
+    },
+    "bottom_y": {
+      "type": "float",
+      "minimum": 0,
+      "default": 400,
+      "x-fmt": ".0f",
+      "description": "Posi\u00e7\u00e3o Y inferior do hook"
+    }
+  },
+  "inputs": {},
+  "assets": [
+    {
+      "id": "ass_file",
+      "kind": "subtitle",
+      "required": true,
+      "description": "arquivo .ass do hook"
+    }
+  ],
+  "validation": {
+    "requires_layout": [
+      "standard",
+      "split",
+      "split-video",
+      "split-cards",
+      "split-stage"
+    ],
+    "conflicts_with": [],
+    "min_chain_rank": 70
+  },
+  "build": "factories.effects.lib.text.hook.two-line.build.build",
+  "cost": {
+    "render": "low",
+    "eval_frame": false,
+    "extra_overlays": 0,
+    "notes": "2 linhas de texto via ASS"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": false,
+    "campaign_scoped": false
+  },
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Hook de chamada com 2 linhas de texto.",
+    "llm_summary": "hook 2 linhas",
+    "use_when": [
+      "apresentar o tema do clipe"
+    ],
+    "avoid_when": []
+  },
+  "temporal": {
+    "max_dur_s": null,
+    "min_gap_s": null
+  },
+  "legacy": {
+    "recipe_path": "hook"
+  }
+}

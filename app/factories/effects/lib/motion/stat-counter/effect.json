@@ -1,0 +1,61 @@
+{
+  "schema": "effect/1",
+  "id": "motion.stat-counter@1",
+  "version": "1.0.0",
+  "slot": "V30",
+  "domain": "final",
+  "title": "Stat Counter",
+  "description": "Número grande que rola de `from` até `to` num bloco amarelo sobre folha rasgada. Interlúdio de motion via HyperFrames.",
+  "kind": "layer",
+  "params": {
+    "from": {"type": "int", "description": "Valor inicial do rolo (0-9999)"},
+    "to": {"type": "int", "description": "Valor final do rolo (o fato dito na fala)"},
+    "label": {"type": "string", "description": "Texto <= 24 (etiqueta em cima)"},
+    "unit": {"type": "string", "description": "Texto <= 14 (unidade embaixo, opcional)"},
+    "stamp": {"type": "string", "description": "Texto <= 14 (carimbo opcional no fim)"}
+  },
+  "inputs": {},
+  "assets": [],
+  "backends": {
+    "hyperframes": {"motion_type": "stat-counter"}
+  },
+  "validation": {
+    "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+    "conflicts_with": [],
+    "min_chain_rank": 30
+  },
+  "cost": {
+    "render": "high",
+    "eval_frame": false,
+    "extra_overlays": 1,
+    "notes": "HyperFrames ~90 s sem cache"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": true,
+    "campaign_scoped": false
+  },
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Contador grande que rola de um número a outro num bloco amarelo sobre papel rasgado.",
+    "llm_summary": "interlúdio animado ~2s: contador de números",
+    "use_when": ["fala cita um número que importa (idade, vitórias, dinheiro)", "salto numérico que conta uma história"],
+    "avoid_when": ["no gancho ou no payoff", "sem número relevante na fala"],
+    "triggers": {"detectors": ["number_shock", "number_with_unit"]},
+    "typical_dur_s": [1.4, 2.5],
+    "density": {"min_gap_s": 3.0, "max_share": 0.30},
+    "examples": [
+      {"fala": "four title fights in two years", "ancora": "four/two", "decisao": "usar", "porque": "número com unidade"},
+      {"fala": "I'm 54 years old", "ancora": "54", "decisao": "usar", "porque": "idade do lutador"}
+    ],
+    "counter_examples": [{"fala": "I think that matters", "decisao": "não usar", "porque": "sem número"}],
+    "risks": ["texto fora do inglês", "número sem contexto"]
+  },
+  "temporal": {
+    "min_gap_s": 3.0,
+    "max_dur_s": 2.5
+  },
+  "legacy": {
+    "recipe_path": "motion.stat_counter"
+  }
+}

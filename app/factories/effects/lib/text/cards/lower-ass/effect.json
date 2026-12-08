@@ -1,0 +1,85 @@
+{
+  "schema": "effect/1",
+  "id": "V70.text-cards-lower-ass@1",
+  "version": "1.0.0",
+  "slot": "V70",
+  "domain": "pre",
+  "title": "Cart\u00f5es Lower-Third (ASS)",
+  "description": "Cart\u00f5es de identifica\u00e7\u00e3o (lower-third) renderizados via ASS. Slot V70 (layer, owner=effects).",
+  "kind": "layer",
+  "params": {
+    "ass_file": {
+      "type": "path",
+      "x-tempo": "pre",
+      "description": "Caminho do arquivo .ass do cart\u00e3o"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "card",
+        "quote",
+        "counter"
+      ],
+      "default": "card",
+      "description": "Tipo do cart\u00e3o"
+    },
+    "eyebrow": {
+      "type": "string",
+      "default": "",
+      "description": "Etiqueta acima do t\u00edtulo"
+    },
+    "title": {
+      "type": "string",
+      "default": "",
+      "description": "T\u00edtulo do cart\u00e3o"
+    }
+  },
+  "inputs": {},
+  "assets": [
+    {
+      "id": "ass_file",
+      "kind": "subtitle",
+      "required": true,
+      "description": "arquivo .ass do cart\u00e3o"
+    }
+  ],
+  "validation": {
+    "requires_layout": [
+      "standard",
+      "split",
+      "split-video",
+      "split-cards",
+      "split-stage"
+    ],
+    "conflicts_with": [],
+    "min_chain_rank": 70
+  },
+  "build": "factories.effects.lib.text.cards.lower-ass.build.build",
+  "cost": {
+    "render": "low",
+    "eval_frame": false,
+    "extra_overlays": 0,
+    "notes": "filtro ass= para cart\u00f5es lower-third"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": false,
+    "campaign_scoped": false
+  },
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Cart\u00f5es lower-third via ASS.",
+    "llm_summary": "cart\u00f5es ASS",
+    "use_when": [
+      "identificar falantes ou t\u00f3picos"
+    ],
+    "avoid_when": []
+  },
+  "temporal": {
+    "max_dur_s": null,
+    "min_gap_s": null
+  },
+  "legacy": {
+    "recipe_path": "cards.lower_ass"
+  }
+}

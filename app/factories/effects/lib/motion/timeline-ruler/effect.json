@@ -1,0 +1,63 @@
+{
+  "schema": "effect/1",
+  "id": "motion.timeline-ruler@1",
+  "version": "1.0.0",
+  "slot": "V30",
+  "domain": "final",
+  "title": "Timeline Ruler",
+  "description": "Régua/linha do tempo parametrizada com marcador que desliza. Interlúdio de motion via HyperFrames.",
+  "kind": "layer",
+  "params": {
+    "from": {"type": "int", "description": "Início da régua"},
+    "to": {"type": "int", "description": "Fim da régua (to - from entre 4 e 400)"},
+    "start": {"type": "int", "description": "Opcional: onde o marcador sai (padrão from)"},
+    "end": {"type": "int", "description": "Opcional: onde o marcador para (padrão to)"},
+    "marks": {"type": "string", "description": "Lista de até 4 {at: int, label: texto <= 12}"},
+    "label": {"type": "string", "description": "Texto <= 24 (título)"},
+    "stamp": {"type": "string", "description": "Texto <= 12 (carimbo opcional no ponto final)"}
+  },
+  "inputs": {},
+  "assets": [],
+  "backends": {
+    "hyperframes": {"motion_type": "timeline-ruler"}
+  },
+  "validation": {
+    "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+    "conflicts_with": [],
+    "min_chain_rank": 30
+  },
+  "cost": {
+    "render": "high",
+    "eval_frame": false,
+    "extra_overlays": 1,
+    "notes": "HyperFrames ~90 s sem cache"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": true,
+    "campaign_scoped": false
+  },
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Linha do tempo em régua de papel com marcador amarelo que desliza de um ponto a outro.",
+    "llm_summary": "interlúdio animado ~2s: linha do tempo",
+    "use_when": ["fala compara dois momentos no tempo", "idade ou ano de antes vs agora"],
+    "avoid_when": ["no gancho ou no payoff", "sem comparação temporal na fala"],
+    "triggers": {"detectors": ["number_with_unit", "topic_shift"]},
+    "typical_dur_s": [1.5, 2.5],
+    "density": {"min_gap_s": 3.0, "max_share": 0.30},
+    "examples": [
+      {"fala": "from 1997 to 2026", "ancora": "1997/2026", "decisao": "usar", "porque": "dois momentos no tempo"},
+      {"fala": "I was 18, now I'm 54", "ancora": "18/54", "decisao": "usar", "porque": "idade de antes vs agora"}
+    ],
+    "counter_examples": [{"fala": "I think that matters", "decisao": "não usar", "porque": "sem comparação temporal"}],
+    "risks": ["texto fora do inglês", "escala muito ampla"]
+  },
+  "temporal": {
+    "min_gap_s": 3.0,
+    "max_dur_s": 2.5
+  },
+  "legacy": {
+    "recipe_path": "motion.timeline_ruler"
+  }
+}

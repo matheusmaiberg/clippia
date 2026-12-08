@@ -1,0 +1,65 @@
+{
+  "schema": "effect/1",
+  "id": "V10.framing-face-track@1",
+  "version": "1.0.0",
+  "slot": "V10",
+  "domain": "pre",
+  "title": "Enquadramento: Face Tracking",
+  "description": "Trajet\u00f3ria de rosto j\u00e1 embutida nos blocos sem rosto (via vision/track.compute_keys). Produz track_expr para cx do host V10. Slot V10 (modifier, owner=effects).",
+  "kind": "modifier",
+  "host": {
+    "family": "video.layout",
+    "inject": "cx_expr",
+    "requires": []
+  },
+  "params": {
+    "track": {
+      "type": "string",
+      "x-tempo": "pre",
+      "description": "JSON das chaves de tracking: [[t, cx], ...] (t na linha concatenada pr\u00e9-speed, cx em px da fonte)"
+    }
+  },
+  "inputs": {},
+  "assets": [],
+  "validation": {
+    "requires_layout": [
+      "standard",
+      "split",
+      "split-video",
+      "split-cards",
+      "split-stage"
+    ],
+    "conflicts_with": [],
+    "min_chain_rank": 10
+  },
+  "build": "factories.effects.lib.video.framing.face-track.build.build",
+  "cost": {
+    "render": "low",
+    "eval_frame": true,
+    "extra_overlays": 0,
+    "notes": "express\u00e3o cx por tracking de rosto (\u00e1rvore bin\u00e1ria de if)"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": false,
+    "campaign_scoped": false
+  },
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Seguir o rosto do falante em tempo real via tracking.",
+    "llm_summary": "face tracking para enquadramento",
+    "use_when": [
+      "v\u00eddeo com rosto em movimento"
+    ],
+    "avoid_when": [
+      "c\u00e2mera est\u00e1tica ou sem rosto vis\u00edvel"
+    ]
+  },
+  "temporal": {
+    "max_dur_s": null,
+    "min_gap_s": null
+  },
+  "legacy": {
+    "recipe_path": "framing.face_track"
+  }
+}

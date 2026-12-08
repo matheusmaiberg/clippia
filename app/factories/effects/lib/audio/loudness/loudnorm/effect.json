@@ -1,0 +1,78 @@
+{
+  "schema": "effect/1",
+  "id": "audio.loudness.loudnorm@1",
+  "version": "1.0.0",
+  "slot": "A90",
+  "domain": "final",
+  "title": "Loudness Normalization (EBU R128)",
+  "description": "Normaliza volume de entrega para -14 LUFS com pico limitado usando ffmpeg loudnorm. Suporta 3 modos: one_pass, analyze (passada 1), linear (passada 2 com measured_*).",
+  "params": {
+    "I": {
+      "type": "float",
+      "minimum": -24,
+      "maximum": -9,
+      "default": -14,
+      "x-fmt": "g",
+      "description": "LUFS integrado alvo"
+    },
+    "TP": {
+      "type": "float",
+      "minimum": -3,
+      "maximum": 0,
+      "default": -1.5,
+      "x-fmt": "g",
+      "description": "True peak m\u00e1ximo (dBTP)"
+    },
+    "LRA": {
+      "type": "float",
+      "minimum": 1,
+      "maximum": 20,
+      "default": 11,
+      "x-fmt": "g",
+      "description": "Loudness Range alvo"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "one_pass",
+        "analyze",
+        "linear"
+      ],
+      "default": "one_pass",
+      "description": "Modo de opera\u00e7\u00e3o: one_pass (entrega direta), analyze (passada 1 mede), linear (passada 2 usa measured_*)"
+    },
+    "measured_I": {
+      "type": "string",
+      "default": "0",
+      "x-fmt": ".1f",
+      "description": "LUFS integrado medido (passada 2) - string para preservar precis\u00e3o"
+    },
+    "measured_TP": {
+      "type": "string",
+      "default": "0",
+      "x-fmt": ".1f",
+      "description": "True peak medido (passada 2) - string para preservar precis\u00e3o"
+    },
+    "measured_LRA": {
+      "type": "string",
+      "default": "0",
+      "x-fmt": ".1f",
+      "description": "LRA medido (passada 2) - string para preservar precis\u00e3o"
+    },
+    "measured_thresh": {
+      "type": "string",
+      "default": "0",
+      "x-fmt": ".1f",
+      "description": "Threshold medido (passada 2) - string para preservar precis\u00e3o"
+    },
+    "offset": {
+      "type": "string",
+      "default": "0",
+      "x-fmt": ".1f",
+      "description": "Offset alvo (passada 2) - string para preservar precis\u00e3o"
+    }
+  },
+  "inputs": {},
+  "assets": [],
+  "build": "factories.effects.lib.audio.loudness.loudnorm.build.build"
+}

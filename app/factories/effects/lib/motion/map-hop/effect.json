@@ -1,0 +1,59 @@
+{
+  "schema": "effect/1",
+  "id": "motion.map-hop@1",
+  "version": "1.0.0",
+  "slot": "V30",
+  "domain": "final",
+  "title": "Map Hop",
+  "description": "Mapa-múndi vetorial com arco tracejado e avião de A para B. Interlúdio de motion via HyperFrames.",
+  "kind": "layer",
+  "params": {
+    "from": {"type": "string", "description": "lugar de origem (lista do catálogo)"},
+    "to": {"type": "string", "description": "lugar de destino (lista do catálogo)"},
+    "counter": {"type": "string", "description": "opcional {label, from, to}"}
+  },
+  "inputs": {},
+  "assets": [],
+  "backends": {
+    "hyperframes": {"motion_type": "map-hop"}
+  },
+  "validation": {
+    "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+    "conflicts_with": [],
+    "min_chain_rank": 30
+  },
+  "cost": {
+    "render": "high",
+    "eval_frame": false,
+    "extra_overlays": 1,
+    "notes": "HyperFrames ~90 s sem cache"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": true,
+    "campaign_scoped": false
+  },
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Mapa em papel azul: avião voa de A para B (arco tracejado), pousa com anel e conta as viagens.",
+    "llm_summary": "interlúdio animado ~2s: mapa de viagem",
+    "use_when": ["viagem/deslocamento entre dois lugares", "fala cita dois nomes de lugares"],
+    "avoid_when": ["no gancho ou no payoff", "só um lugar mencionado"],
+    "triggers": {"detectors": ["place_name", "topic_shift"]},
+    "typical_dur_s": [1.6, 2.6],
+    "density": {"min_gap_s": 3.0, "max_share": 0.30},
+    "examples": [
+      {"fala": "I went from Brooklyn to Tokyo", "ancora": "Brooklyn/Tokyo", "decisao": "usar", "porque": "dois lugares"},
+      {"fala": "flew from NYC to London last week", "ancora": "NYC/London", "decisao": "usar", "porque": "deslocamento entre cidades"}
+    ],
+    "counter_examples": [{"fala": "I just drove home", "decisao": "não usar", "porque": "sem deslocamento relevante"}],
+    "risks": ["texto de tela fora do inglês", "lugar não na lista PLACES"]
+  },
+  "temporal": {
+    "min_gap_s": 3.0,
+    "max_dur_s": 2.6
+  },
+  "legacy": {
+    "recipe_path": "motion.map_hop"
+  }
+}

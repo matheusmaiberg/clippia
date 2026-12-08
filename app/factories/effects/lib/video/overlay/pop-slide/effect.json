@@ -1,0 +1,128 @@
+{
+  "schema": "effect/1",
+  "id": "V50.overlay-pop-slide@1",
+  "version": "1.0.0",
+  "slot": "V50",
+  "domain": "final",
+  "title": "Pop Slide (imagem deslizante)",
+  "description": "Imagem que desliza lateralmente sobre o v\u00eddeo (pop). Tempos 'at' e 'duration' em dom\u00ednio FINAL. Slot V50 (layer, owner=effects).",
+  "kind": "layer",
+  "params": {
+    "at": {
+      "type": "float",
+      "minimum": 0,
+      "x-tempo": "final",
+      "x-set-by": "anchor",
+      "x-fmt": ".4f",
+      "description": "Instante de in\u00edcio do pop no dom\u00ednio final (p\u00f3s-speed)"
+    },
+    "duration": {
+      "type": "float",
+      "minimum": 0,
+      "x-tempo": "final",
+      "x-set-by": "anchor",
+      "x-fmt": ".4f",
+      "description": "Dura\u00e7\u00e3o do pop no dom\u00ednio final (p\u00f3s-speed)"
+    },
+    "side": {
+      "type": "string",
+      "enum": [
+        "right",
+        "left"
+      ],
+      "default": "right",
+      "description": "Lado de onde a imagem desliza (right = entra da direita)"
+    },
+    "height": {
+      "type": "float",
+      "minimum": 1,
+      "default": 600,
+      "x-fmt": ".0f",
+      "description": "Altura da imagem (largura mant\u00e9m propor\u00e7\u00e3o)"
+    },
+    "y": {
+      "type": "float",
+      "minimum": 0,
+      "default": 800,
+      "x-fmt": ".0f",
+      "description": "Posi\u00e7\u00e3o Y da imagem"
+    },
+    "margin": {
+      "type": "float",
+      "minimum": 0,
+      "default": 40,
+      "x-fmt": ".0f",
+      "description": "Margem lateral da imagem"
+    },
+    "file": {
+      "type": "path",
+      "x-tempo": "pre",
+      "description": "Caminho do arquivo PNG da imagem pop"
+    },
+    "slide_s": {
+      "type": "float",
+      "minimum": 0,
+      "default": 0.3,
+      "x-tempo": "pre",
+      "x-fmt": ".4f",
+      "description": "Dura\u00e7\u00e3o do deslize de entrada/sa\u00edda (dom\u00ednio PRE)"
+    }
+  },
+  "inputs": {
+    "file": {
+      "type": "image",
+      "label": "",
+      "source": "asset:<file>",
+      "description": "arquivo de imagem do pop"
+    }
+  },
+  "assets": [
+    {
+      "id": "file",
+      "kind": "image",
+      "required": true,
+      "description": "arquivo de imagem do pop"
+    }
+  ],
+  "validation": {
+    "requires_layout": [
+      "standard",
+      "split",
+      "split-video",
+      "split-cards",
+      "split-stage"
+    ],
+    "conflicts_with": [],
+    "min_chain_rank": 50
+  },
+  "build": "factories.effects.lib.video.overlay.pop-slide.build.build",
+  "cost": {
+    "render": "low",
+    "eval_frame": false,
+    "extra_overlays": 0,
+    "notes": "1 decodifica\u00e7\u00e3o extra por pop (imagem PNG)"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": false,
+    "campaign_scoped": false
+  },
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Pop de imagem deslizante (rea\u00e7\u00e3o, destaque visual).",
+    "llm_summary": "pop de imagem deslizante",
+    "use_when": [
+      "destacar um momento ou rea\u00e7\u00e3o visual"
+    ],
+    "avoid_when": [
+      "no gancho ou payoff"
+    ]
+  },
+  "temporal": {
+    "max_dur_s": null,
+    "min_gap_s": null
+  },
+  "legacy": {
+    "recipe_path": "pop"
+  }
+}

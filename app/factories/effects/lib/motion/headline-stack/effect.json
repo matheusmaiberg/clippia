@@ -1,0 +1,58 @@
+{
+  "schema": "effect/1",
+  "id": "motion.headline-stack@1",
+  "version": "1.0.0",
+  "slot": "V30",
+  "domain": "final",
+  "title": "Headline Stack",
+  "description": "2 a 4 frases curtas empilhadas como etiquetas rasgadas, entrando uma a uma. Interlúdio de motion via HyperFrames.",
+  "kind": "layer",
+  "params": {
+    "lines": {"type": "string", "description": "Lista de 2-4 objetos {text <= 28, say?: frase literal}"},
+    "kicker": {"type": "string", "description": "Texto <= 20 (etiqueta opcional em cima)"}
+  },
+  "inputs": {},
+  "assets": [],
+  "backends": {
+    "hyperframes": {"motion_type": "headline-stack"}
+  },
+  "validation": {
+    "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+    "conflicts_with": [],
+    "min_chain_rank": 30
+  },
+  "cost": {
+    "render": "high",
+    "eval_frame": false,
+    "extra_overlays": 1,
+    "notes": "HyperFrames ~90 s sem cache"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": true,
+    "campaign_scoped": false
+  },
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Manchete em 2-4 tiras de papel rasgado (amarelo/branco) que caem empilhadas.",
+    "llm_summary": "interlúdio animado ~2s: manchetes empilhadas",
+    "use_when": ["fala enumera passos ou fatos em sequência", "troca de assunto que merece título"],
+    "avoid_when": ["no gancho ou no payoff", "sem enumeração de itens na fala"],
+    "triggers": {"detectors": ["topic_shift", "emphasis_word"]},
+    "typical_dur_s": [1.6, 2.5],
+    "density": {"min_gap_s": 3.0, "max_share": 0.30},
+    "examples": [
+      {"fala": "back in the gym, sparring young lions, fight in January", "ancora": "sequência de fatos", "decisao": "usar", "porque": "enumeração de passos"},
+      {"fala": "first the weigh-in, then the press conference, then the fight", "ancora": "sequência de eventos", "decisao": "usar", "porque": "passos em sequência"}
+    ],
+    "counter_examples": [{"fala": "I think that matters", "decisao": "não usar", "porque": "sem enumeração"}],
+    "risks": ["texto fora do inglês", "muito texto na tela"]
+  },
+  "temporal": {
+    "min_gap_s": 3.0,
+    "max_dur_s": 2.5
+  },
+  "legacy": {
+    "recipe_path": "motion.headline_stack"
+  }
+}

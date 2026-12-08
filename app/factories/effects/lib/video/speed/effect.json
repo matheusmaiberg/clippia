@@ -1,0 +1,61 @@
+{
+  "schema": "effect/1",
+  "id": "V80.video-speed@1",
+  "version": "1.0.0",
+  "slot": "V80",
+  "domain": "pre",
+  "title": "Motor de Velocidade",
+  "description": "Ajuste de velocidade do v\u00eddeo (setpts/atempo). Owner=engine \u2014 o engine aplica setpts/atempo diretamente; o efeito \u00e9 um ponto de registro. Slot V80 (dom\u00ednio pre).",
+  "kind": "filter",
+  "params": {
+    "factor": {
+      "type": "float",
+      "minimum": 0.1,
+      "maximum": 3.0,
+      "default": 1.0,
+      "x-fmt": "g",
+      "description": "Fator de velocidade (1.0 = normal)"
+    }
+  },
+  "inputs": {},
+  "assets": [],
+  "validation": {
+    "requires_layout": [
+      "standard",
+      "split",
+      "split-video",
+      "split-cards",
+      "split-stage"
+    ],
+    "conflicts_with": [],
+    "min_chain_rank": 80
+  },
+  "build": "factories.effects.lib.video.speed.build.build",
+  "cost": {
+    "render": "low",
+    "eval_frame": false,
+    "extra_overlays": 0,
+    "notes": "apenas registro; o engine aplica setpts/atempo diretamente"
+  },
+  "compliance": {
+    "screen_text_lang": "en",
+    "brand_check": false,
+    "campaign_scoped": false
+  },
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Ajuste de velocidade de reprodu\u00e7\u00e3o.",
+    "llm_summary": "motor de velocidade",
+    "use_when": [
+      "receita com acelera\u00e7\u00e3o/desacelera\u00e7\u00e3o"
+    ],
+    "avoid_when": []
+  },
+  "temporal": {
+    "max_dur_s": null,
+    "min_gap_s": null
+  },
+  "legacy": {
+    "recipe_path": "speed"
+  }
+}

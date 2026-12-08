@@ -1,0 +1,49 @@
+{
+  "schema": "effect/1",
+  "id": "V10.scale@1",
+  "version": "1.0.0",
+  "slot": "V10",
+  "domain": "pre",
+  "title": "Scale (Layout Base)",
+  "description": "Define o scale_factor do layout (zoom inicial + follow camera). Host family 'video.layout' injeta a expressão scale_factor.",
+  "params": {
+    "base_scale": {
+      "type": "float",
+      "default": 1.0,
+      "min": 0.1,
+      "max": 10.0,
+      "x-fmt": ".3f",
+      "description": "Escala base do layout (1.0 = sem zoom)"
+    },
+    "zoom_amount": {
+      "type": "float",
+      "default": 0.0,
+      "min": 0.0,
+      "max": 5.0,
+      "x-fmt": ".3f",
+      "description": "Quantidade de zoom-out inicial (0 = sem zoom)"
+    },
+    "zoom_duration": {
+      "type": "float",
+      "default": 2.0,
+      "min": 0.1,
+      "max": 30.0,
+      "x-fmt": ".3f",
+      "x-tempo": "pre",
+      "description": "Duração do zoom-out em segundos (domínio PRE)"
+    }
+  },
+  "inputs": {},
+  "assets": [],
+  "host": {
+    "family": "video.layout",
+    "inject": "scale_factor",
+    "requires": []
+  },
+  "validation": {
+    "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+    "conflicts_with": [],
+    "min_chain_rank": 10
+  },
+  "build": "factories.effects.lib.V10.scale.build"
+}
