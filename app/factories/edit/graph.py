@@ -414,10 +414,51 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
     Chama os efeitos de áudio da biblioteca (audio.edge.segment-fade, audio.sfx.cue, audio.music.bed-ducked)
     quando a receita traz os dados no formato novo; o formato legado (_seg_audio_line / music inline) segue
     intacto para preservar o golden (GG2).
+    
+    Resolve sons `synth:`/`asset:` do manifesto ANTES de chamar os efeitos, populando ctx.assets.
     """
+    from .sfx_bus import resolve_sounds_from_manifest
+    
     fg: list[str] = []
     inputs: list[list[str]] = []
     au = recipe.get("audio", {})
+    
+    # --- Resolver sons do manifesto (synth: / asset:) ANTES de chamar efeitos ---
+    # Só resolver se o asset NÃO estiver já no ctx.assets (testes já populam ctx.assets)
+    sound_names: list[str] = []
+    sound_keys: list[str] = []  # Chaves completas (synth:name, asset:sha1)
+    for cue in recipe.get("sfx_cues", []) or []:
+        sound = cue.get("sound", "")
+        if sound.startswith("synth:") or sound.startswith("asset:"):
+            name = sound.split(":", 1)[1]
+            if sound not in assets.paths and name not in assets.paths:
+                sound_names.append(name)
+                sound_keys.append(sound)
+    music_bed = recipe.get("music_bed")
+    if isinstance(music_bed, dict):
+        file_id = music_bed.get("file", "")
+        if file_id.startswith("asset:"):
+            name = file_id.split(":", 1)[1]
+            if file_id not in assets.paths and name not in assets.paths:
+                sound_names.append(name)
+                sound_keys.append(file_id)
+    
+    if sound_names:
+        resolved = resolve_sounds_from_manifest(sound_names)
+        # Popular ctx.assets com os sons resolvidos, usando a chave completa (synth:name, asset:sha1)
+        for name, path in resolved.items():
+            # Encontrar a chave correspondente
+            key = None
+            for sk in sound_keys:
+                if sk.split(":", 1)[1] == name:
+                    key = sk
+                    break
+            if key:
+                assets.paths[key] = path
+                assets.sha1s[key] = name
+            # Também adicionar como asset:name para compatibilidade
+            assets.paths[f"asset:{name}"] = path
+            assets.sha1s[f"asset:{name}"] = name
 
     # --- audio.edge.segment-fade (slot A10, domínio pre) ---
     # Só ativa quando a receita traz edge_fade no formato novo (dict). O formato legado

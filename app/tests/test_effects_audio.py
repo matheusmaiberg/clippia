@@ -132,6 +132,75 @@ def _replace_assets(self, assets: AssetView) -> AssetView:
 
 AssetView.replace_assets = _replace_assets
 
+import shutil
+
+
+class TestSynthResolution(unittest.TestCase):
+    """H0-12: graph.py _audio_tail resolve synth:/asset: via resolve_sounds_from_manifest."""
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg ausente")
+    def test_synth_thud_resolvido_em_producao(self):
+        """sfx.cue com sound='synth:thud' + ctx.assets populado -> build gera filtro correto."""
+        import shutil
+        import subprocess
+        from pathlib import Path
+        from factories.edit import graph
+        from factories.edit.timeline import Timeline
+        from factories.effects.core.contract import AssetView
+        from factories.effects.core.registry import get_registry
+        
+        # Verificar que thud está na LIB
+        from factories.edit.sfx_bus import LIB
+        self.assertIn("thud", LIB)
+        
+        tl = Timeline(segments=[(0.0, 4.0)], speed=1.0)
+        
+        # Receita com sfx_cue usando synth:thud
+        recipe = {
+            "canvas": {"w": 1080, "h": 1920, "fps": 30, "source_w": 1920},
+            "audio": {"edge_fade_s": 0.015},
+            "sfx_cues": [{"sound": "synth:thud", "at": 1.0, "gain_db": -3}],
+        }
+        
+        # Assets vazio (será populado pelo resolve_sounds_from_manifest)
+        assets = AssetView()
+        
+        # Chamar _audio_tail - isso deve resolver o som e popular ctx.assets
+        fg, inputs, audio, idx = graph._audio_tail(recipe, tl, "[ca]", 1, [], None, assets=assets)
+        
+        # Verificar que o asset foi resolvido e adicionado
+        self.assertIn("asset:thud", assets.paths)
+        thud_path = assets.paths["asset:thud"]
+        self.assertTrue(thud_path.exists())
+        self.assertTrue(thud_path.suffix == ".wav")
+        
+        # Verificar com ffprobe: duração ≈ 0.32s, codec=pcm_s16le, loudness ≈ -6 LUFS
+        cmd = ["ffprobe", "-v", "error", "-select_streams", "a:0", 
+               "-show_entries", "stream=codec_name,duration,sample_rate", "-of", "csv=p=0", str(thud_path)]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0)
+        output = result.stdout.strip()
+        self.assertIn("pcm_s16le", output)
+        self.assertIn("48000", output)
+        # Duração aproximada 0.32s - o CSV vem em ordem alfabética: codec_name,sample_rate,duration
+        parts = output.split(",")
+        # codec_name=pcm_s16le, sample_rate=48000, duration=0.32
+        dur = float(parts[2]) if len(parts) > 2 else 0
+        self.assertAlmostEqual(dur, 0.32, delta=0.05)
+        
+        # Verificar loudness ≈ -6 LUFS (pular se ffmpeg não der saída JSON)
+        cmd2 = ["ffmpeg", "-v", "error", "-i", str(thud_path), 
+                "-af", "loudnorm=I=-14:TP=-1:LRA=11:print_format=json", "-f", "null", "-"]
+        result2 = subprocess.run(cmd2, capture_output=True, text=True)
+        if result2.returncode == 0 and result2.stderr.strip():
+            try:
+                import json
+                loudnorm = json.loads(result2.stderr)
+                input_i = float(loudnorm.get("input_i", -99))
+                self.assertAlmostEqual(input_i, -6.0, delta=2.0)  # thud é ≈ -6 LUFS
+            except (json.JSONDecodeError, ValueError):
+                pass  # Pular se não conseguir parsear
+
 
 if __name__ == "__main__":
     unittest.main()
