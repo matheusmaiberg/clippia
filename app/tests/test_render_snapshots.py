@@ -105,6 +105,41 @@ class StressFixtures(unittest.TestCase):
         assert_golden(self, "_stress__many_cameras", plan)
 
 
+class AudioPlanSnapshots(unittest.TestCase):
+    """A passada 1 do loudnorm (audio_plan) e a passada 2 (loudnorm_measured) não podem mudar sem decisão:
+    é o que o render mede e o que ele entrega."""
+
+    MEASURED = {"input_i": "-17.20", "input_tp": "-2.10", "input_lra": "9.40",
+                "input_thresh": "-27.60", "target_offset": "0.20"}
+    CASES = {
+        "split": ("podcasts/split",
+                  [{"at_s": 0.4, "file": "sfx.mp3", "skip_s": 1.0, "volume": 0.6, "role": "riser"}], None),
+        "simple-plus": ("podcasts/simple/plus",
+                        [{"at_s": 0.2, "file": "sfx.mp3", "skip_s": 0.5, "volume": 0.5, "role": "riser"}],
+                        {"file": "m.mp3", "start_s": 3.0, "volume": 0.18, "fade_s": 1.5}),
+    }
+
+    def test_audio_plan_identico_ao_golden(self):
+        for stem, (base, sfx, music) in self.CASES.items():
+            with self.subTest(receita=base):
+                r = R.load(base)
+                tl = Timeline([(10.0, 14.0), (20.0, 26.0)], r["speed"])
+                p = graph.audio_plan(r, tl, Path("src.mp4"), sfx, music)
+                self.assertTrue(p.filter.endswith("[aln]") or p.filter.endswith("aresample=48000"), p.filter[-80:])
+                self.assertIn("print_format=json", p.filter)
+                self.assertTrue(all(i[0] == "-vn" for i in p.inputs[:2]), p.inputs[:2])
+                assert_golden(self, f"_audio__{stem}", p)
+
+    def test_loudnorm_medido_identico_ao_golden(self):
+        plan = stress_plan("podcasts/split", photos=PHOTOS, loudnorm_measured=self.MEASURED)
+        self.assertIn("measured_I=-17.20", plan.filter)
+        self.assertIn("linear=true", plan.filter)
+        assert_golden(self, "_measured__split", plan)
+        plan2 = stress_plan("podcasts/simple/plus", loudnorm_measured=self.MEASURED,
+                            music={"file": "m.mp3", "start_s": 0.0, "volume": 0.15, "fade_s": 1.0})
+        assert_golden(self, "_measured__simple-plus", plan2)
+
+
 class RecipeSnapshots(unittest.TestCase):
     def test_cada_receita_tem_filtro_e_entradas_identicos_ao_golden(self):
         names = recipe_names()

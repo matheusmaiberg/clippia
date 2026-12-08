@@ -1,0 +1,7 @@
+[0:a]asetpts=PTS-STARTPTS,afade=t=in:d=0.015,afade=t=out:st=3.985:d=0.015[a0];
+[1:a]asetpts=PTS-STARTPTS,afade=t=in:d=0.015,afade=t=out:st=5.985:d=0.015[a1];
+[a0][a1]concat=n=2:v=0:a=1[ca];
+[ca]atempo=1.15[cas];
+[2:a]atrim=start=1.0,asetpts=PTS-STARTPTS,volume=0.6,adelay=400|400[sx0];
+[cas][sx0]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[am0];
+[am0]loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json[aln]
