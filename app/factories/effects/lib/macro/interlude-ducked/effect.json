@@ -18,7 +18,7 @@
     {"use": "audio.music.duck-window@1", "bind": {"gain_db": "$duck_db"}, "params": {"attack_s": 0.15, "release_s": 0.3}, "at": {"anchor": "start", "offset_s": -0.1, "dur": "$dur_s"}}
   ],
   "requires": [{"slot": "A40.music", "regra": "presente", "nivel": "AVISO", "msg": "sem trilha, o duck nao faz nada"}],
-  "conflicts": [{"slot": "V30.overlay", "regra": "fonte_unica", "nivel": "ERRO", "codigo": "fx_overlay_duplo", "msg": "a receita ja tem overlay proprio (advanced/titulo); interludio no mesmo clipe e bloqueado (D14)"}],
+  "conflicts": [{"id": "macro.interlude.ducked", "regra": "min_gap_s", "valor": 3.0, "nivel": "ERRO", "codigo": "fx_conflito_min_gap_s", "msg": "interlúdios múltiplos devem ter gap ≥ 3s"}],
   "cost": {"render": "high", "eval_frame": false, "extra_overlays": 1, "notes": "HyperFrames ~90 s sem cache"},
   "compliance": {"screen_text_lang": "en", "brand_check": true, "campaign_scoped": false},
   "ai_selectable": true,

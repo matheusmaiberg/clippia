@@ -57,12 +57,15 @@ def _instancia(a: dict, i: int) -> str:
 
 
 def _casa(b: dict, c: dict) -> bool:
-    """O ativo `b` é o alvo da regra de conflito `c` (por id sem versão ou por slot)?"""
+    """O ativo `b` é o alvo da regra de conflito `c` (por id sem versão ou por slot)?
+    
+    Slot casa EXATO (ex.: V30 == V30). Prefixos como V30.overlay NÃO casam com V30.
+    """
     if c.get("id"):
         return _norm(b.get("id")) == _norm(c["id"])
     slot, bs = c.get("slot"), b.get("slot")
     if slot and bs:
-        return slot == bs or slot.startswith(f"{bs}.") or bs.startswith(f"{slot}.")
+        return slot == bs
     return False
 
 
