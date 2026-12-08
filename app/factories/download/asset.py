@@ -1,9 +1,11 @@
-"""Download de asset (B-roll) para UM clipe: `cortes/C##/assets/<slug>-<id>-<t0>s.<ext>`; sidecar `video-meta/1` e folha de quadros ficam em `cortes/C##/assets/_manifest/` (assets/ só com vídeos).
+"""Download de asset (B-roll) por episódio: `<campanha>/assets/<ep>/broll/<slug>-<id>-<t0>s.<ext>`;
+sidecar `video-meta/1` e folha de quadros em `<campanha>/assets/<ep>/_manifest/`;
+manifesto por episódio em `<campanha>/assets/<ep>/_manifest/manifesto.json` com `usado_em: [clip_refs]`.
 
 Usa a mesma porta do episódio (`ytdlp.Downloader`). O sidecar reaproveita os blocos `fonte`/`defaults`/`visual` de `assets/meta.py`:
 `visual.logos`/`ia_gerado` nascem NULOS (ninguém olhou ainda) e `lido_por` vazio: o pré-voo avisa `broll_nao_revisado` até alguém ler a folha de
 quadros (`_manifest/<arquivo>.frames.jpg`) e preencher. Não existe detector automático de logo. Só vídeo (sem áudio): o render descarta o áudio do B-roll.
-Ordem de escrita: baixa em tmp -> ffprobe + sha1 -> vídeo -> folha de quadros -> sidecar por último (sidecar ausente = pré-voo pega).
+Ordem de escrita: baixa em tmp -> ffprobe + sha1 -> vídeo -> folha de quadros -> sidecar por último -> atualiza manifesto do episódio (sidecar ausente = pré-voo pega).
 """
 from __future__ import annotations
 
@@ -17,7 +19,10 @@ from core.atomicio import write_json
 from core.hashing import sha1_file
 from core.paths import Campaign
 from core.settings import load as settings
-from core.cliplayout import clip_dir, parse_clip_ref
+from core.cliplayout import (
+    clip_dir, parse_clip_ref, episode_assets_dir, episode_manifest_dir,
+    asset_file_name, load_episode_manifest, save_episode_manifest, register_asset_use
+)
 
 from ..assets import manifest as AM
 from .ytdlp import Downloader, Request, YtDlp
@@ -36,26 +41,6 @@ def validar_clip(valor: str) -> str:
 
 def slug(texto: str, n: int = 40) -> str:
     return (re.sub(r"[^a-z0-9]+", "-", (texto or "asset").lower()).strip("-")[:n].strip("-")) or "asset"
-
-
-def assets_dir(c: Campaign, clip: str) -> Path:
-    try:
-        cr = parse_clip_ref(c.root, clip)
-    except SystemExit as e:
-        raise SystemExit(f"--clip {clip!r}: {e}")
-    return clip_dir(c, cr.folder.name) / settings().naming.clipes["assets"]
-
-
-def manifest_dir(video: Path) -> Path:
-    return video.parent / settings().naming.clipes["manifesto"]
-
-
-def sidecar_path(video: Path) -> Path:
-    return manifest_dir(video) / f"{video.name}.meta.json"
-
-
-def frames_path(video: Path) -> Path:
-    return manifest_dir(video) / f"{video.name}.frames.jpg"
 
 
 def sheet_grid(dur_s: float | None, max_cols: int = 6) -> tuple[int, int, int]:
@@ -91,23 +76,129 @@ def build_meta(url: str, info: dict, start: float, dur: float, real: dict, sha1:
 
 def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, note: str = "", dl: Downloader | None = None,
                    runner: Callable = subprocess.run) -> dict:
+    """
+    Baixa asset para o episódio do clipe.
+    
+    Args:
+        c: Campanha
+        clip: Referência do clipe (C01, 1, 001, '001 Título')
+        url: URL do vídeo fonte
+        start: Início do trecho em segundos
+        dur: Duração do trecho em segundos
+        note: Nota sobre o que aparece no trecho (rascunho para visual.acao)
+        dl: Downloader customizado (para testes)
+        runner: Função para rodar comandos (para testes)
+    
+    Returns:
+        Dict com arquivo, dur_s, sheet, sidecar, sha1, episode
+    """
     if not (0 < dur <= DUR_MAX_S):
         raise SystemExit(f"--dur {dur} fora de (0, {DUR_MAX_S:g}] s: baixe só o trecho que vai usar")
     if start < 0:
         raise SystemExit("--start não pode ser negativo")
-    dest = assets_dir(c, clip)
-    # o nome final depende do título, só conhecido depois de baixar: baixa com nome provisório e renomeia sem sobrescrever
+    
+    # Resolver clipe para obter o episódio
+    cr = parse_clip_ref(c.root, clip)
+    clip_folder = clip_dir(c, cr.folder.name)
+    
+    # Obter episódio do clip.json (precisa ler o clip.json)
+    episode = ""
+    metadados = settings().naming.clipes["metadados"]
+    fontes_dir = clip_folder / metadados
+    clip_json_path = None
+    # Procurar clip.json na versão mais recente
+    for v_dir in sorted(fontes_dir.glob("*"), reverse=True):
+        if v_dir.is_dir():
+            cand = v_dir / "clip.json"
+            if cand.exists():
+                clip_json_path = cand
+                break
+    if not clip_json_path:
+        cand = fontes_dir / "clip.json"
+        if cand.exists():
+            clip_json_path = cand
+    
+    if clip_json_path:
+        spec = read_json(clip_json_path)
+        episode = spec.get("episode", "")
+    
+    if not episode:
+        raise SystemExit("não foi possível determinar o episódio do clipe (clip.json sem episode)")
+    
+    # Destino: assets/<ep>/broll/
+    broll_dir = episode_assets_dir(c.root, episode)
+    broll_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Baixar com nome provisório
     prov = f"asset-{abs(hash((url, start))) % 10**8}"
-    res = (dl or YtDlp()).fetch(Request(url, video_only=True, section=(start, start + dur)), dest, prov)
-    final = dest / f"{slug(res.info.get('title', ''))}-{res.info.get('id', 'x')}-{start:g}s{res.file.suffix}"
+    res = (dl or YtDlp()).fetch(Request(url, video_only=True, section=(start, start + dur)), broll_dir, prov)
+    
+    # Nome final: <slug>-<id>-<t0>s.<ext>
+    final_name = asset_file_name(
+        slug(res.info.get('title', '')),
+        res.info.get('id', 'x'),
+        start,
+        res.file.suffix
+    )
+    final = broll_dir / final_name
+    
     if final.exists():
         res.file.unlink()
         raise SystemExit(f"já existe: {final} (não sobrescrevo)")
+    
     res.file.rename(final)
+    
+    # Probe e SHA1
     real = AM.probe(final)
     sha1 = sha1_file(final)
-    manifest_dir(final).mkdir(exist_ok=True)
-    fr = frames_path(final)
-    sheet(final, fr, runner, real.get("duracao_s"))
-    write_json(sidecar_path(final), build_meta(url, res.info, start, dur, real, sha1, note), indent=1)      # por último: sem sidecar = o pré-voo pega
-    return {"arquivo": final, "dur_s": real.get("duracao_s"), "sheet": fr, "sidecar": sidecar_path(final)}
+    
+    # Manifesto do episódio
+    manifest_dir = episode_manifest_dir(c.root, episode)
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Folha de quadros
+    frames_file = manifest_dir / f"{final.name}.frames.jpg"
+    sheet(final, frames_file, runner, real.get("duracao_s"))
+    
+    # Sidecar
+    sidecar_file = manifest_dir / f"{final.name}.meta.json"
+    write_json(sidecar_file, build_meta(url, res.info, start, dur, real, sha1, note), indent=1)
+    
+    # Atualizar manifesto do episódio com o novo asset
+    ep_manifest = load_episode_manifest(c.root, episode)
+    asset_id = f"asset:{sha1[:12]}"
+    ep_manifest["itens"][sha1] = {
+        "arquivo": final.name,
+        "sha1": sha1,
+        "dur_s": real.get("duracao_s"),
+        "w": real.get("largura"),
+        "h": real.get("altura"),
+        "sidecar": sidecar_file.name,
+        "frames": frames_file.name,
+        "usado_em": [],
+        "baixado_em": datetime.now().isoformat(timespec="seconds"),
+        "note": note,
+        "url": url,
+        "video_id": res.info.get('id', ''),
+        "title": res.info.get('title', ''),
+    }
+    save_episode_manifest(c.root, episode, ep_manifest)
+    
+    # Se --clip foi passado, registrar uso no manifesto
+    # (o clip_ref já é o parâmetro clip)
+    register_asset_use(c.root, episode, sha1, cr.folder.name)
+    
+    return {
+        "arquivo": final,
+        "dur_s": real.get("duracao_s"),
+        "sheet": frames_file,
+        "sidecar": sidecar_file,
+        "sha1": sha1,
+        "episode": episode,
+        "asset_id": asset_id
+    }
+
+
+def read_json(path: Path) -> dict:
+    import json
+    return json.loads(path.read_text(encoding="utf-8"))

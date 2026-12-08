@@ -2,15 +2,16 @@
   "schema": "factory/1",
   "nome": "download",
   "camada": "assets",
-  "descricao": "Download por yt-dlp atrás de uma porta única (Downloader): episódio da campanha (bruto/) e assets de clipe (cortes/C##/assets/ com sidecar video-meta/1 e folha de quadros)",
+  "descricao": "Download por yt-dlp atrás de uma porta única (Downloader): episódio da campanha (bruto/) e assets por episódio (assets/<ep>/broll/ com sidecar video-meta/1, folha de quadros e manifesto por episódio)",
   "entradas": [
     "URL (rede, só download-*)"
   ],
   "saidas": [
     "bruto/<arquivo>.mp4",
-    "cortes/C##/assets/<arquivo>.mp4",
-    "cortes/C##/assets/_manifest/<arquivo>.meta.json",
-    "cortes/C##/assets/_manifest/<arquivo>.frames.jpg"
+    "assets/<ep>/broll/<arquivo>.mp4",
+    "assets/<ep>/_manifest/<arquivo>.meta.json",
+    "assets/<ep>/_manifest/<arquivo>.frames.jpg",
+    "assets/<ep>/_manifest/manifesto.json"
   ],
   "versao": "1",
   "comandos": [
