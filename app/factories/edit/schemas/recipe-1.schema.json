@@ -105,6 +105,10 @@
    "items": {
     "type": "object",
     "properties": {
+     "id": {
+      "type": "string",
+      "description": "Identificador local da instância do efeito na receita, ex.: 'broll-smooth'"
+     },
      "use": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_.-]+@\\d+$",

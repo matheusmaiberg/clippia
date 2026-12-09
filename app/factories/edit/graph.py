@@ -288,6 +288,42 @@ def _split_layout(recipe: dict, tl: Timeline, cx: str, cy: str, photos: list[dic
     return fg, inputs
 
 
+def _broll_effect_from_effects(reg: Registry, efeitos: list | None) -> "object | None":
+    """Efeito de B-roll declarado em `recipe["effects"]` (`use == video.broll.fullscreen@N` ou macro que o contém).
+
+    Devolve o `Effect` atômico a usar; `None` quando não há entrada (o chamador cai no caminho atual).
+    Só a IDENTIDADE do efeito vem daqui: params/formatos continuam derivados de `recipe["broll"]` e do item `b`.
+    """
+    def _fullscreen(eff, depth: int = 0):
+        if eff.base_id == "video.broll.fullscreen":
+            return eff.id
+        if eff.kind == "macro" and depth < 3:
+            for child in eff.children or []:
+                if not isinstance(child, dict):
+                    continue
+                sub = reg.get(str(child.get("use") or ""))
+                if sub is None:
+                    continue
+                achado = _fullscreen(sub, depth + 1)
+                if achado:
+                    return achado
+        return None
+
+    for item in efeitos or []:
+        if not isinstance(item, dict):
+            continue
+        use = str(item.get("use") or "")
+        if not use:
+            continue
+        eff = reg.get(use)
+        if eff is None:
+            continue
+        eid = _fullscreen(eff)
+        if eid:
+            return reg.get(eid)
+    return None
+
+
 def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: str,
                  assets: AssetView = AssetView()) -> tuple[list[str], list[list[str]], str]:
     """B-roll: trechos de vídeo externo em TELA CHEIA por cima do podcast (o áudio do podcast segue; o áudio do B-roll é descartado).
@@ -299,7 +335,7 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
     fg: list[str] = []
 
     reg = get_registry()
-    broll_effect = reg.get("video.broll.fullscreen")
+    broll_effect = _broll_effect_from_effects(reg, recipe.get("effects")) or reg.get("video.broll.fullscreen")
 
     # Contexto do efeito (slot V20, domínio pre; tempos start/end já em final)
     broll_fmt_map = {

@@ -5,6 +5,12 @@
   "remove": [
     "captions"
   ],
+  "effects": [
+    {
+      "id": "broll-smooth",
+      "use": "video.broll.fullscreen@1"
+    }
+  ],
   "broll": {
     "enabled": true,
     "in_s": 0.12,
