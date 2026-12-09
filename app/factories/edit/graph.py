@@ -17,13 +17,13 @@ FPS_OUT = 30
 
 
 def _assunto_som(sound: str) -> str:
-    """Id canônico de um som (`synth:x`/`asset:y` -> `x`/`y`) para a identidade do achado."""
-    return sound.split(":", 1)[1] if ":" in sound else sound
+    """Id canônico de um som (`synth:x`/`asset:y` ficam inteiros): `synth:zz` e `asset:zz` são sons distintos."""
+    return sound
 
 
 def _merge_findings(target: list[dict] | None, novos: list[dict] | None, *, assunto: str | None = None) -> None:
     """Anexa achados com a MESMA identidade usada em `mesclar_achados`: som repetido vira um, sons distintos coexistem.
-    `assunto` marca o som, para que a identidade não dependa do texto da mensagem."""
+    `assunto` marca o som (id completo: `synth:x`/`asset:y`), para que a identidade não dependa do texto da mensagem."""
     if target is None or not novos:
         return
     norm: list[dict] = []
@@ -32,7 +32,7 @@ def _merge_findings(target: list[dict] | None, novos: list[dict] | None, *, assu
         if f.get("codigo") == "fx_som_desconhecido":
             f.setdefault("campo", "sound")
             if assunto is not None:
-                f.setdefault("valor", assunto)
+                f["valor"] = assunto
         norm.append(f)
     target[:] = mesclar_achados(target, norm)
 
@@ -469,7 +469,7 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
                 sound_keys.append(file_id)
     
     if sound_names:
-        resolved, findings = resolve_sounds_from_manifest(sound_names)
+        resolved, findings = resolve_sounds_from_manifest(sound_keys)
         _merge_findings(findings_out, findings)
         # AssetView é frozen; criar cópia mutável para uso interno
         assets_dict = {"paths": dict(assets.paths), "sha1s": dict(assets.sha1s)}

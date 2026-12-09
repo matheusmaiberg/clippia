@@ -35,13 +35,20 @@ class TestAudioFindings(unittest.TestCase):
                                {"sound": "synth:outro", "at": 2.0}])
         self.assertEqual(len(findings), 2, findings)
         self.assertTrue(all(f["codigo"] == "fx_som_desconhecido" for f in findings))
-        self.assertEqual({f["valor"] for f in findings}, {"naoexiste", "outro"})
+        self.assertEqual({f["valor"] for f in findings}, {"synth:naoexiste", "synth:outro"})
 
     def test_mesmo_som_repetido_um_finding(self):
         findings = self._tail([{"sound": "synth:naoexiste", "at": 1.0},
                                {"sound": "synth:naoexiste", "at": 2.0}])
         self.assertEqual(len(findings), 1, findings)
         self.assertEqual(findings[0]["codigo"], "fx_som_desconhecido")
+
+    def test_synth_e_asset_com_mesmo_sufixo_coexistem(self):
+        """`synth:zz` e `asset:zz` são sons distintos: a identidade do achado é o id completo."""
+        findings = self._tail([{"sound": "synth:zz", "at": 1.0},
+                               {"sound": "asset:zz", "at": 2.0}])
+        self.assertEqual(len(findings), 2, findings)
+        self.assertEqual({f["valor"] for f in findings}, {"synth:zz", "asset:zz"})
 
     def test_aviso_nao_vira_excecao(self):
         r = _recipe(sfx_cues=[{"sound": "synth:naoexiste", "at": 1.0}])

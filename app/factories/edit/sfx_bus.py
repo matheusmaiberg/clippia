@@ -53,12 +53,14 @@ def synth_library(dest: Path) -> dict[str, Path]:
     return out
 
 
-def resolve_sounds_from_manifest(sound_names: list[str], *, cache_dir: Path | None = None) -> tuple[dict[str, Path], list[dict]]:
+def resolve_sounds_from_manifest(sound_ids: list[str], *, cache_dir: Path | None = None) -> tuple[dict[str, Path], list[dict]]:
     """Resolve sons do manifesto global (content/assets/manifesto.json).
     - Sons sintetizados: fonte começa com "synth:" -> sintetiza on-demand em cache local (fora da biblioteca)
     - Outros sons: usa o arquivo do manifesto
+    `sound_ids` aceita id completo (`synth:nome`, `asset:sha1`) ou nome legado sem prefixo.
     Retorna (dict {nome_som: Path}, findings_list).
-    Findings: se som não encontrado -> {"nivel": "AVISO", "codigo": "fx_som_desconhecido", "msg": ..., "valor": nome}."""
+    Findings: se som não encontrado -> {"nivel": "AVISO", "codigo": "fx_som_desconhecido", "msg": ..., "valor": <id completo>}.
+    A identidade é o id completo: `synth:zz` e `asset:zz` são sons distintos, mesmo com o mesmo sufixo."""
     out = {}
     findings: list[dict] = []
     itens = assets_manifest.load(ASSETS_ROOT)
@@ -66,7 +68,8 @@ def resolve_sounds_from_manifest(sound_names: list[str], *, cache_dir: Path | No
     # Cache local para sons sintetizados (evita re-síntese). Nunca dentro de ASSETS_ROOT: o diretório só nasce no ramo que sintetiza.
     synth_cache = cache_dir or _default_synth_cache()
 
-    for name in sound_names:
+    for sound_id in sound_ids:
+        name = sound_id.split(":", 1)[1] if ":" in sound_id else sound_id
         # Procurar no manifesto
         found = None
         for item in itens.values():
@@ -96,8 +99,8 @@ def resolve_sounds_from_manifest(sound_names: list[str], *, cache_dir: Path | No
                         if r.returncode != 0:
                             findings.append({
                                 "nivel": "AVISO", "codigo": "fx_som_desconhecido",
-                                "msg": f"falha ao sintetizar som '{synth_name}': {r.stderr[-200:]}",
-                                "campo": "sound", "valor": name,
+                                "msg": f"falha ao sintetizar som '{sound_id}': {r.stderr[-200:]}",
+                                "campo": "sound", "valor": sound_id,
                             })
                             continue
                     out[name] = f
@@ -114,16 +117,16 @@ def resolve_sounds_from_manifest(sound_names: list[str], *, cache_dir: Path | No
                 if r.returncode != 0:
                     findings.append({
                         "nivel": "AVISO", "codigo": "fx_som_desconhecido",
-                        "msg": f"falha ao sintetizar som '{name}': {r.stderr[-200:]}",
-                        "campo": "sound", "valor": name,
+                        "msg": f"falha ao sintetizar som '{sound_id}': {r.stderr[-200:]}",
+                        "campo": "sound", "valor": sound_id,
                     })
                     continue
             out[name] = f
         else:
             findings.append({
                 "nivel": "AVISO", "codigo": "fx_som_desconhecido",
-                "msg": f"som '{name}' não encontrado no manifesto nem na biblioteca sintetizada",
-                "campo": "sound", "valor": name,
+                "msg": f"som '{sound_id}' não encontrado no manifesto nem na biblioteca sintetizada",
+                "campo": "sound", "valor": sound_id,
             })
     
     return out, findings
