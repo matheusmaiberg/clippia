@@ -24,6 +24,7 @@ class EffectParam:
     x_fmt: str
     x_tempo: str | None
     description: str
+    x_enum_from: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,6 +308,7 @@ class Registry:
                         x_fmt=pdef.get("x-fmt", "g"),
                         x_tempo=pdef.get("x-tempo"),
                         description=pdef.get("description", ""),
+                        x_enum_from=pdef.get("x-enum-from"),
                     )
 
                 inputs = {}

@@ -98,7 +98,7 @@ def _limite(pdef: dict, curto: str, longo: str):
     return pdef.get(longo) if v is None else v
 
 
-def validar_params_macro(mid: str, declared: dict, params: dict) -> list[dict]:
+def validar_params_macro(mid: str, declared: dict, params: dict, registry=None) -> list[dict]:
     """Valida os params fornecidos pelo chamador contra o schema de params do macro (tipo, enum, min/max, nomes, obrigatórios).
     Achados ERRO: `fx_param` (valor inválido/ausente) e `fx_param_desconhecido` (nome que o macro não declara)."""
     out: list[dict] = []
@@ -118,6 +118,15 @@ def validar_params_macro(mid: str, declared: dict, params: dict) -> list[dict]:
         if pdef.get("enum") is not None and v not in pdef["enum"]:
             erro(COD_PARAM, k, f"{k}: {v!r} não está em {pdef['enum']}")
             continue
+        if pdef.get("x-enum-from"):
+            from .validate import validar_x_enum_from
+            from .registry import get_registry
+            achados = validar_x_enum_from(registry or get_registry(), pdef, v, k, mid)
+            for a in achados:
+                a["campo"] = a["campo"] if a["campo"].startswith("params.") else f"params.{a['campo']}"
+            out.extend(achados)
+            if achados:
+                continue
         lo, hi = _limite(pdef, "min", "minimum"), _limite(pdef, "max", "maximum")
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             if lo is not None and v < lo:
@@ -225,7 +234,7 @@ def expand(
         if "default" in pdef:
             resolved_params[pname] = pdef["default"]
     # --- Params do chamador contra o schema do macro: erro claro com código, nunca descarte silencioso ---
-    achados_params = validar_params_macro(mid, declared, params or {})
+    achados_params = validar_params_macro(mid, declared, params or {}, registry)
     invalidos = [a for a in achados_params if not a.get("obrigatorio_ausente")]
     if invalidos:
         return [], invalidos
@@ -393,6 +402,7 @@ def expand(
                     "params": {p: {
                         "type": pdef.type, "default": pdef.default,
                         "enum": pdef.enum, "min": pdef.min, "max": pdef.max,
+                        "x-enum-from": pdef.x_enum_from,
                     } for p, pdef in eff.params.items()},
                     "children": eff.children or [],
                     "anchor": eff.anchor,
@@ -444,7 +454,8 @@ def expand_effect(
         "id": effect.id,
         "params": {
             pname: {"type": pdef.type, "default": pdef.default,
-                    "enum": pdef.enum, "min": pdef.min, "max": pdef.max}
+                    "enum": pdef.enum, "min": pdef.min, "max": pdef.max,
+                    "x-enum-from": pdef.x_enum_from}
             for pname, pdef in effect.params.items()
         },
         "children": effect.children or [],

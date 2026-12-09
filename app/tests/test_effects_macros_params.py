@@ -66,3 +66,24 @@ class TestParamsDosFilhos(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTipoDoInterlude(unittest.TestCase):
+    """x-enum-from registry:motion.* do macro.interlude.ducked: type fora do catálogo é ERRO fx_param."""
+
+    def setUp(self):
+        self.reg = Registry.discover()
+        self.eff = self.reg.get("macro.interlude.ducked@1")
+
+    def _expand(self, tipo):
+        return compose.expand_effect(self.eff, {"type": tipo, "type_params": {}}, registry=self.reg)
+
+    def test_tipo_inexistente_e_erro(self):
+        for ruim in ("confete", "video.broll.fullscreen@1"):
+            _, fs = self._expand(ruim)
+            self.assertTrue(any(f["codigo"] == "fx_param" and f["nivel"] == "ERRO" and f["campo"] == "params.type" for f in fs), (ruim, fs))
+
+    def test_tipo_valido_passa(self):
+        for ok in ("stat-counter",):
+            atomicos, fs = self._expand(ok)
+            self.assertEqual([f for f in fs if f["nivel"] == "ERRO"], [], (ok, fs))

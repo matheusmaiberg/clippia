@@ -61,8 +61,9 @@ def validar_x_enum_from(registry, pdef: dict, value: Any, param_name: str, eid: 
         prefix = x_enum_from[len("registry:"):]  # ex.: "motion.*"
         if prefix.endswith(".*"):
             base_prefix = prefix[:-1]  # "motion."
-            valid_values = [eid for eid in registry.all_ids() if eid.startswith(base_prefix)]
-            if value not in valid_values:
+            valid_values = [i for i in registry.all_ids() if i.startswith(base_prefix)]
+            ids_base = {i.split("@")[0] for i in valid_values} | {i.split("@")[0][len(base_prefix):] for i in valid_values}
+            if not isinstance(value, str) or value.split("@")[0] not in ids_base:
                 findings.append({
                     "nivel": "ERRO", "codigo": COD_PARAM, "campo": f"params.{param_name}",
                     "msg": f"{eid}: {param_name}={value!r} não está em {prefix} (válidos: {sorted(valid_values)})",
