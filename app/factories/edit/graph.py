@@ -405,6 +405,20 @@ def _efx_ctx(recipe: dict, tl: Timeline, label: str, domain: str, fmt_map: dict[
     )
 
 
+def _extend_findings(findings_out: list[dict] | None, findings) -> None:
+    """Anexa findings sem repetir código já reportado (resolver e efeito podem flaggar o mesmo som)."""
+    if findings_out is None or not isinstance(findings, list):
+        return
+    seen = {f.get("codigo") for f in findings_out if isinstance(f, dict) and f.get("codigo")}
+    for f in findings:
+        cod = f.get("codigo") if isinstance(f, dict) else None
+        if cod and cod in seen:
+            continue
+        findings_out.append(f)
+        if cod:
+            seen.add(cod)
+
+
 def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict], music: dict | None,
                 measured: dict | None = None, analyze: bool = False,
                 assets: AssetView = AssetView(), findings_out: list[dict] | None = None) -> tuple[list[str], list[list[str]], str, int, AssetView]:
@@ -446,8 +460,7 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
     
     if sound_names:
         resolved, findings = resolve_sounds_from_manifest(sound_names)
-        if findings_out is not None:
-            findings_out.extend(findings)
+        _extend_findings(findings_out, findings)
         # AssetView é frozen; criar cópia mutável para uso interno
         assets_dict = {"paths": dict(assets.paths), "sha1s": dict(assets.sha1s)}
         assets = SimpleNamespace(**assets_dict, get_path=lambda k: assets_dict["paths"].get(k), get_sha1=lambda k: assets_dict["sha1s"].get(k))
@@ -514,6 +527,7 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
                 if f.get("nivel") == "ERRO":
                     raise SystemExit(f"sfx.cue effect build failed: {f.get('msg')}")
             # AVISO fx_som_desconhecido: só registra, não bloqueia (D13)
+            _extend_findings(findings_out, cue_out.findings)
         if cue_out.filters and cue_out.inputs:
             # a cadeia do efeito age sobre a ENTRADA do som ([idx:a]); depois o som é mixado na voz
             fg.append(f"[{idx}:a]{cue_out.filters[0]}[cs{idx}]")
@@ -548,6 +562,8 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
                 for f in bed_out.findings:
                     if f.get("nivel") == "ERRO":
                         raise SystemExit(f"bed-ducked effect build failed: {f.get('msg')}")
+                if findings_out is not None and isinstance(bed_out.findings, list):
+                    _extend_findings(findings_out, bed_out.findings)
             if bed_out.filters and bed_out.inputs:
                 # filters[0] = cadeia da TRILHA (atrim+volume+fade), aplicada à entrada [idx:a];
                 # filters[1] = sidechaincompress. A voz (+sfx) é dividida: uma cópia vai à mixagem final, a outra é a
