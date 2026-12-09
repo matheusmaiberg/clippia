@@ -53,6 +53,32 @@ class TestMakeOverlayWarnings(unittest.TestCase):
         self.assertEqual(info["avisos"], ["[fx_som_desconhecido] som X"])
         self.assertTrue(all(isinstance(w, str) for w in info["avisos"]), info["avisos"])
 
+    def test_warnings_none_nao_estoura(self):
+        """`advanced.resolve` pode devolver warnings=None; o extend deve tratar como lista vazia."""
+        finding = {"codigo": "fx_som_desconhecido", "nivel": "AVISO", "msg": "som X"}
+        resolved = {"frames": 30, "items": [], "scenes": [], "sfx": [{"som": "x"}], "warnings": None, "moves": []}
+        adv = SimpleNamespace(
+            HF_VERSION="0",
+            FPS=30,
+            resolve=lambda plan, words, tl: resolved,
+            validate=lambda plan, res: [],
+            build_html=lambda res, sprites: ("<html></html>", []),
+            write_project=lambda proj, html, sprites: None,
+            run=lambda proj, **kw: {"overlay": "ovl.webm"},
+        )
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(render, "advanced", adv), \
+                mock.patch.object(render.sfx_bus, "resolve_sounds_from_manifest", return_value=({}, [finding])), \
+                mock.patch.object(render.sfx_bus, "build_bus", return_value={"file": "bus.wav"}):
+            root = Path(tmp)
+            c = SimpleNamespace(cache_dir=root / "cache")
+            recipe = {"overlay": {"pack": "p", "engine": "hyperframes"}}
+            spec = {"id": "C01", "visual_plan": {"x": 1}}
+            _, _, info = render.make_overlay(
+                c, spec, recipe, [], Timeline(segments=[(0.0, 1.0)]), root / "fontes", "rn", root / "src.mp4")
+
+        self.assertEqual(info["avisos"], ["[fx_som_desconhecido] som X"])
+
 
 if __name__ == "__main__":
     unittest.main()

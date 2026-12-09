@@ -377,8 +377,10 @@ def make_overlay(c: Campaign, spec: dict, recipe: dict, words: list[dict], tl: T
     # Resolver sons do manifesto global
     sfx_names = list({e["som"] for e in resolved["sfx"]})
     lib, findings = sfx_bus.resolve_sounds_from_manifest(sfx_names)
+    warnings = resolved.get("warnings") or []
     if findings:
-        resolved.setdefault("warnings", []).extend(finding_text(f) for f in findings)
+        warnings.extend(finding_text(f) for f in findings)
+    resolved["warnings"] = warnings
     bus = sfx_bus.build_bus(resolved["sfx"], tl.final_dur, lib, fonts / f"{rn}.sfxbus.wav")
     info = {"schema": "overlay/1", "engine": f"hyperframes@{advanced.HF_VERSION}", "pack": ocfg["pack"], "frames": resolved["frames"], "itens": len(resolved["items"]),
             "cenas": [s["id"] for s in resolved["scenes"]], "sfx": bus, "avisos": resolved["warnings"]}
