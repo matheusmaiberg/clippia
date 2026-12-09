@@ -107,6 +107,24 @@ class TestAudioTailSfxMusic(unittest.TestCase):
         # Índice não avança quando o efeito não adiciona entrada
         self.assertEqual(idx, 1)
 
+    def test_plan_carrega_findings(self):
+        """Plan.findings traz o achado; filtro e entradas ficam inalterados (sem som, grafo igual)."""
+        from factories.edit import recipe as R
+
+        r = R.load("podcasts/simple")
+        tl = Timeline([(10.0, 14.0), (20.0, 26.0)], r["speed"])
+        sw = int(r["canvas"].get("source_w") or 1920)
+        kw = {"src_w": sw, "src_h": round(sw * 9 / 16)}
+        wm = Path("wm.png") if r["watermark"].get("file") else None
+        base = graph.build(r, {}, tl, Path("src.mp4"), "x.ass", wm, [], [], [], **kw)
+        com_cue = graph.build({**r, "sfx_cues": [{"sound": "synth:naoexiste", "at": 1.0}]},
+                              {}, tl, Path("src.mp4"), "x.ass", wm, [], [], [], **kw)
+
+        self.assertTrue(any(f.get("codigo") == "fx_som_desconhecido" for f in com_cue.findings), com_cue.findings)
+        self.assertEqual(com_cue.filter, base.filter)
+        self.assertEqual(com_cue.inputs, base.inputs)
+        self.assertEqual(base.findings, [])
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg ausente")
     def test_ffmpeg_aceita_o_grafo(self):
         r = _recipe(sfx_cues=[{"sound": "synth:thud", "at": 1.0, "gain_db": -3}],

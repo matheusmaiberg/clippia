@@ -10,9 +10,31 @@ from pathlib import Path
 
 from factories.effects.core.registry import Registry, get_registry, reset_registry  # noqa: F401  (reset_registry: para testes)
 from factories.effects.core.contract import EffectContext, Fmt, AssetView, FxOut
+from factories.effects.core.conflicts import mesclar_achados
 from .timeline import Timeline
 
 FPS_OUT = 30
+
+
+def _assunto_som(sound: str) -> str:
+    """Id canônico de um som (`synth:x`/`asset:y` -> `x`/`y`) para a identidade do achado."""
+    return sound.split(":", 1)[1] if ":" in sound else sound
+
+
+def _merge_findings(target: list[dict] | None, novos: list[dict] | None, *, assunto: str | None = None) -> None:
+    """Anexa achados com a MESMA identidade usada em `mesclar_achados`: som repetido vira um, sons distintos coexistem.
+    `assunto` marca o som, para que a identidade não dependa do texto da mensagem."""
+    if target is None or not novos:
+        return
+    norm: list[dict] = []
+    for f in novos:
+        f = dict(f)
+        if f.get("codigo") == "fx_som_desconhecido":
+            f.setdefault("campo", "sound")
+            if assunto is not None:
+                f.setdefault("valor", assunto)
+        norm.append(f)
+    target[:] = mesclar_achados(target, norm)
 
 
 def _get_zoom_factor_expr(recipe: dict, tl: Timeline) -> str:
@@ -101,6 +123,7 @@ class Plan:
     filter: str
     inputs: list[list[str]] = field(default_factory=list)   # argumentos de -i na ordem dos índices
     audio_label: str = "[ca]"
+    findings: list[dict] = field(default_factory=list)      # achados (AVISO/ERRO) surgidos ao montar o plano
 
 
 def track_expr(keys: list[list[float]]) -> str:
@@ -420,6 +443,7 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
     from .sfx_bus import resolve_sounds_from_manifest
     from types import SimpleNamespace
     
+    assets = assets or AssetView()
     fg: list[str] = []
     inputs: list[list[str]] = []
     au = recipe.get("audio", {})
@@ -623,12 +647,14 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
     return fg, inputs, audio, idx, assets
 
 
-def audio_plan(recipe: dict, tl: Timeline, src: Path, sfx: list[dict], music: dict | None = None) -> Plan:
+def audio_plan(recipe: dict, tl: Timeline, src: Path, sfx: list[dict], music: dict | None = None,
+               *, assets: AssetView | None = None) -> Plan:
     """Grafo SÓ de áudio para a passada 1 do loudnorm (mede, não escreve): sem vídeo, sem marca, sem ASS. A cadeia é a mesma do `build`
     (mesmas funções), então o que se mede é o que será entregue. Entradas com `-vn` antes de cada `-i`."""
     au, speed = recipe["audio"], tl.speed
     fg: list[str] = []
     inputs: list[list[str]] = []
+    findings: list[dict] = []
     for i, (s0, s1) in enumerate(tl.segments):
         inputs.append(["-vn", "-ss", f"{s0:.3f}", "-t", f"{s1 - s0:.3f}", "-i", str(src)])
         fg.append(_seg_audio_line(i, s1 - s0, au))
@@ -638,8 +664,9 @@ def audio_plan(recipe: dict, tl: Timeline, src: Path, sfx: list[dict], music: di
     if speed != 1.0:
         fg.append(f"[ca]atempo={speed}[cas]")
         audio = "[cas]"
-    lines, extra, audio, _, _ = _audio_tail(recipe, tl, audio, n, sfx, music, analyze=True)
-    return Plan(";\n".join(fg + lines), inputs + extra, audio)
+    lines, extra, audio, _, _ = _audio_tail(recipe, tl, audio, n, sfx, music, analyze=True,
+                                             assets=assets or AssetView(), findings_out=findings)
+    return Plan(";\n".join(fg + lines), inputs + extra, audio, findings)
 
 
 def _pipe_layout(recipe: dict, tl: Timeline, cx: str, cy: str,
@@ -777,13 +804,14 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
           vclips: list[dict] | None = None, overlay: Path | None = None,
           src_w: int | None = None, src_h: int | None = None,
           broll: list[dict] | None = None, music: dict | None = None, track: list[list[float]] | None = None,
-          loudnorm_measured: dict | None = None) -> Plan:
+          loudnorm_measured: dict | None = None, *, assets: AssetView | None = None) -> Plan:
     """Constrói o filter_complex delegando a Registry + efeitos (slots V10→V80, A10→A40)."""
     cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]; W, H = cv["w"], cv["h"]
     sw = src_w if src_w else cv["source_w"]; sh = src_h if src_h else round(sw * 9 / 16)
     cx, cy = camera_exprs(recipe["framing"]["default_cx"], float(recipe.get("layout", {}).get("anchor_y_src", 0.0) or 0.0), cameras, tl)
     if track: cx = track_expr(track)
     n = len(tl.segments)
+    findings: list[dict] = []
     fg, inputs, last, idx = [], [], "bg", n
     for i, (s0, s1) in enumerate(tl.segments):
         L = s1 - s0; inputs.append(["-ss", f"{s0:.3f}", "-t", f"{L:.3f}", "-i", str(src)])
@@ -791,6 +819,7 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
     fg.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[cv][ca]")
     fg, inputs, last, idx = _pipe_video_slots(fg, inputs, last, idx, recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, overlay, broll, pops, speed, ass_name)
     audio = "[cas]" if speed != 1.0 else "[ca]"
-    tail, tail_inputs, audio, idx, _ = _audio_tail(recipe, tl, audio, idx, sfx, music, measured=loudnorm_measured)
+    tail, tail_inputs, audio, idx, _ = _audio_tail(recipe, tl, audio, idx, sfx, music, measured=loudnorm_measured,
+                                                   assets=assets or AssetView(), findings_out=findings)
     fg += tail; inputs += tail_inputs
-    return Plan(";\n".join(fg), inputs, audio)
+    return Plan(";\n".join(fg), inputs, audio, findings)
