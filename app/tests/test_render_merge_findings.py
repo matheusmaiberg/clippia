@@ -1,0 +1,83 @@
+"""O render leva `plan.findings` para `info["warnings"]` e copia os avisos de interlúdios."""
+import sys
+import tempfile
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+APP = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(APP))
+
+from factories.edit import graph, render
+from factories.edit import validar as validar_mod
+
+
+RECIPE = {
+    "name": "simple",
+    "canvas": {"w": 1080, "h": 1920, "fps": 30, "source_w": 1920},
+    "speed": 1.0,
+    "audio": {},
+    "cut_rules": {"min_total_s": 0, "max_total_s": 999},
+    "watermark": {"file": ""},
+    "sfx": [],
+    "pop": {},
+    "layout": {"type": "standard"},
+    "captions": {"font": {}},
+    "encode": {"preset": "x", "crf": 18, "audio_bitrate": "128k"},
+}
+SPEC = {"id": "C01", "recipe": "podcasts/simple", "segments": [[0.0, 6.0]]}
+
+
+def _run_render(findings: list[dict], interludes: bool = False) -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        out_dir = root / "clipe"
+        out_dir.mkdir()
+        fontes = out_dir / "_fontes"
+        iseq = [] if not interludes else [{"id": "i0", "type": "x", "t0": 0.0, "t1": 1.0}]
+        inter_info = {"nivel_entregue": "N2", "avisos": [{"codigo": "fx_som_desconhecido", "msg": "inter"}]}
+        validar = SimpleNamespace(validate_clip=lambda s: [], validate_recipe=lambda r: [], fmt=str)
+        policy = SimpleNamespace(marca_dagua="nenhuma")
+        with ExitStack() as st:
+            st.enter_context(mock.patch.object(render, "output_root", lambda p: p))
+            st.enter_context(mock.patch.object(render, "layout_of", lambda p: "legado"))
+            st.enter_context(mock.patch.object(render, "next_version", lambda *a, **k: "a"))
+            st.enter_context(mock.patch.object(render, "version_dir", lambda d, v: d / "v"))
+            st.enter_context(mock.patch.object(validar_mod, "validate_clip", lambda s: []))
+            st.enter_context(mock.patch.object(validar_mod, "validate_recipe", lambda r: []))
+            st.enter_context(mock.patch.object(validar_mod, "split", lambda fs: ([], list(fs))))
+            st.enter_context(mock.patch.object(validar_mod, "fmt", str))
+            st.enter_context(mock.patch.object(render, "FilePolicy", lambda: SimpleNamespace(load=lambda c: policy)))
+            st.enter_context(mock.patch.object(render.recipe_mod, "load", lambda *a, **k: dict(RECIPE)))
+            st.enter_context(mock.patch.object(render, "resolve", SimpleNamespace(load_words=lambda *a, **k: [])))
+            st.enter_context(mock.patch.object(render, "find_source", lambda c, s: root / "src.mp4"))
+            st.enter_context(mock.patch.object(render, "resolve_pops", lambda *a, **k: ([], [])))
+            st.enter_context(mock.patch.object(render, "resolve_photos", lambda *a, **k: ([], [])))
+            st.enter_context(mock.patch.object(render, "validate_interludes", lambda *a, **k: (iseq, [], {})))
+            st.enter_context(mock.patch.object(render, "make_interludes", lambda *a, **k: (None, [], inter_info)))
+            st.enter_context(mock.patch.object(render, "resolve_extras", lambda *a, **k: ([], None, [])))
+            st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [])))
+            st.enter_context(mock.patch.object(render, "probe_video", lambda p: {"w": 1920, "h": 1080}))
+            st.enter_context(mock.patch.object(render.advanced, "apply_caption_fixes", lambda w, f: w))
+            st.enter_context(mock.patch.object(render.captions, "build_ass", lambda *a, **k: ""))
+            st.enter_context(mock.patch.object(render.graph, "build",
+                                               lambda *a, **k: graph.Plan("", [], "[ca]", list(findings))))
+            st.enter_context(mock.patch.object(render, "measure_loudness",
+                                               lambda *a, **k: (None, "")))
+            return render.render(SimpleNamespace(cache_dir=root / "cache"), dict(SPEC), out_dir, dry=True)
+
+
+class TestRenderMergeFindings(unittest.TestCase):
+    def test_findings_do_plan_entram_em_warnings(self):
+        info = _run_render([{"codigo": "fx_som_desconhecido", "msg": "x"}])
+        self.assertIn("[fx_som_desconhecido] x", info["warnings"])
+
+    def test_finding_de_interludio_entra_em_warnings(self):
+        info = _run_render([], interludes=True)
+        self.assertTrue(any("[fx_som_desconhecido] inter" in w for w in info["warnings"]), info["warnings"])
+
+
+if __name__ == "__main__":
+    unittest.main()

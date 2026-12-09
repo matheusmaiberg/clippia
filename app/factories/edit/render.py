@@ -27,6 +27,7 @@ from core.settings import load as settings
 
 from . import advanced, captions, cards as cards_mod, compliance, graph, post, recipe as recipe_mod, resolve, scorecard, sfx_bus, title_overlay
 from .timeline import Timeline
+from factories.effects.core.conflicts import mesclar_achados
 
 from core.cliplayout import (
     artifact, next_version, version_dir, layout_of, safe_title, folder_name,
@@ -58,13 +59,22 @@ def parse_loudnorm_json(stderr: str) -> dict | None:
     return {k: m[k] for k in LN_KEYS}
 
 
+def _merge_findings(target: list[dict] | None, novos: list[dict] | None) -> None:
+    """Mescla achados pela mesma identidade de `conflicts.mesclar_achados` (som repetido vira um)."""
+    if target is None or not novos:
+        return
+    target[:] = mesclar_achados(target, list(novos))
+
+
 def measure_loudness(recipe: dict, tl, src: Path, sfx: list[dict], music: dict | None, fonts: Path, rn: str,
-                     timeout: float = 120.0) -> tuple[dict | None, str]:
+                     timeout: float = 120.0, *, findings_out: list[dict] | None = None,
+                     assets: graph.AssetView | None = None) -> tuple[dict | None, str]:
     """Passada 1 do loudnorm: grafo SÓ de áudio (`graph.audio_plan`), por arquivo, mede sem escrever. -> (medidas, "") ou (None, motivo).
     Falha NUNCA é calada: o chamador registra o motivo e avisa; o render segue com 1 passada."""
     if not recipe.get("audio", {}).get("loudnorm"):
         return None, ""
-    ap = graph.audio_plan(recipe, tl, src, sfx, music)
+    ap = graph.audio_plan(recipe, tl, src, sfx, music, assets=assets)
+    _merge_findings(findings_out, ap.findings)
     fname = f"{rn}.loudnorm-analise.filter.txt"
     write_text(fonts / fname, ap.filter)
     cmd = ["ffmpeg", "-hide_banner", "-nostats"]
@@ -741,6 +751,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     if iwins or cwins:
         ovl, bus_sfx, ometa = make_interludes(c, spec, recipe, sorted(iwins + cwins, key=lambda w: w["t0"]), tl, fonts, rn, src)
         sfx = sfx + bus_sfx
+        warns += [f"interlúdios: {finding_text(a) if isinstance(a, dict) else a}" for a in (ometa.get("avisos") or [])]
         if ometa.get("nivel_entregue") != "N2":
             warns.append(f"interlúdios caíram para {ometa['nivel_entregue']}: {ometa.get('erro', '')[:120]}")
     broll, music, wx = resolve_extras(spec, recipe, tl, c, output_root(out_dir))
@@ -767,12 +778,38 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     
     vdir = version_dir(out_dir, version)
     vdir.mkdir(parents=True, exist_ok=True)
-    
+
+    # `music_bed` com caminho simples: resolve no render (asset:/synth: continuam no manifesto).
+    bed_paths: dict[str, Path] = {}
+    mb = recipe.get("music_bed")
+    if isinstance(mb, dict):
+        file_id = str(mb.get("file", ""))
+        if file_id and not file_id.startswith(("asset:", "synth:")):
+            bed_file = recipe_mod.resolve_path(file_id, c)
+            if bed_file.exists():
+                bed_paths[file_id] = bed_file
+            else:
+                warns.append(finding_text({"nivel": "AVISO", "codigo": "fx_asset_ausente", "campo": "file",
+                                           "msg": f"trilha nao resolvida: {file_id}"}))
+    bed_assets = graph.AssetView(paths=bed_paths) if bed_paths else None
+
+    plan_findings: list[dict] = []
+
+    def _flush_plan_findings() -> None:
+        for f in plan_findings:
+            t = finding_text(f)
+            if t not in warns:
+                warns.append(t)
+
     def make_plan(measured: dict | None = None) -> "graph.Plan":
-        return graph.build(recipe, spec, tl, src, ass_name, wm, pops, sfx, spec.get("cameras", []), photos, vclips, ovl,
-                           src_w=pr["w"], src_h=pr["h"], broll=broll, music=music, track=trk, loudnorm_measured=measured)
+        plan = graph.build(recipe, spec, tl, src, ass_name, wm, pops, sfx, spec.get("cameras", []), photos, vclips, ovl,
+                           src_w=pr["w"], src_h=pr["h"], broll=broll, music=music, track=trk, loudnorm_measured=measured,
+                           assets=bed_assets)
+        _merge_findings(plan_findings, plan.findings)
+        return plan
 
     plan = make_plan()
+    _flush_plan_findings()
     write_text(fonts / f"{rn}.filter.txt", plan.filter)                          # plano de 1 passada: determinístico (é o que os snapshots comparam)
     
     # Escrever arquivos em _fontes/<v>/ com nomes fixos (layout novo)
@@ -800,9 +837,11 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
         return info
     filter_name, measured = f"{rn}.filter.txt", None
     if ln:                                                                     # loudnorm de 2 passadas: mede só o áudio e re-monta o filtro com measured_* (linear)
-        measured, motivo = measure_loudness(recipe, tl, src, sfx, music, fonts, rn)
+        measured, motivo = measure_loudness(recipe, tl, src, sfx, music, fonts, rn,
+                                            findings_out=plan_findings, assets=bed_assets)
         if measured:
             plan = make_plan(measured)
+            _flush_plan_findings()
             filter_name = f"{rn}.filter.final.txt"
             write_text(fonts / filter_name, plan.filter)
             write_json(vdir / f"{rn}.loudnorm.json", {"medido": measured, "alvo": ln}, indent=1)
