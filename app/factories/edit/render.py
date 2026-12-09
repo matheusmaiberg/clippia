@@ -467,9 +467,7 @@ def make_interludes(c: Campaign, spec: dict, recipe: dict, wins: list[dict], tl:
     sfx_names = list({e["som"] for e in cues})
     lib, findings = sfx_bus.resolve_sounds_from_manifest(sfx_names)
     if findings:
-        awarns = info.get("avisos", [])
-        awarns.extend(findings)
-        info["avisos"] = awarns
+        awarns = list(awarns) + list(findings)
     bus = sfx_bus.build_bus(cues, tl.final_dur, lib, fonts / f"{rn}.sfxbus.wav")
     info = {"schema": "interludes-run/1", "engine": f"hyperframes@{MI.HF_VERSION}", "janelas": [{"id": w["id"], "type": w["type"], "t0": w["t0"], "t1": w["t1"]} for w in wins], "sfx": bus}
     if assets or awarns:
