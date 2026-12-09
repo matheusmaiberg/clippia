@@ -10,10 +10,17 @@ from pathlib import Path
 import numpy as np
 
 from core.paths import ASSETS_ROOT
+from core.settings import PROJECT_ROOT, load as settings
 from factories.assets import manifest as assets_manifest
 
 SR = 48000
 LEAD_S = 0.03
+
+
+def _default_synth_cache() -> Path:
+    """`.clippia/cache/sons/_synth_cache` na raiz do projeto (regenerável; fora da biblioteca de assets)."""
+    s = settings()
+    return PROJECT_ROOT / s.paths.interno / s.paths.internas["cache"] / "sons" / "_synth_cache"
 LIB = {   # nome -> argumentos lavfi (sem vírgula dentro de expressão aevalsrc)
     "thud": "aevalsrc=0.9*sin(2*PI*(55+140*exp(-t*28))*t)*exp(-t*13):d=0.32:s=48000",
     "pop": "aevalsrc=0.8*sin(2*PI*(420+900*exp(-t*70))*t)*exp(-t*38):d=0.14:s=48000",
@@ -46,20 +53,19 @@ def synth_library(dest: Path) -> dict[str, Path]:
     return out
 
 
-def resolve_sounds_from_manifest(sound_names: list[str]) -> tuple[dict[str, Path], list[dict]]:
+def resolve_sounds_from_manifest(sound_names: list[str], *, cache_dir: Path | None = None) -> tuple[dict[str, Path], list[dict]]:
     """Resolve sons do manifesto global (content/assets/manifesto.json).
-    - Sons sintetizados: fonte começa com "synth:" -> sintetiza on-demand em cache local
+    - Sons sintetizados: fonte começa com "synth:" -> sintetiza on-demand em cache local (fora da biblioteca)
     - Outros sons: usa o arquivo do manifesto
     Retorna (dict {nome_som: Path}, findings_list).
-    Findings: se som não encontrado -> {"nivel": "AVISO", "codigo": "fx_som_desconhecido", "msg": ...}."""
+    Findings: se som não encontrado -> {"nivel": "AVISO", "codigo": "fx_som_desconhecido", "msg": ..., "valor": nome}."""
     out = {}
     findings: list[dict] = []
     itens = assets_manifest.load(ASSETS_ROOT)
-    
-    # Cache local para sons sintetizados (evita re-síntese)
-    synth_cache = ASSETS_ROOT / "sons" / "_synth_cache"
-    synth_cache.mkdir(parents=True, exist_ok=True)
-    
+
+    # Cache local para sons sintetizados (evita re-síntese). Nunca dentro de ASSETS_ROOT: o diretório só nasce no ramo que sintetiza.
+    synth_cache = cache_dir or _default_synth_cache()
+
     for name in sound_names:
         # Procurar no manifesto
         found = None
@@ -83,13 +89,15 @@ def resolve_sounds_from_manifest(sound_names: list[str]) -> tuple[dict[str, Path
                 if synth_name in LIB:
                     f = synth_cache / f"{synth_name}.wav"
                     if not f.exists():
+                        synth_cache.mkdir(parents=True, exist_ok=True)
                         expr = LIB[synth_name]
                         r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", expr, "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", str(f)],
                                            capture_output=True, text=True)
                         if r.returncode != 0:
                             findings.append({
                                 "nivel": "AVISO", "codigo": "fx_som_desconhecido",
-                                "msg": f"falha ao sintetizar som '{synth_name}': {r.stderr[-200:]}"
+                                "msg": f"falha ao sintetizar som '{synth_name}': {r.stderr[-200:]}",
+                                "campo": "sound", "valor": name,
                             })
                             continue
                     out[name] = f
@@ -99,20 +107,23 @@ def resolve_sounds_from_manifest(sound_names: list[str]) -> tuple[dict[str, Path
         if name in LIB:
             f = synth_cache / f"{name}.wav"
             if not f.exists():
+                synth_cache.mkdir(parents=True, exist_ok=True)
                 expr = LIB[name]
                 r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", expr, "-ar", str(SR), "-ac", "1", "-c:a", "pcm_s16le", str(f)],
                                    capture_output=True, text=True)
                 if r.returncode != 0:
                     findings.append({
                         "nivel": "AVISO", "codigo": "fx_som_desconhecido",
-                        "msg": f"falha ao sintetizar som '{name}': {r.stderr[-200:]}"
+                        "msg": f"falha ao sintetizar som '{name}': {r.stderr[-200:]}",
+                        "campo": "sound", "valor": name,
                     })
                     continue
             out[name] = f
         else:
             findings.append({
                 "nivel": "AVISO", "codigo": "fx_som_desconhecido",
-                "msg": f"som '{name}' não encontrado no manifesto nem na biblioteca sintetizada"
+                "msg": f"som '{name}' não encontrado no manifesto nem na biblioteca sintetizada",
+                "campo": "sound", "valor": name,
             })
     
     return out, findings
