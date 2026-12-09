@@ -14,6 +14,16 @@ from factories.edit import sfx_bus
 
 
 class TestSynthCache(unittest.TestCase):
+    def test_default_cache_fica_em_clippia(self):
+        """Sem sintetizar: o default é `<PROJECT_ROOT>/.clippia/cache/sons/_synth_cache`."""
+        from core.settings import PROJECT_ROOT, load
+
+        s = load()
+        esperado = PROJECT_ROOT / s.paths.interno / s.paths.internas["cache"] / "sons" / "_synth_cache"
+        self.assertEqual(sfx_bus._default_synth_cache(), esperado)
+        self.assertEqual(esperado.parents[2].name, ".clippia")
+        self.assertEqual(esperado.parts[-3:], ("cache", "sons", "_synth_cache"))
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg ausente")
     def test_sintetiza_no_cache_pedido_sem_tocar_a_biblioteca(self):
         with tempfile.TemporaryDirectory() as tmp:
