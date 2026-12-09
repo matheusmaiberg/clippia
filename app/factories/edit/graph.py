@@ -470,8 +470,7 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
     
     if sound_names:
         resolved, findings = resolve_sounds_from_manifest(sound_names)
-        if findings_out is not None:
-            findings_out.extend(findings)
+        _merge_findings(findings_out, findings)
         # AssetView é frozen; criar cópia mutável para uso interno
         assets_dict = {"paths": dict(assets.paths), "sha1s": dict(assets.sha1s)}
         assets = SimpleNamespace(**assets_dict, get_path=lambda k: assets_dict["paths"].get(k), get_sha1=lambda k: assets_dict["sha1s"].get(k))
@@ -533,6 +532,7 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
             "gain_db": "g", "skip_s": ".3f",
         }, assets)
         cue_out = s_cue.build(cue, cue_ctx)
+        _merge_findings(findings_out, cue_out.findings, assunto=_assunto_som(str(cue.get("sound", ""))))
         if cue_out.findings:
             for f in cue_out.findings:
                 if f.get("nivel") == "ERRO":
