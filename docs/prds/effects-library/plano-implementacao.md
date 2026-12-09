@@ -209,3 +209,21 @@ Rodar `effects eval` (2-3 modelos `:free` × linha de base), ajustar `semantics`
 A ordem de execução é a da tabela “Linha do tempo”; a ordem das seções é de leitura. R1 pode rodar em paralelo com F7/F8; P5 é sempre a última.
 
 Fora do plano, de propósito: backend remocn, remoção de `edit/adapters/` (limpeza separada, com OK), `recipe.layers` do PRD anterior (substituído pelos slots), edição de `AGENTS.md`/skill sem OK, e mexer em `content/` (legado somente leitura, incluindo os 11 clipes do `shannon-briggs` e os 5 do `fortnite-creative` lá).
+
+---
+
+## Fases H0–H6 — continuação pós-revisão (protocolo de orquestração)
+
+Fases abertas depois da revisão independente das correções (F1–F10 + R1). Cada uma segue o protocolo: Planejador (Opus, leitura) → Implementador (Sonnet) → V1/V2 pelo orquestrador → Revisor independente (Opus, prompt novo) → docs. Gates globais: G-LIMPO, G-COMPORTA, G-INDEP, G-FONTE, G-GIT.
+
+| Ordem | Fase | Depende de | Entrega | Gate |
+|---|---|---|---|---|
+| 1 | H0 fechamento da revisão | — | corrigir NÃO RESOLVE/REGRESSÃO da revisão pós-correção; varredura min/max real | G-LIMPO, G-COMPORTA, G-INDEP |
+| 2 | H1 integração | H0 | merge da branch em main + V1 em main | G-GIT, G-LIMPO |
+| 3 | H2 ligação real | H1 | `sfx_cues`/`music_bed` no render (`assets=`, `synth:`), primeira receita real em `effects[]`, golden byte-idêntico, V2 sintético | G-COMPORTA, G-FONTE |
+| 4 | H3 macros | H2 | `interlude.ducked` com params diretos; conflitos C/D/G da revisão com teste de comportamento | G-COMPORTA |
+| 5 | H4 intenção em campanha real | H3 | `gatilhos-draft` para david-benavidez; **usuário** aprova; remover `broll_lexico.json` | G-INDEP + aprovação do usuário |
+| 6 | H5 postagem (Postiz) | H4 | cliente Postiz (chaves por referência), `settings/postiz.yaml`; só posta com `clip-review` aprovado | G-COMPORTA + OK do usuário |
+| 7 | H6 velocidade e análise | H2 | instrumentação de tempo por etapa, fila de aprovação em lote, A/B do mesmo momento (desenho aprovado antes) | a definir |
+
+Pontos de parada: merge/push/remoção de branch ou worktree; escrita em `Cortes/`/`content/`; edição de `AGENTS.md`/skills; aprovação de gatilhos; decisão de escopo; dois ciclos implementador+revisor sem fechar gate.

@@ -184,3 +184,15 @@ Nenhuma fase desta trilha roda em Cortes\ sem dry-run lido e --confirm do usuár
 | G10.7 | Pré-voo dos rascunhos | 20 rascunhos reais | ≤ 10% com ERRO `fx_*` |
 | G10.8 | Keep rate | `review.json` + diff rascunho × final | ≥ 0,60 (recalibrar após 20 clipes) |
 | G10.9 | Decisão de LAB | usuário | sai de `lab` só com OK explícito; postagem segue a regra da Reach |
+
+## G-H — Gates globais das fases H0–H6 (protocolo de orquestração)
+
+Valem para toda fase, além dos gates específicos dela. O orquestrador executa; o subagente não se autoaprova.
+
+| ID | Critério | Como medir | Passa se |
+|---|---|---|---|
+| G-LIMPO | Checkout limpo | `git status --porcelain` + `git worktree add` temporário do HEAD e suíte completa lá (PYTHONUTF8=1) | árvore limpa (só exceções justificadas por escrito); 0 failed/0 errors; única falha ambiental aceitável: `test_assets_migrate::test_check_asset_in_other_campaigns` |
+| G-COMPORTA | Comportamento medido | todo efeito/mudança de áudio ou vídeo tem teste que executa ffmpeg em sinal sintético (lavfi) e mede com ffprobe/astats/volumedetect/frame hash | som no tempo e ganho certos, voz intacta, overlay nos quadros esperados; validar só a sintaxe do grafo não conta |
+| G-INDEP | Revisor independente | subagente Opus, prompt novo, só leitura, sem o relato do implementador; veredito por achado | todos OK/OK com ressalva justificada; NÃO RESOLVE ou REGRESSÃO bloqueia a fase |
+| G-FONTE | Fonte única | teste que prova que pré-voo e render (ou duas camadas) leem o mesmo dado e obtêm o mesmo resultado | mesmo resultado nas duas camadas |
+| G-GIT | Git íntegro | branch no repositório principal; `git status` limpo; sem worktree solto do opencode | merge/push/remoção só com OK explícito do usuário |
