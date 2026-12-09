@@ -171,3 +171,40 @@ class TestRenderRealCueBed(unittest.TestCase):
         self.assertEqual(len(textos), 3, textos)
         for t in textos:
             self.assertIn(t, info["warnings"])
+
+
+class TestGFonteEffectsSinteticos(unittest.TestCase):
+    """G-FONTE além do B-roll (fixtures sintéticas): o que o pré-voo lê do áudio (`render.audio_findings`, chamado por
+    `helpers._preflight`) é o que o render reporta; e `effects[]` com sfx.cue, music.bed-ducked e macro.interlude.ducked
+    é lido pela única fonte de conflitos do pré-voo (`helpers._fx_conflitos`), sem duplicar achados.
+    Achado de arquitetura: o render NÃO lê conflitos de `spec.effects`; só o pré-voo (que bloqueia)."""
+    EXTRA = {"sfx_cues": [{"sound": "synth:fantasma", "at": 1.0}], "music_bed": {"file": "trilhas/ausente.wav", "start_s": 0.0},
+             "effects": [{"id": "cue", "use": "audio.sfx.cue@1"}, {"id": "bed", "use": "audio.music.bed-ducked@1"}]}
+    SPEC_FX = {"id": "C01", "segments": [[0.0, 20.0]], "effects": [
+        {"id": "i1", "use": "macro.interlude.ducked@1", "t0": 3.0, "params": {"type": "stat-counter", "type_params": {}}},
+        {"id": "i2", "use": "macro.interlude.ducked@1", "t0": 4.0, "params": {"type": "stat-counter", "type_params": {}}},
+        {"id": "c1", "use": "audio.sfx.cue@1", "t0": 3.5, "params": {"sound": "synth:fantasma"}},
+        {"id": "b1", "use": "audio.music.bed-ducked@1", "t0": 0.0, "t1": 20.0, "params": {}}]}
+
+    def test_audio_do_preflight_igual_ao_do_render(self):
+        from factories.edit.timeline import Timeline
+        with mock.patch.object(render.recipe_mod, "resolve_path", lambda f, c: Path(f)):
+            info = _run_render([], recipe_extra=self.EXTRA, real_build=True)
+            r = {**_LOAD_REAL('podcasts/simple'), **self.EXTRA}
+            pf = render.audio_findings(r, Timeline([(0.0, 6.0)], 1.0), SimpleNamespace(cache_dir=Path(tempfile.gettempdir())))
+        textos = {render.finding_text(f) for f in pf}
+        self.assertTrue(any("fantasma" in t for t in textos), textos)
+        for t in textos:
+            self.assertIn(t, info["warnings"])
+
+    def test_conflitos_do_preflight_sao_deterministicos_e_sem_duplicata(self):
+        from factories.edit import helpers
+        r = {**_LOAD_REAL('podcasts/simple'), **self.EXTRA}
+        a = helpers._fx_conflitos(self.SPEC_FX, r)
+        b = helpers._fx_conflitos(self.SPEC_FX, r)
+        self.assertEqual(a, b)
+        gap = [f for f in a if f["codigo"] == "fx_conflito_min_gap_s"]
+        self.assertEqual(len(gap), 1, a)                       # dois interlúdios a 1 s: um achado, sem ida e volta
+        self.assertEqual(gap[0]["nivel"], "ERRO")
+        chaves = [(f["codigo"], f.get("msg")) for f in a]
+        self.assertEqual(len(chaves), len(set(chaves)), a)

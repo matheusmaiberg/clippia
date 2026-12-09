@@ -22,7 +22,14 @@ def _minmax_errors(params: dict, schema_params: dict, path: str) -> list[str]:
     errors = []
     for param_name, value in params.items():
         pdef = schema_params.get(param_name)
-        if pdef is None or not isinstance(value, (int, float)) or isinstance(value, bool):
+        if pdef is None:
+            errors.append(f"{path}.{param_name}: parâmetro fora do schema")
+            continue
+        tipo = pdef.get("type") if isinstance(pdef, dict) else getattr(pdef, "type", None)
+        if tipo in ("float", "number", "int", "integer") and (not isinstance(value, (int, float)) or isinstance(value, bool)):
+            errors.append(f"{path}.{param_name}: valor não numérico {value!r} para tipo {tipo}")
+            continue
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
             continue
         if isinstance(pdef, dict):
             min_val = pdef.get("minimum", pdef.get("min"))
@@ -210,3 +217,14 @@ class TestMinMaxValidation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestVarreduraForaDoSchema(unittest.TestCase):
+    """Param fora do schema e valor não numérico são achado, nunca descarte silencioso."""
+
+    def test_param_fora_do_schema_e_valor_nao_numerico(self):
+        cue = Registry.discover().get("audio.sfx.cue@1")
+        self.assertTrue(any("fora do schema" in e for e in _minmax_errors({"inexistente": 1}, cue.params, "s")))
+        self.assertTrue(any("não numérico" in e for e in _minmax_errors({"gain_db": "alto"}, cue.params, "s")))
+        self.assertTrue(any("não numérico" in e for e in _minmax_errors({"gain_db": True}, cue.params, "s")))
+        self.assertEqual(_minmax_errors({"gain_db": cue.params["gain_db"].default}, cue.params, "s"), [])

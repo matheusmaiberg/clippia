@@ -16,7 +16,7 @@ sys.path.insert(0, str(APP))
 
 from factories.edit import graph
 from factories.edit.timeline import Timeline
-from factories.effects.core.contract import AssetView
+from factories.effects.core.contract import AssetView, Fmt
 
 SR = 48000
 F_VOZ, F_CUE, F_BED = 440, 1000, 660
@@ -123,6 +123,48 @@ class TestAudioComporta(unittest.TestCase):
         leve, forte = bed(-12), bed(-18)
         self.assertLess(leve, livre - 1.0)         # voz tocando reduz a trilha de fato
         self.assertLess(forte, leve - 3.0)         # e duck_db mais negativo reduz mais
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg ausente")
+class TestDuckWindowComporta(unittest.TestCase):
+    """macro.interlude.ducked -> audio.music.duck-window@1: voz tocando + trilha; mede a trilha caindo na janela e voltando."""
+
+    def test_trilha_cai_na_janela_e_volta(self):
+        from factories.effects.core import compose
+        from factories.effects.core.contract import EffectContext
+        from factories.effects.core.registry import get_registry
+        reg = get_registry()
+        atomicos, fs = compose.expand_effect(reg.get("macro.interlude.ducked@1"),
+                                             {"type": "stat-counter", "type_params": {}, "duck_db": -12}, registry=reg)
+        self.assertEqual([f for f in fs if f["nivel"] == "ERRO"], [])
+        duck = next(a for a in atomicos if a.use == "audio.music.duck-window@1")
+        self.assertEqual(duck.params["gain_db"], -12)
+        params = {**duck.params, "at": 2.0}
+        eff = reg.get("audio.music.duck-window@1")
+        ctx = EffectContext(canvas={"w": 1080, "h": 1920, "fps": 30, "source_w": 1920}, tl=Timeline(segments=[(0.0, DUR)], speed=1.0),
+                            domain="final", label="A30", inputs={}, upstream={}, host_exprs={}, fmt=Fmt(fmt_map={}), assets=AssetView())
+        params.setdefault("dur", 2.0)
+        out = eff.build(params, ctx)
+        self.assertEqual([f for f in out.findings if f["nivel"] == "ERRO"], [], out.findings)
+        dur = params.setdefault("dur", 2.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            voz, bed, wav = d / "voz.wav", d / "bed.wav", d / "out.wav"
+            _tone(voz, F_VOZ, DUR)
+            _tone(bed, F_BED, DUR)
+            fc = f"[1:a]{out.filters[0]}[b];[0:a][b]amix=inputs=2:normalize=0[o]"
+            p = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(voz), "-i", str(bed), "-filter_complex", fc,
+                                "-map", "[o]", "-ac", "1", "-ar", str(SR), str(wav)], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            x = _pcm(wav)
+        antes = _amp(x, F_BED, 0.5, 1.8)
+        dentro = _amp(x, F_BED, 2.0 + 0.5, 2.0 + dur - 0.5)
+        depois = _amp(x, F_BED, 2.0 + dur + 0.5, DUR - 0.2)
+        self.assertAlmostEqual(_db(dentro) - _db(antes), -12, delta=1.0)     # cai o ganho pedido
+        self.assertAlmostEqual(_db(depois) - _db(antes), 0, delta=0.5)       # e volta
+        # voz intacta o tempo todo
+        for t0, t1 in ((0.5, 1.8), (2.5, 3.5), (4.5, 5.5)):
+            self.assertAlmostEqual(_db(_amp(x, F_VOZ, t0, t1)), _db(0.5), delta=0.5)
 
 
 if __name__ == "__main__":
