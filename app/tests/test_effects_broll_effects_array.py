@@ -69,6 +69,16 @@ class TestBrollEffectsArray(unittest.TestCase):
 
         self.assertEqual(_layer(com_macro, item), _layer(sem, item))
 
+    def test_preflight_e_render_leem_o_mesmo_effects(self):
+        """G-FONTE: o efeito que o pré-voo considera ativo (`ativos_do_clip`) é o que o render usa no B-roll."""
+        from factories.effects.core import conflicts as CF
+        base = recipe_mod.load("podcasts/simple/plus")
+        spec = {"id": "C01", "segments": [[0.0, 10.0]], "broll": [_broll_item()]}
+        reg = graph.get_registry()
+        ativos = [a["id"] for a in CF.ativos_do_clip(spec, reg, base) if a.get("slot") == "V20"]
+        render_eff = graph._broll_effect_from_effects(reg, base.get("effects"))
+        self.assertEqual(ativos, [render_eff.id])
+
 
 if __name__ == "__main__":
     unittest.main()
