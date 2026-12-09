@@ -39,10 +39,6 @@ def _detector_valido(d: str) -> bool:
     return isinstance(d, str) and (d.startswith("lexicon:") or d in DETECTORES_VALIDOS)
 
 
-def _detector_valido(d: str) -> bool:
-    return isinstance(d, str) and (d.startswith("lexicon:") or d in DETECTORES_VALIDOS)
-
-
 def validar_x_enum_from(registry, pdef: dict, value: Any, param_name: str, eid: str) -> list[dict]:
     """Valida parâmetro com x-enum-from contra o registry.
     
