@@ -82,3 +82,10 @@ class TestMakeOverlayWarnings(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestValidateWarningsNulo(unittest.TestCase):
+    def test_validate_aceita_warnings_none(self):
+        """Risco 4: `advanced.validate` lê `warnings` antes da normalização do make_overlay; None não pode quebrar."""
+        from factories.edit import advanced
+        self.assertEqual(advanced.validate({"items": []}, {"items": [], "scenes": [], "warnings": None, "dur": 1.0}), [])

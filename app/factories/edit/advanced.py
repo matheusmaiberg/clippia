@@ -158,7 +158,7 @@ def validate(plan: dict, resolved: dict) -> list[dict]:
             out.append({"nivel": "AVISO", "codigo": "elemento_sem_gerador", "t": 0.0, "msg": f"{i['id']}: elemento '{i['el']}' sem gerador; pulado"})
         if i["el"] == "moldura_card":
             out.append({"nivel": "AVISO", "codigo": "modo_card_nao_implementado", "t": 0.0, "msg": f"{i['id']}: moldura_card pulada (o modo 'card' do podcast não foi implementado)"})
-    for w in resolved["warnings"]:
+    for w in (resolved.get("warnings") or []):
         out.append({"nivel": "AVISO", "codigo": "ancora_nao_achada", "t": 0.0, "msg": w})
     return out
 
