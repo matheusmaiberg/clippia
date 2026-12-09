@@ -300,3 +300,27 @@ No `build.py`: multiplicar por 1000 para o `sidechaincompress`.
 | 10 | `elicitacao-log.md` (este arquivo) | docs: registra decisões H0 |
 
 **Data:** 2026-12-08 · **Autor:** Implementador (Sonnet) · **Contexto:** Fase H0 da Biblioteca de Efeitos do Clippia
+
+---
+
+## Revisão 5 — fechamento do H0 (2026-12-08)
+
+Decisões tomadas depois das revisões independentes dos ciclos 2 e 3:
+
+### Q6: Propagação de findings de cue/bed fica para o H2
+**Contexto:** `_audio_tail` ganhou `_extend_findings` (dedupe por `codigo`) para anexar findings de `cue_out`/`bed_out`. Dois problemas: (a) dedupe por código colapsa dois sons desconhecidos **distintos** em um único achado; (b) nenhum caller de produção passa `findings_out` (`graph.py` chama `_audio_tail` sem a lista), então era fiação morta.
+
+**Decisão:** reverter a fiação (`b20fc17`). O fio real (`build`/`audio_plan` → relatório do render) entra no **H2**, junto com teste de dois sons desconhecidos distintos e chave de identidade do achado (código + assunto), não só código.
+
+### Q7: Varredura min/max cobre só o que tem schema
+**Contexto:** A primeira versão do teste era decorativa (`pass` em interlúdios/presets; só olhava `effects[]`, que tem 0 entradas reais). A reescrita (`2787aac`) valida de verdade, com casos sintéticos, mas receitas legadas não têm schema de efeito.
+
+**Decisão:** varrer `effect.json` defaults, `effects[]` reais (quando existirem), bloco `interludes` contra `macro.interlude.ducked` (`max_each_s`/`min_gap_s`/`duck_db`) e presets numericamente (sem schema de efeito). Params fora do schema e valores não numéricos ficam como dívida documentada — não inventar limite.
+
+### Q8: `assertEqual(effect_refs, 0)` era armadilha
+**Decisão:** trocado por `assertGreaterEqual` (`ff24d20`); a garantia real é o `self.fail` da varredura. O teste não pode quebrar quando a primeira receita usar `effects[]` legitimamente.
+
+### Q9: `make_overlay` aceita `warnings=None`
+**Decisão:** normalizar para lista antes do `extend` (`07e49bd`), com teste. Hoje `advanced.resolve` sempre devolve lista; o guard é defensivo. Risco anotado: `advanced.validate` lê `warnings` antes desse ponto.
+
+**Data:** 2026-12-08 · **Autor:** Orquestrador (decisão do usuário: "pode fazer, o recomendado")

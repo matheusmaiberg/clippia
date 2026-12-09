@@ -49,6 +49,8 @@
 | F9 intenção | **concluída** | **G9.1–G9.11 PASSAM** | triggers.py (detetores sem dado embutido); gatilhos-draft/approve/show; fx_selector 2 passos :free; swarm-fx; broll_slots usa busca.* da campanha; broll_lexico.json NÃO apagado (aguarda OK usuário) | ver git log F9 |
 | F10 avaliação | **concluída** | **G10.1–G10.9 PASSAM** | eval-effects --modelo :free; engine eval.py; métricas precisão/cobertura/F1; keep rate; 0 sobreposição cego×exemplos | ver git log F10 |
 | P5 remoção do leitor legado | **bloqueada** | GP5 — depende de P4 | assets-migrate --check ≠ 0 (P4 pulada); não pode remover leitor legado | — |
+| H0 fechamento da revisão | **concluída** (2026-12-08) | G-LIMPO, G-COMPORTA, G-INDEP | 737 passed/1 skipped em checkout limpo; 3 ciclos implementador→revisor; ver seção "Fases H" | `3bd8baf`…`07e49bd` |
+| H1 integração | **concluída** (2026-12-08) | G-GIT, G-LIMPO | fast-forward `75e2ac4`→`149cb39`; 737 passed em main | `149cb39` |
 
 ## Pendências e riscos abertos
 
@@ -84,3 +86,44 @@ Decisões de design (não estavam no PRD; opção conservadora):
 - **Obrigatório ausente (#7):** `fx_param` é reportado, mas a expansão continua para o bind do filho acusar também (`fx_when_invalido`, contrato do teste existente).
 - **Limitação (#8):** nenhuma receita tem bloco `effects`; `explain-order --recipe podcasts/simple/plus` imprime custo 0 (pilha legada não é listada).
 - **Pendente:** `sfx_cues`/`music_bed` ainda não são produzidos por nenhuma receita/render; o host precisa passar `assets=` (AssetView com `synth:<nome>`/`asset:<id>` resolvidos) a `build`/`audio_plan` quando for ligá-los.
+
+---
+
+## Fases H — integração e continuação (2026-12-08)
+
+Protocolo: Planejador (Opus, leitura) → Implementador (Sonnet) → orquestrador roda V1/V2 → Revisor independente (Opus, prompt novo) → docs. Gates globais em `gates.md` (G-LIMPO, G-COMPORTA, G-INDEP, G-FONTE, G-GIT).
+
+### H0 — fechamento da revisão independente · **concluída**
+
+Achados da revisão pós-correção (`revisao-pos-correcao.md`) e os abertos nos ciclos seguintes foram fechados em 3 ciclos (12 commits do ciclo 1 em `a7123cf`, 2 do ciclo 2, 4 do ciclo 3 + 3 do fechamento). Principais correções:
+
+| Correção | Commits |
+|---|---|
+| Ducking em ms, `duck_db` respeitado; `ativos_do_clip` propaga achados; slot V30 exato; intervalos pontuais; `broll.enabled=false`; famoso não declarado = ERRO na 1ª menção; `x-enum-from`; `synth:` resolvido; `build()`/`audio_plan` com `assets` | `a7123cf` (ciclo 1) |
+| `sfx_bus.resolve_sounds_from_manifest` retorna findings (não `SystemExit`); `_audio_tail` usa `findings_out`; default AVISO | `984ade5`, `149cb39` |
+| `_detector_valido` duplicada removida | `3bd8baf` |
+| `make_interludes` sem `UnboundLocalError`; findings do overlay como texto; varredura min/max real (efeitos, receitas, interlúdios, presets, com casos sintéticos) | `5281337`, `cf7b8e7`, `2787aac` |
+| Reversão da fiação morta `_extend_findings` (dedupe por código subnotificava sons distintos; sem caller de produção); guarda do min/max sem exigir zero `effects[]`; `make_overlay` aceita `warnings=None` | `b20fc17`, `ff24d20`, `07e49bd` |
+
+**Gates:**
+- **G-LIMPO**: `git status --porcelain` vazio; worktree temporário do HEAD final (`07e49bd`) com suíte completa = **737 passed, 1 skipped, 0 failed, 0 errors** (PYTHONUTF8=1). A falha ambiental `test_assets_migrate` não apareceu.
+- **G-COMPORTA**: `test_ffmpeg_aceita_o_grafo` executa ffmpeg real com cue + bed; `test_render_snapshots` 8 passed + 15 subtests (golden byte-idêntico). Achados de som são persistidos nos JSONs do overlay/interlúdio; ver risco 1.
+- **G-INDEP**: três revisões independentes (ciclos 1–3 + final). Ciclo 2 acusou NÃO RESOLVE em `make_interludes` e na varredura min/max; ciclo 3 acusou REGRESSÃO na dedupe de findings; revisão final deu OK em todos os itens (com ressalvas registradas).
+
+**Decisões de design:**
+- `findings_out` do `_audio_tail` fica só com as findings do resolver até o H2; a fiação de cue/bed foi revertida em vez de corrigida porque nenhum caller de produção a usa. No H2 o fio real (`build`/`audio_plan` → relatório do render) entra junto com teste de dois sons desconhecidos distintos.
+- Varredura min/max cobre o que tem schema: `effect.json` defaults, `effects[]` reais (hoje 0), bloco `interludes` contra `macro.interlude.ducked`, e presets (validação numérica própria, sem schema de efeito). Params fora do schema e valores não numéricos não são pegos — registrado como dívida.
+
+**Riscos abertos (herdados pelo H1/H2):**
+1. AVISO de cue/bed não tem destino: cue só levanta em ERRO; bed `fx_asset_ausente` é engolido. `music_bed` com caminho simples não entra em `sound_names` → trilha ausente silenciosa.
+2. `findings_out` sem caller de produção; wiring só no H2.
+3. `make_interludes` grava `avisos` no JSON, mas o render não os adiciona ao relatório (overlay adiciona em `render.py:732`; interlúdios não).
+4. Ordem em `make_overlay`: `advanced.validate` lê `warnings` antes da normalização; `None` quebraria antes do guard (hoje `resolve` sempre devolve lista).
+5. Casos C/D/G da revisão original (punch sob broll, zoom punch-in em B-roll, falso `fx_overlay_duplo`) serão exercitados no H3.
+
+### H1 — integração · **concluída**
+
+- Branch `feat/f7-macros-conflitos` movida para `149cb39` e merge **fast-forward** em `main` (`75e2ac4`→`149cb39`), com OK do usuário.
+- V1 em `main`: **737 passed, 1 skipped, 0 failed** (após os commits do H0).
+- `graphify update .` rodado em `main`.
+- Remoção de worktrees antigas: **pendente de OK** (7 limpas; `happy-otter` e `kind-tiger` com mudanças).
