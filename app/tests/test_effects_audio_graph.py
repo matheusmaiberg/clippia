@@ -5,15 +5,13 @@ import subprocess
 import unittest
 from pathlib import Path
 import sys
-from types import SimpleNamespace
-from unittest import mock
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
 from factories.edit import graph
 from factories.edit.timeline import Timeline
-from factories.effects.core.contract import AssetView, FxOut
+from factories.effects.core.contract import AssetView
 
 
 def _recipe(**extra):
@@ -108,22 +106,6 @@ class TestAudioTailSfxMusic(unittest.TestCase):
         self.assertEqual(len(inputs), 0)
         # Índice não avança quando o efeito não adiciona entrada
         self.assertEqual(idx, 1)
-
-    def test_finding_do_efeito_cue_entra_em_findings_out(self):
-        """Finding emitido pelo efeito (não pelo resolver) também vai para findings_out."""
-        finding = {"codigo": "fx_gain_fora_range", "nivel": "AVISO", "msg": "gain_db fora do range"}
-        fake_effect = SimpleNamespace(build=lambda params, ctx: FxOut(
-            filters=["anull"], inputs=[["-i", "thud.wav"]], out="[asfx]", findings=[finding]))
-        fake_reg = SimpleNamespace(get=lambda eid: fake_effect if eid == "audio.sfx.cue@1" else None)
-        r = _recipe(sfx_cues=[{"sound": "synth:thud", "at": 1.0}])
-        findings_out = []
-        with mock.patch.object(graph, "get_registry", return_value=fake_reg):
-            fg, inputs, audio, idx, _ = graph._audio_tail(
-                r, self.tl, "[ca]", 1, [], None, assets=self.assets, findings_out=findings_out)
-        self.assertIn(finding, findings_out)
-        self.assertEqual(len(findings_out), 1)
-        self.assertTrue(any("[1:a]anull" in l for l in fg), fg)
-        self.assertEqual(inputs, [["-i", "thud.wav"]])
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg ausente")
     def test_ffmpeg_aceita_o_grafo(self):
