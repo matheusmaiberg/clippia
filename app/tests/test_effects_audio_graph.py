@@ -125,6 +125,26 @@ class TestAudioTailSfxMusic(unittest.TestCase):
         self.assertEqual(com_cue.inputs, base.inputs)
         self.assertEqual(base.findings, [])
 
+    def test_music_bed_caminho_simples_gera_bed(self):
+        """`music_bed` com caminho simples usa assets.paths (sem resolver no manifesto) e monta o bed."""
+        r = _recipe(music_bed={"file": "trilha.wav", "start_s": 0.0})
+        assets = AssetView(paths={"trilha.wav": Path("trilha.wav")})
+        fg, inputs, audio, idx, _ = graph._audio_tail(r, self.tl, "[ca]", 1, [], None, assets=assets)
+        self.assertEqual(inputs, [["-i", "trilha.wav"]])
+        self.assertTrue(any("bdk" in l for l in fg), fg)
+        self.assertTrue(any("amx" in l for l in fg), fg)
+        _check_labels(self, fg, {"ca"})
+
+    def test_music_bed_caminho_ausente_gera_finding(self):
+        """Caminho simples fora de assets.paths -> fx_asset_ausente, sem entrada e sem bed."""
+        r = _recipe(music_bed={"file": "trilha.wav", "start_s": 0.0})
+        findings_out = []
+        fg, inputs, audio, idx, _ = graph._audio_tail(r, self.tl, "[ca]", 1, [], None,
+                                                      assets=AssetView(), findings_out=findings_out)
+        self.assertEqual(inputs, [])
+        self.assertFalse(any("bdk" in l for l in fg), fg)
+        self.assertEqual([f["codigo"] for f in findings_out], ["fx_asset_ausente"])
+
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg ausente")
     def test_ffmpeg_aceita_o_grafo(self):
         r = _recipe(sfx_cues=[{"sound": "synth:thud", "at": 1.0, "gain_db": -3}],

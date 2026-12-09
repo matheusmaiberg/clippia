@@ -561,27 +561,37 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
     # (music inline com sidechain) segue acima e não duplica.
     music_bed = recipe.get("music_bed")
     if isinstance(music_bed, dict):
-        m_bed = get_registry().get("audio.music.bed-ducked@1")
-        if m_bed:
-            bed_ctx = _efx_ctx(recipe, tl, "A30", "final", {
-                "gain_db": "g", "duck_db": "g", "attack_s": ".3f", "release_s": ".3f", "start_s": ".3f",
-            }, assets)
-            bed_out = m_bed.build(music_bed, bed_ctx)
-            if bed_out.findings:
-                for f in bed_out.findings:
-                    if f.get("nivel") == "ERRO":
-                        raise SystemExit(f"bed-ducked effect build failed: {f.get('msg')}")
-            if bed_out.filters and bed_out.inputs:
-                # filters[0] = cadeia da TRILHA (atrim+volume+fade), aplicada à entrada [idx:a];
-                # filters[1] = sidechaincompress. A voz (+sfx) é dividida: uma cópia vai à mixagem final, a outra é a
-                # chave do sidechain (a voz comprime a trilha, nunca o contrário). Cada rótulo é consumido uma só vez.
-                fg.append(f"{audio}asplit=2[bv{idx}][bk{idx}]")
-                fg.append(f"[{idx}:a]{bed_out.filters[0]}[abed{idx}]")
-                fg.append(f"[abed{idx}][bk{idx}]{bed_out.filters[1]}[bdk{idx}]")
-                fg.append(f"[bv{idx}][bdk{idx}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[amx{idx}]")
-                audio = f"[amx{idx}]"
-                inputs += bed_out.inputs
-                idx += 1
+        file_id = str(music_bed.get("file", ""))
+        plain = bool(file_id) and not file_id.startswith(("asset:", "synth:"))
+        if plain and not assets.get_path(file_id):
+            # Caminho simples precisa ter sido resolvido pelo render (assets.paths); sem ele, aviso — nunca silenciar.
+            _merge_findings(findings_out, [{
+                "nivel": "AVISO", "codigo": "fx_asset_ausente", "campo": "file",
+                "msg": f"trilha nao resolvida: {file_id}",
+            }], assunto=file_id)
+        else:
+            m_bed = get_registry().get("audio.music.bed-ducked@1")
+            if m_bed:
+                bed_ctx = _efx_ctx(recipe, tl, "A30", "final", {
+                    "gain_db": "g", "duck_db": "g", "attack_s": ".3f", "release_s": ".3f", "start_s": ".3f",
+                }, assets)
+                bed_out = m_bed.build(music_bed, bed_ctx)
+                _merge_findings(findings_out, bed_out.findings, assunto=file_id)
+                if bed_out.findings:
+                    for f in bed_out.findings:
+                        if f.get("nivel") == "ERRO":
+                            raise SystemExit(f"bed-ducked effect build failed: {f.get('msg')}")
+                if bed_out.filters and bed_out.inputs:
+                    # filters[0] = cadeia da TRILHA (atrim+volume+fade), aplicada à entrada [idx:a];
+                    # filters[1] = sidechaincompress. A voz (+sfx) é dividida: uma cópia vai à mixagem final, a outra é a
+                    # chave do sidechain (a voz comprime a trilha, nunca o contrário). Cada rótulo é consumido uma só vez.
+                    fg.append(f"{audio}asplit=2[bv{idx}][bk{idx}]")
+                    fg.append(f"[{idx}:a]{bed_out.filters[0]}[abed{idx}]")
+                    fg.append(f"[abed{idx}][bk{idx}]{bed_out.filters[1]}[bdk{idx}]")
+                    fg.append(f"[bv{idx}][bdk{idx}]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[amx{idx}]")
+                    audio = f"[amx{idx}]"
+                    inputs += bed_out.inputs
+                    idx += 1
 
     ln = recipe["audio"].get("loudnorm")
     if ln:                                                  # volume de entrega: o loudnorm sobe o áudio para o alvo e limita o pico; aresample porque ele sai a 192 kHz
