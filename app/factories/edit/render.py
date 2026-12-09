@@ -351,6 +351,13 @@ def resolve_cards(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c: 
     return cs, warns
 
 
+def finding_text(f: dict) -> str:
+    """Achado (dict) -> linha legível do relatório: `[codigo] msg`. Sem código, usa o campo."""
+    codigo = f.get("codigo") or f.get("campo") or "aviso"
+    msg = str(f.get("msg", "")).strip()
+    return f"[{codigo}] {msg}".rstrip()
+
+
 def make_overlay(c: Campaign, spec: dict, recipe: dict, words: list[dict], tl: Timeline, fonts: Path, rn: str, src: Path) -> tuple[Path | None, list[dict], dict]:
     """Nível avançado: visual_plan -> tempos -> sprites -> sons -> projeto HyperFrames -> overlay.webm. -> (overlay|None, sfx extra para o grafo, info). Falha do motor = None (palco liso)."""
     ocfg, plan = recipe["overlay"], spec.get("visual_plan")
@@ -371,7 +378,7 @@ def make_overlay(c: Campaign, spec: dict, recipe: dict, words: list[dict], tl: T
     sfx_names = list({e["som"] for e in resolved["sfx"]})
     lib, findings = sfx_bus.resolve_sounds_from_manifest(sfx_names)
     if findings:
-        resolved.setdefault("warnings", []).extend(findings)
+        resolved.setdefault("warnings", []).extend(finding_text(f) for f in findings)
     bus = sfx_bus.build_bus(resolved["sfx"], tl.final_dur, lib, fonts / f"{rn}.sfxbus.wav")
     info = {"schema": "overlay/1", "engine": f"hyperframes@{advanced.HF_VERSION}", "pack": ocfg["pack"], "frames": resolved["frames"], "itens": len(resolved["items"]),
             "cenas": [s["id"] for s in resolved["scenes"]], "sfx": bus, "avisos": resolved["warnings"]}
