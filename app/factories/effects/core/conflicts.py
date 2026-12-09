@@ -29,14 +29,20 @@ def _mais_severo(a: dict, b: dict) -> dict:
     return b
 
 
-def _overlay_duplo(receita: dict, clip: dict | None) -> list[dict]:
-    """D14: overlay.engine + interludes juntos = ERRO, sem junção."""
+def _overlay_duplo(receita: dict, clip: dict | None, ativos: list[dict] | None = None) -> list[dict]:
+    """D14: overlay.engine + interludes juntos = ERRO, sem junção.
+
+    Interlúdio = bloco `interludes` (receita/clipe) ou macro `macro.interlude.ducked` em effects[].
+    Dois interlúdios entre si, ou interlúdio + `motion.*` avulso, NÃO são overlay duplo: todos caem no
+    mesmo slot V30 (agregador `hyperframes_page`, um único webm; PRD §7.2). D14 trata só de OUTRA fonte de
+    overlay (`overlay.engine`: advanced/título) competindo com os interlúdios."""
     achados: list[dict] = []
     overlay = receita.get("overlay") or {}
     engine = overlay.get("engine") if isinstance(overlay, dict) else None
     interludes_receita = receita.get("interludes")
     interludes_clip = (clip or {}).get("interludes")
-    tem_interludes = bool(interludes_receita) or bool(interludes_clip)
+    tem_macro = any(_norm(a.get("id")) == "macro.interlude.ducked" and a.get("origin") for a in (ativos or []))
+    tem_interludes = bool(interludes_receita) or bool(interludes_clip) or tem_macro
     if engine and tem_interludes:
         achados.append({
             "nivel": "ERRO", "codigo": COD_OVERLAY_DUPLO, "campo": "overlay.engine",
@@ -131,7 +137,7 @@ def _conflitos_filho_macro(ativos: list[dict]) -> list[dict]:
                 origem = a.get("origin")
                 if origem:
                     entry["origin"] = origem
-                chave = (frozenset((inst_a, inst_b)), regra, alvo)
+                chave = (frozenset((inst_a, inst_b)), regra)   # ida e volta do par = um achado
                 por_par[chave] = _mais_severo(por_par[chave], entry) if chave in por_par else entry
     return list(por_par.values())
 
@@ -235,7 +241,7 @@ def validar_conflitos(
     achados: list[dict] = []
 
     # --- D14: overlay duplo (ERRO imediato) ---
-    achados.extend(_overlay_duplo(receita, clip))
+    achados.extend(_overlay_duplo(receita, clip, ativos))
 
     # --- D13: som desconhecido (nível definido pelo gate desta fase) ---
     sons = som_desconhecidos or []
