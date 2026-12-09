@@ -84,5 +84,26 @@ class TestH3(unittest.TestCase):
         self.assertNotIn("fx_overlay_duplo", _cods(self._fs([{"id": "i", "use": INTER, "t0": 2.0, "params": IP}])))
 
 
+    def test_alvos_distintos_do_mesmo_efeito_sao_achados_separados(self):
+        ativos = [
+            {"id": "a@1", "instance": "a", "t0": 1.0, "t1": 5.0,
+             "conflicts": [{"id": "b@1", "regra": "sobreposicao_temporal", "nivel": "ERRO"},
+                           {"id": "c@1", "regra": "sobreposicao_temporal", "nivel": "ERRO"}]},
+            {"id": "b@1", "instance": "b", "t0": 2.0, "t1": 3.0},
+            {"id": "c@1", "instance": "c", "t0": 2.0, "t1": 3.0},
+        ]
+        self.assertEqual(len(CF._conflitos_filho_macro(ativos)), 2)
+
+    def test_mesma_regra_niveis_distintos_o_mais_severo_vence(self):
+        for ordem in ((("AVISO", "ERRO")), (("ERRO", "AVISO"))):
+            ativos = [
+                {"id": "a@1", "instance": "a", "t0": 1.0, "t1": 5.0,
+                 "conflicts": [{"id": "b@1", "regra": "sobreposicao_temporal", "nivel": n} for n in ordem]},
+                {"id": "b@1", "instance": "b", "t0": 2.0, "t1": 3.0},
+            ]
+            fs = CF._conflitos_filho_macro(ativos)
+            self.assertEqual([f["nivel"] for f in fs], ["ERRO"])
+
+
 if __name__ == "__main__":
     unittest.main()

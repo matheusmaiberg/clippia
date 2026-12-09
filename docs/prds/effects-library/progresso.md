@@ -51,6 +51,10 @@
 | P5 remoção do leitor legado | **bloqueada** | GP5 — depende de P4 | assets-migrate --check ≠ 0 (P4 pulada); não pode remover leitor legado | — |
 | H0 fechamento da revisão | **concluída** (2026-12-08) | G-LIMPO, G-COMPORTA, G-INDEP | 737 passed/1 skipped em checkout limpo; 3 ciclos implementador→revisor; ver seção "Fases H" | `3bd8baf`…`07e49bd` |
 | H1 integração | **concluída** (2026-12-08) | G-GIT, G-LIMPO | fast-forward `75e2ac4`→`149cb39`; 737 passed em main | `149cb39` |
+| H2 áudio e fontes | **concluída** | G-COMPORTA, G-FONTE | achados de cue/bed no pré-voo; ducking medido com ffmpeg real; 769+ passed | `42310c3`, `a33c240`, `d7d9f0f`, `5d6d025` |
+| H3 macros e conflitos | **concluída** | G-INDEP, caso G | D14 enxerga macro de interlúdio; dedupe ida/volta; casos C/D/G pelo pré-voo | `f4b768e`, `fca959a` |
+| H4 gatilhos | aguarda decisão do usuário | aprovar gatilhos; apagar `broll_lexico.json` | — | — |
+| H5 / H6 | aguardam decisão do usuário | — | — | — |
 
 ## Pendências e riscos abertos
 
@@ -127,3 +131,17 @@ Achados da revisão pós-correção (`revisao-pos-correcao.md`) e os abertos nos
 - V1 em `main`: **737 passed, 1 skipped, 0 failed** (após os commits do H0).
 - `graphify update .` rodado em `main`.
 - Remoção de worktrees antigas: **pendente de OK** (7 limpas; `happy-otter` e `kind-tiger` com mudanças).
+
+### H2 — áudio e fontes · **concluída**
+
+- Commits `42310c3` (achados de `sfx_cues`/`music_bed` pelo mesmo caminho do render), `a33c240` (`advanced.validate` aceita `warnings` nulo), `d7d9f0f` (G-COMPORTA com ffmpeg real e Goertzel), `5d6d025` (G-FONTE: pré-voo e render leem o mesmo `effects[]` do plus).
+- Suíte: 769+ passed. G-COMPORTA, G-FONTE e G-INDEP com ressalvas da revisão fechadas.
+- Ressalva fechada: teste mede o ducking de verdade (trilha com voz cai versus ganho livre; `duck_db` mais negativo reduz mais). Achado: `duck_db` vira o threshold do `sidechaincompress` (ratio 10), não "X dB de redução".
+- Riscos restantes: G-FONTE só cobre B-roll; nenhuma receita real usa `cue`/`bed`.
+
+### H3 — macros e conflitos · **concluída**
+
+- Commits `f4b768e` (D14 enxerga macro de interlúdio; achado de conflito sem duplicata ida/volta) e `fca959a` (comportamento de `macro.interlude.ducked` e casos C/D/G pelo caminho do pré-voo); ressalvas fechadas com testes de alvos distintos e de severidade (o mais severo vence).
+- Decisão do caso G: interlúdio + `motion.*` avulso não é overlay duplo (mesma página HyperFrames, V30); D14 cobre só overlay.engine vs interlúdio (bloco ou macro). Registrado no PRD §7.2.
+- Riscos restantes: macro de interlúdio nunca renderizou em receita real.
+- H4 aguarda decisão do usuário (aprovar gatilhos, apagar `broll_lexico.json`); H5 e H6 idem.

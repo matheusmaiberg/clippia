@@ -42,7 +42,7 @@
 - **D7:** âncora `unit + word`.
 - **D9/D12:** gatilhos só por tipo no efeito; o dado fica em `documentos/gatilhos.yaml` da campanha, e sem esse arquivo nada semântico dispara.
 - **D13:** som desconhecido é AVISO e vira ERRO na F7, com varredura limpa.
-- **D14:** overlay duplo é ERRO imediato, sem junção.
+- **D14:** overlay duplo é ERRO imediato, sem junção. Cobre overlay.engine vs interlúdio (bloco ou macro); `fonte_unica` em V30 não vale contra `motion.*` (mesma página HyperFrames).
 - **D15:** assets por episódio.
 - **D16:** `clip-review/1` escrito só pelo usuário.
 - **D18:** pasta `NNN Título` que congela; o id `C##` continua.

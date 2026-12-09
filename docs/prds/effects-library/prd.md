@@ -204,7 +204,7 @@ A pasta organiza e o contrato desacopla. ID: `<domínio>.<família>.<nome>`, ver
     {"id": "V00.source",    "chain_rank": 0,  "input_rank": 0, "domain": "origem", "cardinality": [1, 1], "owner": "engine", "nota": "trechos -ss/-t, setpts, concat"},
     {"id": "V10.layout",    "chain_rank": 10, "input_rank": 2, "domain": "pre",    "cardinality": [1, 1], "hosts": ["framing", "zoom"], "nota": "fotos/vídeos do split alocam aqui"},
     {"id": "V20.broll",     "chain_rank": 20, "input_rank": 3, "domain": "pre",    "cardinality": [0, 99], "temporal_overlap": "erro", "hosts": ["transition"], "requires_layout": ["standard"]},
-    {"id": "V30.overlay",   "chain_rank": 30, "input_rank": 4, "domain": "final",  "cardinality": [0, 1], "aggregator": "hyperframes_page", "nota": "UM webm; uma única fonte de overlay por clipe (D14)"},
+    {"id": "V30.overlay",   "chain_rank": 30, "input_rank": 4, "domain": "final",  "cardinality": [0, 1], "aggregator": "hyperframes_page", "nota": "UM webm; uma única fonte de overlay por clipe (D14). `fonte_unica` em V30 NÃO vale contra `motion.*` (mesmo agregador hyperframes_page, uma página só); D14 cobre apenas overlay.engine vs interlúdio (bloco ou macro)"},
     {"id": "V40.watermark", "chain_rank": 40, "input_rank": 1, "domain": "pre",    "cardinality": [0, 1], "policy": "obrigatorio_se_campanha_exige"},
     {"id": "V50.pops",      "chain_rank": 50, "input_rank": 5, "domain": "pre",    "cardinality": [0, 99]},
     {"id": "V60.progress",  "chain_rank": 60, "input_rank": null, "domain": "pre",  "cardinality": [0, 1]},
@@ -625,7 +625,7 @@ Observações: o swoosh legado é `volume: 0.7` **linear** (`render.py:566`), e 
     {"use": "audio.music.duck-window@1", "bind": {"gain_db": "$duck_db"}, "params": {"attack_s": 0.15, "release_s": 0.3}, "at": {"anchor": "start", "offset_s": -0.1, "dur": "$dur_s"}}
   ],
   "requires": [{"slot": "A40.music", "regra": "presente", "nivel": "AVISO", "msg": "sem trilha, o duck não faz nada"}],
-  "conflicts": [{"slot": "V30.overlay", "regra": "fonte_unica", "nivel": "ERRO", "codigo": "fx_overlay_duplo", "msg": "a receita já tem overlay próprio (advanced/título); interlúdio no mesmo clipe é bloqueado (D14)"}],
+  "conflicts": [{"slot": "V30.overlay", "regra": "fonte_unica", "nivel": "ERRO", "codigo": "fx_overlay_duplo", "msg": "a receita já tem overlay próprio (advanced/título); interlúdio no mesmo clipe é bloqueado (D14). Cobre overlay.engine vs interlúdio (bloco ou macro); não se aplica a motion.* avulso (mesma página HyperFrames)"}],
   "cost": {"render": "high", "eval_frame": false, "extra_overlays": 1, "notes": "HyperFrames ~90 s sem cache"},
   "compliance": {"screen_text_lang": "en", "brand_check": true, "campaign_scoped": false},
   "ai_selectable": true,

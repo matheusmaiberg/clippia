@@ -77,7 +77,7 @@ class TestAudioComporta(unittest.TestCase):
     def _render(cls, extra: dict) -> list[float]:
         r = {"canvas": {"w": 1080, "h": 1920, "fps": 30, "source_w": 1920}, "audio": {"edge_fade_s": 0.015}, **extra}
         ap = graph.audio_plan(r, cls.tl, cls.voz, [], None, assets=cls.assets)
-        out = Path(cls.tmp.name) / f"out{len(extra)}.wav"
+        out = Path(cls.tmp.name) / f"out{abs(hash(repr(extra)))}.wav"
         cmd = ["ffmpeg", "-v", "error", "-y"]
         for a in ap.inputs:
             cmd += a
@@ -112,6 +112,17 @@ class TestAudioComporta(unittest.TestCase):
         self.assertLess(bed, 0.5 * 10 ** (-12 / 20) + 0.01)   # nunca acima do ganho pedido (-12 dB de 0.5)
         self.assertLess(bed, voz)
         self.assertLess(_amp(self.base, F_BED, 3.0, 5.0), 0.005)
+
+    def test_ducking_mede_reducao_real_do_bed(self):
+        # Achado: duck_db vira o THRESHOLD do sidechaincompress (ratio 10), não "X dB de redução":
+        # quanto mais negativo, MAIS a voz comprime a trilha. Medimos contra o ganho sem compressão.
+        def bed(duck):
+            x = self._render({"music_bed": {"file": "bed.wav", "start_s": 0.0, "gain_db": -12, "duck_db": duck}})
+            return _db(_amp(x, F_BED, 3.0, 5.0))
+        livre = _db(0.5) - 12                      # trilha sem ducking
+        leve, forte = bed(-12), bed(-18)
+        self.assertLess(leve, livre - 1.0)         # voz tocando reduz a trilha de fato
+        self.assertLess(forte, leve - 3.0)         # e duck_db mais negativo reduz mais
 
 
 if __name__ == "__main__":
