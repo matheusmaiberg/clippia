@@ -27,10 +27,11 @@ RECIPE = {
     "captions": {"font": {}},
     "encode": {"preset": "x", "crf": 18, "audio_bitrate": "128k"},
 }
+_LOAD_REAL = render.recipe_mod.load
 SPEC = {"id": "C01", "recipe": "podcasts/simple", "segments": [[0.0, 6.0]]}
 
 
-def _run_render(findings: list[dict], interludes: bool = False) -> dict:
+def _run_render(findings: list[dict], interludes: bool = False, recipe_extra: dict | None = None, real_build: bool = False) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         out_dir = root / "clipe"
@@ -50,7 +51,7 @@ def _run_render(findings: list[dict], interludes: bool = False) -> dict:
             st.enter_context(mock.patch.object(validar_mod, "split", lambda fs: ([], list(fs))))
             st.enter_context(mock.patch.object(validar_mod, "fmt", str))
             st.enter_context(mock.patch.object(render, "FilePolicy", lambda: SimpleNamespace(load=lambda c: policy)))
-            st.enter_context(mock.patch.object(render.recipe_mod, "load", lambda *a, **k: dict(RECIPE)))
+            st.enter_context(mock.patch.object(render.recipe_mod, "load", lambda *a, **k: ({**_LOAD_REAL('podcasts/simple'), **recipe_extra} if real_build else dict(RECIPE))))
             st.enter_context(mock.patch.object(render, "resolve", SimpleNamespace(load_words=lambda *a, **k: [])))
             st.enter_context(mock.patch.object(render, "find_source", lambda c, s: root / "src.mp4"))
             st.enter_context(mock.patch.object(render, "resolve_pops", lambda *a, **k: ([], [])))
@@ -62,8 +63,9 @@ def _run_render(findings: list[dict], interludes: bool = False) -> dict:
             st.enter_context(mock.patch.object(render, "probe_video", lambda p: {"w": 1920, "h": 1080}))
             st.enter_context(mock.patch.object(render.advanced, "apply_caption_fixes", lambda w, f: w))
             st.enter_context(mock.patch.object(render.captions, "build_ass", lambda *a, **k: ""))
-            st.enter_context(mock.patch.object(render.graph, "build",
-                                               lambda *a, **k: graph.Plan("", [], "[ca]", list(findings))))
+            if not real_build:
+                st.enter_context(mock.patch.object(render.graph, "build",
+                                                   lambda *a, **k: graph.Plan("", [], "[ca]", list(findings))))
             st.enter_context(mock.patch.object(render, "measure_loudness",
                                                lambda *a, **k: (None, "")))
             return render.render(SimpleNamespace(cache_dir=root / "cache"), dict(SPEC), out_dir, dry=True)
@@ -141,3 +143,31 @@ class TestRenderMergeFindings(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRenderRealCueBed(unittest.TestCase):
+    """`graph.build` REAL (sem mock): cue/bed da receita chegam a `warnings` do render (risco 1) e são os mesmos do pré-voo (G-FONTE)."""
+    EXTRA = {"sfx_cues": [{"sound": "synth:naoexiste_a", "at": 1.0}, {"sound": "synth:naoexiste_b", "at": 2.0}],
+             "music_bed": {"file": "trilhas/ausente.wav", "start_s": 0.0}}
+
+    def test_render_real_leva_cue_e_bed_ao_relatorio(self):
+        with mock.patch.object(render.recipe_mod, "resolve_path", lambda f, c: Path(f)):
+            info = _run_render([], recipe_extra=self.EXTRA, real_build=True)
+        w = info["warnings"]
+        self.assertTrue(any("naoexiste_a" in x for x in w), w)
+        self.assertTrue(any("naoexiste_b" in x for x in w), w)          # dois sons distintos: dois avisos
+        self.assertTrue(any("trilha nao resolvida: trilhas/ausente.wav" in x for x in w), w)
+        self.assertEqual(len(w), len(set(w)), w)
+
+    def test_preflight_e_render_leem_os_mesmos_achados(self):
+        from factories.edit.timeline import Timeline
+        with mock.patch.object(render.recipe_mod, "resolve_path", lambda f, c: Path(f)):
+            info = _run_render([], recipe_extra=self.EXTRA, real_build=True)
+        c = SimpleNamespace(cache_dir=Path(tempfile.gettempdir()))
+        r = {**_LOAD_REAL('podcasts/simple'), **self.EXTRA}
+        with mock.patch.object(render.recipe_mod, "resolve_path", lambda f, c: Path(f)):
+            pf = render.audio_findings(r, Timeline([(0.0, 6.0)], 1.0), c)
+        textos = {render.finding_text(f) for f in pf}
+        self.assertEqual(len(textos), 3, textos)
+        for t in textos:
+            self.assertIn(t, info["warnings"])

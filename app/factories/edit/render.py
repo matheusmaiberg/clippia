@@ -66,6 +66,34 @@ def _merge_findings(target: list[dict] | None, novos: list[dict] | None) -> None
     target[:] = mesclar_achados(target, list(novos))
 
 
+def resolve_bed_assets(recipe: dict, c: Campaign) -> tuple["graph.AssetView | None", list[dict]]:
+    """Fonte única da resolução de `music_bed` com caminho simples (render e pré-voo chamam isto)."""
+    mb = recipe.get("music_bed")
+    if not isinstance(mb, dict):
+        return None, []
+    file_id = str(mb.get("file", ""))
+    if not file_id or file_id.startswith(("asset:", "synth:")):
+        return None, []
+    bed_file = recipe_mod.resolve_path(file_id, c)
+    if bed_file.exists():
+        return graph.AssetView(paths={file_id: bed_file}), []
+    return None, [{"nivel": "AVISO", "codigo": "fx_asset_ausente", "campo": "file",
+                   "msg": f"trilha nao resolvida: {file_id}"}]
+
+
+def audio_findings(recipe: dict, tl, c: Campaign) -> list[dict]:
+    """Achados de `sfx_cues`/`music_bed` pelo MESMO caminho do render (`graph.audio_plan`): o pré-voo lê o que o render vai ler."""
+    if not (recipe.get("sfx_cues") or isinstance(recipe.get("music_bed"), dict)):
+        return []
+    assets, out = resolve_bed_assets(recipe, c)
+    try:
+        ap = graph.audio_plan(recipe, tl, Path("fonte.mp4"), [], None, assets=assets)
+        _merge_findings(out, ap.findings)
+    except SystemExit as e:
+        out.append({"nivel": "ERRO", "codigo": "fx_audio_invalido", "msg": str(e)})
+    return out
+
+
 def measure_loudness(recipe: dict, tl, src: Path, sfx: list[dict], music: dict | None, fonts: Path, rn: str,
                      timeout: float = 120.0, *, findings_out: list[dict] | None = None,
                      assets: graph.AssetView | None = None) -> tuple[dict | None, str]:
@@ -780,18 +808,9 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     vdir.mkdir(parents=True, exist_ok=True)
 
     # `music_bed` com caminho simples: resolve no render (asset:/synth: continuam no manifesto).
-    bed_paths: dict[str, Path] = {}
-    mb = recipe.get("music_bed")
-    if isinstance(mb, dict):
-        file_id = str(mb.get("file", ""))
-        if file_id and not file_id.startswith(("asset:", "synth:")):
-            bed_file = recipe_mod.resolve_path(file_id, c)
-            if bed_file.exists():
-                bed_paths[file_id] = bed_file
-            else:
-                warns.append(finding_text({"nivel": "AVISO", "codigo": "fx_asset_ausente", "campo": "file",
-                                           "msg": f"trilha nao resolvida: {file_id}"}))
-    bed_assets = graph.AssetView(paths=bed_paths) if bed_paths else None
+    bed_assets, bed_findings = resolve_bed_assets(recipe, c)
+    for f in bed_findings:
+        warns.append(finding_text(f))
 
     plan_findings: list[dict] = []
 

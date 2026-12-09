@@ -66,6 +66,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     fx_novos = _fx_conflitos(spec, recipe)
     fx_cod = {f["codigo"] for f in fx_novos}
     fs = [f for f in fs if f["codigo"] not in fx_cod] + mesclar_achados([f for f in fs if f["codigo"] in fx_cod], fx_novos)
+    fs += [{**f, "t": 0.0} for f in RD1.audio_findings(recipe, tl, c)]      # cue/bed: a mesma fonte do render (G-FONTE)
     fs += preflight.logo_findings(spec, tl, recipe, read_json(cams) if cams.exists() else {})
     _, idx = units_for(c, c.episode_id(spec.get("episode", "")))
     segs_t = [tuple(s) for s in spec["segments"]]
