@@ -2,6 +2,7 @@
 
 **Arquivo:** `docs/prds/icm-economia-tokens-prd.md`
 **Status:** F0-F5 executadas em 2026-12-06 (sem commit). Resultado: sessão 11.808 → 9.715 B; "renderizar clipe" 29.330 → 30.387 B (índice e seção nova de regras; 89.645 B antes do ICM); `links.py` 0 quebrados; `indice_check.py` OK; walk test (a)-(d) em ≤2 leituras após a entrada. Pendências em §11.
+**Rodada 2 (2026-12-09):** `AGENTS.md` raiz 5.604 -> 2.827 B (alvo <= 3,5 KB); sessão do projeto (`CLAUDE.md` 586 + `AGENTS.md`) 6.190 -> 3.413 B. Cortado: §0/§4 duplicados das skills `/clippia` e `/clip-preflight` (ficou 1 linha + ponteiro), detalhe de §5 e variantes (lar: `app/ARCHITECTURE.md` "Regras de receita e decisões fixas", que ganhou o bullet "Regras comuns de receita": LUFS, Reach, foto, marca, clip-score). Adicionada a regra "IA nunca roda `clip-review`/`gatilhos-approve`". Roteador ganhou a linha da biblioteca de efeitos. `links.py` 0 quebrados; `indice_check.py` OK (572 linhas, índice regenerado); walk test: "renderizar clipe" = AGENTS -> roteador -> `04_edicao/CONTEXT.md`; "criar efeito" = AGENTS -> roteador -> `prd.resumo.md`.
 **Objetivo:** todo agente frio chega ao arquivo certo lendo pouco: entrada pequena e estável, um lar por fato, números de linha que não envelhecem sem alguém perceber.
 **Método:** ICM / skill `icm-architect` (github.com/RinDig/icm-architect, modo *Restructure*), aplicado sem mover a árvore.
 
@@ -91,3 +92,4 @@ Skills do projeto (só leitura, não editadas): `clippia` 8,1 KB, `clip-prefligh
 - Corrigir os caminhos `docs/estilo/` no código e unificar `DUR_MIN` (`mining.py`) — mudança de código.
 - Atualizar skills `clip-preflight`/`estudo-de-referencia`/`clippia` (`cuts/`, `docs/estilo/`, regras repetidas).
 - Estender `links.py` para caminhos em crase; ligar `indice_check.py` a um hook/CI.
+- Skills (fora do escopo, sem permissão): `clippia/SKILL.md` §"Regras duras" e "Fluxo de uso" ainda repetem AGENTS (`content/.../raw`, `cuts/`); propor trocar por 1 linha + ponteiro para `AGENTS.md`. `clip-preflight` pode ganhar a regra "IA não roda clip-review/gatilhos-approve".

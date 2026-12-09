@@ -31,6 +31,7 @@
 | Workflow dev+use (CI, worktree, release) | `10_workflow/CONTEXT.md` | Main protegido, feature=stages, worktree isolado, tags release |
 | Criar receita nova | `04_edicao/CONTEXT.md` + `architecture.indice.md` (seções "Convenção de factory" e "Receitas de podcast") | `clippia recipe <nome>` mostra a resolvida |
 | Validar links / grafo / índice | `_tools/links.py --graph`, `_tools/indice_check.py`, `_tools/viz.py`, `_tools/index.py` | 0 broken links; linhas do `architecture.indice.md` batem com o original |
+| Biblioteca de efeitos (criar/usar efeito) | `../prds/effects-library/prd.resumo.md` | `clippia effects index`; plano/gates na mesma pasta; IA nunca roda `clip-review`/`gatilhos-approve` |
 | Economia de tokens / manutenção ICM | `../prds/icm-economia-tokens-prd.md` | Baseline, requisitos R1-R9, check anti-envelhecimento |
 
 ## Por Papel ICM (onde estão os arquivos)

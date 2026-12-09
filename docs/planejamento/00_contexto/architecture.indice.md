@@ -1,4 +1,4 @@
-# Índice de `app/ARCHITECTURE.md` (88 KB, 571 linhas, ~22k tokens)
+# Índice de `app/ARCHITECTURE.md` (88 KB, 572 linhas, ~22k tokens)
 
 Não leia o original inteiro. Ache a seção aqui e use `Read app/ARCHITECTURE.md offset=<início> limit=<n>`.
 Linhas regeneradas em 2026-12-08. Checagem: `python -I docs/planejamento/_tools/indice_check.py` (falha se as faixas não batem com os cabeçalhos e imprime as faixas atuais). Editou o original → rode o check no mesmo passo. Número de linha do original só existe aqui; os outros docs citam a seção pelo nome.
@@ -43,13 +43,13 @@ Linhas regeneradas em 2026-12-08. Checagem: `python -I docs/planejamento/_tools/
 | 539-543 | 1,0 | Presets e camadas | `edit/presets/{captions,tracking}.json`; receita escolhe `"captions": {"preset": ...}`. |
 | 544-546 | 0,4 | Face tracking e cameras[] | Sem rosto ou 2+ rostos → `cx` da janela de `cameras[]`, senão `framing.default_cx`. |
 | 547-562 | 1,4 | Receitas de podcast: 3 raízes + variantes | Tabela nome × mãe × nome antigo; aliases em `core/naming.py::RECIPE_ALIASES`. |
-| 563-571 | 3,0 | Regras de receita e decisões fixas | Trava de B-roll, pré-voo, duração oficial 25-60 s, legado `content/`, atempo, LosslessCut/CapCut (veio do `AGENTS.md` raiz). |
+| 563-572 | 3,3 | Regras de receita e decisões fixas | Trava de B-roll, pré-voo, duração oficial 25-60 s, legado `content/`, atempo, LosslessCut/CapCut, regras comuns de receita (LUFS, Reach, foto, marca; vieram do `AGENTS.md` raiz). |
 
 ## Leitura por tarefa
-- Renderizar/editar clipe: 217-231, 270-291, 547-571 (≈8 KB).
+- Renderizar/editar clipe: 217-231, 270-291, 547-572 (≈8 KB).
 - Swarm: 62-113 + 528-533 (≈23 KB; leia só o passo que precisa).
-- Receita nova: 7-48 (convenção), 270-291, 539-571.
-- Extração/seleção: 104-135, 202-216, 252-269, 563-571 (duração).
+- Receita nova: 7-48 (convenção), 270-291, 539-572.
+- Extração/seleção: 104-135, 202-216, 252-269, 563-572 (duração).
 
 ## Ressalvas
 - `cuts/C##/` só aparece em prova histórica (C14/C22/C23, que estão no legado `content/`) e nas seções marcadas LEGADO/Histórico; o vigente é `cortes/C##/`.

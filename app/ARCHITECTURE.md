@@ -569,3 +569,4 @@ O `AGENTS.md` raiz guarda só a regra dura curta; o detalhe mora aqui.
 - **Legado `content/`:** local e gitignored, **somente leitura**, mantido para não quebrar trabalho existente; `Campaign.find` ainda varre essa raiz por sufixo (layout antigo com `raw/` e `cuts/`). Não escrever nada lá. `assets/` e `referencias/` continuam no projeto.
 - **Transcrição e velocidade:** sem atempo **na transcrição** (uma passada a 1,0x com palavras); no render, acelerar é escolha da receita (`speed`: `setpts`+`atempo` no fim do grafo).
 - **Editores:** pivô é JSON próprio (EDL/CSV não são pivô); LosslessCut é o primeiro editor; CapCut só por último e com versão congelada.
+- **Regras comuns de receita (movidas do `AGENTS.md` raiz):** `clip-score` depois do render; todas normalizam para -14 LUFS; Lab não posta sem avaliação da Reach; famoso nomeado pela primeira vez ganha foto na tela; sem marca escrita na tela (`docs/planejamento/03_estilo/marcas_bloqueadas.json`).
