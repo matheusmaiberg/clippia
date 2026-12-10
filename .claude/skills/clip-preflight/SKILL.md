@@ -22,7 +22,7 @@ Gera `cortes/C##/_fontes/preflight.md`: roteiro na ordem de reprodução (tempo 
 
 **Receita split-video:** audita os trechos da metade de baixo (`video_logo_no_crop`, `imagem_negativa`, `split_sem_video` = ERRO; `video_terceiros`, `video_r9_nao_revisado`, `video_ampliado` = AVISO). Olhe os quadros de cada trecho (contact sheet) antes de marcar `r9: ok`.
 
-**Receita split (padrão do usuário):** o pré-voo também audita as fotos da metade de baixo (`foto_split`, `foto_generica`, `foto_parada_demais`, `split_sem_foto`) e a lista aparece em
+**Receita split:** o pré-voo também audita as fotos da metade de baixo (`foto_split`, `foto_generica`, `foto_parada_demais`, `split_sem_foto`) e a lista aparece em
 "Fotos da metade de baixo". Pergunta extra para o split: **cada foto tem a ver com o que está sendo dito naquele segundo?** (foto genérica de boxe = relevância fraca: diga ao usuário.)
 Rode `render --spec cortes/C##/_fontes/clip.json --recipe podcasts/split --preflight-only` para pré-voo de um clipe já existente em outra receita.
 **Emenda e sentido (corte dentro da frase):** `emenda_em_fala` (a emenda caiu em cima de fala), `ressalva_cortada` (negação/condição/"but/although/thought" que o corte tirou), `marcador_orfao`,

@@ -272,7 +272,7 @@ cortar no tempo dele deixava a emenda em cima de fala (10 de 22 bordas dos C01/C
 - **Saída por clipe** (`<campanha>/cortes/C##/`, raiz em `settings/paths.yaml`; legado `content/<...>/<campanha>/cuts/C##/` só leitura; o id C## do segmento, o mesmo do julgamento cego; o nome descritivo fica no clip.json): raiz só com `<receita>.mp4` e `<receita>.md` (ex.: `standard.mp4`, `split.mp4`, um par por
   receita: dá para testar várias receitas no mesmo vídeo). Em `_fontes/`: `clip.json` (compartilhado), `<receita>.recipe.json` (cópia do que foi usado),
   `<receita>.ass`, `<receita>.filter.txt`. Nunca nomear arquivo com parâmetros (`x115`, `riser`, `v2`): isso é a receita.
-- **Padrão do usuário: todo clipe sai em `split`** (a `standard` só quando o pré-voo permite). Fotos do split são AUTOMÁTICAS e congeladas no clip.json (`split_auto`):
+- **Sem receita padrão obrigatória** (o `split` deixou de ser o padrão; a receita vem da campanha/decisão do usuário). Fotos do split são AUTOMÁTICAS e congeladas no clip.json (`split_auto`):
   `people.plan_photos` põe a foto inteira de cada famoso quando ele é nomeado (texto de tela = desde 0 s), cada foto fica >= 2,5 s e, se passar de 8 s, rodízio com outra foto da
   mesma pessoa; sem famoso com foto, foto genérica de boxe (tags `fallback_q`) com aviso; sem nada, a receita recusa. Só entram fotos liberadas (licença/IA/logo/sensível).
 - **Receitas existentes:** `podcasts/standard` (aprovada: 9:16, zoom-out 30%/2,5 s, hook na altura da cabeça, legenda 2 palavras em uma linha, barra, marca d'água,

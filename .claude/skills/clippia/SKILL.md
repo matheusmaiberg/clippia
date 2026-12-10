@@ -80,7 +80,7 @@ Para qualquer flag que não souber, `clippia <comando> --help` — não abra o `
 - `bruto/` (e o legado `content/**/raw/`) é **somente leitura**; nunca escrever, mover ou apagar nada, nem alterar `.llc` original. `content/` é legado e local/gitignored.
 - Regras de marca, hashtags, logo e câmera são **por campanha** (`documentos/REGRAS.md` + `.clippia/campanha.json` da campanha em foco). Não herdar de outra.
 - Sem vídeo/imagem/voz gerados por IA, sem imagem negativa/enganosa do convidado, texto de tela em inglês.
-- Todo clipe sai em `split` por padrão; `standard` só se o pré-voo permitir. Nunca sobrescreva uma versão entregue — crie `-a`, `-b`, ...
+- Não há receita padrão obrigatória (a receita vem da campanha/decisão do usuário). Nunca sobrescreva uma versão entregue — crie `-a`, `-b`, ...
 - Não apagar nada (incluindo cache) sem confirmação do usuário.
 
 ## Resposta esperada

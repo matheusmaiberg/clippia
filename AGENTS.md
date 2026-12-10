@@ -19,12 +19,12 @@ Português (Brasil), direto, sem suavizar. Carregado em toda sessão: só segura
 - Processos longos: background, progresso, escrita atômica (`.tmp` + rename).
 - Segredos: nunca imprimir env vars ou chaves.
 - **A IA nunca roda `clip-review` nem `gatilhos-approve`: só o usuário** (`docs/prds/effects-library/plano-implementacao.md` R1).
-- IA: só modelos `:free` (OpenRouter), chave no `.env` (nunca ler/imprimir). Rascunho da IA exige pré-voo e OK do usuário antes de renderizar.
+- IA: provedor NVIDIA direto, qualquer modelo NVIDIA (decisão do usuário, 2026-12-10); chave no `.env` (nunca ler/imprimir). Rascunho da IA exige pré-voo e OK do usuário antes de renderizar.
 - Reportar sempre: o que foi feito, o que falhou, o que foi pulado, risco/pendente.
 
 ## 3. Clipes
 - Antes de renderizar ou entregar clipe novo/alterado (e reentregar o criticado): skill `/clip-preflight`; ERRO do pré-voo bloqueia, `--ignore-preflight` só com decisão explícita; leia o `preflight.md`, não o exit code.
-- Padrão `split`; `standard` só se o pré-voo permitir. Sem marca escrita na tela, sem IA, sem japonês no texto. Detalhe: `app/ARCHITECTURE.md` ("Receitas de podcast", "Regras de receita").
+- Sem receita padrão obrigatória: a receita vem da campanha/decisão do usuário (`simple-plus` para os momentos do swarm). Sem marca escrita na tela, sem IA, sem japonês no texto. Detalhe: `app/ARCHITECTURE.md` ("Receitas de podcast", "Regras de receita").
 - Dúvida de escopo: plano curto e esperar OK. Corte final com recodificação. Fechar com caminhos e pendências.
 
 Histórico (não ativo): `docs/planejamento/_archive/`.
