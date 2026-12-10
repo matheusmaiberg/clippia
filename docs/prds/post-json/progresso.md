@@ -1,6 +1,6 @@
 # Progresso — post.json
 
-Branch `feat/post-json` (worktree `clipping-postjson`). Executor: Sonnet. Revisor Opus independente: pendente (G-INDEP).
+Branch `feat/post-json` (worktree `clipping-postjson`). Executor: Sonnet. Revisor Opus independente: reprovou F0/F1; correção feita (seção "Correções pós-revisão"); nova revisão (G-INDEP): pendente.
 
 ## Estado
 
@@ -8,6 +8,7 @@ Branch `feat/post-json` (worktree `clipping-postjson`). Executor: Sonnet. Reviso
 |---|---|---|
 | F0 rede de proteção | feita | ver `git log` (`test(post-json): F0 ...`) |
 | F1 contrato puro | feita | ver `git log` (`feat(post-json): F1 ...`) |
+| Correção pós-revisão F0/F1 | feita, aguarda nova revisão | `f9d1b20`, `88748ba`, `42eb012` + docs |
 | F2 em diante | não iniciadas | - |
 
 ## Gates
@@ -36,8 +37,8 @@ Só as que tocam F0/F1: Q5 (marca = ERRO só com `policy.marcas_bloqueadas`), Q8
 
 ## Desvio/Dúvida
 
-1. **Stale não consegue dizer "quais campos" só com o JSON (PRD §7.2 x §7.5 x G-STALE).** `base` guarda UM `texto_sha1` (a projeção inteira). Dele não dá para saber se mudou `title` ou só `segments`, mas §7.5/G-STALE exigem ERRO citando `title` e só AVISO para trechos. Escolha conservadora (sem mudar o schema): `post.stale(post, spec_vigente, spec_base=None)`. Com `spec_base` (o clip.json do qual o texto nasceu, e só se o sha dele ainda bater com `base.texto_sha1`) o diff é exato por campo. Sem ele: cita o que dá para comparar com o próprio post (`title`, `caption_short`, `description_yt`, `cta_question`) e, se não achar nada, acusa ERRO `post_stale` "indeterminado" (inclusive quando foram só os trechos). Efeito na F4: no cenário do G-STALE (editar o `clip.json` DA MESMA versão vigente) o original não existe mais, então "só `segments`" cai em ERRO indeterminado, não AVISO. Para fechar o gate como escrito, o planejador precisa decidir uma de: (a) acrescentar a `base` um campo opcional, p.ex. `segmentos_sha1` (separando trechos de texto), mudando o schema §7.2; (b) aceitar ERRO indeterminado. Não alterei o schema.
-2. **"segments arredondados a 1 s" x G-STALE "+0.3 s".** Implementei literal: `round(x)` por ponto, inteiro. Mudar `+0.3 s` só muda o hash se cruzar um .5 (ex.: 1218.63 -> 1218.93 continua 1219). Então o caso "+0.3 s" do G-STALE não é determinístico com esse arredondamento. Se a intenção era 0,1 s, é um número a trocar em `_trechos`; se era 1 s, o teste do gate deve deslocar >= 1 s. Registrado, nada inventado. Mesma raiz do R4: a borda de .5 ainda gera ruído.
+1. **[SUPERADO pela correção A1: `base.campos_sha1`/`base.trechos`; ver "Correções pós-revisão"]** **Stale não consegue dizer "quais campos" só com o JSON (PRD §7.2 x §7.5 x G-STALE).** `base` guarda UM `texto_sha1` (a projeção inteira). Dele não dá para saber se mudou `title` ou só `segments`, mas §7.5/G-STALE exigem ERRO citando `title` e só AVISO para trechos. Escolha conservadora (sem mudar o schema): `post.stale(post, spec_vigente, spec_base=None)`. Com `spec_base` (o clip.json do qual o texto nasceu, e só se o sha dele ainda bater com `base.texto_sha1`) o diff é exato por campo. Sem ele: cita o que dá para comparar com o próprio post (`title`, `caption_short`, `description_yt`, `cta_question`) e, se não achar nada, acusa ERRO `post_stale` "indeterminado" (inclusive quando foram só os trechos). Efeito na F4: no cenário do G-STALE (editar o `clip.json` DA MESMA versão vigente) o original não existe mais, então "só `segments`" cai em ERRO indeterminado, não AVISO. Para fechar o gate como escrito, o planejador precisa decidir uma de: (a) acrescentar a `base` um campo opcional, p.ex. `segmentos_sha1` (separando trechos de texto), mudando o schema §7.2; (b) aceitar ERRO indeterminado. Não alterei o schema.
+2. **[SUPERADO pela correção A1: trechos em `base.trechos`, tolerância 0,25 s]** **"segments arredondados a 1 s" x G-STALE "+0.3 s".** Implementei literal: `round(x)` por ponto, inteiro. Mudar `+0.3 s` só muda o hash se cruzar um .5 (ex.: 1218.63 -> 1218.93 continua 1219). Então o caso "+0.3 s" do G-STALE não é determinístico com esse arredondamento. Se a intenção era 0,1 s, é um número a trocar em `_trechos`; se era 1 s, o teste do gate deve deslocar >= 1 s. Registrado, nada inventado. Mesma raiz do R4: a borda de .5 ainda gera ruído.
 3. **Fixture `clip_c08.json`: não há chave `source`.** O plano manda "trocar `source` por `bruto/x.mp4`", mas o clip.json real não tem `source`. Os únicos caminhos absolutos eram `broll[].file` e `music.file` (`C:/Users/...`); troquei cada um por `bruto/<nome do arquivo>`. O resto é cópia fiel.
 4. **`.gitattributes` novo** (`app/tests/golden/post/* -text`). O checkout tem `core.autocrlf=true`; sem isso os goldens virariam CRLF na cópia de trabalho e o `read_bytes` quebraria. Não existia `.gitattributes`. Só cobre a pasta dos goldens. (Os `.json` de golden também ficam sem conversão; os testes os leem como texto, então tanto faz.)
 5. **`seed` ganhou o parâmetro `gerado_por="render"`** (default) além da assinatura do plano, porque a migração (F7) e o `post-build` precisam gravar origem `migracao`. Sem ele a F7 teria de reescrever `origem` depois, o que mexe no `conteudo_sha1`.
@@ -53,3 +54,66 @@ Só as que tocam F0/F1: Q5 (marca = ERRO só com `policy.marcas_bloqueadas`), Q8
 - Nenhum teste de render real ou de ffmpeg: F1 não toca o render.
 - `texto_sha1`/`conteudo_sha1` usam `sha1_json` (chaves ordenadas, `ensure_ascii=False`); `json_sha1` no cabeçalho do `post.md` é o mesmo `sha1_json` do post inteiro. Mudar esse formato invalida os goldens.
 - Revisão independente (G-INDEP) ainda não feita.
+
+## Correções pós-revisão (revisor Opus reprovou F0/F1)
+
+Commits: `f9d1b20` (pattern ECMA no jsonschema_lite), `88748ba` (compliance), `42eb012` (post/validar/schema/goldens/testes), mais o commit de docs. Cada achado foi conferido no código antes de corrigir; nenhum era falso positivo. Suíte: worktree `901 passed, 1 skipped, 214 subtests`; checkout limpo do HEAD `42eb012` (worktree temporário, removido): `901 passed, 1 skipped, 214 subtests`. `test_gp3_10` e `test_check_asset_in_other_campaigns` não falharam nas rodadas finais (o primeiro é flaky pré-existente, o segundo é de ambiente; nada foi tocado neles).
+
+| Achado | Estado | Commit | Evidência |
+|---|---|---|---|
+| A1 stale aponta campo que não mudou | corrigido (decisão do dono) | `42eb012` | `base.texto_sha1` sem `segments`; `base.campos_sha1` e `base.trechos` no schema, na semente e nos goldens; `_ESPELHO` e `spec_base` removidos. `Stale::test_post_que_diverge_de_proposito_do_clip_nao_acusa` (post com crédito/título da IA e clip igual = `[]`), `test_cada_campo_de_texto_muda_o_hash_e_e_citado` (11 chaves, literal), `test_g_stale_trechos_mais_de_025_e_so_aviso`, `test_ruido_de_trecho_ate_025_nao_acusa` (0.01, 0.1, 0.25 passam; 0.26 acusa), `test_contagem_de_trechos_mudou`, `test_texto_e_trechos_juntos...` |
+| A2 G1.4 falhava sozinho | corrigido | `42eb012` | `validar._POST_SCHEMA = _schema("post-1")` na importação. Rodado sozinho (`pytest ...::Puras::test_render_validate_seed_efetivo_nao_abrem_arquivo`): passa no worktree e no checkout limpo. `Puras2::test_schema_e_lido_na_importacao_nao_na_chamada` limpa o cache do loader antes, então a regressão falha em qualquer ordem. |
+| M1 injeção no md | corrigido | `f9d1b20` + `42eb012` | schema: `campanha ^[a-z0-9-]+$`; `^[^\r\n]*$` em `titulo`, `titulos_alt[]`, `youtube.titulo`, `creditos[].texto`, `creditos[].licenca`. Achado extra meu: o `$` do Python casa antes de `\n` final (`"ok\n"` passava); `jsonschema_lite._ecma` troca `$` por `\Z` (afeta todos os schemas, só endurece). `render_md` neutraliza (`_linha`: quebra de linha vira espaço, `<`/`>` viram entidade, início `#`/cerca é escapado) título, alt, créditos, licença, checklist, origem e campanha do comentário. Texto dentro das cercas continua cru (WYSIWYG). `TextoDeUmaLinha::*`, `PadraoComoEcma::*` |
+| M2 `\r` | corrigido | `42eb012` | ERRO `caractere_cr` em qualquer string do JSON (o seed não normaliza). `TextoDeUmaLinha::test_cr_em_qualquer_string_e_erro` |
+| M3 bypass da hashtag obrigatória | corrigido | `42eb012` | `(?<![\w/#])#tag(?!\w)`, sem caixa. `HashtagObrigatoria::*`: ausente em cada uma das 4 plataformas, `#DoubleCoverage_2024`, `#DoubleCoverageNow`, URL com `#`, `##`, acento colado, ZWSP no meio; array sem distinguir caixa |
+| M4 bypass de marca | corrigido | `42eb012` | texto normalizado (NFKC + sem U+200B-200D/2060/FEFF), cirílico/grego parecido dobrado para latim, plural (`Nikes`), começo de hashtag (`#NikeAir`); `hashtags[]` e `creditos[].licenca` entraram em `_textos`; palavra com letra latina + cirílica/grega = ERRO `homoglifo` (decisão do dono, antes era AVISO). Marca só da campanha (Q5) preservada. `MarcaBloqueada::*` |
+| M5 lacunas de IA | corrigido | `88748ba` | `A.I.`, `#AIart`, `OpenAI`/`BoxingAI` (sufixo AI após minúscula), `GPT4`/`gpt-4`, `midjourney`, `deepfake`, largura cheia e ZWSP via NFKC; `Claude [E.] Shannon` não conta. Falso positivo novo pesquisado: "IAm", "Aiden", "#Aiden", "HAWAII", "Kauai", "paid" não acusam (testados). Swarm: suíte do swarm verde; diferencial antigo x novo em 15 051 strings do repo (código, goldens, fixtures, docs json): 18 diferenças, todas as pretendidas (A.I., OpenAI, GPT4, Shannon, largura cheia, etc.). Limite conhecido: `#AIden` (AI maiúsculo no início de hashtag) acusa. |
+| M6 limite do X | corrigido [H] | `42eb012` | `post.x_peso` (URL 23, code point > U+10FF = 2) com os números em `LIMITES` (`x_url`, `x_peso2_acima`); o `maxLength: 280` do schema de `x.texto` virou 2200 (o limite é de peso, não de caracteres: URL de 100 chars pesa 23). O travessão (U+2014) pesa 2 por esta regra; o X real conta 1 para algumas pontuações, então a regra é conservadora. `LimitesDePlataforma::test_x_*` |
+| BAIXA: CJK (meia largura, Ext A, Hangul, `。`) | corrigido | `88748ba` | `IdiomaCjk::test_cjk_em_todas_as_formas_e_erro`. Também vale para `text_findings` do swarm (tela). |
+| BAIXA: NFC | corrigido | `88748ba` | `test_acento_combinante_e_visto_e_so_aviso` |
+| BAIXA: `hashtags_ig_30` | corrigido | `42eb012` | `#` de URL, `C#`, `&#39;` não contam; 30 exatos passam, 31 reprovam |
+| BAIXA: `tags_yt_500` | corrigido [H] | `42eb012` | `tags_len` = join `", "` + 2 por tag com espaço; usado na semente, no validate e no rótulo do md (golden `Tags (84/500)` virou `(94/500)`). `<`/`>` no título/descrição do YouTube = ERRO `yt_caractere_proibido`. |
+| BAIXA: `casa_legenda` + override IG | corrigido | `42eb012` | `CasaLegenda::test_override_do_instagram_tambem` |
+| BAIXA: `capa.t_s` NaN/inf | corrigido | `42eb012` | `validar.validate_post` acusa não finito; `test_capa_nan_e_inf_sao_erro` |
+| BAIXA: `ComprimentoDeTexto` antes do `__main__` | corrigido | `f9d1b20` | `test_schema.py` |
+| BAIXA: variável `seo` em `make_md` | corrigido | `42eb012` | renomeada para `seo_txt` |
+
+### Diffs dos goldens (regenerados com o script do scratchpad, revistos à mão)
+
+- `completo.post.json` / `minimo.post.json`: `base` ganhou `campos_sha1` e `trechos`; `texto_sha1` do completo mudou (projeção sem `segments`).
+- `completo.md`: `json_sha1`/`corpo_sha1` do cabeçalho (consequência dos dois itens acima), `texto_sha1 ad720bed -> e6648adb`, `Tags (84/500) -> (94/500)` (5 tags com espaço, +10 de aspas). O corpo do texto postado não mudou.
+- `minimo.md`: só o `json_sha1` (corpo idêntico). `.gitattributes -text` mantido; goldens lidos por `read_bytes`.
+
+### Mutações (script `scratchpad/mut3.py`, aplicadas numa CÓPIA, nada no repo; todas MORTAS, 0 sobreviventes de 39)
+
+| Mutação do revisor | Teste que mata |
+|---|---|
+| M2 `casa_legenda` 150->1000 | `CasaLegenda::test_limite_de_150_sem_hashtags` |
+| M3 hashtag obrigatória só no X | `HashtagObrigatoria::test_ausente_em_cada_plataforma` (3 falhas) |
+| M4 marca sem `re.I` | `EscopoDasRegras::test_marca_nao_diferencia_caixa`, `MarcaBloqueada::test_variantes_da_marca` |
+| M5 `menciona_ia` só no título | `IaNoTexto::test_validate_olha_todos_os_textos` (14 falhas) |
+| M6 `texto_sha1` sem hook/broll/triggers | `Stale::test_cada_campo_de_texto_muda_o_hash_e_e_citado` (usa lista LITERAL; a primeira versão lia `post.TEXTO_KEYS` e a mutação sobrevivia: corrigido) |
+| M8 `_textos` ignora overrides | `MarcaBloqueada::test_marca_em_cada_campo_de_override` |
+| M9 `casa_legenda` sem tirar hashtags | `CasaLegenda::test_hashtags_nao_contam` |
+| M11 crédito na descrição base | `EscopoDasRegras::test_credito_procurado_na_descricao_efetiva` |
+| M12 `Visibilidade: private` fixo | `EscopoDasRegras::test_visibilidade_do_json_vai_ao_md` |
+| M14 seed sem deepcopy dos créditos | `Puras2::test_nao_muta_o_spec_nem_creditos_do_chamador` |
+| M19 array de hashtags com caixa sensível | `HashtagObrigatoria::test_array_hashtags_ignora_caixa` |
+| M20 `tags_yt_500` com `","` | `LimitesDePlataforma::test_tags_yt_borda_de_500_com_separador_e_aspas` (borda 500/501) |
+| M28 stale ignora `cta_question` | o alvo (`_ESPELHO`) deixou de existir; mutação equivalente (`cta_question` fora de `TEXTO_KEYS`) morta por `test_cada_campo_de_texto_muda_o_hash_e_e_citado` |
+
+Mutações novas (N1-N26, uma por correção; saída completa em `scratchpad/mut3.out`): `_ecma` desligado, URL sem `/` no lookbehind, `x_peso` sem peso 2 / URL por tamanho / limite por caracteres, tolerância 0, contagem de trechos, `_linha` identidade, `_cr` desligado, sem exceção Shannon, sem `A.I.` final, sem normalização de largura zero, sem sufixo `AI`, sem Hangul, sem NFC, homóglifo desligado / sem dobra, marca sem prefixo de hashtag, `#` cru no IG, schema lido na chamada, `<`/`>` liberados, NaN liberado, tags sem aspas, `casa_legenda` sem override IG, licença e `hashtags[]` fora de `_textos`. Todas mortas.
+
+### Riscos registrados para F3/F4 (NÃO implementados)
+
+1. `seed` não garante JSON válido: legenda sem `#DoubleCoverage` (quando `caption_short` do clip.json não tem), título > 100 e `cta.pergunta` > 90 saem do `seed` sem erro (a semente não valida). A F3 (`post-build`) tem de rodar `validate` depois do `seed` e recusar/relatar, nunca gravar um post inválido sem dizer.
+2. `post_md_divergente` permanente por `\n`/BOM: `cabecalho_ok`/comparação do `post.md` com `render_md` é por bytes; um editor que grave CRLF ou BOM torna o `post.md` "divergente" para sempre. A F3/F4 deve ler o md em binário, e a mensagem do `post-check` deve dizer "regenere com post-build", nunca pedir para editar o md.
+3. `conteudo_sha1` da fixture do §7.3 é ilustrativo: não use a fixture para provar `post_json_editado`; gere o par pela semente.
+4. Regras [H] sem fonte externa conferida: peso do X (URL 23, > U+10FF = 2), aspas das tags do YouTube, `<`/`>` no YouTube, limites das plataformas. Conferir na F2/F3 antes de depender de ERRO em produção (R8).
+
+### Não verificado
+
+- Nenhuma fonte externa consultada para os limites das plataformas.
+- `unittest discover` não foi rodado depois desta correção (só pytest).
+- O swarm foi exercitado pela suíte e pelo diferencial de `has_ai_term`, não por um replay real do `swarm post`.
+- Os 39 mutantes rodam só `test_post_json.py` + `test_schema.py` (o objetivo era provar os testes novos); a suíte completa roda sem mutação.
