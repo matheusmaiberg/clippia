@@ -10,9 +10,9 @@ Garantias (todas antes de qualquer rede, na ordem):
   3. chave presente; o payload nunca pode conter a chave; toda mensagem de erro passa por `mask`;
   4. orçamento (`llm_budget`): diário persistente + sessão + requisições por minuto; cada tentativa de rede conta.
 Privacidade (OpenRouter): `provider.data_collection = "deny"` por padrão (OPENROUTER_DATA_COLLECTION=allow libera). Só texto sai; nunca arquivo de mídia.
-Saída estruturada: pede JSON (`response_format json_object` se o modelo declara; senão só instrui no prompt), valida e tenta UM reparo.
+Saída estruturada: pede JSON (`response_format json_object` se o modelo declara; senão só instrui no prompt), valida e tenta UM reparo (MAX_REPAIRS = 1).
 O transporte é injetável: `transport(method, url, headers, body_bytes, timeout) -> (status, headers, body_bytes)`.
-Resiliência: jitter no backoff, circuit breaker por modelo (3 falhas = 5 min banido), fallback temperature=0 em complete_chain.
+Resiliência: jitter no backoff, circuit breaker por modelo só em memória (3 falhas = 5 min banido), cadeia de no máximo 2 modelos, 1 reparo, timeout 120 s.
 """
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ class LLMResult:
     cache_latency_s: float = 0.0    # cache hit: custo original da chamada em segundos (0 se não registrado)
 
 
-MAX_ESCALATIONS, MAX_REPAIRS = 3, 2
+MAX_ESCALATIONS, MAX_REPAIRS, MAX_CHAIN = 3, 1, 2
 
 
 def _sum_usage(a: dict, b: dict) -> dict:
@@ -148,31 +148,8 @@ class LLMClient:
         self.cache_ns = ""               # namespace de cache (--fresh); vazio = cache compartilhado
         self.timeout, self.max_retries, self.backoff_base, self.backoff_cap = timeout, max_retries, backoff_base, backoff_cap
         self.rate_limiter = rate_limiter
-        # Circuit breaker: {model: {"failures": int, "banned_until": float}}
+        # Circuit breaker SÓ EM MEMÓRIA (vale na sessão; nada em disco): {model: {"failures": int, "banned_until": float}}
         self._circuit_breaker: dict[str, dict] = {}
-        self._circuit_breaker_path = self.cache_llm / "circuit_breaker.json"
-        self._load_circuit_breaker()
-
-    def _load_circuit_breaker(self) -> None:
-        """Carrega o estado do circuit breaker do disco."""
-        try:
-            if self._circuit_breaker_path.exists():
-                data = json.loads(self._circuit_breaker_path.read_text(encoding="utf-8"))
-                # Filtrar entradas expiradas
-                now = time.time()
-                self._circuit_breaker = {k: v for k, v in data.items() if v.get("banned_until", 0) > now}
-        except (OSError, ValueError):
-            self._circuit_breaker = {}
-
-    def _save_circuit_breaker(self) -> None:
-        """Salva o estado do circuit breaker no disco (escrita atômica)."""
-        try:
-            self._circuit_breaker_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._circuit_breaker_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._circuit_breaker), encoding="utf-8")
-            tmp.replace(self._circuit_breaker_path)
-        except OSError:
-            pass  # Não falhar a requisição por não conseguir salvar o circuit breaker
 
     def _check_circuit_breaker(self, model: str) -> bool:
         """Verifica se o modelo está banido pelo circuit breaker.
@@ -184,9 +161,8 @@ class LLMClient:
             clog.warn(f"circuit breaker: modelo {model} banido por mais {remaining:.0f}s", model=model, banned_until=entry["banned_until"])
             return False
         # Se banido mas expirou, limpar
-        if entry and entry.get("banned_until", 0) <= now:
+        if entry and 0 < entry.get("banned_until", 0) <= now:
             self._circuit_breaker.pop(model, None)
-            self._save_circuit_breaker()
         return True
 
     def _record_failure(self, model: str) -> None:
@@ -197,7 +173,6 @@ class LLMClient:
             entry["banned_until"] = time.time() + 300  # 5 minutos
             clog.warn(f"circuit breaker: modelo {model} banido por 5 min (3 falhas consecutivas)", model=model)
         self._circuit_breaker[model] = entry
-        self._save_circuit_breaker()
 
     def _record_success(self, model: str) -> None:
         """Registra um sucesso no circuit breaker, zerando o contador de falhas."""
@@ -205,7 +180,6 @@ class LLMClient:
         if entry.get("failures", 0) > 0:
             entry["failures"] = 0
             self._circuit_breaker[model] = entry
-            self._save_circuit_breaker()
 
     # --- política -------------------------------------------------------------------------------------------------------
     def require_free(self, model: str) -> dict:
@@ -381,13 +355,11 @@ class LLMClient:
         return LLMResult(text, data, model, served, usage, False, spent, spent, dt)
 
     def complete_chain(self, models: list[str], **kw) -> tuple[LLMResult, list[dict]]:
-        """Retry inteligente entre modelos: tenta cada modelo free em ordem; falha DESTE modelo (404 sem provedor, 429/5xx esgotados, saída vazia/ilegível) passa ao próximo.
-        Não troca de modelo para erro que vale para todos (chave inválida 401/403, orçamento estourado).
-        Fallback: se todos falharem, tenta novamente com temperature=0 e prompt simplificado (sem instrução JSON extra).
+        """Retry entre modelos: tenta no máximo `MAX_CHAIN` (2) modelos free em ordem; falha DESTE modelo (404 sem provedor, 429/5xx esgotados, saída vazia/ilegível) passa ao próximo.
+        Não troca de modelo para erro que vale para todos (chave inválida 401/403, orçamento estourado). Sem segunda passada: falhou na cadeia = erro.
         -> (resultado, trilha [{model, ok, erro, fallback}])."""
         trail: list[dict] = []
-        # Primeira passagem: modelos normais
-        for m in models:
+        for m in models[:MAX_CHAIN]:
             try:
                 res = self.complete(model=m, **kw)
                 trail.append({"model": m, "ok": True, "cache": res.cached, "requisicoes": res.requests_rede, "fallback": False,
@@ -401,35 +373,7 @@ class LLMClient:
                     raise
             except LLMError as e:
                 trail.append({"model": m, "ok": False, "erro": str(e)[:200], "fallback": False})
-        
-        # Fallback: temperature=0, prompt simplificado (sem instrução "Responda SOMENTE com JSON")
-        clog.warn("complete_chain: todos modelos falharam, tentando fallback com temperature=0", models=models)
-        for m in models:
-            try:
-                # Criar kwargs com fallback: temperature=0, sem instrução JSON extra
-                fallback_kw = dict(kw)
-                fallback_params = dict(fallback_kw.get("params", {}))
-                fallback_params["temperature"] = 0
-                fallback_kw["params"] = fallback_params
-                # Remover a instrução extra de JSON do system prompt se existir
-                if "system" in fallback_kw and fallback_kw.get("expect_json", True):
-                    # O prompt simplificado é o system original sem a linha "Responda SOMENTE com..."
-                    system = fallback_kw["system"]
-                    if "Responda SOMENTE com um objeto JSON válido" in system:
-                        fallback_kw["system"] = system.replace("\n\nResponda SOMENTE com um objeto JSON válido.", "")
-                res = self.complete(model=m, **fallback_kw)
-                trail.append({"model": m, "ok": True, "cache": res.cached, "requisicoes": res.requests_rede, "fallback": True,
-                              "cache_origin": res.cache_origin, "cache_latency_s": res.cache_latency_s})
-                return res, trail
-            except (BudgetExceeded, NotFreeModel):
-                raise
-            except LLMHTTPError as e:
-                trail.append({"model": m, "ok": False, "erro": str(e)[:200], "fallback": True})
-                if e.status in (401, 403):
-                    raise
-            except LLMError as e:
-                trail.append({"model": m, "ok": False, "erro": str(e)[:200], "fallback": True})
-        raise LLMError("todos os modelos falharam (incluindo fallback): " + " | ".join(f"{t['model']}: {t['erro']}" for t in trail))
+        raise LLMError("todos os modelos da cadeia falharam: " + " | ".join(f"{t['model']}: {t['erro']}" for t in trail))
 
     @staticmethod
     def _extract(doc: dict) -> tuple[str, dict, str]:

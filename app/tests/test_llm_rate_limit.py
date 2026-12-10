@@ -100,5 +100,56 @@ class TestClientNvidia(unittest.TestCase):
         self.assertNotIn("x" * 40, str(cm.exception))
 
 
+class TestCadeiaEnxuta(unittest.TestCase):
+    """F8.2: timeout 120 s, cadeia de no máximo 2 modelos, sem passada temperature=0, 1 reparo, circuit breaker só em memória."""
+
+    def mk(self, transport, d=None):
+        d = d or tempfile.mkdtemp()
+        cat = {m: {"id": m, "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": []} for m in ("nvidia/a", "nvidia/b", "nvidia/c")}
+        return LLMClient(Path(d), cat, api_key="nvapi-" + "x" * 40, transport=transport, budget=Budget(Path(d), session_limit=50, rpm=1000),
+                         sleep=lambda s: None, only_free=False, provider="nvidia", max_retries=0)
+
+    def test_timeout_padrao_120(self):
+        import inspect
+        from core import llm_setup
+        self.assertEqual(inspect.signature(llm_setup.make_client).parameters["timeout"].default, 120.0)
+        self.assertEqual(self.mk(lambda *a: (200, {}, ok_body())).timeout, 120.0)
+
+    def test_no_maximo_2_modelos_e_sem_passada_temperature_0(self):
+        vistos = []
+
+        def tr(method, url, headers, body, timeout):
+            doc = json.loads(body)
+            vistos.append((doc["model"], doc.get("temperature")))
+            return 500, {}, b'{"error": {"message": "boom"}}'
+        c = self.mk(tr)
+        with self.assertRaises(Exception):
+            c.complete_chain(["nvidia/a", "nvidia/b", "nvidia/c"], prompt_id="t", prompt_sha1="0", system="s", user="u", use_cache=False)
+        self.assertEqual([m for m, _ in vistos], ["nvidia/a", "nvidia/b"])                 # 2 modelos, uma passada só
+        self.assertNotIn(0, [t for _, t in vistos])
+
+    def test_um_reparo_so(self):
+        from core import llm_client
+        self.assertEqual(llm_client.MAX_REPAIRS, 1)
+        chamadas = []
+
+        def tr(method, url, headers, body, timeout):
+            chamadas.append(1)
+            return 200, {}, ok_body("nao e json")
+        c = self.mk(tr)
+        with self.assertRaises(Exception):
+            c.complete(model="nvidia/a", prompt_id="t", prompt_sha1="0", system="s", user="u", use_cache=False)
+        self.assertEqual(len(chamadas), 2)                                                   # 1 chamada + 1 reparo
+
+    def test_circuit_breaker_nao_grava_em_disco(self):
+        d = tempfile.mkdtemp()
+        c = self.mk(lambda *a: (500, {}, b"{}"), d)
+        for _ in range(3):
+            with self.assertRaises(Exception):
+                c.complete(model="nvidia/a", prompt_id="t", prompt_sha1="0", system="s", user="u", use_cache=False)
+        self.assertFalse(c._check_circuit_breaker("nvidia/a"))                               # banido na memória
+        self.assertEqual(list(Path(d).rglob("circuit_breaker*")), [])                        # nada em disco
+
+
 if __name__ == "__main__":
     unittest.main()

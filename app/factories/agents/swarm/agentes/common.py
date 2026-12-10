@@ -19,6 +19,9 @@ IMG_NEG_PADRAO = ("só conta como imagem negativa o que o PRÓPRIO clipe usa par
                   "(ofensa grave, vulgaridade, droga). O convidado contando a própria história, inclusive como vítima ou em uma briga, NÃO é imagem negativa")
 
 
+REGRAS_CAPACIDADES = frozenset({"critic_cold_viewer"})      # única capacidade que recebe o REGRAS.md da campanha (a nota)
+
+
 @dataclass
 class Ctx:
     c: Campaign
@@ -55,7 +58,7 @@ class Ctx:
         cfg = campaign_cfg.load(self.c)                # prompts v3 são genéricos: perfil e critério de imagem negativa vêm da CAMPANHA (campanha.json)
         vars = {"PERFIL": cfg["perfil"] or "(a campanha não descreve o canal: não presuma esporte, programa ou convidado)",
                 "CRITERIO_IMAGEM_NEGATIVA": cfg["imagem_negativa_criterio"] or IMG_NEG_PADRAO, **vars}
-        regras = campaign_cfg.regras_text(self.c)      # REGRAS.md da campanha (se campanha.json pedir) manda sobre exemplos de outro tema nos prompts
+        regras = campaign_cfg.regras_text(self.c) if capability in REGRAS_CAPACIDADES else ""   # REGRAS.md só na capacidade da nota (anota riscos); o resto não a recebe
         if regras:
             user = ("# CONTEXTO DA CAMPANHA — MANDA sobre qualquer exemplo, nome ou regra de OUTRO programa/campanha citado nas instruções abaixo "
                     "(ex.: exemplos de outro programa/campanha NÃO se aplicam aqui; `CampaignPolicy` + REGRAS.md mandam). ATENÇÃO: estas regras servem para você ANOTAR riscos de postagem; "
@@ -97,13 +100,3 @@ def script_lines(idx: UnitIndex, m: dict, with_time: bool = False, tags: dict | 
             u = idx.units[k]
             out.append(f"{p['role'].upper():8} [{u.uid}{' | %.0fs' % u.start if with_time else ''}]{(' ' + tags[u.uid]) if tags and u.uid in tags else ''} {u.text}")
     return out
-
-
-def selected(nota: dict, ids: list[str] | tuple | None = None) -> tuple[list[dict], bool]:
-    """Lista de trabalho das fases pós-escolha: os `ids` pedidos (ordem pedida) ou, sem ids, todos os momentos na ordem da nota.
-    Não há portão nem aprovação: o usuário escolhe os ids em documentos/moments.md. -> (candidatos da nota, provisória? sempre False)."""
-    cands = nota["candidates"]
-    if not ids:
-        return list(cands), False
-    por_id = {c["id"]: c for c in cands}
-    return [por_id[i] for i in ids if i in por_id], False

@@ -13,7 +13,7 @@ def cache_dirs(c: Campaign, cache_ns: str | None = None) -> tuple[Path, Path]:
     return (base / f"ns-{cache_ns}" if cache_ns else base), base
 
 
-def make_client(c: Campaign, session_limit: int = 150, timeout: float = 300.0, provider: str = "nvidia",
+def make_client(c: Campaign, session_limit: int = 150, timeout: float = 120.0, provider: str = "nvidia",
                 rate_limit_threshold: int = 2, rate_limit_backoff_base: float = 2.0, 
                 rate_limit_backoff_cap: float = 30.0, rate_limit_jitter: tuple[float, float] = (0.1, 0.5),
                 cache_ns: str | None = None):
