@@ -22,7 +22,8 @@ COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind
                     "list", "show", "validate-effect", "index", "explain-order", "eval-effect", "scan-sounds",
                     "clip-review",
                     # F9: camada de intencao e gatilhos por campanha
-                    "gatilhos-draft", "gatilhos-approve", "gatilhos-show", "swarm-fx", "eval-effects"}
+                    "gatilhos-draft", "gatilhos-approve", "gatilhos-show", "swarm-fx", "eval-effects",
+                    "workflow"}   # F9 (workflow-desacoplado)
 
 
 def doc(nome, comandos):

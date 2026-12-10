@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import output, registry
 
+OCULTOS = {"download-episode", "transcribe", "units", "align", "clip", "render"}    # cobertos por `clippia workflow`: só somem da --help, seguem registrados
 NUCLEO = {"test": "cli"}        # comandos do núcleo (nome -> dono): reservados, uma factory não pode usá-los
 
 
@@ -43,7 +44,7 @@ def _resumo_comando(parser: argparse.ArgumentParser, acao=None) -> str:
 def _indice(sub) -> str:
     acoes = {a.dest: a for a in getattr(sub, "_choices_actions", [])}
     return "\n".join(f"  {nome:<20} {_resumo_comando(p, acoes.get(nome))[:72]}"
-                     for nome, p in sub.choices.items())
+                     for nome, p in sub.choices.items() if nome not in OCULTOS)
 
 
 def build_parser() -> argparse.ArgumentParser:

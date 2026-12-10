@@ -1,0 +1,10 @@
+{
+  "schema": "factory/1",
+  "nome": "workflow",
+  "camada": "orquestracao",
+  "descricao": "Orquestrador: status/run/phase/make sobre a tabela fases.json; chama os comandos clippia por subprocesso e para nas fases manuais",
+  "entradas": ["campanha, episodio"],
+  "saidas": [],
+  "versao": "1",
+  "comandos": ["workflow"]
+}

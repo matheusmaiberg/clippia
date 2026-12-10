@@ -1,0 +1,21 @@
+{
+  "schema": "workflow-fases/1",
+  "nota": "DADO. comando = argv do clippia ({campaign}/{episode}/{ids}: vazio some junto com a flag anterior). precisa/gera = globs relativos as pastas da campanha (bruto, transcricao, documentos, runs, cortes); {ep} = episodio efetivo. gera vazio = nao detectavel: tratada como NAO pronta.",
+  "fases": [
+    {"nome": "download", "comando": ["download-episode", "--campaign", "{campaign}", "--url", "<URL>"], "precisa": [], "gera": ["bruto/*"], "manual": true, "motivo": "download so por pedido explicito do usuario (precisa da URL)"},
+    {"nome": "transcribe", "comando": ["transcribe", "--campaign", "{campaign}", "--episode", "{episode}"], "precisa": ["bruto/*"], "gera": ["transcricao/{ep}.json"], "manual": false, "motivo": ""},
+    {"nome": "units", "comando": ["units", "--campaign", "{campaign}", "--episode", "{episode}"], "precisa": ["transcricao/{ep}.json"], "gera": [], "manual": false, "motivo": ""},
+    {"nome": "episode_map", "comando": ["swarm", "run", "--until", "episode_map", "--campaign", "{campaign}", "--episode", "{episode}"], "precisa": ["transcricao/{ep}.json"], "gera": ["runs/*_swarm/episode_map.phase.json"], "manual": false, "motivo": ""},
+    {"nome": "pool", "comando": ["swarm", "run", "--until", "pool", "--campaign", "{campaign}", "--episode", "{episode}"], "precisa": ["runs/*_swarm/episode_map.phase.json"], "gera": ["runs/*_swarm/pool.phase.json"], "manual": false, "motivo": ""},
+    {"nome": "medidas", "comando": ["swarm", "run", "--until", "medidas", "--campaign", "{campaign}", "--episode", "{episode}"], "precisa": ["runs/*_swarm/pool.phase.json"], "gera": ["runs/*_swarm/medidas.phase.json"], "manual": false, "motivo": ""},
+    {"nome": "nota", "comando": ["swarm", "run", "--until", "nota", "--campaign", "{campaign}", "--episode", "{episode}"], "precisa": ["runs/*_swarm/medidas.phase.json"], "gera": ["runs/*_swarm/nota.phase.json"], "manual": false, "motivo": ""},
+    {"nome": "moments", "comando": ["swarm", "run", "--campaign", "{campaign}", "--episode", "{episode}"], "precisa": ["runs/*_swarm/nota.phase.json"], "gera": ["documentos/moments.md"], "manual": false, "motivo": ""},
+    {"nome": "gatilhos", "comando": ["gatilhos-approve", "--campaign", "{campaign}"], "precisa": [], "gera": ["documentos/gatilhos.yaml"], "manual": true, "motivo": "aprovacao de gatilhos e decisao do usuario (a IA nunca roda gatilhos-approve)"},
+    {"nome": "clip_json", "comando": ["swarm", "make", "--campaign", "{campaign}", "--episode", "{episode}", "--ids", "{ids}"], "precisa": ["documentos/moments.md"], "gera": ["cortes/**/clip.json"], "manual": true, "motivo": "escolha dos ids de momento em documentos/moments.md; use `clippia workflow make --ids ...`"},
+    {"nome": "broll", "comando": ["swarm", "make", "--campaign", "{campaign}", "--episode", "{episode}", "--ids", "{ids}"], "precisa": ["cortes/**/clip.json"], "gera": ["cortes/**/broll.md"], "manual": true, "motivo": "plano de B-roll sai do `workflow make`; linhas pendentes exigem material do usuario"},
+    {"nome": "preflight", "comando": ["swarm", "make", "--campaign", "{campaign}", "--episode", "{episode}", "--ids", "{ids}"], "precisa": ["cortes/**/clip.json"], "gera": ["cortes/**/preflight.md"], "manual": true, "motivo": "ler preflight.md; rascunho de IA exige OK do usuario antes de renderizar"},
+    {"nome": "render", "comando": ["swarm", "make", "--campaign", "{campaign}", "--episode", "{episode}", "--ids", "{ids}", "--render"], "precisa": ["cortes/**/preflight.md"], "gera": ["cortes/**/*.mp4"], "manual": true, "motivo": "render so com `workflow make --render`, depois do OK do usuario no pre-voo"},
+    {"nome": "review", "comando": ["clip-review", "--campaign", "{campaign}"], "precisa": ["cortes/**/*.mp4"], "gera": [], "manual": true, "motivo": "clip-review e decisao do usuario (a IA nunca roda clip-review)"},
+    {"nome": "post", "comando": ["swarm", "post", "--campaign", "{campaign}", "--clip", "<C##>"], "precisa": ["cortes/**/*.mp4"], "gera": [], "manual": true, "motivo": "postagem e decisao do usuario"}
+  ]
+}
