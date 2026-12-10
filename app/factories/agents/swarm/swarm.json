@@ -54,19 +54,12 @@
     "optional": true
    },
   {
-   "id": "candidate_pool",
-   "agent": "candidate_pool",
-   "capability": "moments_window",
+   "id": "pool",
+   "agent": "pool",
+   "capability": null,
    "inputs": [
     "episode_map"
-   ],
-   "params": {
-    "window_dur": 60.0,
-    "window_overlap": 15.0,
-    "top_per_chapter": 5,
-    "second_pass_n": 2,
-    "max_first_pass": 20
-   }
+   ]
   },
   {
    "id": "critic",
@@ -74,7 +67,7 @@
    "capability": "swarm_arbiter",
    "inputs": [
     "episode_map",
-    "candidate_pool"
+    "pool"
    ],
    "gate": true
   },
@@ -105,7 +98,7 @@
    "inputs": [
     "episode_map",
     "fit",
-    "candidate_pool"
+    "pool"
    ]
   },
   {

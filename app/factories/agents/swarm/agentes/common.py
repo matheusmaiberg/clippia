@@ -12,7 +12,7 @@ from factories.agents.models import router
 
 
 RISK_CODES = ("referente_ambiguo", "pronome_sem_referente", "contexto_faltando", "sem_payoff", "imagem_negativa",
-              "marca_no_texto", "patrocinio", "emenda_brusca", "abertura_host_cta", "logo_no_quadro", "apresentador_ausente", "outro")
+              "marca_no_texto", "patrocinio", "emenda_brusca", "abertura_host_cta", "logo_no_quadro", "apresentador_ausente", "duracao_fora", "nao_renderizavel", "outro")
 
 
 IMG_NEG_PADRAO = ("só conta como imagem negativa o que o PRÓPRIO clipe usa para humilhar, difamar ou acusar sem lastro o convidado, o apresentador ou o programa "

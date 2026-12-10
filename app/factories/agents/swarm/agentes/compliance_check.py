@@ -243,7 +243,7 @@ def run(ctx: Ctx) -> dict:
     stories = mp.get("stories") or []
     
     # Pega clusters do candidate_pool (ou moment_finder legado) para mapear referents
-    mf = ctx.inputs.get("candidate_pool") or ctx.inputs.get("moment_finder") or {}
+    mf = ctx.inputs.get("pool") or ctx.inputs.get("candidate_pool") or ctx.inputs.get("moment_finder") or {}
     clusters = mf.get("clusters") or []
     
     # Constrói registry combinado (assets + episode_map referents + people com speaker)

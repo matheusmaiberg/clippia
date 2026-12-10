@@ -20,7 +20,7 @@ from core.atomicio import read_json, write_json, write_text
 from core.contracts import DUR_MAX, DUR_MIN
 from factories.eval import metrics, silver
 
-PHASES_COUNTED = ("episode_map", "candidate_pool", "moment_finder", "critic", "fit", "creator", "rules_reviewer", "visual_check")
+PHASES_COUNTED = ("episode_map", "pool", "candidate_pool", "moment_finder", "critic", "fit", "creator", "rules_reviewer", "visual_check")
 
 
 def load_labels(path: Path) -> list[dict]:
@@ -73,7 +73,10 @@ def swarm_run_stats(run: Path) -> dict | None:
         p = run / f"{pid}.json"
         if p.exists():
             ph[pid] = read_json(p)
-    if "candidate_pool" in ph:
+    if "pool" in ph:
+        fin = ph["pool"]["data"]
+        finder_id = "pool"
+    elif "candidate_pool" in ph:
         fin = ph["candidate_pool"]["data"]
         finder_id = "candidate_pool"
     elif "moment_finder" in ph:

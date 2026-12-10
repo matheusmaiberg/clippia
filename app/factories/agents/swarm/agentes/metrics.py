@@ -18,7 +18,7 @@ from pathlib import Path
 from core.atomicio import read_json
 from core.schemas import SCHEMA_SWARM_METRICS
 
-PHASES = ("episode_map", "candidate_pool", "moment_finder", "critic", "fit", "compliance_check", "creator", "rules_reviewer")
+PHASES = ("episode_map", "pool", "candidate_pool", "moment_finder", "critic", "fit", "compliance_check", "creator", "rules_reviewer")
 HOOK_TYPES = ("numero", "confissao", "conflito", "pergunta", "humor", "reviravolta")
 
 
@@ -110,7 +110,7 @@ def compute(run_dir: Path, idx, chapters: list[dict], gold: dict | None = None) 
     run = Path(run_dir)
     ph = {pid: _phase(run, pid) for pid in PHASES}
     docs = {pid: _phase_doc(run, pid) for pid in PHASES}
-    mf = ph.get("candidate_pool") or ph.get("moment_finder")
+    mf = ph.get("pool") or ph.get("candidate_pool") or ph.get("moment_finder")
     crit = ph["critic"]
     clusters = (mf or {}).get("candidates") or (mf or {}).get("clusters") or []
     intervals = [(float(c["moment"]["start"]), float(c["moment"]["end"])) for c in clusters]

@@ -1,0 +1,119 @@
+"""Testes da F2 (swarm-simplificacao): pool por código, 0 requisição, nada removido (fixture Benavidez)."""
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(APP))
+
+from core.contracts import UnitIndex  # noqa: E402
+from factories.agents.models import router  # noqa: E402
+from factories.agents.swarm import replay, runner  # noqa: E402
+from factories.agents.swarm.agentes import pool  # noqa: E402
+from factories.agents.swarm.agentes.common import Ctx  # noqa: E402
+
+
+class _SemRede:
+    """Cliente que acusa qualquer chamada: o pool não pode tocar em modelo."""
+    only_free = True
+    budget = None
+
+    def __init__(self):
+        self.n = 0
+
+    def complete_chain(self, *a, **k):
+        self.n += 1
+        raise AssertionError("o pool não pode chamar LLM")
+
+
+def _rodar(run_dir=None, mutate=None):
+    fx = replay.load()
+    with tempfile.TemporaryDirectory(prefix="pool-test-") as td:
+        c = replay._campaign(Path(td), fx)
+        idx = UnitIndex.from_doc(fx["units"])
+        graph = runner.load_graph()
+        params = replay._params(graph, "pool", c)
+        mp = fx["episode_map"]
+        if mutate:
+            mutate(mp)
+        client = _SemRede()
+        ctx = Ctx(c, idx, "replay", replay.EPISODE, client, {}, router.load_routing(), params, inputs={"episode_map": mp}, run_dir=run_dir)
+        return pool.run(ctx), client, idx
+
+
+def _cobertura(cands, a, b):
+    """Maior fração da janela [a,b] coberta por um único momento."""
+    best = 0.0
+    for c in cands:
+        m = c["moment"]
+        best = max(best, max(0.0, min(m["end"], b) - max(m["start"], a)) / (b - a))
+    return best
+
+
+class PoolTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.doc, cls.client, cls.idx = _rodar()
+
+    def test_pool_fichas_viram_momentos(self):
+        cands = self.doc["candidates"]
+        fichas = [c for c in cands if c["origem"] == "ficha"]
+        self.assertGreaterEqual(len(fichas), 12)      # 18 fichas; as que cruzam outra ficha viram variante
+        self.assertGreaterEqual(len(cands), 20)
+        for c in cands:                               # válido ou anotado: nunca sumido
+            self.assertTrue(c["moment"]["id"].startswith("m"))
+            self.assertIn("code_risks", c)
+
+    def test_pool_heuristico_recupera_C01_C02(self):
+        cands = self.doc["candidates"]
+        self.assertGreaterEqual(_cobertura(cands, 169, 204), 0.5)
+        self.assertGreaterEqual(_cobertura(cands, 115, 164), 0.5)
+
+    def test_pool_funde_e_guarda_variantes(self):
+        m = self.doc["metrics"]
+        self.assertGreater(m["fundidos"], 0)
+        self.assertEqual(sum(len(c["variantes"]) for c in self.doc["candidates"]), m["fundidos"])
+
+    def test_pool_nao_remove(self):
+        m = self.doc["metrics"]
+        self.assertEqual(m["removidos"], 0)
+        self.assertEqual(m["listados"] + m["fundidos"], m["gerados"])
+        self.assertEqual(len(self.doc["candidates"]), m["listados"])
+
+    def test_pool_ids_estaveis(self):
+        d2, _, _ = _rodar()
+        self.assertEqual([c["id"] for c in self.doc["candidates"]], [c["id"] for c in d2["candidates"]])
+        ids = [c["id"] for c in self.doc["candidates"]]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_pool_ids_persistidos_no_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            d1, _, _ = _rodar(run_dir=Path(td))
+            self.assertTrue((Path(td) / "moment_ids.json").exists())
+            self.assertFalse(list(Path(td).glob("*.tmp")))
+            d2, _, _ = _rodar(run_dir=Path(td))
+            self.assertEqual([c["id"] for c in d1["candidates"]], [c["id"] for c in d2["candidates"]])
+
+    def test_pool_zero_requisicao(self):
+        self.assertEqual(self.client.n, 0)
+        self.assertEqual(self.doc["metrics"]["requisicoes"], 0)
+
+    def test_pool_cobertura_de_capitulos(self):
+        m = self.doc["metrics"]
+        self.assertEqual(m["capitulos_total"], 20)
+        self.assertGreaterEqual(m["capitulos_cobertos"], 15)
+
+    def test_falha_objetiva_vira_risco_e_nao_remove(self):
+        def estraga(mp):                      # ficha de 2 unidades: dura bem menos de 25 s
+            mp["stories"] = [dict(mp["stories"][0], u_end="u0001", payoff_uid="u0001", hook_options=["u0000"])]
+        doc, _, _ = _rodar(mutate=estraga)
+        fichas = [c for c in doc["candidates"] if c["origem"] == "ficha"]
+        self.assertEqual(len(fichas), 1)
+        self.assertEqual(doc["metrics"]["removidos"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

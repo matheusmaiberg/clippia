@@ -156,11 +156,11 @@ def run(ctx: Ctx) -> dict:
     from core import log as clog
     clog.step("iniciando critic")
     t0 = time.perf_counter()
-    fin = ctx.inputs.get("candidate_pool") or ctx.inputs.get("moment_finder")
+    fin = ctx.inputs.get("pool") or ctx.inputs.get("candidate_pool") or ctx.inputs.get("moment_finder")
     if fin is None:
-        raise SystemExit("critic: nem candidate_pool nem moment_finder encontradas nas entradas")
+        raise SystemExit("critic: nem pool nem candidate_pool nem moment_finder encontradas nas entradas")
     ctx.params["_n_voters"] = len(fin.get("voters") or fin.get("clusters") or [])
-    cands = fin.get("clusters", [])[:int(ctx.params.get("top_candidates", 28))]
+    cands = (fin.get("candidates") or fin.get("clusters") or [])[:int(ctx.params.get("top_candidates", 28))]
     head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"
     arb_chain = ctx.ranked("swarm_arbiter")                    # árbitro = o mais forte do roteador (ultra-550b)
     cr_code = {c["id"]: code_risks(c["moment"], ctx.idx) for c in cands}
