@@ -65,9 +65,29 @@
     "google/gemma-4-31b-it:free"
    ],
    "temperature": 0.2,
-   "max_tokens": 12000,
+   "max_tokens": 2000,
    "ensemble": 1,
-   "reasoning": {"budget": 4096}
+   "reasoning": "off",
+   "nota": "Estagio 1 do episode_map (so o mapa: chapters/people/brands/tone; saida curta). O estagio 2 e a capacidade episode_fichas."
+  },
+  "episode_fichas": {
+   "req": {
+    "min_ctx": 16000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "particle-ai/particle-1:free",
+    "google/gemma-4-31b-it:free"
+   ],
+   "temperature": 0.3,
+   "max_tokens": 1500,
+   "ensemble": 1,
+   "reasoning": {"budget": 256},
+   "nota": "Estagio 2 do episode_map: 1 chamada por janela de capitulos (~4-6 min), 2 a 4 fichas de historia; em paralelo (3)."
   },
   "broll_plan": {
    "req": {

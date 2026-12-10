@@ -1,0 +1,216 @@
+{
+ "prompt_id": "fichas_v1",
+ "model": "nvidia/nemotron-3.5-super-vl:free",
+ "match": "## Janela 1 de 6 (",
+ "text": "{\"stories\": [{\"u_start\": \"u0000\", \"u_end\": \"u0007\", \"kind\": \"historia\", \"why\": \"David abre o episódio falando dos $50 milhões do Canelo e de Bivol se recusando a dizer seu nome.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"he\", \"refers_to\": \"Canelo\", \"at_uid\": \"u0000\"}, {\"pronoun\": \"he\", \"refers_to\": \"Bivol\", \"at_uid\": \"u0002\"}, {\"pronoun\": \"him\", \"refers_to\": \"David Benavidez\", \"at_uid\": \"u0003\"}], \"context_missing\": \"Viewer needs to know the rivalry between Benavidez, Canelo and Bivol.\", \"hook_options\": [\"u0000\", \"u0007\"], \"payoff_uid\": \"u0007\", \"risks\": [{\"code\": \"referente_ambiguo\", \"detail\": \"'he' na u0000 pode ser Canelo ou outra pessoa sem contexto prévio\"}]}, {\"u_start\": \"u0008\", \"u_end\": \"u0012\", \"kind\": \"historia\", \"why\": \"David comenta o tuíte viral de Tyson Fury dizendo que ele pararia Joshua em três rounds.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"he\", \"refers_to\": \"Tyson Fury\", \"at_uid\": \"u0009\"}, {\"pronoun\": \"him\", \"refers_to\": \"David Benavidez\", \"at_uid\": \"u0011\"}], \"context_missing\": \"Viewer needs to know Fury tweeted about a Benavidez vs Joshua fight.\", \"hook_options\": [\"u0008\", \"u0012\"], \"payoff_uid\": \"u0012\", \"risks\": []}, {\"u_start\": \"u0013\", \"u_end\": \"u0017\", \"kind\": \"historia\", \"why\": \"David lembra ter sparred com Gennady Golovkin aos 15 anos e diz que foi o mais perto da morte que já esteve.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"he\", \"refers_to\": \"Gennady Golovkin\", \"at_uid\": \"u0014\"}, {\"pronoun\": \"his\", \"refers_to\": \"Gennady Golovkin\", \"at_uid\": \"u0015\"}], \"context_missing\": \"Viewer may not know Gennady Golovkin is a legendary middleweight champion.\", \"hook_options\": [\"u0013\", \"u0016\"], \"payoff_uid\": \"u0016\", \"risks\": []}, {\"u_start\": \"u0020\", \"u_end\": \"u0022\", \"kind\": \"frase\", \"why\": \"Mystic Zach se apresenta como host do Double Coverage, o podcast esportivo Gen Z mais assistido do mundo.\", \"narrator\": \"Mystic Zach\", \"referents\": [], \"context_missing\": \"\", \"hook_options\": [\"u0020\", \"u0021\"], \"payoff_uid\": \"u0022\", \"risks\": []}, {\"u_start\": \"u0029\", \"u_end\": \"u0066\", \"kind\": \"historia\", \"why\": \"David detalha seu acampamento de 16 semanas, câmara hiperbárica e obsessão pelo boxe.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"I\", \"refers_to\": \"David Benavidez\", \"at_uid\": \"u0029\"}, {\"pronoun\": \"my fathe\", \"refers_to\": \"Jose Benavidez\", \"at_uid\": \"u0055\"}, {\"pronoun\": \"my broth\", \"refers_to\": \"Jose Benavidez Jr.\", \"at_uid\": \"u0055\"}], \"context_missing\": \"Viewer doesn't know which upcoming fight this camp is preparing for.\", \"hook_options\": [\"u0029\", \"u0065\"], \"payoff_uid\": \"u0066\", \"risks\": [{\"code\": \"contexto_faltando\", \"detail\": \"Oponente e data da luta não estão claros neste trecho\"}]}, {\"u_start\": \"u0078\", \"u_end\": \"u0095\", \"kind\": \"historia\", \"why\": \"David conta como Henry Cejudo sparred com ele aos 11 anos e mostrou à família o que é ética de trabalho real.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"he\", \"refers_to\": \"Henry Cejudo\", \"at_uid\": \"u0079\"}, {\"pronoun\": \"him\", \"refers_to\": \"David Benavidez\", \"at_uid\": \"u0079\"}, {\"pronoun\": \"my dad\", \"refers_to\": \"Jose Benavidez\", \"at_uid\": \"u0093\"}], \"context_missing\": \"Viewer may not know Cejudo is an Olympic gold medalist and UFC champion.\", \"hook_options\": [\"u0079\", \"u0095\"], \"payoff_uid\": \"u0095\", \"risks\": []}, {\"u_start\": \"u0096\", \"u_end\": \"u0109\", \"kind\": \"historia\", \"why\": \"David revela que seu pai falsificou sua idade em torneios e que ele sparred com campeões mundiais antes dos 16.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"I\", \"refers_to\": \"David Benavidez\", \"at_uid\": \"u0097\"}, {\"pronoun\": \"my dad\", \"refers_to\": \"Jose Benavidez\", \"at_uid\": \"u0101\"}, {\"pronoun\": \"him\", \"refers_to\": \"David Benavidez\", \"at_uid\": \"u0100\"}], \"context_missing\": \"Viewer may not know Triple G is Gennady Golovkin.\", \"hook_options\": [\"u0101\", \"u0108\"], \"payoff_uid\": \"u0108\", \"risks\": [{\"code\": \"referente_ambiguo\", \"detail\": \"'Triple G' é apelido; espectador frio pode não saber que é Gennady Golovkin\"}]}]}",
+ "data": {
+  "stories": [
+   {
+    "u_start": "u0000",
+    "u_end": "u0007",
+    "kind": "historia",
+    "why": "David abre o episódio falando dos $50 milhões do Canelo e de Bivol se recusando a dizer seu nome.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "he",
+      "refers_to": "Canelo",
+      "at_uid": "u0000"
+     },
+     {
+      "pronoun": "he",
+      "refers_to": "Bivol",
+      "at_uid": "u0002"
+     },
+     {
+      "pronoun": "him",
+      "refers_to": "David Benavidez",
+      "at_uid": "u0003"
+     }
+    ],
+    "context_missing": "Viewer needs to know the rivalry between Benavidez, Canelo and Bivol.",
+    "hook_options": [
+     "u0000",
+     "u0007"
+    ],
+    "payoff_uid": "u0007",
+    "risks": [
+     {
+      "code": "referente_ambiguo",
+      "detail": "'he' na u0000 pode ser Canelo ou outra pessoa sem contexto prévio"
+     }
+    ]
+   },
+   {
+    "u_start": "u0008",
+    "u_end": "u0012",
+    "kind": "historia",
+    "why": "David comenta o tuíte viral de Tyson Fury dizendo que ele pararia Joshua em três rounds.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "he",
+      "refers_to": "Tyson Fury",
+      "at_uid": "u0009"
+     },
+     {
+      "pronoun": "him",
+      "refers_to": "David Benavidez",
+      "at_uid": "u0011"
+     }
+    ],
+    "context_missing": "Viewer needs to know Fury tweeted about a Benavidez vs Joshua fight.",
+    "hook_options": [
+     "u0008",
+     "u0012"
+    ],
+    "payoff_uid": "u0012",
+    "risks": []
+   },
+   {
+    "u_start": "u0013",
+    "u_end": "u0017",
+    "kind": "historia",
+    "why": "David lembra ter sparred com Gennady Golovkin aos 15 anos e diz que foi o mais perto da morte que já esteve.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "he",
+      "refers_to": "Gennady Golovkin",
+      "at_uid": "u0014"
+     },
+     {
+      "pronoun": "his",
+      "refers_to": "Gennady Golovkin",
+      "at_uid": "u0015"
+     }
+    ],
+    "context_missing": "Viewer may not know Gennady Golovkin is a legendary middleweight champion.",
+    "hook_options": [
+     "u0013",
+     "u0016"
+    ],
+    "payoff_uid": "u0016",
+    "risks": []
+   },
+   {
+    "u_start": "u0020",
+    "u_end": "u0022",
+    "kind": "frase",
+    "why": "Mystic Zach se apresenta como host do Double Coverage, o podcast esportivo Gen Z mais assistido do mundo.",
+    "narrator": "Mystic Zach",
+    "referents": [],
+    "context_missing": "",
+    "hook_options": [
+     "u0020",
+     "u0021"
+    ],
+    "payoff_uid": "u0022",
+    "risks": []
+   },
+   {
+    "u_start": "u0029",
+    "u_end": "u0066",
+    "kind": "historia",
+    "why": "David detalha seu acampamento de 16 semanas, câmara hiperbárica e obsessão pelo boxe.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "I",
+      "refers_to": "David Benavidez",
+      "at_uid": "u0029"
+     },
+     {
+      "pronoun": "my fathe",
+      "refers_to": "Jose Benavidez",
+      "at_uid": "u0055"
+     },
+     {
+      "pronoun": "my broth",
+      "refers_to": "Jose Benavidez Jr.",
+      "at_uid": "u0055"
+     }
+    ],
+    "context_missing": "Viewer doesn't know which upcoming fight this camp is preparing for.",
+    "hook_options": [
+     "u0029",
+     "u0065"
+    ],
+    "payoff_uid": "u0066",
+    "risks": [
+     {
+      "code": "contexto_faltando",
+      "detail": "Oponente e data da luta não estão claros neste trecho"
+     }
+    ]
+   },
+   {
+    "u_start": "u0078",
+    "u_end": "u0095",
+    "kind": "historia",
+    "why": "David conta como Henry Cejudo sparred com ele aos 11 anos e mostrou à família o que é ética de trabalho real.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "he",
+      "refers_to": "Henry Cejudo",
+      "at_uid": "u0079"
+     },
+     {
+      "pronoun": "him",
+      "refers_to": "David Benavidez",
+      "at_uid": "u0079"
+     },
+     {
+      "pronoun": "my dad",
+      "refers_to": "Jose Benavidez",
+      "at_uid": "u0093"
+     }
+    ],
+    "context_missing": "Viewer may not know Cejudo is an Olympic gold medalist and UFC champion.",
+    "hook_options": [
+     "u0079",
+     "u0095"
+    ],
+    "payoff_uid": "u0095",
+    "risks": []
+   },
+   {
+    "u_start": "u0096",
+    "u_end": "u0109",
+    "kind": "historia",
+    "why": "David revela que seu pai falsificou sua idade em torneios e que ele sparred com campeões mundiais antes dos 16.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "I",
+      "refers_to": "David Benavidez",
+      "at_uid": "u0097"
+     },
+     {
+      "pronoun": "my dad",
+      "refers_to": "Jose Benavidez",
+      "at_uid": "u0101"
+     },
+     {
+      "pronoun": "him",
+      "refers_to": "David Benavidez",
+      "at_uid": "u0100"
+     }
+    ],
+    "context_missing": "Viewer may not know Triple G is Gennady Golovkin.",
+    "hook_options": [
+     "u0101",
+     "u0108"
+    ],
+    "payoff_uid": "u0108",
+    "risks": [
+     {
+      "code": "referente_ambiguo",
+      "detail": "'Triple G' é apelido; espectador frio pode não saber que é Gennady Golovkin"
+     }
+    ]
+   }
+  ]
+ }
+}

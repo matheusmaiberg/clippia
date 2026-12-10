@@ -1,0 +1,242 @@
+{
+ "prompt_id": "episode_map_v4",
+ "model": "nvidia/nemotron-3.5-super-vl:free",
+ "text": "{\"chapters\": [{\"title\": \"Intro: Canelo, Bivol & Fury Tweet\", \"u_start\": \"u0000\", \"u_end\": \"u0017\", \"summary\": \"David abre o episódio falando dos $50 milhões do Canelo, de Bivol se recusando a dizer seu nome e de um possível confronto com Tyson Fury.\", \"tone\": \"polêmica\"}, {\"title\": \"Mystic Zach Intro & Fight Week\", \"u_start\": \"u0020\", \"u_end\": \"u0032\", \"summary\": \"O host apresenta o Double Coverage e recebe Benavidez antes da luta de unificação nos cruiserweights em 5 de dezembro.\", \"tone\": \"humor\"}, {\"title\": \"16-Week Camp & Hyperbaric Chamber\", \"u_start\": \"u0033\", \"u_end\": \"u0077\", \"summary\": \"Benavidez detalha seu acampamento de 16 semanas, câmara hiperbárica e obsessão pelo boxe aos 30 anos.\", \"tone\": \"técnico\"}, {\"title\": \"Henry Cejudo & Childhood Sparring\", \"u_start\": \"u0078\", \"u_end\": \"u0109\", \"summary\": \"Histórias de sparring com Cejudo aos 11 anos, idade falsificada pelo pai e lutas com campeões mundiais antes dos 16.\", \"tone\": \"nostalgia\"}, {\"title\": \"Power at 200 Pounds & Work Ethic\", \"u_start\": \"u0110\", \"u_end\": \"u0143\", \"summary\": \"Como Benavidez manteve o poder de nocaute subindo de peso, além de declarar que segue o caminho mais difícil.\", \"tone\": \"técnico\"}, {\"title\": \"Next Fights: Usyk, Beterbiev & More\", \"u_start\": \"u0144\", \"u_end\": \"u0160\", \"summary\": \"Benavidez anuncia seus próximos três oponentes: Jayo Batay, Usyk e Beterbiev, lutando um atrás do outro.\", \"tone\": \"tensão\"}, {\"title\": \"Usyk Moving Down & Bivol Silence\", \"u_start\": \"u0171\", \"u_end\": \"u0214\", \"summary\": \"Respeito por Usyk descer para os cruiserweights e frustração por Bivol não querer dizer seu nome.\", \"tone\": \"tensão\"}, {\"title\": \"Tyson Fury & Anthony Joshua\", \"u_start\": \"u0215\", \"u_end\": \"u0255\", \"summary\": \"O tuíte de Fury, a disposição de Benavidez para lutar e suas previsões para o confronto entre Fury e Joshua.\", \"tone\": \"polêmica\"}, {\"title\": \"Jake Paul & Boxing's Big Year\", \"u_start\": \"u0256\", \"u_end\": \"u0273\", \"summary\": \"Respeito por Jake Paul pelos $90 milhões faturados e pelas cirurgias no queixo, além da paixão pelo boxe.\", \"tone\": \"humor\"}, {\"title\": \"Conditioning & Staying Fast at 200\", \"u_start\": \"u0274\", \"u_end\": \"u0295\", \"summary\": \"Trabalho de fáscia, mãos fluidas e por que o peso extra não o deixa mais lento nos cruiserweights.\", \"tone\": \"técnico\"}, {\"title\": \"The \\\"Fat Kid\\\" at Wild Card\", \"u_start\": \"u0296\", \"u_end\": \"u0345\", \"summary\": \"Sendo subestimado na academia, nocauteando um amador campeão e ganhando respeito à força.\", \"tone\": \"humor\"}, {\"title\": \"GGG Sparring at 15 & Brother Jose\", \"u_start\": \"u0346\", \"u_end\": \"u0391\", \"summary\": \"Sparring com Gennady Golovkin aos 15 anos em Big Bear, medo do pai mais que de Golovkin, e sessões com Jose Jr.\", \"tone\": \"nostalgia\"}], \"people\": [{\"name\": \"Mystic Zach\", \"role\": \"host\", \"first_uid\": \"u0020\", \"notes\": \"Apresentador do Double Coverage.\"}, {\"name\": \"David Benavidez\", \"role\": \"guest\", \"first_uid\": \"u0008\", \"notes\": \"Convidado principal, boxeador mexicano conhecido como Mexican Monster.\"}, {\"name\": \"Canelo\", \"role\": \"celebrity\", \"first_uid\": \"u0000\", \"notes\": \"Canelo Alvarez, boxeador mencionado como rival e referência de dinheiro.\"}, {\"name\": \"Bivol\", \"role\": \"celebrity\", \"first_uid\": \"u0002\", \"notes\": \"Dmitry Bivol, boxeador que Benavidez diz evitar dizer seu nome.\"}, {\"name\": \"Tyson Fury\", \"role\": \"celebrity\", \"first_uid\": \"u0008\", \"notes\": \"Peso pesado britânico que teria chamado Benavidez para luta.\"}, {\"name\": \"Anthony Joshua\", \"role\": \"celebrity\", \"first_uid\": \"u0215\", \"notes\": \"Peso pesado britânico mencionado no contexto do tuíte de Fury.\"}, {\"name\": \"Gennady Golovkin\", \"role\": \"celebrity\", \"first_uid\": \"u0013\", \"notes\": \"Triple G, lendário boxeador com quem Benavidez sparred aos 15 anos.\"}, {\"name\": \"Henry Cejudo\", \"role\": \"celebrity\", \"first_uid\": \"u0078\", \"notes\": \"Campeão olímpico e UFC que sparred com Benavidez na infância.\"}, {\"name\": \"Jose Benavidez\", \"role\": \"other\", \"first_uid\": \"u0055\", \"notes\": \"Pai e treinador de David Benavidez.\"}, {\"name\": \"Jose Benavidez Jr.\", \"role\": \"other\", \"first_uid\": \"u0055\", \"notes\": \"Irmão de David e também treinador.\"}, {\"name\": \"Jake Paul\", \"role\": \"celebrity\", \"first_uid\": \"u0256\", \"notes\": \"YouTuber e boxeador profissional pelo qual Benavidez demonstra respeito.\"}, {\"name\": \"Roy Jones Jr.\", \"role\": \"celebrity\", \"first_uid\": \"u0110\", \"notes\": \"Ex-campeão que subiu para os pesados, usado como comparação por Benavidez.\"}, {\"name\": \"Usyk\", \"role\": \"celebrity\", \"first_uid\": \"u0046\", \"notes\": \"Oleksandr Usyk, campeão que Benavidez idolatra e quer enfrentar.\"}, {\"name\": \"Zurdo Ramirez\", \"role\": \"celebrity\", \"first_uid\": \"u0127\", \"notes\": \"Boxeador mexicano mencionado entre os próximos alvos de Benavidez.\"}, {\"name\": \"Opetaia\", \"role\": \"celebrity\", \"first_uid\": \"u0126\", \"notes\": \"Boxeador mencionado como possível oponente futuro.\"}, {\"name\": \"Beterbiev\", \"role\": \"celebrity\", \"first_uid\": \"u0151\", \"notes\": \"Archer Beterbiev, mencionado como terceiro alvo de Benavidez.\"}, {\"name\": \"Freddie Roach\", \"role\": \"other\", \"first_uid\": \"u0299\", \"notes\": \"Treinador lendário com quem o irmão de David treinou na Wild Card.\"}, {\"name\": \"Justin Gaethje\", \"role\": \"celebrity\", \"first_uid\": \"u0367\", \"notes\": \"Lutador de MMA com quem Benavidez sparred em Denver.\"}, {\"name\": \"Devin Haines\", \"role\": \"other\", \"first_uid\": \"u0255\", \"notes\": \"Boxeador mencionado como lutando na DAZN na semana seguinte.\"}, {\"name\": \"Sam Aaron\", \"role\": \"other\", \"first_uid\": \"u0275\", \"notes\": \"Treinador de força e condicionamento de Benavidez.\"}], \"brands\": [{\"name\": \"Double Coverage\", \"first_uid\": \"u0017\"}, {\"name\": \"DAZN\", \"first_uid\": \"u0144\"}, {\"name\": \"PBC\", \"first_uid\": \"u0148\"}, {\"name\": \"WBO\", \"first_uid\": \"u0251\"}, {\"name\": \"IBF\", \"first_uid\": \"u0251\"}, {\"name\": \"Riyadh Season\", \"first_uid\": \"u0182\"}], \"tone\": \"Confiante, empolgado e reflexivo; Benavidez fala com autoridade sobre sua carreira, desafia grandes nomes e mostra respeito por ícones do boxe.\"}",
+ "data": {
+  "chapters": [
+   {
+    "title": "Intro: Canelo, Bivol & Fury Tweet",
+    "u_start": "u0000",
+    "u_end": "u0017",
+    "summary": "David abre o episódio falando dos $50 milhões do Canelo, de Bivol se recusando a dizer seu nome e de um possível confronto com Tyson Fury.",
+    "tone": "polêmica"
+   },
+   {
+    "title": "Mystic Zach Intro & Fight Week",
+    "u_start": "u0020",
+    "u_end": "u0032",
+    "summary": "O host apresenta o Double Coverage e recebe Benavidez antes da luta de unificação nos cruiserweights em 5 de dezembro.",
+    "tone": "humor"
+   },
+   {
+    "title": "16-Week Camp & Hyperbaric Chamber",
+    "u_start": "u0033",
+    "u_end": "u0077",
+    "summary": "Benavidez detalha seu acampamento de 16 semanas, câmara hiperbárica e obsessão pelo boxe aos 30 anos.",
+    "tone": "técnico"
+   },
+   {
+    "title": "Henry Cejudo & Childhood Sparring",
+    "u_start": "u0078",
+    "u_end": "u0109",
+    "summary": "Histórias de sparring com Cejudo aos 11 anos, idade falsificada pelo pai e lutas com campeões mundiais antes dos 16.",
+    "tone": "nostalgia"
+   },
+   {
+    "title": "Power at 200 Pounds & Work Ethic",
+    "u_start": "u0110",
+    "u_end": "u0143",
+    "summary": "Como Benavidez manteve o poder de nocaute subindo de peso, além de declarar que segue o caminho mais difícil.",
+    "tone": "técnico"
+   },
+   {
+    "title": "Next Fights: Usyk, Beterbiev & More",
+    "u_start": "u0144",
+    "u_end": "u0160",
+    "summary": "Benavidez anuncia seus próximos três oponentes: Jayo Batay, Usyk e Beterbiev, lutando um atrás do outro.",
+    "tone": "tensão"
+   },
+   {
+    "title": "Usyk Moving Down & Bivol Silence",
+    "u_start": "u0171",
+    "u_end": "u0214",
+    "summary": "Respeito por Usyk descer para os cruiserweights e frustração por Bivol não querer dizer seu nome.",
+    "tone": "tensão"
+   },
+   {
+    "title": "Tyson Fury & Anthony Joshua",
+    "u_start": "u0215",
+    "u_end": "u0255",
+    "summary": "O tuíte de Fury, a disposição de Benavidez para lutar e suas previsões para o confronto entre Fury e Joshua.",
+    "tone": "polêmica"
+   },
+   {
+    "title": "Jake Paul & Boxing's Big Year",
+    "u_start": "u0256",
+    "u_end": "u0273",
+    "summary": "Respeito por Jake Paul pelos $90 milhões faturados e pelas cirurgias no queixo, além da paixão pelo boxe.",
+    "tone": "humor"
+   },
+   {
+    "title": "Conditioning & Staying Fast at 200",
+    "u_start": "u0274",
+    "u_end": "u0295",
+    "summary": "Trabalho de fáscia, mãos fluidas e por que o peso extra não o deixa mais lento nos cruiserweights.",
+    "tone": "técnico"
+   },
+   {
+    "title": "The \"Fat Kid\" at Wild Card",
+    "u_start": "u0296",
+    "u_end": "u0345",
+    "summary": "Sendo subestimado na academia, nocauteando um amador campeão e ganhando respeito à força.",
+    "tone": "humor"
+   },
+   {
+    "title": "GGG Sparring at 15 & Brother Jose",
+    "u_start": "u0346",
+    "u_end": "u0391",
+    "summary": "Sparring com Gennady Golovkin aos 15 anos em Big Bear, medo do pai mais que de Golovkin, e sessões com Jose Jr.",
+    "tone": "nostalgia"
+   }
+  ],
+  "people": [
+   {
+    "name": "Mystic Zach",
+    "role": "host",
+    "first_uid": "u0020",
+    "notes": "Apresentador do Double Coverage."
+   },
+   {
+    "name": "David Benavidez",
+    "role": "guest",
+    "first_uid": "u0008",
+    "notes": "Convidado principal, boxeador mexicano conhecido como Mexican Monster."
+   },
+   {
+    "name": "Canelo",
+    "role": "celebrity",
+    "first_uid": "u0000",
+    "notes": "Canelo Alvarez, boxeador mencionado como rival e referência de dinheiro."
+   },
+   {
+    "name": "Bivol",
+    "role": "celebrity",
+    "first_uid": "u0002",
+    "notes": "Dmitry Bivol, boxeador que Benavidez diz evitar dizer seu nome."
+   },
+   {
+    "name": "Tyson Fury",
+    "role": "celebrity",
+    "first_uid": "u0008",
+    "notes": "Peso pesado britânico que teria chamado Benavidez para luta."
+   },
+   {
+    "name": "Anthony Joshua",
+    "role": "celebrity",
+    "first_uid": "u0215",
+    "notes": "Peso pesado britânico mencionado no contexto do tuíte de Fury."
+   },
+   {
+    "name": "Gennady Golovkin",
+    "role": "celebrity",
+    "first_uid": "u0013",
+    "notes": "Triple G, lendário boxeador com quem Benavidez sparred aos 15 anos."
+   },
+   {
+    "name": "Henry Cejudo",
+    "role": "celebrity",
+    "first_uid": "u0078",
+    "notes": "Campeão olímpico e UFC que sparred com Benavidez na infância."
+   },
+   {
+    "name": "Jose Benavidez",
+    "role": "other",
+    "first_uid": "u0055",
+    "notes": "Pai e treinador de David Benavidez."
+   },
+   {
+    "name": "Jose Benavidez Jr.",
+    "role": "other",
+    "first_uid": "u0055",
+    "notes": "Irmão de David e também treinador."
+   },
+   {
+    "name": "Jake Paul",
+    "role": "celebrity",
+    "first_uid": "u0256",
+    "notes": "YouTuber e boxeador profissional pelo qual Benavidez demonstra respeito."
+   },
+   {
+    "name": "Roy Jones Jr.",
+    "role": "celebrity",
+    "first_uid": "u0110",
+    "notes": "Ex-campeão que subiu para os pesados, usado como comparação por Benavidez."
+   },
+   {
+    "name": "Usyk",
+    "role": "celebrity",
+    "first_uid": "u0046",
+    "notes": "Oleksandr Usyk, campeão que Benavidez idolatra e quer enfrentar."
+   },
+   {
+    "name": "Zurdo Ramirez",
+    "role": "celebrity",
+    "first_uid": "u0127",
+    "notes": "Boxeador mexicano mencionado entre os próximos alvos de Benavidez."
+   },
+   {
+    "name": "Opetaia",
+    "role": "celebrity",
+    "first_uid": "u0126",
+    "notes": "Boxeador mencionado como possível oponente futuro."
+   },
+   {
+    "name": "Beterbiev",
+    "role": "celebrity",
+    "first_uid": "u0151",
+    "notes": "Archer Beterbiev, mencionado como terceiro alvo de Benavidez."
+   },
+   {
+    "name": "Freddie Roach",
+    "role": "other",
+    "first_uid": "u0299",
+    "notes": "Treinador lendário com quem o irmão de David treinou na Wild Card."
+   },
+   {
+    "name": "Justin Gaethje",
+    "role": "celebrity",
+    "first_uid": "u0367",
+    "notes": "Lutador de MMA com quem Benavidez sparred em Denver."
+   },
+   {
+    "name": "Devin Haines",
+    "role": "other",
+    "first_uid": "u0255",
+    "notes": "Boxeador mencionado como lutando na DAZN na semana seguinte."
+   },
+   {
+    "name": "Sam Aaron",
+    "role": "other",
+    "first_uid": "u0275",
+    "notes": "Treinador de força e condicionamento de Benavidez."
+   }
+  ],
+  "brands": [
+   {
+    "name": "Double Coverage",
+    "first_uid": "u0017"
+   },
+   {
+    "name": "DAZN",
+    "first_uid": "u0144"
+   },
+   {
+    "name": "PBC",
+    "first_uid": "u0148"
+   },
+   {
+    "name": "WBO",
+    "first_uid": "u0251"
+   },
+   {
+    "name": "IBF",
+    "first_uid": "u0251"
+   },
+   {
+    "name": "Riyadh Season",
+    "first_uid": "u0182"
+   }
+  ],
+  "tone": "Confiante, empolgado e reflexivo; Benavidez fala com autoridade sobre sua carreira, desafia grandes nomes e mostra respeito por ícones do boxe."
+ }
+}

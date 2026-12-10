@@ -64,7 +64,9 @@ class Ctx:
                     "(ex.: exemplos de outro programa/campanha NÃO se aplicam aqui; `CampaignPolicy` + REGRAS.md mandam). ATENÇÃO: estas regras servem para você ANOTAR riscos de postagem; "
                     "na SELEÇÃO os melhores cortes por retenção vêm primeiro: nunca deixe de propor ou aprovar um corte só por causa delas (o usuário decide no fim)\n\n" + regras + "\n\n---\n\n" + user)
         cap = self.routing["capabilities"][capability]
-        params = {"temperature": cap.get("temperature", 0.2), "max_tokens": cap.get("max_tokens", 8000),
+        from .. import dimensionamento
+        mt = dimensionamento.of(getattr(self, "params", None))["max_tokens"].get(capability)         # `--set max_tokens.<capacidade>=N` manda sobre o routing.json
+        params = {"temperature": cap.get("temperature", 0.2), "max_tokens": mt or cap.get("max_tokens", 8000),
                   "reasoning": cap.get("reasoning", "default")}
         chain = models or self.ranked(capability)
         res, trail = self.client.complete_chain(chain, prompt_id=f"{p.id}_v{p.version}", prompt_sha1=p.sha1,

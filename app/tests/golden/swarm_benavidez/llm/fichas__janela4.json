@@ -1,0 +1,134 @@
+{
+ "prompt_id": "fichas_v1",
+ "model": "nvidia/nemotron-3.5-super-vl:free",
+ "match": "## Janela 4 de 6 (",
+ "text": "{\"stories\": [{\"u_start\": \"u0215\", \"u_end\": \"u0223\", \"kind\": \"historia\", \"why\": \"David reage ao tuíte de Fury dizendo que ele pararia Joshua em três rounds e diz que topa fazer isso.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"he\", \"refers_to\": \"Tyson Fury\", \"at_uid\": \"u0215\"}, {\"pronoun\": \"him\", \"refers_to\": \"David Benavidez\", \"at_uid\": \"u0215\"}, {\"pronoun\": \"your dad\", \"refers_to\": \"Jose Benavidez\", \"at_uid\": \"u0215\"}], \"context_missing\": \"Viewer needs to know the tweet existed.\", \"hook_options\": [\"u0215\", \"u0222\"], \"payoff_uid\": \"u0222\", \"risks\": [{\"code\": \"imagem_negativa\", \"detail\": \"Menção a tuíte polêmico sobre Fury/Joshua; não é negativa para Benavidez mas envolve briga alheia\"}]}, {\"u_start\": \"u0232\", \"u_end\": \"u0249\", \"kind\": \"historia\", \"why\": \"David analisa Fury vs Joshua e prevê que alguém vai ser nocauteado e colocado para dormir.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"he\", \"refers_to\": \"Anthony Joshua\", \"at_uid\": \"u0242\"}, {\"pronoun\": \"he\", \"refers_to\": \"Tyson Fury\", \"at_uid\": \"u0243\"}, {\"pronoun\": \"them\", \"refers_to\": \"Fury and Joshua\", \"at_uid\": \"u0234\"}], \"context_missing\": \"\", \"hook_options\": [\"u0247\", \"u0248\"], \"payoff_uid\": \"u0248\", \"risks\": []}, {\"u_start\": \"u0265\", \"u_end\": \"u0269\", \"kind\": \"historia\", \"why\": \"David defende Jake Paul, dizendo que ele faturou 90 milhões de dólares e tem coragem de lutar com boxeadores de verdade.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"him\", \"refers_to\": \"Jake Paul\", \"at_uid\": \"u0266\"}, {\"pronoun\": \"that per\", \"refers_to\": \"Jake Paul\", \"at_uid\": \"u0267\"}], \"context_missing\": \"Viewer may not know Jake Paul's boxing history.\", \"hook_options\": [\"u0267\", \"u0268\"], \"payoff_uid\": \"u0268\", \"risks\": []}, {\"u_start\": \"u0269\", \"u_end\": \"u0273\", \"kind\": \"historia\", \"why\": \"David descreve as cirurgias no queixo de Jake Paul e diz que ele se apaixonou pelo boxe.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"he\", \"refers_to\": \"Jake Paul\", \"at_uid\": \"u0269\"}, {\"pronoun\": \"he\", \"refers_to\": \"Jake Paul\", \"at_uid\": \"u0271\"}], \"context_missing\": \"\", \"hook_options\": [\"u0269\", \"u0271\"], \"payoff_uid\": \"u0273\", \"risks\": [{\"code\": \"imagem_negativa\", \"detail\": \"Descreve cirurgias no queixo de Jake Paul; não é negativa para Benavidez\"}]}]}",
+ "data": {
+  "stories": [
+   {
+    "u_start": "u0215",
+    "u_end": "u0223",
+    "kind": "historia",
+    "why": "David reage ao tuíte de Fury dizendo que ele pararia Joshua em três rounds e diz que topa fazer isso.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "he",
+      "refers_to": "Tyson Fury",
+      "at_uid": "u0215"
+     },
+     {
+      "pronoun": "him",
+      "refers_to": "David Benavidez",
+      "at_uid": "u0215"
+     },
+     {
+      "pronoun": "your dad",
+      "refers_to": "Jose Benavidez",
+      "at_uid": "u0215"
+     }
+    ],
+    "context_missing": "Viewer needs to know the tweet existed.",
+    "hook_options": [
+     "u0215",
+     "u0222"
+    ],
+    "payoff_uid": "u0222",
+    "risks": [
+     {
+      "code": "imagem_negativa",
+      "detail": "Menção a tuíte polêmico sobre Fury/Joshua; não é negativa para Benavidez mas envolve briga alheia"
+     }
+    ]
+   },
+   {
+    "u_start": "u0232",
+    "u_end": "u0249",
+    "kind": "historia",
+    "why": "David analisa Fury vs Joshua e prevê que alguém vai ser nocauteado e colocado para dormir.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "he",
+      "refers_to": "Anthony Joshua",
+      "at_uid": "u0242"
+     },
+     {
+      "pronoun": "he",
+      "refers_to": "Tyson Fury",
+      "at_uid": "u0243"
+     },
+     {
+      "pronoun": "them",
+      "refers_to": "Fury and Joshua",
+      "at_uid": "u0234"
+     }
+    ],
+    "context_missing": "",
+    "hook_options": [
+     "u0247",
+     "u0248"
+    ],
+    "payoff_uid": "u0248",
+    "risks": []
+   },
+   {
+    "u_start": "u0265",
+    "u_end": "u0269",
+    "kind": "historia",
+    "why": "David defende Jake Paul, dizendo que ele faturou 90 milhões de dólares e tem coragem de lutar com boxeadores de verdade.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "him",
+      "refers_to": "Jake Paul",
+      "at_uid": "u0266"
+     },
+     {
+      "pronoun": "that per",
+      "refers_to": "Jake Paul",
+      "at_uid": "u0267"
+     }
+    ],
+    "context_missing": "Viewer may not know Jake Paul's boxing history.",
+    "hook_options": [
+     "u0267",
+     "u0268"
+    ],
+    "payoff_uid": "u0268",
+    "risks": []
+   },
+   {
+    "u_start": "u0269",
+    "u_end": "u0273",
+    "kind": "historia",
+    "why": "David descreve as cirurgias no queixo de Jake Paul e diz que ele se apaixonou pelo boxe.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "he",
+      "refers_to": "Jake Paul",
+      "at_uid": "u0269"
+     },
+     {
+      "pronoun": "he",
+      "refers_to": "Jake Paul",
+      "at_uid": "u0271"
+     }
+    ],
+    "context_missing": "",
+    "hook_options": [
+     "u0269",
+     "u0271"
+    ],
+    "payoff_uid": "u0273",
+    "risks": [
+     {
+      "code": "imagem_negativa",
+      "detail": "Descreve cirurgias no queixo de Jake Paul; não é negativa para Benavidez"
+     }
+    ]
+   }
+  ]
+ }
+}

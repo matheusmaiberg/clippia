@@ -113,13 +113,15 @@ def exclusion_note(a: float, b: float, why: str = "") -> str:
 
 
 def annotated_units(c, idx, t_min: float = 0.0, excl: list[tuple[float, float]] | None = None,
-                    episode: str | None = None) -> str:
-    """Unidades `[uID | s] {marcas} texto`, com o capítulo do YouTube como cabeçalho quando muda. Unidades antes do `t_min` e em faixas excluídas SAEM da entrada
+                    episode: str | None = None, t_from: float | None = None, t_to: float | None = None) -> str:
+    """`t_from`/`t_to` (opcionais) recortam as unidades por início (janela do episode_map). Unidades `[uID | s] {marcas} texto`, com o capítulo do YouTube como cabeçalho quando muda. Unidades antes do `t_min` e em faixas excluídas SAEM da entrada
     (as faixas viram uma linha `[faixa excluída ...]`; o IDs restantes não mudam). `episode` liga as marcas acústicas (grito/reacao) quando a campanha as tem."""
     tg, chs, lines, cur = tags(idx, c, episode), chapter_list(c), [], None
     excl = excl or []
     gap_open = None
     for u in idx.units:
+        if (t_from is not None and u.start < t_from) or (t_to is not None and u.start >= t_to):
+            continue
         why = blocked(u, t_min, excl)
         if why:
             if why == "faixa_excluida":

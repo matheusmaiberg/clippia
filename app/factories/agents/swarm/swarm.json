@@ -3,7 +3,13 @@
  "nota": "Grafo de fases do swarm v4 (so nota, sem portao humano). fase -> agente (modulo em agentes/) -> capacidade do roteador -> entradas (fases anteriores; 'units' e implicita). Uma fase so roda se as entradas existem; `optional: true` so roda com `swarm run --with <fase>` (hoje nenhuma). O swarm run termina em `moments` (moments.json com todos os momentos em ordem de nota). Clipes (`swarm make --ids`, `post`, `visual-plan`, `visual`) sao comandos, nao fases.",
  "params": {
   "t_min": 0.0,
-  "nota_batch": 10,
+  "dimensionamento": {
+   "capitulos_min": 6, "capitulos_max": 14,
+   "fichas_min": 2, "fichas_max": 4,
+   "janela_min_s": 240, "janela_max_s": 360, "sobreposicao_s": 30,
+   "lote_nota": 10, "concorrencia": 3, "max_momentos_prompt": 10,
+   "max_tokens": {}
+  },
   "nota": {
    "desempate": [
     "retention",

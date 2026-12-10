@@ -1,0 +1,77 @@
+{
+ "prompt_id": "fichas_v1",
+ "model": "nvidia/nemotron-3.5-super-vl:free",
+ "match": "## Janela 6 de 6 (",
+ "text": "{\"stories\": [{\"u_start\": \"u0346\", \"u_end\": \"u0376\", \"kind\": \"historia\", \"why\": \"David detalha o spar com GGG aos 15 anos em Big Bear, chama ele de Sr. Miyagi e revela que temia mais seu pai do que Golovkin.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"he\", \"refers_to\": \"Gennady Golovkin\", \"at_uid\": \"u0349\"}, {\"pronoun\": \"him\", \"refers_to\": \"Gennady Golovkin\", \"at_uid\": \"u0350\"}, {\"pronoun\": \"my dad\", \"refers_to\": \"Jose Benavidez\", \"at_uid\": \"u0375\"}], \"context_missing\": \"Viewer needs to know GGG is Gennady Golovkin.\", \"hook_options\": [\"u0349\", \"u0375\"], \"payoff_uid\": \"u0376\", \"risks\": [{\"code\": \"referente_ambiguo\", \"detail\": \"'Golovkin' e 'Triple G' são a mesma pessoa; espectador frio pode não saber\"}]}, {\"u_start\": \"u0383\", \"u_end\": \"u0391\", \"kind\": \"historia\", \"why\": \"David fala sobre sessões duras de spar com o irmão mais velho Jose Jr. e como teve que trocar os golpes.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"Jose\", \"refers_to\": \"Jose Benavidez Jr.\", \"at_uid\": \"u0383\"}, {\"pronoun\": \"he\", \"refers_to\": \"Jose Benavidez Jr.\", \"at_uid\": \"u0389\"}, {\"pronoun\": \"me\", \"refers_to\": \"David Benavidez\", \"at_uid\": \"u0389\"}], \"context_missing\": \"\", \"hook_options\": [\"u0389\", \"u0391\"], \"payoff_uid\": \"u0391\", \"risks\": []}]}",
+ "data": {
+  "stories": [
+   {
+    "u_start": "u0346",
+    "u_end": "u0376",
+    "kind": "historia",
+    "why": "David detalha o spar com GGG aos 15 anos em Big Bear, chama ele de Sr. Miyagi e revela que temia mais seu pai do que Golovkin.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "he",
+      "refers_to": "Gennady Golovkin",
+      "at_uid": "u0349"
+     },
+     {
+      "pronoun": "him",
+      "refers_to": "Gennady Golovkin",
+      "at_uid": "u0350"
+     },
+     {
+      "pronoun": "my dad",
+      "refers_to": "Jose Benavidez",
+      "at_uid": "u0375"
+     }
+    ],
+    "context_missing": "Viewer needs to know GGG is Gennady Golovkin.",
+    "hook_options": [
+     "u0349",
+     "u0375"
+    ],
+    "payoff_uid": "u0376",
+    "risks": [
+     {
+      "code": "referente_ambiguo",
+      "detail": "'Golovkin' e 'Triple G' são a mesma pessoa; espectador frio pode não saber"
+     }
+    ]
+   },
+   {
+    "u_start": "u0383",
+    "u_end": "u0391",
+    "kind": "historia",
+    "why": "David fala sobre sessões duras de spar com o irmão mais velho Jose Jr. e como teve que trocar os golpes.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "Jose",
+      "refers_to": "Jose Benavidez Jr.",
+      "at_uid": "u0383"
+     },
+     {
+      "pronoun": "he",
+      "refers_to": "Jose Benavidez Jr.",
+      "at_uid": "u0389"
+     },
+     {
+      "pronoun": "me",
+      "refers_to": "David Benavidez",
+      "at_uid": "u0389"
+     }
+    ],
+    "context_missing": "",
+    "hook_options": [
+     "u0389",
+     "u0391"
+    ],
+    "payoff_uid": "u0391",
+    "risks": []
+   }
+  ]
+ }
+}

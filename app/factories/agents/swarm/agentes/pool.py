@@ -21,6 +21,7 @@ from core.llm_budget import BudgetExceeded
 
 from factories.moments import heuristic, llm as mllm
 
+from .. import dimensionamento
 from . import episode_map, nota, evidence, fit, hook, pregate, retention
 from .common import Ctx, played
 
@@ -376,7 +377,7 @@ def run(ctx: Ctx) -> dict:
     sem_ia: list[dict] = []
     novos: list[dict] = []
     if pedidos:
-        with ThreadPoolExecutor(max_workers=4) as ex:
+        with ThreadPoolExecutor(max_workers=dimensionamento.of(ctx.params)["concorrencia"]) as ex:
             futs = [ex.submit(_ask_gap, ctx, g, a, b, texto, mp, stories, words, names) for g, a, b, texto in pedidos]
             respostas = [f.result() for f in futs]
         for (g, a, b, _t), (moments, erro) in zip(pedidos, respostas):

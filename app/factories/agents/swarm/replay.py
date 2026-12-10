@@ -1,6 +1,6 @@
 """Replay OFFLINE do funil do swarm: respostas cruas do LLM congeladas em `app/tests/golden/swarm_benavidez/` + unidades, mapa do episódio e palavras do MESMO episódio.
-O cliente de replay serve SÓ fixture: chamada sem fixture levanta `ReplayMiss` (a rede nunca é tocada). Roda o CÓDIGO de verdade (`pool`, `nota`); as fixtures de LLM são as das LACUNAS e dos lotes da nota
-(`match` casa o capítulo no texto do prompt, porque as chamadas rodam em paralelo).
+O cliente de replay serve SÓ fixture: chamada sem fixture levanta `ReplayMiss` (a rede nunca é tocada). Roda o CÓDIGO de verdade (`episode_map` nos 2 estágios, `pool`, `nota`); as fixtures de LLM são as do mapa, das JANELAS de fichas, das LACUNAS e dos lotes da nota
+(`match` casa a janela/o capítulo no texto do prompt, porque as chamadas rodam em paralelo). Sem fixture do mapa (`episode_map__*.json`), o pool usa o `episode_map.json` congelado.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from core.paths import Campaign
 
 from factories.agents.models import router
 
-from .agentes import nota, pool
+from .agentes import episode_map, nota, pool
 from .agentes.common import Ctx
 
 GOLDEN_DIR = Path(__file__).resolve().parents[3] / "tests" / "golden" / "swarm_benavidez"
@@ -158,13 +158,21 @@ def run(fixture_dir: Path = GOLDEN_DIR) -> dict:
         client = ReplayClient(fx["llm"], catalog)
         idx = UnitIndex.from_doc(fx["units"])
         graph = runner.load_graph()
-        ctx = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "pool", c), inputs={"episode_map": fx["episode_map"]})
+        mp = fx["episode_map"]
+        em_calls = {}
+        if any(k[0] == "episode_map" for k in fx["llm"]):
+            ctx0 = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, {**_params(graph, "episode_map", c), "check_speakers": False})
+            mp = episode_map.run(ctx0)
+            em_calls = {"mapa": sum(1 for x in client.calls if x["prompt"] == "episode_map"), "chamadas_fichas": sum(1 for x in client.calls if x["prompt"] == "fichas"),
+                        "janelas_falhas": mp["metrics"]["janelas_falhas"], "fichas_total": len(mp.get("stories") or [])}
+        ctx = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "pool", c), inputs={"episode_map": mp})
         fin = pool.run(ctx)
         ctx2 = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "nota", c),
-                   inputs={"episode_map": fx["episode_map"], "pool": fin})
+                   inputs={"episode_map": mp, "pool": fin})
         nt = nota.run(ctx2)
     m = fin["metrics"]
     return {"schema": SCHEMA, "units": len(idx.units), "requests": 0, "chamadas_fixture": len(client.calls),
+            "episode_map": em_calls,
             "pool": {k: m[k] for k in ("gerados", "listados", "fundidos", "removidos", "por_origem", "capitulos_total", "capitulos_cobertos", "lacunas", "janelas_falhas")},
             "ids": [x["id"] for x in fin["candidates"]], "lacunas": [g["ch_id"] for g in fin["lacunas"]],
             "lacunas_sem_ia": fin["lacunas_sem_ia"],
@@ -177,6 +185,7 @@ def report_md(doc: dict) -> str:
     p = doc["pool"]
     L = ["# Replay offline do swarm (Benavidez)", "",
          f"- unidades: {doc['units']} | requisições de rede: {doc['requests']} (fixtures congeladas; {doc['chamadas_fixture']} servidas de fixture)", "",
+         f"- **episode_map: {doc['episode_map'].get('mapa', 0)} chamada de mapa + {doc['episode_map'].get('chamadas_fichas', 0)} de fichas** ({doc['episode_map'].get('fichas_total', 0)} fichas, {doc['episode_map'].get('janelas_falhas', 0)} janelas sem resposta)",
          f"- **momentos listados: {p['listados']}** de {p['gerados']} gerados ({p['fundidos']} fundidos em variantes, {p['removidos']} removidos)",
          f"- por origem: {', '.join(f'{k} {n}' for k, n in sorted(p['por_origem'].items())) or '-'}",
          f"- capítulos cobertos: {p['capitulos_cobertos']}/{p['capitulos_total']} | lacunas: {p['lacunas']} ({', '.join(doc['lacunas']) or '-'}) | sem resposta: {p['janelas_falhas']}",

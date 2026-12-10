@@ -7,13 +7,15 @@ Frontmatter simples no topo (`---` / `id`, `version`, `task`, `inputs` separados
 
 **Variáveis globais:** `{DUR_MIN}`, `{DUR_MAX}`, `{HOOK_MAX}` e `{DUR_RULE}` valem em qualquer prompt sem constar em `inputs`; vêm de `core/contracts.py` via `prompt_store` (nunca hardcode de duração nos `.md`).
 `{DUR_RULE}` = `dur_rule_v2.md` (parágrafo único). Mudou a janela ou a regra: `globals_fingerprint()` faz as fases do swarm rodarem de novo.
+**Quantidades por placeholder:** nº de capítulos, fichas, sobreposição vêm do `dimensionamento` do `swarm.json` (`--set chave=valor`; `swarm run --estimar` conta chamadas e tokens sem rede); nunca número fixo no texto do prompt.
 **Genéricos entre campanhas:** `{PERFIL}` e `{CRITERIO_IMAGEM_NEGATIVA}` vêm de `campanha.json` (`Ctx.ask`); sem esporte nem exemplo de campanha nos textos. O `REGRAS.md` da campanha só é injetado na nota (`common.REGRAS_CAPACIDADES`).
 
 ## Prompts em uso (id -> capacidade do `routing.json`)
 
 | Prompt | Capacidade | Quem chama | Para quê |
 |---|---|---|---|
-| `episode_map_v3` | `episode_map` | `swarm run` (fase `episode_map`) | mapa do episódio inteiro: capítulos, pessoas, marcas, tom, candidatos e fichas (`stories`, opcional) |
+| `episode_map_v4` | `episode_map` | `swarm run` (fase `episode_map`, estágio 1) | SÓ o mapa do episódio inteiro: capítulos, pessoas, marcas, tom (saída curta). Placeholders `{N_CAP_MIN}`/`{N_CAP_MAX}` |
+| `fichas_v1` | `episode_fichas` | `swarm run` (fase `episode_map`, estágio 2) | 1 chamada por janela de capítulos (~4-6 min): fichas de história (mesmos campos do v3). Placeholders `{N_FICHAS_MIN}`/`{N_FICHAS_MAX}`/`{SOBREPOSICAO}`/`{WINDOW_START}`/`{WINDOW_END}` |
 | `moment_finder_v4` | `moments_window` | fase `pool` (só as LACUNAS: 1 chamada por capítulo sem momento) | momentos do texto do capítulo; contrato `moments/1`; os IDs voltam, o código valida |
 | `nota_v1` | `critic_cold_viewer` | fase `nota` | espectador frio: `{id, nota_viral 0-10, motivo, riscos[]}` em lotes de 10; sem veredito; recebe o `REGRAS.md` |
 | `broll_plan_v1` | `broll_plan` | `swarm make --ids` | o que mostrar e o que buscar em cada ponto de B-roll (os tempos vêm do código); 1 chamada por clipe |
@@ -26,4 +28,4 @@ Frontmatter simples no topo (`---` / `id`, `version`, `task`, `inputs` separados
 | `ping_v1`, `smoke_v1` | `ping`, `smoke` | `llm-ping`, `llm-task-smoke` | verificações de conexão e de modelo |
 
 Regra de saída: a IA devolve IDs de unidade e frases `say` literais, nunca segundos; o código resolve os tempos e valida tudo.
-`_archive/`: `episode_map_v1/v2`, `moment_finder_v1/v2/v3`, `critic_v1/v2/v3`, `arbiter_v1/v2/v3`, `creator_v1/v2`, `dur_rule_v1` (substituídos ou sem leitor depois do swarm v4).
+`_archive/`: `episode_map_v1/v2/v3` (v3 = chamada única mapa + fichas, substituída na rev. 6), `moment_finder_v1/v2/v3`, `critic_v1/v2/v3`, `arbiter_v1/v2/v3`, `creator_v1/v2`, `dur_rule_v1` (substituídos ou sem leitor depois do swarm v4).

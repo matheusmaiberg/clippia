@@ -35,7 +35,8 @@ class ReplayGoldenTests(unittest.TestCase):
         self.assertEqual(p["por_origem"], {"ficha": 15, "heuristico": 7, "lacuna_llm": 1})
         self.assertEqual((p["gerados"], p["listados"], p["fundidos"], p["removidos"]), (41, 23, 18, 0))
         self.assertEqual(d["lacunas"], ["c06", "c12"])
-        self.assertEqual(d["chamadas_fixture"], 5)            # 2 lacunas + 3 lotes de nota (G4.6)
+        self.assertEqual(d["chamadas_fixture"], 12)           # 1 mapa + 6 janelas de fichas + 2 lacunas + 3 lotes de nota
+        self.assertEqual((d["episode_map"]["mapa"], d["episode_map"]["chamadas_fichas"], d["episode_map"]["janelas_falhas"]), (1, 6, 0))
         self.assertEqual(d["nota"]["chamadas"], 3)
         self.assertEqual((d["nota"]["com_nota"], d["nota"]["sem_nota_ia"]), (23, 0))
         notas = [n for _, n in d["nota"]["ordem"]]

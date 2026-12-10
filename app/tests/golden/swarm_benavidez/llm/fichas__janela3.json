@@ -1,0 +1,108 @@
+{
+ "prompt_id": "fichas_v1",
+ "model": "nvidia/nemotron-3.5-super-vl:free",
+ "match": "## Janela 3 de 6 (",
+ "text": "{\"stories\": [{\"u_start\": \"u0148\", \"u_end\": \"u0154\", \"kind\": \"historia\", \"why\": \"David anuncia seus próximos três oponentes: Jayo Batay, Usyk e Beterbiev.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"I\", \"refers_to\": \"David Benavidez\", \"at_uid\": \"u0148\"}, {\"pronoun\": \"them\", \"refers_to\": \"Jayo Batay, Usyk and Beterbiev\", \"at_uid\": \"u0152\"}], \"context_missing\": \"Viewer may not know who Jayo Batay is.\", \"hook_options\": [\"u0151\", \"u0153\"], \"payoff_uid\": \"u0154\", \"risks\": [{\"code\": \"contexto_faltando\", \"detail\": \"Jayo Batay não é apresentado; espectador pode não conhecer\"}]}, {\"u_start\": \"u0174\", \"u_end\": \"u0183\", \"kind\": \"historia\", \"why\": \"David chama Usyk de ídolo e diz respeitá-lo 100% por descer para os cruiserweights e lutar com ele.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"he\", \"refers_to\": \"Usyk\", \"at_uid\": \"u0174\"}, {\"pronoun\": \"him\", \"refers_to\": \"Usyk\", \"at_uid\": \"u0178\"}, {\"pronoun\": \"that guy\", \"refers_to\": \"Usyk\", \"at_uid\": \"u0177\"}], \"context_missing\": \"\", \"hook_options\": [\"u0176\", \"u0183\"], \"payoff_uid\": \"u0183\", \"risks\": []}, {\"u_start\": \"u0205\", \"u_end\": \"u0210\", \"kind\": \"historia\", \"why\": \"David diz que Bivol sabe que ele é uma ameaça grande e evita dizer seu nome depois que David o machucou.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"he\", \"refers_to\": \"Bivol\", \"at_uid\": \"u0205\"}, {\"pronoun\": \"him\", \"refers_to\": \"David Benavidez\", \"at_uid\": \"u0206\"}, {\"pronoun\": \"he\", \"refers_to\": \"Bivol\", \"at_uid\": \"u0209\"}], \"context_missing\": \"Viewer needs to know Bivol beat Canelo and Benavidez wants that fight.\", \"hook_options\": [\"u0206\", \"u0210\"], \"payoff_uid\": \"u0210\", \"risks\": [{\"code\": \"contexto_faltando\", \"detail\": \"Histórico entre Bivol, Canelo e Benavidez não está explicado\"}]}]}",
+ "data": {
+  "stories": [
+   {
+    "u_start": "u0148",
+    "u_end": "u0154",
+    "kind": "historia",
+    "why": "David anuncia seus próximos três oponentes: Jayo Batay, Usyk e Beterbiev.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "I",
+      "refers_to": "David Benavidez",
+      "at_uid": "u0148"
+     },
+     {
+      "pronoun": "them",
+      "refers_to": "Jayo Batay, Usyk and Beterbiev",
+      "at_uid": "u0152"
+     }
+    ],
+    "context_missing": "Viewer may not know who Jayo Batay is.",
+    "hook_options": [
+     "u0151",
+     "u0153"
+    ],
+    "payoff_uid": "u0154",
+    "risks": [
+     {
+      "code": "contexto_faltando",
+      "detail": "Jayo Batay não é apresentado; espectador pode não conhecer"
+     }
+    ]
+   },
+   {
+    "u_start": "u0174",
+    "u_end": "u0183",
+    "kind": "historia",
+    "why": "David chama Usyk de ídolo e diz respeitá-lo 100% por descer para os cruiserweights e lutar com ele.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "he",
+      "refers_to": "Usyk",
+      "at_uid": "u0174"
+     },
+     {
+      "pronoun": "him",
+      "refers_to": "Usyk",
+      "at_uid": "u0178"
+     },
+     {
+      "pronoun": "that guy",
+      "refers_to": "Usyk",
+      "at_uid": "u0177"
+     }
+    ],
+    "context_missing": "",
+    "hook_options": [
+     "u0176",
+     "u0183"
+    ],
+    "payoff_uid": "u0183",
+    "risks": []
+   },
+   {
+    "u_start": "u0205",
+    "u_end": "u0210",
+    "kind": "historia",
+    "why": "David diz que Bivol sabe que ele é uma ameaça grande e evita dizer seu nome depois que David o machucou.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "he",
+      "refers_to": "Bivol",
+      "at_uid": "u0205"
+     },
+     {
+      "pronoun": "him",
+      "refers_to": "David Benavidez",
+      "at_uid": "u0206"
+     },
+     {
+      "pronoun": "he",
+      "refers_to": "Bivol",
+      "at_uid": "u0209"
+     }
+    ],
+    "context_missing": "Viewer needs to know Bivol beat Canelo and Benavidez wants that fight.",
+    "hook_options": [
+     "u0206",
+     "u0210"
+    ],
+    "payoff_uid": "u0210",
+    "risks": [
+     {
+      "code": "contexto_faltando",
+      "detail": "Histórico entre Bivol, Canelo e Benavidez não está explicado"
+     }
+    ]
+   }
+  ]
+ }
+}

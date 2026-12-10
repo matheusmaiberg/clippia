@@ -1,7 +1,7 @@
 # PRD — Swarm enxuto que só dá nota: todos os momentos num `moments.md`, render em `simple-plus` com plano de B-roll
 
 **Arquivo:** `docs/prds/swarm-simplificacao/prd.md`
-**Status:** em execução: F0-F9 feitas (2026-12-10); F10 (medição real, autorizada na Q7) pendente (rev. 5: Q1-Q9 respondidas; Q4 revista: `interludes` removido)
+**Status:** em execução: F0-F9 feitas (2026-12-10); F10 (medição real, autorizada na Q7) pendente (rev. 5: Q1-Q9 respondidas; Q4 revista: `interludes` removido; rev. 6: `episode_map` em dois estágios + dimensionamento central)
 **Data:** 2026-12-09
 **Documentos irmãos:** `plano-implementacao.md` (fases F0-F10, arquivos, testes) · `gates.md` (critério de passa/falha por fase).
 **Relação com PRDs anteriores:**
@@ -31,6 +31,15 @@ Campanha de evidência: Double Coverage × David Benavidez, episódio `benavidez
 | 4 | Q1 (execução) | A regra do `split` **já foi removida** dos docs de regra | F9 (feito) |
 
 ---
+
+## Rev. 6 (2026-12-10): `episode_map` em dois estágios e dimensionamento central
+
+**Motivo (G10 falhou 2x, `progresso.md`):** a chamada única pedia mapa + 14-20 fichas ricas (saída 6-9 mil tokens + raciocínio 4096, `max_tokens` 12000) sem streaming; um ping de 59 tokens leva 1 s, mas o modelo não terminava antes do read timeout de 120 s (`HTTP 0: The read operation timed out`). **Decisão do usuário:** não mexer no cliente (sem prazo total/timeout/streaming), modelo padrão segue `nemotron-3.5-super-vl-120b-a12b`; encolher a saída de cada chamada.
+- **Estágio 1 (mapa):** 1 chamada, episódio inteiro, saída só `chapters/people/brands/tone` (`episode_map_v4`, `max_tokens` 2000, raciocínio desligado). **Entrada medida offline no Benavidez (399 unidades, 24,7 min): ~10,5 mil tokens** (~4 caracteres/token; `swarm run --estimar`).
+- **Estágio 2 (fichas):** 1 chamada por janela de capítulos (4-6 min, 30 s de sobreposição; capítulos curtos agrupados, longos partidos), 3 em paralelo, 2 a 4 fichas (`fichas_v1`, `max_tokens` 1500, raciocínio 256) com o mapa como brief. Capacidade nova `episode_fichas`.
+- **Fusão por código:** junta, remove sobreposição >= 50 % entre janelas (fica a maior), reordena, renumera `sNN`; validação/`cap_story`/`trim_blocked`/ganchos e o schema `episode_map/3` ficam (consumidores do `brief` não mudam). Janela sem resposta = sem fichas dali, `fichas_sem_ia[]`, status `parcial`, o pool por código cobre; falha total do mapa = erro claro (F1). Orçamento conferido antes da rede.
+- **Dimensionamento central:** bloco `params.dimensionamento` do `swarm.json` + `swarm run --set chave=valor` + `swarm run --estimar` (zero rede); ver `app/ARCHITECTURE.md`. Efeitos medidos no replay: Benavidez = 1 mapa + 6 janelas + 2 lacunas + 3 lotes de nota = 12 chamadas; `--session-limit` mínimo recomendado para o episódio: 20.
+- **Risco:** o ganho de tempo por chamada não foi medido na rede (G10 repete depois); se uma janela ainda estourar o timeout, reduza `janela_max_s` ou `fichas_max` por `--set` em vez de mexer em código.
 
 ## 1. Problema
 

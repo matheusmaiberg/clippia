@@ -16,6 +16,7 @@ from core.atomicio import read_json, write_json
 from core.hashing import sha1_json
 from core.paths import Campaign
 from core import log as clog
+from . import dimensionamento
 
 
 @contextlib.contextmanager
@@ -207,7 +208,7 @@ def exec_summary(calls: list[dict], spent: int, wall_s: float) -> dict:
 
 
 def write_run_meta(run: Path, c: Campaign, episode: str, graph: dict, units_key: str, client, *,
-                   fresh: bool = False, parent_run: str = "", t_min: float = 0.0) -> dict:
+                   fresh: bool = False, parent_run: str = "", t_min: float = 0.0, dimensionamento: dict | None = None) -> dict:
     """Grava/atualiza `run.json` (`swarm_run/1`): identidade do run, units, grafo, provider e parentesco."""
     p = run / "run.json"
     old = read_json(p) if p.exists() else {}
@@ -217,7 +218,8 @@ def write_run_meta(run: Path, c: Campaign, episode: str, graph: dict, units_key:
            "parent_run": parent_run or old.get("parent_run") or "", "fresh": bool(fresh or old.get("fresh")),
            "cache_ns": getattr(client, "cache_ns", "") or old.get("cache_ns", ""),
            "provider": getattr(client, "provider", ""), "units_sha1": units_key,
-           "graph_sha1": sha1_json(graph), "t_min": float(t_min or 0.0), "params": graph.get("params", {})}
+           "graph_sha1": sha1_json(graph), "t_min": float(t_min or 0.0), "params": graph.get("params", {}),
+           "dimensionamento": dimensionamento if dimensionamento is not None else old.get("dimensionamento")}
     write_json(p, doc, indent=1)
     return doc
 
@@ -246,13 +248,16 @@ def fingerprint(phase: dict, mod, params: dict, units_key: str, ups: dict) -> tu
     return fp, prompts
 
 
-def _params(graph: dict, phase: dict, c: Campaign | None = None, t_min: float | None = None) -> dict:
-    """params globais do swarm.json (+ sobrescritas da CAMPANHA: t_min, aliases, peso_60s, bloco `swarm`) + os da fase."""
+def _params(graph: dict, phase: dict, c: Campaign | None = None, t_min: float | None = None, set_: dict | None = None) -> dict:
+    """params globais do swarm.json (+ sobrescritas da CAMPANHA: t_min, aliases, peso_60s, bloco `swarm`) + os da fase. `dimensionamento` sai SEMPRE completo e validado
+    (defaults < swarm.json < campanha < `--set`); valor inválido = SystemExit claro antes da rede."""
     base = graph.get("params", {})
     if c is not None:
         from core import campaign_cfg
         base = campaign_cfg.swarm_params(c, base, t_min=t_min)
-    return {**base, **phase.get("params", {})}
+    p = {**base, **phase.get("params", {})}
+    p["dimensionamento"] = dimensionamento.resolve(p.get("dimensionamento"), set_)
+    return p
 
 
 def _deps(run: Path, graph: dict, phase: dict):
@@ -288,7 +293,7 @@ def status(c: Campaign, episode: str, run: Path, graph: dict, t_min: float | Non
     return rows
 
 
-def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog: dict, routing: dict, until: str | None = None, log=print, with_optional: tuple = (), t_min: float | None = None, with_stories: bool = False, fresh: bool = False, parent_run: str = "", ignore_health: bool = False, ids: tuple | list = ()) -> dict:
+def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog: dict, routing: dict, until: str | None = None, log=print, with_optional: tuple = (), t_min: float | None = None, with_stories: bool = False, fresh: bool = False, parent_run: str = "", ignore_health: bool = False, ids: tuple | list = (), set_: dict | None = None) -> dict:
     from core.units_index import units_for
     from factories import stages  # noqa: F401  (registra o estágio units)
     from .agentes.common import Ctx
@@ -298,7 +303,15 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
     names = [p["id"] for p in graph["phases"]]
     if until and until not in names:
         raise SystemExit(f"--until {until!r} desconhecida; fases: {names}")
-    write_run_meta(run, c, episode, graph, ures.key, client, fresh=fresh, parent_run=parent_run, t_min=t_min or 0.0)
+    dim = _params(graph, (graph["phases"] or [{}])[0], c, t_min, set_)["dimensionamento"]
+    write_run_meta(run, c, episode, graph, ures.key, client, fresh=fresh, parent_run=parent_run, t_min=t_min or 0.0, dimensionamento=dim)
+    try:                                                    # parâmetros efetivos + estimativa de tokens de entrada por chamada (nunca bloqueia o run)
+        est = dimensionamento.estimate(c, idx, episode, graph, routing, t_min, set_)
+        clog.info("dimensionamento efetivo", **{k: v for k, v in dim.items() if k != "max_tokens"}, max_tokens=dim["max_tokens"] or "routing.json",
+                  chamadas_estimadas=est["total"]["chamadas"], entrada_tok_estimada=est["total"]["entrada_tok"],
+                  entrada_tok_por_chamada={f["fase"]: f["entrada_tok_por_chamada"] for f in est["fases"]})
+    except Exception as e:                                  # noqa: BLE001
+        clog.warn("estimativa de dimensionamento indisponível", erro=str(e)[:200])
 
     # T1.1: saúde da transcrição. Só ANOTA (run.json.health + AVISO): fala perdida nunca para o run nem descarta episódio.
     from core import transcript_health
@@ -330,7 +343,7 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
 
     clog.step("grafo iniciado", run=run.name, fases=len(names))
     for p in graph["phases"]:
-        pid, mod, params = p["id"], agent_module(p["agent"]), _params(graph, p, c, t_min)
+        pid, mod, params = p["id"], agent_module(p["agent"]), _params(graph, p, c, t_min, set_)
         if ids and p.get("optional"):                       # os ids escolhidos só valem para as fases pós-escolha (a nota e o pool não refazem)
             params = {**params, "ids": list(ids)}
         # REQ-EPM-01: Override with_stories for episode_map phase from CLI flag

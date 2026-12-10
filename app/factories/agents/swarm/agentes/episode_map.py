@@ -1,20 +1,28 @@
-"""Agente episode_map v3: o episódio INTEIRO numa chamada (capacidade `episode_map`) -> mapa + FICHAS de história. Saída (episode_map/3): chapters, people, brands, tone, candidates (SEMPRE);
-`stories` (fichas: narrador, referentes, ganchos por ID, payoff, riscos) só com o parâmetro `with_stories`. O código CONFERE o mapa sem LLM: IDs existentes/dentro da faixa; nome de cada pessoa na unidade `first_uid`;
+"""Agente episode_map v5, em DOIS estágios (rev. 6 do PRD swarm-simplificacao): a chamada única (mapa + 14-20 fichas, saída 6-9k tokens) estourava o read timeout.
+Estágio 1 "mapa" (capacidade `episode_map`, prompt `episode_map_v4`): 1 chamada com o episódio inteiro, saída curta (chapters, people, brands, tone).
+Estágio 2 "fichas" (capacidade `episode_fichas`, prompt `fichas_v1`): 1 chamada por JANELA de capítulos (~4-6 min, 30 s de sobreposição), em paralelo (3), 2 a 4 fichas cada.
+Fusão por código: junta, remove sobreposição >= 50 % entre janelas, reordena e renumera `sNN`. Janela sem resposta = sem fichas dali (status `parcial`, `fichas_sem_ia[]`; o pool por código cobre);
+falha total do estágio 1 = erro claro. Orçamento conferido ANTES da rede (estimado antes do mapa; exato antes das fichas). Saída `episode_map/3` (consumidores do `brief` não mudam):
+chapters, people, brands, tone, candidates (SEMPRE); `stories` só com `with_stories`. O código CONFERE tudo sem LLM: IDs existentes/dentro da faixa; nome de cada pessoa na unidade `first_uid`;
 `narrator` x câmera ativa (`speakers.py`); ganchos faltantes preenchidos pelo código. O mapa é o contexto FIXO das tarefas seguintes (`brief`).
 """
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 from core.contracts import HOOK_MAX_S, STORY_MAX_S
+from core.llm_budget import BudgetExceeded
 
+from .. import dimensionamento
 from . import evidence, retention, speakers
 from .common import RISK_CODES, Ctx, uid_ok
 
-VERSION = "4"
-PROMPTS = ["episode_map", "dur_rule"]
+VERSION = "5"
+PROMPTS = ["episode_map", "fichas", "dur_rule"]
 STORY_CAP_S = STORY_MAX_S - 10.0       # ficha acima disto é cortada pelo código (o finder copiava a faixa da ficha e estourava a regra de 120 s entre as pontas)
 STORY_TAIL = 2                         # unidades depois do payoff que a ficha cortada ainda leva
+OVERLAP_MIN = 0.5                      # fração das unidades (da menor) em comum para duas fichas de janelas diferentes serem a mesma
 
 
 def blocked_ranges(ctx: Ctx) -> list[tuple[float, float]]:
@@ -79,16 +87,159 @@ def _inside(idx, u, a, b) -> bool:
 
 
 def check(idx):
+    """Estágio 1: só o mapa (capítulos com IDs válidos)."""
     def validate(d) -> str | None:
         if not isinstance(d, dict) or not isinstance(d.get("chapters"), list) or not d["chapters"]:
             return "campo 'chapters' (lista não vazia) ausente"
         for ch in d["chapters"]:
             if not isinstance(ch, dict) or not _span_ok(idx, ch.get("u_start"), ch.get("u_end")):
                 return f"capítulo com u_start/u_end inexistente ou fora de ordem: {str(ch)[:100]}"
-        if not isinstance(d.get("stories"), list) or not d["stories"]:
-            return "campo 'stories' (lista de fichas, não vazia) ausente"
         return None
     return validate
+
+
+def check_fichas(d) -> str | None:
+    """Estágio 2: lista `stories` (pode ser vazia: janela de patrocínio); a conferência de cada ficha é do código."""
+    if not isinstance(d, dict) or not isinstance(d.get("stories"), list):
+        return "campo 'stories' (lista de fichas) ausente"
+    return None
+
+
+# ------------------------------------------------------------------------------------------------ janelas do estágio 2
+def plan_windows(chs: list[dict], total_s: float | None = None, dim: dict | None = None) -> list[dict]:
+    """Capítulos em segundos -> janelas CONTÍGUAS [a, b] de `janela_min_s` a `janela_max_s` (dimensionamento; capítulos curtos agrupados; capítulo maior que o máximo é partido em partes iguais).
+    Cada janela: {a, b, titulos}. Código puro."""
+    dim = dim or dimensionamento.resolve()
+    WIN_MIN_S, WIN_MAX_S = float(dim["janela_min_s"]), float(dim["janela_max_s"])
+    chs = sorted((c for c in chs if c["end"] > c["start"]), key=lambda c: c["start"])
+    pieces: list[dict] = []
+    for ch in chs:
+        n = max(1, -(-int(ch["end"] - ch["start"] + 0.999) // int(WIN_MAX_S)))
+        step = (ch["end"] - ch["start"]) / n
+        for k in range(n):
+            pieces.append({"a": ch["start"] + k * step, "b": ch["start"] + (k + 1) * step, "titulos": [ch.get("title") or ""]})
+    wins: list[dict] = []
+    cur: dict | None = None
+    for p in pieces:
+        if cur is not None and p["b"] - cur["a"] > WIN_MAX_S:
+            wins.append(cur)
+            cur = None
+        if cur is None:
+            cur = dict(p, titulos=list(p["titulos"]))
+        else:
+            cur["b"] = p["b"]
+            cur["titulos"] += p["titulos"]
+        if cur["b"] - cur["a"] >= WIN_MIN_S:
+            wins.append(cur)
+            cur = None
+    if cur is not None:
+        if wins and cur["b"] - cur["a"] < WIN_MIN_S / 2 and cur["b"] - wins[-1]["a"] <= WIN_MAX_S * 1.25:
+            wins[-1]["b"] = cur["b"]
+            wins[-1]["titulos"] += cur["titulos"]
+        else:
+            wins.append(cur)
+    for k in range(len(wins) - 1):                      # contíguas: nenhum trecho do episódio fica sem janela
+        wins[k]["b"] = wins[k + 1]["a"]
+    if wins:
+        wins[0]["a"] = 0.0
+        if total_s:
+            wins[-1]["b"] = max(wins[-1]["b"], float(total_s))
+    return wins
+
+
+def _chapters_seconds(idx, chapters: list[dict]) -> list[dict]:
+    from core import chapters as chmod
+    return chmod._norm([{"title": ch.get("title"), "start": idx.units[idx.pos[ch["u_start"]]].start, "end": idx.units[idx.pos[ch["u_end"]]].end} for ch in chapters])
+
+
+def map_vars(dim: dict) -> dict:
+    """Placeholders do prompt do mapa (nada de número fixo no texto)."""
+    return {"N_CAP_MIN": dim["capitulos_min"], "N_CAP_MAX": dim["capitulos_max"]}
+
+
+def fichas_vars(dim: dict, a: float, b: float) -> dict:
+    """Placeholders do prompt de fichas."""
+    fmin, fmax = dimensionamento.fichas_faixa(dim)
+    return {"N_FICHAS_MIN": fmin, "N_FICHAS_MAX": fmax, "SOBREPOSICAO": dim["sobreposicao_s"], "WINDOW_START": f"{a:.0f}", "WINDOW_END": f"{b:.0f}"}
+
+
+def mapa_user(ctx: Ctx) -> str:
+    return f"# Entrada: {len(ctx.idx)} unidades\n\n{evidence.LEGENDA}\n\n" + units_text(ctx) + "\n"
+
+
+def _hint_chapters(ctx: Ctx) -> list[dict]:
+    """Capítulos sem LLM (YouTube -> mapa antigo -> 120 s): só para ESTIMAR o orçamento antes do estágio 1."""
+    try:
+        from core import chapters
+        return chapters.load(ctx.c, ctx.episode)
+    except Exception:
+        return []
+
+
+def _check_budget(ctx: Ctx, n: int, quem: str) -> None:
+    budget = getattr(getattr(ctx, "client", None), "budget", None)
+    if budget is None or not n or not hasattr(budget, "restantes"):
+        return
+    restam = budget.restantes()
+    if n > restam:
+        raise SystemExit(f"orçamento insuficiente para o episode_map ({quem}): previstas {n} requisições, restam {restam}; use --session-limit")
+
+
+def _overlap(idx, x: dict, y: dict) -> float:
+    i1, j1 = idx.pos[x["u_start"]], idx.pos[x["u_end"]]
+    i2, j2 = idx.pos[y["u_start"]], idx.pos[y["u_end"]]
+    com = min(j1, j2) - max(i1, i2) + 1
+    return max(0, com) / max(min(j1 - i1, j2 - i2) + 1, 1)
+
+
+def merge_fichas(idx, raw: list[tuple[int, dict]]) -> tuple[list[dict], int]:
+    """Fichas (janela, ficha) -> lista ordenada por posição, sem sobreposição >= 50 % entre janelas diferentes (fica a maior).
+    Ficha sem faixa válida segue no fim (o laço do `run` a descarta e conta). -> (fichas, removidas_por_borda)."""
+    def valida(f):
+        return isinstance(f, dict) and _span_ok(idx, f.get("u_start"), f.get("u_end"))
+    ok = [(w, f) for w, f in raw if valida(f)]
+    bad = [f for w, f in raw if not valida(f)]
+    ok.sort(key=lambda x: (idx.pos[x[1]["u_start"]], idx.pos[x[1]["u_end"]]))
+    kept: list[tuple[int, dict]] = []
+    removidas = 0
+    for w, f in ok:
+        for k, (w2, g) in enumerate(kept):
+            if w2 != w and _overlap(idx, f, g) >= OVERLAP_MIN:
+                if (idx.pos[f["u_end"]] - idx.pos[f["u_start"]]) > (idx.pos[g["u_end"]] - idx.pos[g["u_start"]]):
+                    kept[k] = (w, f)
+                removidas += 1
+                break
+        else:
+            kept.append((w, f))
+    kept.sort(key=lambda x: (idx.pos[x[1]["u_start"]], idx.pos[x[1]["u_end"]]))
+    return [f for _, f in kept] + bad, removidas
+
+
+def _window_user(mp: dict, k: int, n: int, w: dict, lo: float, hi: float, texto: str) -> str:
+    brief_d = {"chapters": mp["chapters"], "people": mp["people"], "brands": mp["brands"], "tone": mp["tone"], "candidates": []}
+    return (f"# Mapa do episódio (contexto)\n{brief(brief_d)}\n## Janela {k + 1} de {n} ({w['a']:.0f}–{w['b']:.0f} s; texto de {lo:.0f} a {hi:.0f} s)\n"
+            f"Capítulos aqui: {'; '.join(t for t in w['titulos'] if t) or '-'}\n\n{texto}\n")
+
+
+def _ask_window(ctx: Ctx, mp: dict, k: int, n: int, w: dict, t_min: float, excl) -> tuple[list[dict], str | None, int]:
+    """1 chamada por janela. -> (fichas cruas dentro do trecho, erro, unidades_no_texto). BudgetExceeded sobe; qualquer outra falha vira anotação."""
+    dim = dimensionamento.of(ctx.params)
+    lo, hi = max(0.0, w["a"] - dim["sobreposicao_s"]), w["b"] + dim["sobreposicao_s"]
+    texto = evidence.annotated_units(ctx.c, ctx.idx, t_min, excl, ctx.episode, t_from=lo, t_to=hi)
+    ids = re.findall(r"^\[(u\d+) \|", texto, re.M)
+    if not ids:
+        return [], None, 0                                  # janela sem fala útil (antes do t_min / excluída): nada a pedir
+    try:
+        res = ctx.ask("episode_fichas", "fichas", _window_user(mp, k, n, w, lo, hi, texto), check_fichas, T_MIN=f"{t_min:g}",
+                      **fichas_vars(dim, w["a"], w["b"]), task=f"fichas janela {k + 1}/{n} [{w['a']:.0f}-{w['b']:.0f}]")
+    except BudgetExceeded:
+        raise
+    except Exception as e:
+        return [], f"{type(e).__name__}: {str(e)[:260]}", len(ids)
+    lo_k, hi_k = ctx.idx.pos[ids[0]], ctx.idx.pos[ids[-1]]
+    dentro = [f for f in res.data.get("stories", []) if isinstance(f, dict) and _span_ok(ctx.idx, f.get("u_start"), f.get("u_end"))
+              and lo_k <= ctx.idx.pos[f["u_start"]] and ctx.idx.pos[f["u_end"]] <= hi_k]      # só o que cabe no trecho pedido
+    return dentro, None, len(ids)
 
 
 def code_hook_options(idx, i: int, j: int, n: int = 3) -> list[str]:
@@ -125,12 +276,33 @@ def run(ctx: Ctx) -> dict:
     t_min = ctx.params["t_min"]
     with_stories = ctx.params.get("with_stories", False)
     excl = blocked_ranges(ctx)
-    res = ctx.ask("episode_map", "episode_map", f"# Entrada: {len(ctx.idx)} unidades\n\n{evidence.LEGENDA}\n\n" + units_text(ctx) + "\n", check(ctx.idx), T_MIN=f"{t_min:g}", task="episode_map")
-    d, idx = res.data, ctx.idx
+    idx = ctx.idx
+    # ---- estágio 1: mapa (1 chamada, saída curta). Orçamento estimado ANTES da rede (janelas a partir dos capítulos sem LLM).
+    dim = dimensionamento.of(ctx.params)
+    hint = plan_windows(_hint_chapters(ctx), idx.units[-1].end if len(idx) else None, dim)
+    _check_budget(ctx, 1 + len(hint), f"mapa + {len(hint)} janelas estimadas")
+    res = ctx.ask("episode_map", "episode_map", mapa_user(ctx), check(idx), T_MIN=f"{t_min:g}", **map_vars(dim), task="episode_map")
+    d = res.data
+    mapa = {"chapters": d["chapters"], "people": [p for p in d.get("people") or [] if isinstance(p, dict) and p.get("name")],
+            "brands": [b for b in d.get("brands") or [] if isinstance(b, dict) and b.get("name")], "tone": str(d.get("tone", ""))}
+    # ---- estágio 2: fichas por janela, em paralelo (falha local = sem fichas daquele trecho)
+    wins = plan_windows(_chapters_seconds(idx, d["chapters"]), idx.units[-1].end, dim) or hint
+    _check_budget(ctx, len(wins), f"{len(wins)} janelas de fichas")
+    with ThreadPoolExecutor(max_workers=dim["concorrencia"]) as ex:
+        futs = [ex.submit(_ask_window, ctx, mapa, k, len(wins), w, t_min, excl) for k, w in enumerate(wins)]
+        respostas = [f.result() for f in futs]
+    raw_pairs: list[tuple[int, dict]] = []
+    fichas_sem_ia: list[dict] = []
+    for k, (w, (fs, erro, _n)) in enumerate(zip(wins, respostas)):
+        if erro:
+            fichas_sem_ia.append({"janela": k + 1, "faixa": [round(w["a"], 1), round(w["b"], 1)], "capitulos": w["titulos"], "motivo": erro})
+        raw_pairs += [(k, f) for f in fs]
+    raw_stories, removidas_borda = merge_fichas(idx, raw_pairs)
+    d = dict(mapa, stories=raw_stories)
     stats = {"fichas_cortadas_110s": 0, "fichas_aparadas_regiao_bloqueada": 0, "fichas_invalidas": 0, "ganchos_invalidos": 0, "ganchos_por_codigo": 0, "payoff_invalido": 0, "risco_codigo_desconhecido": 0}
     stories = []
-    # Processa stories (sempre vêm do LLM v3); candidates são derivados delas
-    raw_stories = d.get("stories") or []
+    stats.update(fichas_borda_removidas=removidas_borda, janelas_fichas=len(wins), janelas_sem_ia=len(fichas_sem_ia))
+    cands: list[dict] = []
     for x in raw_stories:
         if not (isinstance(x, dict) and _span_ok(idx, x.get("u_start"), x.get("u_end"))):
             stats["fichas_invalidas"] += 1
@@ -187,14 +359,16 @@ def run(ctx: Ctx) -> dict:
     people, stats["pessoas_first_uid_corrigido"] = _fix_people(idx, people)
     brands = [{"name": str(b["name"]), "first_uid": b.get("first_uid") if uid_ok(idx, b.get("first_uid")) else None}
               for b in d.get("brands") or [] if isinstance(b, dict) and b.get("name")]
-    # candidates: se tem stories, deriva delas; senão usa candidates do LLM (d.get("candidates"))
+    # candidates: derivados das fichas
     if stories:
         cands = [{"u_start": s["u_start"], "u_end": s["u_end"], "why": s["why"], "kind": s["kind"]} for s in stories]
     dt = time.perf_counter() - t0
     clog.step(f"episode_map concluído: {len(stories)} histórias, {len(cands)} candidatos (with_stories={with_stories})")
     clog.metric("phase_duration_s", round(dt, 3), phase="episode_map", stories=len(stories), candidates=len(cands))
     out = {"schema": "episode_map/3", "chapters": d["chapters"], "people": people, "brands": brands, "tone": str(d.get("tone", "")),
-           "candidates": cands, "descartes": stats, "camera_checada": bool(track)}
+           "candidates": cands, "descartes": stats, "camera_checada": bool(track),
+           "status": "parcial" if fichas_sem_ia else "ok", "fichas_sem_ia": fichas_sem_ia,
+           "metrics": {"janelas": len(wins), "janelas_falhas": len(fichas_sem_ia), "requisicoes": 1 + sum(1 for r in respostas if r[2]), "wall_s": round(dt, 3)}}
     if with_stories:
         out["stories"] = stories
     return out

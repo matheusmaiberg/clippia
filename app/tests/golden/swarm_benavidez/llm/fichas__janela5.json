@@ -1,0 +1,46 @@
+{
+ "prompt_id": "fichas_v1",
+ "model": "nvidia/nemotron-3.5-super-vl:free",
+ "match": "## Janela 5 de 6 (",
+ "text": "{\"stories\": [{\"u_start\": \"u0296\", \"u_end\": \"u0330\", \"kind\": \"historia\", \"why\": \"David relembra ser chamado de \\\"gordinho\\\" na Wild Card, então nocauteia um amador campeão e cala todo mundo.\", \"narrator\": \"David Benavidez\", \"referents\": [{\"pronoun\": \"he\", \"refers_to\": \"Jose Benavidez Jr.\", \"at_uid\": \"u0299\"}, {\"pronoun\": \"I\", \"refers_to\": \"David Benavidez\", \"at_uid\": \"u0308\"}, {\"pronoun\": \"him\", \"refers_to\": \"big buff opponent\", \"at_uid\": \"u0320\"}], \"context_missing\": \"Viewer may not know Wild Card Gym or Freddie Roach.\", \"hook_options\": [\"u0308\", \"u0325\"], \"payoff_uid\": \"u0326\", \"risks\": [{\"code\": \"referente_ambiguo\", \"detail\": \"'he' em u0299/u0302 refere-se ao irmão de David, não deixado explícito\"}]}]}",
+ "data": {
+  "stories": [
+   {
+    "u_start": "u0296",
+    "u_end": "u0330",
+    "kind": "historia",
+    "why": "David relembra ser chamado de \"gordinho\" na Wild Card, então nocauteia um amador campeão e cala todo mundo.",
+    "narrator": "David Benavidez",
+    "referents": [
+     {
+      "pronoun": "he",
+      "refers_to": "Jose Benavidez Jr.",
+      "at_uid": "u0299"
+     },
+     {
+      "pronoun": "I",
+      "refers_to": "David Benavidez",
+      "at_uid": "u0308"
+     },
+     {
+      "pronoun": "him",
+      "refers_to": "big buff opponent",
+      "at_uid": "u0320"
+     }
+    ],
+    "context_missing": "Viewer may not know Wild Card Gym or Freddie Roach.",
+    "hook_options": [
+     "u0308",
+     "u0325"
+    ],
+    "payoff_uid": "u0326",
+    "risks": [
+     {
+      "code": "referente_ambiguo",
+      "detail": "'he' em u0299/u0302 refere-se ao irmão de David, não deixado explícito"
+     }
+    ]
+   }
+  ]
+ }
+}

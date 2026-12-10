@@ -1,11 +1,12 @@
 """Agente nota: UMA rodada de nota por espectador frio sobre os momentos do pool, SEM veredito, sem árbitro, sem portão. O modelo devolve `{id, nota_viral 0-10, motivo <= 140, riscos[]}` por momento
-(lotes de `nota_batch`=10, 4 em paralelo; `critic_cold_viewer`); o código mede e ordena: nota desc, nulos no fim, empate por `params.nota.desempate`. Lote que falha -> `nota: null` + `sem_nota_ia`
+(lotes de `dimensionamento.lote_nota` (10; teto global `max_momentos_prompt`), `concorrencia` em paralelo; `critic_cold_viewer`); o código mede e ordena: nota desc, nulos no fim, empate por `params.nota.desempate`. Lote que falha -> `nota: null` + `sem_nota_ia`
 (o momento continua na lista). Riscos de código entram sempre (fonte `codigo`). Nada é removido ou bloqueado: o usuário escolhe os ids em `documentos/moments.md`. Saída `nota/1`.
 """
 from __future__ import annotations
 
 from core import compliance
 
+from .. import dimensionamento
 from . import episode_map, evidence
 from .common import RISK_CODES, Ctx, played, script_lines
 
@@ -135,7 +136,8 @@ def run(ctx: Ctx) -> dict:
     cands = list(fin.get("candidates") or [])
     head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"
     cr_code = {c["id"]: list(c.get("code_risks") or code_risks(c["moment"], ctx.idx)) for c in cands}
-    batches = _chunks(cands, int(ctx.params.get("nota_batch", ctx.params.get("critic_batch", 10))))
+    dim = dimensionamento.of(ctx.params)
+    batches = _chunks(cands, dimensionamento.lote_nota(dim))
     _check_budget(ctx, len(batches))
 
     def lote(bi: int) -> tuple[dict, str | None, str | None]:
@@ -150,7 +152,7 @@ def run(ctx: Ctx) -> dict:
             return {}, None, f"{type(e).__name__}: {str(e)[:240]}"
         return {x["id"]: x for x in res.data["reviews"] if isinstance(x, dict) and x.get("id") in ids}, res.model, None
 
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=dim["concorrencia"]) as ex:
         resp = [f.result() for f in [ex.submit(lote, bi) for bi in range(len(batches))]]
     reviews: dict[str, dict] = {}
     modelos: list[str] = []

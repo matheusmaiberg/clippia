@@ -13,6 +13,7 @@ from core.paths import Campaign
 from core.policy import FilePolicy, resolve_t_min
 from core import sources
 from core.cliplayout import clip_dir, parse_clip_ref
+from . import dimensionamento
 
 # Exit codes granulares (REQ-EXT-01, REQ-EXT-02)
 EXIT_OK = 0
@@ -136,6 +137,14 @@ def cmd_run(a) -> None:
     
     episode = _episodio_efetivo(c, a)
     graph = runner.load_graph()
+    set_ = dimensionamento.parse_set(getattr(a, "set_", None))
+    runner._params(graph, graph["phases"][0], c, getattr(a, "t_min", None), set_)         # valida o dimensionamento ANTES de qualquer rede (erro claro)
+    if getattr(a, "estimar", False):
+        from core.units_index import units_for
+        from factories import stages  # noqa: F401  (registra o estágio units)
+        _ures, idx = units_for(c, episode)
+        print(dimensionamento.report(dimensionamento.estimate(c, idx, episode, graph, router.load_routing(), getattr(a, "t_min", None), set_)))
+        return
     fresh = bool(getattr(a, "fresh", False))
     if fresh and not a.new:
         raise SystemExit("--fresh só faz sentido com --new (namespace novo de cache para um run novo)")
@@ -177,7 +186,7 @@ def cmd_run(a) -> None:
                                with_optional=with_optional, 
                                t_min=t_min, with_stories=with_stories,
                                fresh=fresh, parent_run=parent.name if parent else "",
-                               ignore_health=bool(getattr(a, "ignore_transcript_health", False)))
+                               ignore_health=bool(getattr(a, "ignore_transcript_health", False)), set_=set_)
     except SystemExit:
         raise
     except Exception as e:
@@ -638,6 +647,10 @@ def register(sub) -> None:
     sp_run.add_argument("--until", default="", help="para depois desta fase")
     sp_run.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (hoje nenhuma fase opcional)")
     sp_run.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
+    sp_run.add_argument("--set", dest="set_", action="append", default=[], metavar="CHAVE=VALOR",
+                        help="dimensionamento sem mexer em código (repetível): fichas_min, fichas_max, janela_min_s, janela_max_s, sobreposicao_s, lote_nota, concorrencia, "
+                             "max_momentos_prompt, capitulos_min, capitulos_max, max_tokens.<capacidade> (ex.: --set lote_nota=5 --set max_tokens.episode_fichas=1800)")
+    sp_run.add_argument("--estimar", action="store_true", help="ZERO rede: imprime nº de chamadas e tokens estimados (entrada/saída) por fase para a configuração atual e sai (dimensiona o --session-limit)")
     sp_run.add_argument("--fresh", action="store_true", help="com --new: namespace novo de cache (ns-<run>) para medir custo real; nada é apagado")
     sp_run.add_argument("--ignore-transcript-health", action="store_true",
                         help="[DEPRECADA, sem efeito] a saúde da transcrição só avisa; nada bloqueia o run")
