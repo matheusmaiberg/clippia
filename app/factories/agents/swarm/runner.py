@@ -12,7 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from core.atomicio import read_json, write_json
+from core.atomicio import read_json, read_phase as _read_phase, write_json
 from core.hashing import sha1_json
 from core.paths import Campaign
 from core import log as clog
@@ -152,16 +152,12 @@ def find_run(c: Campaign, name: str | None = None, new: bool = False) -> Path:
     return existing
 
 
-ARQUIVO_FASE = {"moments": "moments_fase.json", "medidas": "medidas_fase.json"}      # `moments.json` (doc moments/1) e `medidas.json` são `_files` dos agentes: o wrapper da fase NÃO pode ocupar o mesmo caminho
-
-
 def _out(run: Path, pid: str) -> Path:
-    return run / ARQUIVO_FASE.get(pid, f"{pid}.json")
+    return run / f"{pid}.phase.json"        # `<id>.json` é livre para o doc de domínio (`_files`); o wrapper nunca o ocupa
 
 
 def read_phase(run: Path, pid: str) -> dict | None:
-    p = _out(run, pid)
-    return read_json(p) if p.exists() else None
+    return _read_phase(run, pid)
 
 
 def phase_exec(ph: dict | None) -> dict:
@@ -398,9 +394,10 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
                   "data_sha1": sha1_json(data), "created": datetime.now().isoformat(timespec="seconds"), "units_sha1": ures.key,
                   "models": ctx.models, "calls": ctx.calls, "requests": spent, "wall_s": round(phase_duration, 1),
                   "exec": ex, "prompt_sha1": prompts, "data": data}
+            for fn in files:
+                if str(fn).endswith(".phase.json"):
+                    raise RuntimeError(f"fase {pid}: o arquivo extra {fn} usa o sufixo reservado .phase.json (wrapper de fase)")
             for fn, doc in files.items():
-                if run / fn == _out(run, pid):
-                    raise RuntimeError(f"fase {pid}: o arquivo extra {fn} colide com o arquivo da própria fase (use ARQUIVO_FASE)")
                 write_json(run / fn, doc, indent=1)
             write_json(_out(run, pid), ph, indent=1)
             spent_total += spent

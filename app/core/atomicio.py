@@ -26,6 +26,20 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+def read_phase(run: Path, pid: str) -> dict | None:
+    """Wrapper da fase `pid` de um run do swarm: `<id>.phase.json`; cai nos nomes antigos
+    (`<id>_fase.json`, e `<id>.json` só se tiver cara de wrapper (`phase`/`data`), nunca o doc de domínio)."""
+    run = Path(run)
+    for nome in (f"{pid}.phase.json", f"{pid}_fase.json", f"{pid}.json"):
+        p = run / nome
+        if not p.is_file():
+            continue
+        doc = read_json(p)
+        if nome.endswith(".phase.json") or nome.endswith("_fase.json") or (isinstance(doc, dict) and ("phase" in doc or "data" in doc)):
+            return doc
+    return None
+
+
 def append_jsonl(path: Path, obj: Any) -> None:
     """Append JSONL atomically: write `.tmp` beside `path`, fsync, then `os.replace`.
 

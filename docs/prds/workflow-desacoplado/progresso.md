@@ -15,3 +15,10 @@
 3. Flags de CLI que mudam caminho: **2 achados** — `app/factories/campaign/cli.py:62` (`--output`, default `campaign.ics`) e `app/factories/effects/cli.py:511` (`--output`, índice compacto). `--out` em `edit/adapters/ffmpeg_skill.py:251` é argumento interno de subprocesso, não CLI do usuário. `--dir`: 0.
 
 **G0.4:** achados nos greps 1 e 3 -> F1 pausada, pergunta aberta ao usuário.
+
+Decisão do usuário (F1): as duas `--output` (`campaign/cli.py:62`, `effects/cli.py:511`) ficam como estão; não mexem em `runs/`. `metrics.py` e `core/chapters.py` passam a ler por `read_phase`.
+
+## F1 — nome único do wrapper (2026-12-10)
+
+`<id>.phase.json` é o wrapper; `core.atomicio.read_phase` (usado por `runner.read_phase`, `metrics.py` e `core/chapters.py`) tenta o novo, depois `<id>_fase.json`, depois `<id>.json` só se parecer wrapper (`phase`/`data`). `ARQUIVO_FASE` removido. `_files` terminando em `.phase.json` -> `RuntimeError` antes de gravar qualquer extra/wrapper.
+Gates: G1.1 0 ocorrências de `ARQUIVO_FASE`; G1.2 e2e (`moments.json` = `moments/1`, `moments.phase.json` = `swarm_phase/2`); G1.3 `test_run_antigo_com_nomes_legados_continua_legivel`; G1.4 `test_extra_com_sufixo_phase_json_falha_antes_de_gravar`; G1.5 `test_retomada_pula_as_fases_feitas` (`net_requests == 0`, skipped = todas). `clippia test`: 1060 testes OK. `graphify update .` exit 0.

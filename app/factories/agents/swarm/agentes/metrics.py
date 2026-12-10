@@ -8,7 +8,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from core.atomicio import read_json
+from core.atomicio import read_json, read_phase
 from core.schemas import SCHEMA_SWARM_METRICS
 
 PHASES = ("episode_map", "pool", "nota")
@@ -16,13 +16,12 @@ HOOK_TYPES = ("numero", "confissao", "conflito", "pergunta", "humor", "reviravol
 
 
 def _phase(run: Path, pid: str) -> dict | None:
-    p = Path(run) / f"{pid}.json"
-    return read_json(p)["data"] if p.exists() else None
+    d = read_phase(run, pid)
+    return d["data"] if d else None
 
 
 def _phase_doc(run: Path, pid: str) -> dict | None:
-    p = Path(run) / f"{pid}.json"
-    return read_json(p) if p.exists() else None
+    return read_phase(run, pid)
 
 
 def load_chapters(c, total_s: float = 0.0, episode: str = "") -> list[dict]:

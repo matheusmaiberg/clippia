@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .atomicio import read_json
+from .atomicio import read_json, read_phase
 from .paths import Campaign
 
 WINDOW_S = 120.0
@@ -71,10 +71,10 @@ def from_episode_map(c: Campaign, episode: str = "") -> list[dict]:
     """Capítulos do episode_map do run mais recente que tiver um (IDs de unidade -> segundos)."""
     runs = sorted(Path(c.runs).glob("*_swarm")) if Path(c.runs).exists() else []
     for run in reversed(runs):
-        p = run / "episode_map.json"
-        if not p.exists():
+        ph = read_phase(run, "episode_map")
+        if not ph:
             continue
-        data = read_json(p).get("data") or {}
+        data = ph.get("data") or {}
         chs = data.get("chapters") or []
         if not chs:
             continue

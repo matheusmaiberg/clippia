@@ -54,12 +54,14 @@ class RunnerRealTests(unittest.TestCase):
         doc = read_json(self.rd / "moments.json")
         self.assertEqual(doc["schema"], "moments/1")
         self.assertTrue(doc["moments"])
-        wrapper = read_json(self.rd / "moments_fase.json")
+        self.assertFalse((self.rd / "moments_fase.json").exists())
+        wrapper = read_json(self.rd / "moments.phase.json")
+        self.assertEqual(wrapper["schema"], "swarm_phase/2")
         self.assertEqual(wrapper["phase"], "moments")
         self.assertEqual(wrapper["data"]["ids"], [m["id"] for m in doc["moments"]])
 
     def test_moments_md_tem_uma_linha_por_momento_da_nota(self):
-        n = len(read_json(self.rd / "nota.json")["data"]["candidates"])
+        n = len(runner.read_phase(self.rd, "nota")["data"]["candidates"])
         self.assertGreater(n, 0)
         md = moments_md.caminho(self.c).read_text(encoding="utf-8")
         self.assertIn(f"Total: {n} momentos", md)
@@ -76,8 +78,36 @@ class RunnerRealTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             res = runner.run_graph(self.c, replay.EPISODE, self.rd, _grafo(), client, client.catalog, router.load_routing())
         self.assertEqual(res["skipped"], len(_grafo()["phases"]))
+        self.assertEqual(res["net_requests"], 0)
         self.assertEqual(read_json(self.rd / "moments.json")["schema"], "moments/1")
 
+    def test_run_antigo_com_nomes_legados_continua_legivel(self):
+        with tempfile.TemporaryDirectory() as d:
+            rd = Path(d)
+            from core.atomicio import write_json
+            write_json(rd / "moments_fase.json", {"schema": "swarm_phase/2", "phase": "moments", "data": {"ids": ["m1"]}})
+            write_json(rd / "moments.json", {"schema": "moments/1", "moments": []})
+            write_json(rd / "nota.json", {"schema": "swarm_phase/1", "phase": "nota", "data": {"x": 1}})
+            self.assertEqual(runner.read_phase(rd, "moments")["data"]["ids"], ["m1"])
+            self.assertEqual(runner.read_phase(rd, "nota")["data"], {"x": 1})
+            self.assertIsNone(runner.read_phase(rd, "pool"))
+            write_json(rd / "pool.json", {"schema": "moments/1"})       # doc de domínio não é wrapper
+            self.assertIsNone(runner.read_phase(rd, "pool"))
+
+    def test_extra_com_sufixo_phase_json_falha_antes_de_gravar(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            real = moments_md.run
+            def ruim(ctx):
+                out = real(ctx)
+                out["_files"] = {"x.phase.json": {"a": 1}, **out["_files"]}
+                return out
+            with mock.patch.object(moments_md, "run", ruim):
+                with self.assertRaisesRegex(RuntimeError, r"\.phase\.json"):
+                    rodar_grafo(Path(d))
+            run = next(Path(d).rglob("*_swarm"))
+            self.assertFalse(list(run.glob("x.phase.json")))
+            self.assertFalse((run / "moments.phase.json").exists())
 
 if __name__ == "__main__":
     unittest.main()
