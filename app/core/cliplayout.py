@@ -340,10 +340,26 @@ def resolve_asset(campaign_root: Path, ref: str, episode: str = "") -> Path:
     raise SystemExit(f"asset {ref!r} não encontrado")
 
 
+def _cortes_root(campaign_root: Path) -> Path:
+    """Pasta de clipes da campanha: `cortes` (layout novo) ou `cuts` (legado).
+
+    Espelha ``Campaign.cortes`` (``_existente``): prefere a pasta nova e cai no
+    legado só quando a nova não existe. A assinatura pública de ``scan_clips`` /
+    ``iter_clip_folders`` continua recebendo a raiz da campanha.
+    """
+    s = _settings()
+    novo = campaign_root / s.paths.pastas["cortes"]
+    if novo.exists():
+        return novo
+    legado = campaign_root / "cuts"
+    if legado.exists():
+        return legado
+    return novo
+
+
 def scan_clips(campaign_root: Path) -> list[ClipRef]:
     """Varre cortes/ e retorna ClipRefs ordenados por número (ignora pastas sem prefixo numérico com aviso)."""
-    s = _settings()
-    cortes_root = campaign_root / s.paths.pastas["cortes"]
+    cortes_root = _cortes_root(campaign_root)
     if not cortes_root.exists():
         return []
 
@@ -363,8 +379,7 @@ def scan_clips(campaign_root: Path) -> list[ClipRef]:
 
 def iter_clip_folders(campaign_root: Path, layout: str | None = None):
     """Itera pastas de clipes, opcionalmente filtrando por layout ('novo' | 'legado')."""
-    s = _settings()
-    cortes_root = campaign_root / s.paths.pastas["cortes"]
+    cortes_root = _cortes_root(campaign_root)
     if not cortes_root.exists():
         return
     for d in sorted(cortes_root.iterdir()):

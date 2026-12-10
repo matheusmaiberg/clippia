@@ -284,6 +284,16 @@ class ScanClipsTests(unittest.TestCase):
         self.assertEqual(clips[1].layout, "legado")
         self.assertEqual(clips[2].layout, "legado")
 
+    def test_legacy_cuts_folder_is_found(self):
+        """Campanha legada com `cuts/` (sem `cortes/`) é varrida."""
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "cuts" / "C01").mkdir(parents=True)
+        clips = scan_clips(tmp)
+        self.assertEqual(len(clips), 1)
+        self.assertEqual(clips[0].number, 1)
+        self.assertEqual(clips[0].layout, "legado")
+        self.assertEqual(clips[0].folder.name, "C01")
+
 
 class IterClipFoldersTests(unittest.TestCase):
     def setUp(self):
@@ -301,6 +311,14 @@ class IterClipFoldersTests(unittest.TestCase):
         self.assertEqual(len(novos), 1)
         self.assertEqual(len(legados), 1)
         self.assertEqual(novos[0].number, 2)
+        self.assertEqual(legados[0].number, 1)
+
+    def test_legacy_cuts_folder_is_found(self):
+        """Campanha legada com `cuts/` (sem `cortes/`) é iterada."""
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "cuts" / "C01").mkdir(parents=True)
+        legados = list(iter_clip_folders(tmp, "legado"))
+        self.assertEqual(len(legados), 1)
         self.assertEqual(legados[0].number, 1)
 
 

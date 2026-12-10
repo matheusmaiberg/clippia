@@ -1,0 +1,5 @@
+# Goldens comparados em bytes: nunca converter CRLF/LF no checkout.
+app/tests/golden/** -text
+
+# Markdown gerado por `clippia context`: sempre LF puro.
+app/factories/context/**/*.md text eol=lf
