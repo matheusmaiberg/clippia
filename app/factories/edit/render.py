@@ -595,7 +595,7 @@ def resolve_broll_file(name: str, c: Campaign, clip_dir: Path | None, episode: s
     = `<clipe>/assets/<nome>`; absoluto e `{assets}`/`{identity}` seguem como estão. Sem fallback."""
     if name.startswith("asset:"):
         from core.cliplayout import resolve_asset
-        return resolve_asset(c.root, name, episode)
+        return resolve_asset(c.root, name, c.episode_id(episode))
     p = Path(name)
     if clip_dir is not None and p.name == name and "{" not in name:
         return clip_dir / settings().naming.clipes["assets"] / name
@@ -612,7 +612,7 @@ def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | N
             warns.append(f"receita {recipe.get('name')} não liga broll: {len(spec['broll'])} B-roll(s) do clip.json ignorados")
         else:
             for b in spec["broll"]:
-                f = resolve_broll_file(b["file"], c, clip_dir, c.episode_id(spec.get("episode", "")))
+                f = resolve_broll_file(b["file"], c, clip_dir, spec.get("episode", ""))
                 if not f.exists():
                     raise SystemExit(f"B-roll ausente: {f}")
                 if not (0 <= b["start"] < b["end"] <= tl.final_dur + 1e-6):
