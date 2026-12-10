@@ -25,3 +25,7 @@ Base: main 34f57e9. Testes: `py -3.12 -I -X utf8 -m pytest app/tests -q` a parti
 
 ## Dúvidas
 - Nenhuma download/render real foi executado; `clip.json` com `asset:` nunca passou por um render real.
+
+## Suíte
+- Worktree e checkout limpo do HEAD: 794 passed, 1 skipped (0 falhas; as falhas de ambiente conhecidas não apareceram).
+- Correções de rota durante o trabalho: o commit dfce4c2 trouxe uma f-string quebrada em download/cli.py (corrigida em commit seguinte) e `resolve_broll_file` passou a chamar `c.episode_id` só no ramo `asset:` (testes de `resolve_extras` usam campanha None).
