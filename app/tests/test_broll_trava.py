@@ -114,6 +114,13 @@ class BrollFonte(unittest.TestCase):
         got = [(x["nivel"], x["codigo"]) for x in preflight.broll_source_findings({"broll": [{"file": "x.mp4", "start": 3}]}, lambda n: ep / "broll" / n)]
         self.assertEqual(got, [("AVISO", "broll_sem_manifesto")])
 
+    def test_asset_nao_resolvido_vira_erro_broll_ausente(self):
+        def res(n):
+            raise SystemExit("asset 'x' não encontrado")
+        got = preflight.broll_source_findings({"broll": [{"file": "asset:x", "start": 3}]}, res)
+        self.assertEqual([(x["nivel"], x["codigo"]) for x in got], [("ERRO", "broll_ausente")])
+        self.assertIn("não encontrado", got[0]["msg"])
+
     def test_nao_revisado_e_aviso(self):
         self.sidecar(visual={"lido_por": ""}, defaults={"ia_gerado": None})
         self.assertEqual(self.codes(), [("AVISO", "broll_nao_revisado")])

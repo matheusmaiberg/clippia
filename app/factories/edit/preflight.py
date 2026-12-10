@@ -522,8 +522,12 @@ def broll_source_findings(spec: dict, resolve) -> list[dict]:
     import json
     out: list[dict] = []
     for b in spec.get("broll") or []:
-        f = resolve(b["file"])
         t = float(b.get("start", 0))
+        try:
+            f = resolve(b["file"])
+        except SystemExit as e:                                   # `asset:<sha12>` ausente/ambíguo: vira achado, não aborta o pré-voo
+            out.append({"nivel": "ERRO", "codigo": "broll_ausente", "t": t, "msg": f"B-roll {b['file']}: {e}"})
+            continue
         if not f.exists():
             out.append({"nivel": "ERRO", "codigo": "broll_ausente", "t": t, "msg": f"arquivo de B-roll não existe: {f}"})
             continue
