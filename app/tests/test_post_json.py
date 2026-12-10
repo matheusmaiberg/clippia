@@ -26,6 +26,7 @@ GOLDEN = Path(__file__).parent / "golden" / "post"
 POLICY = CampaignPolicy(name="david-benavidez", hashtags_base=("DoubleCoverage",), marcas_bloqueadas=("Nike",),
                         checklist=("- [ ] Legenda com #DoubleCoverage", "- [ ] Texto de tela em inglês", "- [ ] Sem IA, sem botting, sem imagem negativa"))
 SEM_BASE = CampaignPolicy(name="outra")
+CHAVES_DE_TEXTO = ("title", "titles_alt", "hook", "cta_question", "caption_short", "description_yt", "keywords", "hashtags", "tags", "broll", "triggers")
 AGORA = "2026-12-09T19:45:02"
 
 
@@ -451,50 +452,497 @@ class Seed(unittest.TestCase):
 
 
 class Stale(unittest.TestCase):
+    """A1: `base.campos_sha1` diz QUAIS campos mudaram; `base.trechos` compara numericamente (tolerância 0,25 s)."""
+
     def _post(self, spec):
         return post.seed(spec, POLICY, words=[], creditos=[], base={"versao": "e", "clip_json": "clip.json", "clip_json_sha1": "0" * 40},
                          agora=AGORA, recipe={})
 
-    def test_projecao_ignora_receita_e_arredonda_trechos(self):
+    def _move(self, spec, d):
+        return {**spec, "segments": [[a + d, b] for a, b in spec["segments"]]}
+
+    def test_projecao_ignora_receita_cameras_e_trechos(self):
         spec = spec_c08()
         h = post.texto_sha1(spec)
         self.assertEqual(h, post.texto_sha1({**spec, "recipe": "podcasts/outra", "cameras": [[1, 2, 3]]}))
-        # dentro do mesmo inteiro arredondado (borda de .5 vira outro inteiro: fragilidade conhecida, ver progresso.md)
-        a = {**spec, "segments": [[10.2, 20.4]]}
-        self.assertEqual(post.texto_sha1(a), post.texto_sha1({**spec, "segments": [[10.3, 20.3]]}))
-        self.assertNotEqual(h, post.texto_sha1({**spec, "segments": [[a + 2, b] for a, b in spec["segments"]]}))
-        self.assertNotEqual(h, post.texto_sha1({**spec, "title": "Outro"}))
+        self.assertEqual(h, post.texto_sha1(self._move(spec, 5)))                    # trechos não entram no hash de texto
+        self.assertNotIn("segments", post.campos_sha1(spec))
+
+    def test_cada_campo_de_texto_muda_o_hash_e_e_citado(self):
+        """Mata M6 (TEXTO_KEYS sem hook/broll/triggers) e M28 (cta_question ignorado): TODA chave conta, e é citada pelo nome."""
+        spec = spec_c08()
+        self.assertEqual(set(post.TEXTO_KEYS), set(CHAVES_DE_TEXTO))                 # lista literal: um teste que lê a constante não pega a mutação
+        for k in CHAVES_DE_TEXTO:
+            with self.subTest(k):
+                novo = {**spec, k: ["mudou"] if isinstance(spec.get(k), list) else "mudou"}
+                self.assertNotEqual(post.texto_sha1(novo), post.texto_sha1(spec))
+                fs = post.stale(self._post(spec), novo)
+                self.assertEqual([(f["nivel"], f["codigo"]) for f in fs], [("ERRO", "post_stale")])
+                self.assertIn(k, fs[0]["msg"].split("campos:")[1].replace(" ", "").split(","))
+
+    def test_campo_novo_que_nao_existia_tambem_acusa(self):
+        spec = spec_c08()
+        fs = post.stale(self._post(spec), {**spec, "titles_alt": ["x"]})
+        self.assertIn("titles_alt", fs[0]["msg"])
+
+    def test_forma_dos_campos_base(self):
+        spec = spec_c08()
+        b = self._post(spec)["base"]
+        self.assertEqual(set(b["campos_sha1"]), {k for k in CHAVES_DE_TEXTO if k in spec})
+        self.assertTrue(all(re.fullmatch(r"[0-9a-f]{12}", v) for v in b["campos_sha1"].values()))
+        self.assertEqual(b["trechos"], [[round(a, 2), round(c, 2)] for a, c in spec["segments"]])
+        self.assertEqual(validar.validate_post(self._post(spec)), [])
 
     def test_sem_mudanca(self):
         spec = spec_c08()
         self.assertEqual(post.stale(self._post(spec), spec), [])
         self.assertEqual(post.stale(self._post(spec), {**spec, "recipe": "podcasts/outra"}), [])
 
-    def test_titulo_mudou_e_erro_citando_o_campo(self):
+    def test_post_que_diverge_de_proposito_do_clip_nao_acusa(self):
+        """O achado A1: créditos na descrição e título trocado pela IA NÃO são stale; stale compara o clip.json, não o texto do post."""
+        spec = spec_c08()
+        p = self._post(spec)
+        p["titulo"] = "Titulo escolhido pela IA"
+        p["descricao_yt"] += "\n\nCredits: Example"
+        p["cta"]["pergunta"] = "Other question?"
+        self.assertEqual(post.stale(p, spec), [])
+
+    def test_titulo_mudou_e_erro_citando_so_o_campo(self):
         spec = spec_c08()
         fs = post.stale(self._post(spec), {**spec, "title": "Novo título"})
         self.assertEqual([(f["nivel"], f["codigo"]) for f in fs], [("ERRO", "post_stale")])
-        self.assertIn("title", fs[0]["msg"])
+        self.assertTrue(fs[0]["msg"].endswith("campos: title"), fs[0]["msg"])
 
-    def test_so_trechos_com_spec_base_e_aviso(self):
+    def test_g_stale_trechos_mais_de_025_e_so_aviso(self):
         spec = spec_c08()
-        novo = {**spec, "segments": [[a + 2, b] for a, b in spec["segments"]]}
-        fs = post.stale(self._post(spec), novo, spec_base=spec)
+        fs = post.stale(self._post(spec), self._move(spec, 0.3))
         self.assertEqual([(f["nivel"], f["codigo"]) for f in fs], [("AVISO", "post_stale_trechos")])
 
-    def test_spec_base_com_texto_e_trechos_e_erro(self):
+    def test_ruido_de_trecho_ate_025_nao_acusa(self):
         spec = spec_c08()
-        novo = {**spec, "title": "N", "segments": [[a + 2, b] for a, b in spec["segments"]]}
-        fs = post.stale(self._post(spec), novo, spec_base=spec)
-        self.assertEqual(codigos(fs), ["post_stale"])
-        self.assertIn("title", fs[0]["msg"])
+        for d in (0.01, 0.1, 0.25, -0.25):
+            with self.subTest(d):
+                self.assertEqual(post.stale(self._post(spec), self._move(spec, d)), [])
+        self.assertEqual(codigos(post.stale(self._post(spec), self._move(spec, 0.26)), "AVISO"), ["post_stale_trechos"])
+        self.assertEqual(codigos(post.stale(self._post(spec), self._move(spec, -0.26)), "AVISO"), ["post_stale_trechos"])
 
-    def test_sem_spec_base_e_mudanca_indeterminada_e_erro_conservador(self):
+    def test_fim_do_trecho_tambem_conta(self):
         spec = spec_c08()
-        novo = {**spec, "segments": [[a + 2, b] for a, b in spec["segments"]]}
+        novo = {**spec, "segments": [[a, b + 1] for a, b in spec["segments"]]}
+        self.assertEqual(codigos(post.stale(self._post(spec), novo), "AVISO"), ["post_stale_trechos"])
+
+    def test_contagem_de_trechos_mudou(self):
+        spec = spec_c08()
+        for novo in ({**spec, "segments": spec["segments"][:-1]}, {**spec, "segments": spec["segments"] + [[1.0, 2.0]]}):
+            self.assertEqual(codigos(post.stale(self._post(spec), novo), "AVISO"), ["post_stale_trechos"])
+
+    def test_texto_e_trechos_juntos_dao_erro_e_aviso(self):
+        spec = spec_c08()
+        novo = {**self._move(spec, 2), "title": "N"}
         fs = post.stale(self._post(spec), novo)
+        self.assertEqual(sorted((f["nivel"], f["codigo"]) for f in fs), [("AVISO", "post_stale_trechos"), ("ERRO", "post_stale")])
+
+    def test_base_inconsistente_e_erro_conservador(self):
+        spec = spec_c08()
+        p = self._post(spec)
+        p["base"]["texto_sha1"] = "0" * 40
+        fs = post.stale(p, spec)
         self.assertEqual(codigos(fs), ["post_stale"])
-        self.assertIn("indeterminado", fs[0]["msg"])
+        self.assertIn("inconsistente", fs[0]["msg"])
+
+
+class Puras2(unittest.TestCase):
+    def test_nao_muta_o_spec_nem_creditos_do_chamador(self):
+        """Mata M14 (seed sem deepcopy dos créditos): o `post` devolvido não compartilha objetos com a entrada."""
+        cr = [{"texto": "Example", "tipo": "foto"}]
+        p = post.seed(spec_c08(), POLICY, words=[], creditos=cr, base={"versao": "e", "clip_json": "clip.json", "clip_json_sha1": "0" * 40},
+                      agora=AGORA, recipe={})
+        p["creditos"][0]["texto"] = "alterado"
+        self.assertEqual(cr, [{"texto": "Example", "tipo": "foto"}])
+
+    def test_schema_e_lido_na_importacao_nao_na_chamada(self):
+        """A2: com o cache do loader limpo, `validate_post` não abre arquivo (o schema já está na memória)."""
+        validar._schema.cache_clear()
+        p = exemplo()
+
+        def proibido(*a, **k):
+            raise AssertionError("I/O em função pura")
+        with mock.patch.object(builtins, "open", proibido), mock.patch.object(io, "open", proibido):
+            self.assertEqual(validar.validate_post(p), [])
+
+
+class TextoDeUmaLinha(unittest.TestCase):
+    """M1/M2: nada do post.json quebra a linha, o título ou o comentário do cabeçalho do post.md."""
+
+    def _com(self, mut):
+        p = exemplo()
+        mut(p)
+        return p
+
+    def test_schema_barra_quebra_de_linha_onde_o_campo_e_uma_linha(self):
+        casos = {
+            "titulo": lambda p: p.update(titulo="L1\n## Fake"),
+            "titulo_cr": lambda p: p.update(titulo="L1\rL2"),
+            "titulo_com_lf_final": lambda p: p.update(titulo="ok\n"),
+            "titulos_alt": lambda p: p.update(titulos_alt=["a\nb"]),
+            "credito": lambda p: p["creditos"][0].update(texto="a\n## Injected"),
+            "licenca": lambda p: p["creditos"][0].update(licenca="a\nb"),
+            "yt_titulo": lambda p: p["plataformas"]["youtube"].update(titulo="a\nb"),
+            "campanha": lambda p: p.update(campanha="x --> <img src=x> <!--"),
+            "campanha_maiuscula": lambda p: p.update(campanha="Camp"),
+            "campanha_vazia": lambda p: p.update(campanha=""),
+            "campanha_com_lf_final": lambda p: p.update(campanha="ok\n"),
+        }
+        for nome, mut in casos.items():
+            with self.subTest(nome):
+                self.assertIn("schema_valor", codigos(validar.validate_post(self._com(mut))))
+
+    def test_cr_em_qualquer_string_e_erro(self):
+        """Mata M2 do revisor: `\\r` no descricao_yt/legenda/checklist/override iria cru para o md."""
+        casos = {"$.descricao_yt": lambda p: p.update(descricao_yt=p["descricao_yt"].replace("\n", "\r\n")),
+                 "$.legenda_curta": lambda p: p.update(legenda_curta=p["legenda_curta"] + "\r"),
+                 "$.checklist[0]": lambda p: p.update(checklist=["- [ ] a\r"]),
+                 "$.plataformas.x.texto": lambda p: p["plataformas"]["x"].update(texto="#DoubleCoverage a\rb")}
+        for caminho, mut in casos.items():
+            with self.subTest(caminho):
+                fs = [f for f in post.validate(self._com(mut), POLICY) if f["codigo"] == "caractere_cr"]
+                self.assertEqual([f["caminho"] for f in fs], [caminho])
+
+    def test_render_neutraliza_o_que_o_schema_nao_restringe(self):
+        p = self._com(lambda p: p.update(checklist=["- [ ] ok", "<b>raw</b>", "# virou titulo", "```\nfora da cerca", "a\n## Injected"]))
+        md = post.render_md(p)
+        sec = md.split("## Antes de postar\n")[1].split("\n")
+        self.assertNotIn("<b>", md)
+        self.assertEqual(sec[0], "- [ ] ok")
+        self.assertTrue(all(not l.startswith(("#", "```")) for l in sec[1:]), sec)
+        self.assertEqual([l for l in md.split("\n") if l.startswith("## ")].count("## Antes de postar"), 1)
+        self.assertNotIn("\n## Injected", md)
+
+    def test_render_de_post_nao_validado_nao_injeta(self):
+        """Defesa em profundidade: mesmo sem passar pelo schema, nada vira título/seção/HTML/fim de comentário."""
+        p = self._com(lambda p: p.update(titulo="L1\n## Fake section\n<script>x</script>", campanha="x --> <img src=x> <!--",
+                                         titulos_alt=["```\n# x"]))
+        p["creditos"][0].update(texto="foo\n## Injected", licenca="a\n- [x] done")
+        md = post.render_md(p)
+        linhas = md.split("\n")
+        self.assertEqual(linhas[0].count("-->"), 1)
+        self.assertTrue(linhas[0].endswith("-->"))
+        self.assertNotIn("<img", linhas[0])
+        fora = re.sub(r"^(`{3,})\n.*?\n\1$", "", md, flags=re.S | re.M).split("\n")          # o texto DENTRO das cercas é cru de propósito (WYSIWYG)
+        self.assertNotIn("<script>", "\n".join(fora))
+        self.assertFalse(any(l.startswith("## Fake") or l.startswith("## Injected") or l.startswith("- [x]") for l in fora))
+        self.assertTrue(linhas[1].startswith("# C08 · L1 "))
+        self.assertEqual(sum(l.startswith("# ") for l in fora), 1)
+
+    def test_render_nao_altera_texto_valido(self):
+        """O golden já prova; aqui: o texto bom do checklist e dos créditos passa idêntico."""
+        md = post.render_md(exemplo())
+        for t in exemplo()["checklist"]:
+            self.assertIn("\n" + t + "\n", md)
+
+
+class HashtagObrigatoria(unittest.TestCase):
+    """M3: a hashtag da campanha vale em CADA texto postado, não só no X."""
+    ONDE = {
+        "youtube": ("$.plataformas.youtube.descricao", lambda p, t: p["plataformas"]["youtube"].update(descricao=t)),
+        "instagram": ("$.plataformas.instagram.legenda", lambda p, t: p["plataformas"].update(instagram={"legenda": t})),
+        "tiktok": ("$.plataformas.tiktok.legenda", lambda p, t: p["plataformas"].update(tiktok={"legenda": t})),
+        "x": ("$.plataformas.x.texto", lambda p, t: p["plataformas"]["x"].update(texto=t)),
+    }
+
+    def _fs(self, plataforma, texto):
+        p = exemplo()
+        self.ONDE[plataforma][1](p, texto)
+        if plataforma == "youtube":
+            p["creditos"] = []
+        return [f for f in post.validate(p, POLICY) if f["codigo"] == "hashtag_obrigatoria"]
+
+    def test_ausente_em_cada_plataforma(self):
+        for pl, (caminho, _) in self.ONDE.items():
+            with self.subTest(pl):
+                fs = self._fs(pl, "Benavidez knocked out a champion #boxing")
+                self.assertEqual([f["caminho"] for f in fs], [caminho])
+
+    def test_presente_em_cada_plataforma(self):
+        for pl in self.ONDE:
+            with self.subTest(pl):
+                self.assertEqual(self._fs(pl, "Benavidez knocked out a champion #doublecoverage #boxing"), [])
+
+    def test_falsos_acertos_nao_contam_em_nenhuma_plataforma(self):
+        ruins = ["#DoubleCoverage_2024 go", "#DoubleCoverageNow go", "https://x.com/#DoubleCoverage", "a/#DoubleCoverage", "##DoubleCoverage",
+                 "#DoubleCoverageé", "#Double​Coverage"]
+        for pl in self.ONDE:
+            for txt in ruins:
+                with self.subTest(f"{pl}: {txt!r}"):
+                    self.assertEqual(len(self._fs(pl, txt)), 1)
+
+    def test_pontuacao_e_fim_de_texto_contam(self):
+        for txt in ("go #DoubleCoverage.", "(#DoubleCoverage)", "#DoubleCoverage, #boxing", "x\n#DoubleCoverage", "#DoubleCoverage"):
+            with self.subTest(txt):
+                self.assertEqual(self._fs("instagram", txt), [])
+
+    def test_array_hashtags_ignora_caixa(self):
+        """Mata M19 do revisor: `doublecoverage` no array vale (a caixa do array não importa)."""
+        p = exemplo()
+        p["hashtags"] = ["doublecoverage", "boxing", "Benavidez"]
+        self.assertEqual([f for f in post.validate(p, POLICY) if f["codigo"] == "hashtag_obrigatoria"], [])
+        p["hashtags"] = ["DoubleCoverageX", "boxing", "Benavidez"]
+        self.assertEqual([f["caminho"] for f in post.validate(p, POLICY) if f["codigo"] == "hashtag_obrigatoria"], ["$.hashtags"])
+
+
+class MarcaBloqueada(unittest.TestCase):
+    def _ok(self, mut, policy=POLICY):
+        p = exemplo()
+        mut(p)
+        return post.validate(p, policy)
+
+    def _cods(self, txt):
+        return codigos(self._ok(lambda p: p.update(titulo=txt)))
+
+    def test_variantes_da_marca(self):
+        for txt in ("NIKE gym", "nike gym", "#NikeAir gym", "Nikes gym", "Nike's gym", "nike.com gym", "Ni​ke gym", "N‍ike gym",
+                    "Ｎｉｋｅ gym", "Nіke gym", "Nikе gym", "Νike gym"):
+            with self.subTest(txt):
+                self.assertIn("marca_bloqueada", self._cods(txt))
+
+    def test_palavras_parecidas_nao_acusam(self):
+        for txt in ("Nikita gym", "Mike gym", "Nikesh gym", "Unikey gym", "Pike gym"):
+            with self.subTest(txt):
+                self.assertNotIn("marca_bloqueada", self._cods(txt))
+
+    def test_marca_no_array_hashtags_e_na_licenca(self):
+        fs = self._ok(lambda p: p.update(hashtags=["DoubleCoverage", "NikeAir", "boxing"]))
+        self.assertEqual([f["caminho"] for f in fs if f["codigo"] == "marca_bloqueada"], ["$.hashtags[1]"])
+        fs = self._ok(lambda p: p["creditos"][0].update(licenca="Nike partner"))
+        self.assertEqual([f["caminho"] for f in fs if f["codigo"] == "marca_bloqueada"], ["$.creditos[0].licenca"])
+
+    def test_marca_em_cada_campo_de_override(self):
+        def mut(p):
+            p["plataformas"]["youtube"].update(titulo="Nike a", descricao="Nike b #DoubleCoverage\nCredits: " + p["creditos"][0]["texto"], tags=["Nike"])
+            p["plataformas"]["instagram"] = {"legenda": "Nike #DoubleCoverage"}
+        achados = {f["caminho"] for f in self._ok(mut) if f["codigo"] == "marca_bloqueada"}
+        self.assertEqual(achados, {"$.plataformas.youtube.titulo", "$.plataformas.youtube.descricao", "$.plataformas.youtube.tags[0]",
+                                   "$.plataformas.instagram.legenda"})
+
+    def test_sem_marca_na_campanha_nada_acusa(self):
+        self.assertNotIn("marca_bloqueada", codigos(self._ok(lambda p: p.update(titulo="NIKE #NikeAir"), SEM_BASE)))
+
+    def test_homoglifo_e_erro_mesmo_fora_de_marca(self):
+        """Letra cirílica/grega dentro de palavra latina = ERRO `homoglifo` (não só AVISO nao_ingles)."""
+        for txt in ("Bоxing story", "Benavіdez story", "Ρro fight"):
+            with self.subTest(txt):
+                self.assertIn("homoglifo", self._cods(txt))
+        self.assertNotIn("homoglifo", self._cods("Café fight"))                   # acento latino não é homóglifo
+        self.assertNotIn("homoglifo", self._cods("Бокс fight"))     # palavra TODA cirílica: japones/nao_ingles cuidam
+
+
+class IaNoTexto(unittest.TestCase):
+    """M5: has_ai_term com lista de termos + NFKC; e o validate olha todos os campos."""
+
+    def test_casos_que_acusam(self):
+        for txt in ("A.I. story", "a story by A.I.", "AI-made", "#AIart", "OpenAI fight", "openai fight", "GPT4 fight", "gpt-4 fight", "GPT fight",
+                    "made with ChatGPT", "Claude wrote it", "BoxingAI", "ＡＩ story", "A​I story", "A.I story", "generated clip",
+                    "Midjourney art", "deepfake clip", "IA gerada"):
+            with self.subTest(txt):
+                self.assertTrue(compliance.has_ai_term(txt), txt)
+
+    def test_casos_que_nao_acusam(self):
+        for txt in ("Claude Shannon invented it", "claude e. shannon", "Claude E. Shannon", "Said no", "Aid fight", "main event", "Aiden Hall",
+                    "#Aiden", "Kauai", "HAWAII", "again", "paid", "IAm the champ", "Gptx", "artificially"):
+            with self.subTest(txt):
+                self.assertFalse(compliance.has_ai_term(txt), txt)
+
+    def test_claude_sozinho_ainda_acusa(self):
+        self.assertTrue(compliance.has_ai_term("Claude is an assistant"))
+        self.assertTrue(compliance.has_ai_term("Claude Monet used it"))        # só Shannon é exceção
+
+    def test_validate_olha_todos_os_textos(self):
+        """Mata M5 do revisor (menciona_ia só no título): o termo em CADA campo vira ERRO naquele caminho."""
+        casos = {
+            "$.titulo": lambda p: p.update(titulo="AI generated fight"),
+            "$.legenda_curta": lambda p: p.update(legenda_curta=p["legenda_curta"] + " made by AI"),
+            "$.descricao_yt": lambda p: p.update(descricao_yt=p["descricao_yt"] + "\nmade by AI"),
+            "$.cta.pergunta": lambda p: p["cta"].update(pergunta="Is AI the future?"),
+            "$.titulos_alt[0]": lambda p: p.update(titulos_alt=["AI fight"]),
+            "$.tags_yt[0]": lambda p: p.update(tags_yt=["AI boxing"]),
+            "$.hashtags[1]": lambda p: p.update(hashtags=["DoubleCoverage", "AIart", "boxing"]),
+            "$.creditos[0].licenca": lambda p: p["creditos"][0].update(licenca="made by AI"),
+            "$.creditos[0].texto": lambda p: p["creditos"][0].update(texto="AI footage"),
+            "$.plataformas.youtube.titulo": lambda p: p["plataformas"]["youtube"].update(titulo="AI fight"),
+            "$.plataformas.youtube.descricao": lambda p: p["plataformas"]["youtube"].update(descricao="AI. #DoubleCoverage"),
+            "$.plataformas.youtube.tags[0]": lambda p: p["plataformas"]["youtube"].update(tags=["AI"]),
+            "$.plataformas.instagram.legenda": lambda p: p["plataformas"].update(instagram={"legenda": "AI #DoubleCoverage"}),
+            "$.plataformas.tiktok.legenda": lambda p: p["plataformas"].update(tiktok={"legenda": "AI #DoubleCoverage"}),
+            "$.plataformas.x.texto": lambda p: p["plataformas"]["x"].update(texto="AI #DoubleCoverage"),
+        }
+        for caminho, mut in casos.items():
+            with self.subTest(caminho):
+                p = exemplo()
+                mut(p)
+                fs = [f for f in post.validate(p, POLICY) if f["codigo"] == "menciona_ia"]
+                self.assertIn(caminho, [f["caminho"] for f in fs])
+
+    def test_shannon_na_campanha_shannon_nao_e_erro(self):
+        p = exemplo()
+        p["titulo"] = "Claude Shannon and the bit"
+        self.assertNotIn("menciona_ia", codigos(post.validate(p, POLICY)))
+
+
+class IdiomaCjk(unittest.TestCase):
+    def test_cjk_em_todas_as_formas_e_erro(self):
+        for txt in ("ｶﾀｶﾅ", "㐀", "한국어", "。", "、", "・", "あ", "カ", "中", "ᄀ"):
+            with self.subTest(txt):
+                fs = compliance.english_findings("t", "Boxing " + txt)
+                self.assertIn(("ERRO", "japones"), [(f["nivel"], f["codigo"]) for f in fs])
+
+    def test_acento_combinante_e_visto_e_so_aviso(self):
+        fs = compliance.english_findings("t", "Café fight")
+        self.assertEqual([(f["nivel"], f["codigo"]) for f in fs], [("AVISO", "nao_ingles")])
+
+    def test_ascii_e_largura_cheia_latina_nao_sao_cjk(self):
+        self.assertEqual([f["codigo"] for f in compliance.english_findings("t", "Boxing Ａ fight")], ["nao_ingles"])
+
+
+class LimitesDePlataforma(unittest.TestCase):
+    def _p(self, mut):
+        p = exemplo()
+        mut(p)
+        return post.validate(p, POLICY)
+
+    def test_x_peso_emoji_url_e_ascii(self):
+        self.assertEqual(post.x_peso("abc"), 3)
+        self.assertEqual(post.x_peso("\U0001F94A"), 2)
+        self.assertEqual(post.x_peso("café"), 4)
+        self.assertEqual(post.x_peso("https://example.com/" + "a" * 200), 23)
+        self.assertEqual(post.x_peso("go https://a.co/x and http://b.co"), 3 + 23 + 5 + 23)
+        self.assertEqual(post.x_peso("中文"), 4)
+
+    def test_x_280_conta_peso_nao_caracteres(self):
+        base = "#DoubleCoverage "                                  # 16
+        ok = self._p(lambda p: p["plataformas"]["x"].update(texto=base + "\U0001F94A" * 132))        # 16 + 264 = 280
+        self.assertNotIn("x_280", codigos(ok))
+        ruim = self._p(lambda p: p["plataformas"]["x"].update(texto=base + "\U0001F94A" * 133))      # 282
+        self.assertIn("x_280", codigos(ruim))
+
+    def test_x_280_url_longa_vale_23(self):
+        txt = "#DoubleCoverage https://example.com/" + "a" * 100 + " " + "b" * 240            # 400+ caracteres, peso 16+23+1+240 = 280
+        self.assertNotIn("x_280", codigos(self._p(lambda p: p["plataformas"]["x"].update(texto=txt))))
+        self.assertIn("x_280", codigos(self._p(lambda p: p["plataformas"]["x"].update(texto=txt + "b"))))
+
+    def test_x_fallback_para_legenda_curta_tambem_pesa(self):
+        def mut(p):
+            del p["plataformas"]["x"]
+            p["legenda_curta"] = "#DoubleCoverage " + "\U0001F94A" * 140
+        self.assertIn("x_280", codigos(self._p(mut)))
+
+    def test_tags_yt_borda_de_500_com_separador_e_aspas(self):
+        def com(tags):
+            return lambda p: p.update(tags_yt=tags)
+        sem_espaco = ["a" * 100] * 4 + ["a" * 92]                  # ", " => 492 + 8 = 500
+        self.assertNotIn("tags_yt_500", codigos(self._p(com(sem_espaco))))
+        self.assertIn("tags_yt_500", codigos(self._p(com(["a" * 100] * 4 + ["a" * 93]))))     # 501 (com "," seria 497: mata M20)
+        # com espaço: cada tag ganha 2 (aspas do YouTube)
+        com_espaco = ["a b" * 33 + "a"] * 4                          # 100 chars cada, 4 tags: 400 + 6 + 8 = 414
+        self.assertEqual(post.tags_len(com_espaco), 414)
+        self.assertNotIn("tags_yt_500", codigos(self._p(com(com_espaco))))
+        self.assertEqual(post.tags_len(["a b"] * 5), 5 * 3 + 4 * 2 + 5 * 2)
+        # só as aspas estouram: 5 x 98 + 4 x 2 = 498 sem aspas, 508 com
+        aspas = ["ab " * 32 + "ab"] * 5
+        self.assertEqual(len(", ".join(aspas)), 498)
+        self.assertIn("tags_yt_500", codigos(self._p(com(aspas))))
+
+    def test_seed_poda_tags_pela_mesma_conta(self):
+        spec = {**spec_c08(), "keywords": ["word " + ("k%02d" % i) * 8 for i in range(25)]}
+        p = post.seed(spec, POLICY, words=[], creditos=[], base={"versao": "e", "clip_json": "clip.json", "clip_json_sha1": "0" * 40},
+                      agora=AGORA, recipe={})
+        self.assertLessEqual(post.tags_len(p["tags_yt"]), 500)
+        self.assertEqual(codigos(self._p(lambda q: q.update(tags_yt=p["tags_yt"]))).count("tags_yt_500"), 0)
+
+    def test_hashtags_ig_nao_conta_hash_de_url_nem_csharp(self):
+        def mut(p):
+            p["plataformas"]["instagram"] = {"legenda": "#DoubleCoverage C# " + "https://x.com/#a " * 40 + "a#b &#39;"}
+        self.assertNotIn("hashtags_ig_30", codigos(self._p(mut)))
+        def mut2(p):
+            p["plataformas"]["instagram"] = {"legenda": "#DoubleCoverage " + " ".join(f"#t{i}" for i in range(30))}
+        self.assertIn("hashtags_ig_30", codigos(self._p(mut2)))
+        def mut3(p):
+            p["plataformas"]["instagram"] = {"legenda": "#DoubleCoverage " + " ".join(f"#t{i}" for i in range(29))}
+        self.assertNotIn("hashtags_ig_30", codigos(self._p(mut3)))                       # 30 exatos passam
+
+    def test_youtube_nao_aceita_angulares(self):
+        fs = self._p(lambda p: p.update(titulo="A > B fight"))
+        self.assertEqual([f["caminho"] for f in fs if f["codigo"] == "yt_caractere_proibido"], ["$.titulo"])
+        fs = self._p(lambda p: p.update(descricao_yt=p["descricao_yt"] + " <b>"))
+        self.assertEqual([f["caminho"] for f in fs if f["codigo"] == "yt_caractere_proibido"], ["$.descricao_yt"])
+        fs = self._p(lambda p: p["plataformas"]["youtube"].update(titulo="a<b"))
+        self.assertEqual([f["caminho"] for f in fs if f["codigo"] == "yt_caractere_proibido"], ["$.plataformas.youtube.titulo"])
+        self.assertNotIn("yt_caractere_proibido", codigos(self._p(lambda p: p["plataformas"]["x"].update(texto="#DoubleCoverage a > b"))))
+
+    def test_capa_nan_e_inf_sao_erro(self):
+        for v in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(v):
+                p = exemplo()
+                p["capa"]["t_s"] = v
+                self.assertIn("schema_valor", codigos(validar.validate_post(p)))
+        self.assertEqual(validar.validate_post(exemplo()), [])
+
+
+class CasaLegenda(unittest.TestCase):
+    def _av(self, mut):
+        p = exemplo()
+        mut(p)
+        return [f for f in post.validate(p, POLICY) if f["codigo"] == "casa_legenda"]
+
+    def test_limite_de_150_sem_hashtags(self):
+        """Mata M2 (150->1000)."""
+        self.assertEqual(self._av(lambda p: p.update(legenda_curta="a" * 150 + " #DoubleCoverage")), [])
+        fs = self._av(lambda p: p.update(legenda_curta="a" * 151 + " #DoubleCoverage"))
+        self.assertEqual([(f["nivel"], f["caminho"]) for f in fs], [("AVISO", "$.legenda_curta")])
+
+    def test_hashtags_nao_contam(self):
+        """Mata M9 (casa_legenda sem tirar hashtags)."""
+        self.assertEqual(self._av(lambda p: p.update(legenda_curta="a" * 100 + " " + " ".join(f"#tag{i}" for i in range(20)) + " #DoubleCoverage")), [])
+
+    def test_override_do_instagram_tambem(self):
+        fs = self._av(lambda p: p["plataformas"].update(instagram={"legenda": "b" * 200 + " #DoubleCoverage"}))
+        self.assertEqual([f["caminho"] for f in fs], ["$.plataformas.instagram.legenda"])
+
+
+class EscopoDasRegras(unittest.TestCase):
+    """Mutações do revisor M8/M11/M12: overrides valem, crédito vai na descrição EFETIVA, visibilidade vem do JSON."""
+
+    def test_credito_procurado_na_descricao_efetiva(self):
+        p = exemplo()
+        p["plataformas"]["youtube"]["descricao"] = "Sem credito #DoubleCoverage"
+        self.assertIn("credito_ausente", codigos(post.validate(p, POLICY)))                 # a base tem; o que vai ao ar não
+        q = exemplo()
+        cr = q["creditos"][0]["texto"]
+        q["descricao_yt"] = "Sem credito #DoubleCoverage"
+        q["plataformas"]["youtube"]["descricao"] = f"Com credito {cr} #DoubleCoverage"
+        self.assertNotIn("credito_ausente", codigos(post.validate(q, POLICY)))              # a base não tem; o que vai ao ar sim
+
+    def test_visibilidade_do_json_vai_ao_md(self):
+        for v in ("public", "unlisted", "private"):
+            p = exemplo()
+            p["plataformas"]["youtube"]["visibilidade"] = v
+            self.assertIn(f"\nVisibilidade: {v}\n", post.render_md(p))
+        p = exemplo()
+        p["plataformas"] = {}
+        self.assertIn("\nVisibilidade: private\n", post.render_md(p))
+
+    def test_ia_e_marca_em_override_de_plataforma(self):
+        """Mata M8 (_textos ignora overrides): override do TikTok com marca e IA é achado; a base limpa não esconde."""
+        p = exemplo()
+        p["plataformas"]["tiktok"] = {"legenda": "Nike AI #DoubleCoverage"}
+        fs = post.validate(p, POLICY)
+        self.assertIn(("$.plataformas.tiktok.legenda", "menciona_ia"), [(f["caminho"], f["codigo"]) for f in fs])
+        self.assertIn(("$.plataformas.tiktok.legenda", "marca_bloqueada"), [(f["caminho"], f["codigo"]) for f in fs])
+
+    def test_marca_nao_diferencia_caixa(self):
+        """Mata M4 (regex de marca sem re.I)."""
+        p = exemplo()
+        p["titulo"] = "NIKE fight"
+        self.assertIn("marca_bloqueada", codigos(post.validate(p, POLICY)))
 
 
 class NaoTemChamadorDeProducao(unittest.TestCase):

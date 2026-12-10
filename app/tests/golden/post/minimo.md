@@ -1,4 +1,4 @@
-<!-- GERADO de _fontes/post.json (post/1) · json_sha1=4f02827482d60c6323e0dcd8a19d49778553ec81 · corpo_sha1=2026a01c4d026d92586b1e15748a13631f46dbc4 · NÃO EDITE: edite _fontes/post.json e rode `clippia post-build --campaign x-camp --clip C01` -->
+<!-- GERADO de _fontes/post.json (post/1) · json_sha1=5af0e2ffc367a4b3a57e1a81c8fbdcb2fe082599 · corpo_sha1=2026a01c4d026d92586b1e15748a13631f46dbc4 · NÃO EDITE: edite _fontes/post.json e rode `clippia post-build --campaign x-camp --clip C01` -->
 # C01 · Minimal clip
 
 Origem: render em 2026-12-09T10:00:00 · escrito para `_fontes/clip.json` (texto_sha1 22222222)

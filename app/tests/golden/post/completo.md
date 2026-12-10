@@ -1,7 +1,7 @@
-<!-- GERADO de _fontes/post.json (post/1) · json_sha1=25b0b29cbf83db71182f44263d887f4386e275b5 · corpo_sha1=d1bf8c7ae934de7dbf847a4b7fc5a63fb1853cf8 · NÃO EDITE: edite _fontes/post.json e rode `clippia post-build --campaign david-benavidez --clip C08` -->
+<!-- GERADO de _fontes/post.json (post/1) · json_sha1=2eb98e9130a197189c6d5a361482b2b545faf246 · corpo_sha1=208ff032a072824d9b76d633b3d6d149fda12ab1 · NÃO EDITE: edite _fontes/post.json e rode `clippia post-build --campaign david-benavidez --clip C08` -->
 # C08 · David Benavidez Fat Kid Wild Card Knockout Story
 
-Origem: ia (nvidia/nemotron-3.5-lightning:free, creator_v2) em 2026-12-09T19:45:02 · escrito para `_fontes/e/clip.json` (texto_sha1 ad720bed)
+Origem: ia (nvidia/nemotron-3.5-lightning:free, creator_v2) em 2026-12-09T19:45:02 · escrito para `_fontes/e/clip.json` (texto_sha1 e6648adb)
 
 ## YouTube Shorts
 Título (48/100):
@@ -20,7 +20,7 @@ Credits: Example Channel — Sparring footage (https://www.youtube.com/watch?v=E
 
 #DoubleCoverage #boxing #Benavidez #WildCard #underdog
 ```
-Tags (84/500):
+Tags (94/500):
 ```
 David Benavidez, Wild Card gym, Freddie Roach, boxing story, Double Coverage podcast
 ```
