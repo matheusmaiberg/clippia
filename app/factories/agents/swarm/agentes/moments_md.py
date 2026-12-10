@@ -9,6 +9,7 @@ from pathlib import Path
 
 from core.contracts import HOOK_MAX_S, HOOK_TOL_S, make_moments_doc, validate_moments_doc
 
+from . import medidas
 from .common import Ctx
 
 VERSION = "1"
@@ -46,6 +47,8 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
     for ep, d in docs.items():
         ms += [{**m, "_ep": ep, "flags": m.get("flags") or {}} for m in d["moments"].get("moments") or []]
     ms.sort(key=_chave)                                          # sort estável
+    med = [n for n in medidas.REGISTRO if any((m["flags"].get("medidas") or {}).get(n) for m in ms)]   # uma coluna por medida presente; sem medidas = colunas de sempre
+    colunas = COLUNAS[:-1] + tuple(med) + COLUNAS[-1:]
     sem_nota = sum(1 for m in ms if m["flags"].get("nota") is None)
     removidos = sum(int((d.get("nota_metrics") or {}).get("removidos") or 0) for d in docs.values())
     lacunas = [(ep, x) for ep, d in docs.items() for x in ((d.get("pool") or {}).get("lacunas_sem_ia") or [])]
@@ -65,14 +68,17 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
                      f"Corrigir: `clippia transcribe --campaign {campanha} --episode {ep} --repair-gaps`")
     ids = ",".join(dict.fromkeys(m["id"] for m in ms[:2])) or "mXXX"
     L.append(f"Renderizar: `clippia swarm make --campaign {campanha} --ids {ids} --render` (receita simple-plus; o plano de B-roll sai em _fontes/<v>/broll.md)")
-    L += ["", "| " + " | ".join(COLUNAS) + " |", "|" + "---|" * len(COLUNAS)]
+    if med:
+        L.append(f"Medidas do código ({', '.join(med)}): só informação, não alteram a nota nem a ordem; limites são hipóteses (ver dimensionamento).")
+    L += ["", "| " + " | ".join(colunas) + " |", "|" + "---|" * len(colunas)]
     for i, m in enumerate(ms, 1):
         f = m["flags"]
         nota = f.get("nota")
         dur = float(m["end"]) - float(m["start"])
         L.append("| " + " | ".join([str(i), _cel(m["id"]), SEM if nota is None else f"{nota:g}", _cel(m["_ep"]), mmss(m["start"]), mmss(m["end"]),
                                       f"{dur:.0f} s", _cel(m.get("title") or m.get("hook")), _cel(f.get("motivo")),
-                                      _cel("; ".join(f.get("riscos") or [])), _cel(f.get("origem"))]) + " |")
+                                      _cel("; ".join(f.get("riscos") or []))]
+                                     + [_cel(medidas.resumos(f.get("medidas")).get(n)) for n in med] + [_cel(f.get("origem"))]) + " |")
     if lacunas:
         L += ["", "## Lacunas"]
         for ep, x in lacunas:
@@ -135,11 +141,14 @@ def run(ctx: Ctx) -> dict:
     t0 = time.perf_counter()
     nota = ctx.inputs["nota"]
     moments = []
+    por_medida = (ctx.inputs.get("medidas") or {}).get("por_momento") or {}
     for rank, cd in enumerate(nota["candidates"], 1):               # todos, na ordem da nota (nulos no fim); o usuário escolhe os ids depois
         m = dict(cd["moment"])
         m.update(id=cd["id"], rank=rank, score=round((cd["nota"] if cd.get("nota") is not None else 0.0) / 10, 4))
         m["flags"] = {"nota": cd.get("nota"), "motivo": cd.get("motivo"), "sem_nota_ia": bool(cd.get("sem_nota_ia")), "origem": cd.get("origem"),
                       "riscos": [r["code"] for r in cd["risks"]], "retencao": (cd.get("retention") or {}).get("score"), "gancho": (m.get("flags") or {}).get("gancho")}
+        if por_medida.get(cd["id"]):
+            m["flags"]["medidas"] = por_medida[cd["id"]]
         moments.append(m)
     method = {"name": "swarm", "version": "4", "executor": "swarm", "prompt_sha1": None,
               "params": {"t_min": ctx.params["t_min"], "nota_model": nota.get("model")}}

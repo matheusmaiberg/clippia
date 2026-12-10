@@ -7,7 +7,7 @@ from __future__ import annotations
 from core import compliance
 
 from .. import dimensionamento
-from . import episode_map, evidence
+from . import episode_map, evidence, medidas
 from .common import RISK_CODES, Ctx, played, script_lines
 
 VERSION = "4"
@@ -73,6 +73,8 @@ def candidate_text(ctx: Ctx, c: dict) -> str:
          f"retenção {r.get('score', '?')} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
          f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
          f"origem do momento: {m.get('reason', '')}"]
+    if c.get("medidas"):                                      # só quando a fase `medidas` rodou: uma linha genérica, o resumo de cada medida presente
+        L.insert(2, "medidas: " + " | ".join(f"{n}: {t}" for n, t in medidas.resumos(c["medidas"]).items()))
     pg = c.get("pregate") or {}
     if pg.get("acoes"):
         L.append("o pré-portão de código JÁ consertou: " + "; ".join(f"{a['achado']}: {a['acao']}" for a in pg["acoes"]))
@@ -134,10 +136,12 @@ def run(ctx: Ctx) -> dict:
     if fin is None:
         raise SystemExit("nota: fase pool não encontrada nas entradas")
     cands = list(fin.get("candidates") or [])
+    por_medida = (ctx.inputs.get("medidas") or {}).get("por_momento") or {}          # sem a fase (ou medidas: []) = tudo como antes
+    cands_prompt = [dict(c, medidas=por_medida[c["id"]]) if c["id"] in por_medida else c for c in cands]
     head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"
     cr_code = {c["id"]: list(c.get("code_risks") or code_risks(c["moment"], ctx.idx)) for c in cands}
     dim = dimensionamento.of(ctx.params)
-    batches = _chunks(cands, dimensionamento.lote_nota(dim))
+    batches = _chunks(cands_prompt, dimensionamento.lote_nota(dim))
     _check_budget(ctx, len(batches))
 
     def lote(bi: int) -> tuple[dict, str | None, str | None]:
@@ -145,7 +149,8 @@ def run(ctx: Ctx) -> dict:
         ids = [c["id"] for c in batch]
         try:
             res = ctx.ask("critic_cold_viewer", "nota", head + "\n# Momentos\n\n" + "\n\n".join(candidate_text(ctx, c) for c in batch) + "\n",
-                          _validate_reviews, models=ctx.ranked("critic_cold_viewer"), task=f"nota_lote{bi + 1}")
+                          _validate_reviews, models=ctx.ranked("critic_cold_viewer"), task=f"nota_lote{bi + 1}",
+                          MEDIDAS=medidas.frase_nota({x["id"]: x["medidas"] for x in batch if x.get("medidas")}))
         except BudgetExceeded:
             raise
         except Exception as e:                                           # lote que falha não remove ninguém: nota null + sem_nota_ia
@@ -153,7 +158,7 @@ def run(ctx: Ctx) -> dict:
         return {x["id"]: x for x in res.data["reviews"] if isinstance(x, dict) and x.get("id") in ids}, res.model, None
 
     with ThreadPoolExecutor(max_workers=dim["concorrencia"]) as ex:
-        resp = [f.result() for f in [ex.submit(lote, bi) for bi in range(len(batches))]]
+        resp = [f.result() for f in [clog.submit(ex, lote, bi) for bi in range(len(batches))]]
     reviews: dict[str, dict] = {}
     modelos: list[str] = []
     falhas: list[dict] = []

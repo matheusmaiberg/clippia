@@ -649,7 +649,8 @@ def register(sub) -> None:
     sp_run.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
     sp_run.add_argument("--set", dest="set_", action="append", default=[], metavar="CHAVE=VALOR",
                         help="dimensionamento sem mexer em código (repetível): fichas_min, fichas_max, janela_min_s, janela_max_s, sobreposicao_s, lote_nota, concorrencia, "
-                             "max_momentos_prompt, capitulos_min, capitulos_max, max_tokens.<capacidade> (ex.: --set lote_nota=5 --set max_tokens.episode_fichas=1800)")
+                             "max_momentos_prompt, capitulos_min, capitulos_max, max_tokens.<capacidade>, medidas (loop | nenhuma), loop_abre_max_s, loop_vao_min_s, loop_vao_max_s "
+                             "(ex.: --set lote_nota=5 --set max_tokens.episode_fichas=1800 --set loop_vao_max_s=30)")
     sp_run.add_argument("--estimar", action="store_true", help="ZERO rede: imprime nº de chamadas e tokens estimados (entrada/saída) por fase para a configuração atual e sai (dimensiona o --session-limit)")
     sp_run.add_argument("--fresh", action="store_true", help="com --new: namespace novo de cache (ns-<run>) para medir custo real; nada é apagado")
     sp_run.add_argument("--ignore-transcript-health", action="store_true",

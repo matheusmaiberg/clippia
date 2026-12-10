@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextvars
 import json
 import re
+import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime
@@ -28,6 +29,7 @@ from .atomicio import append_jsonl, write_text
 _SECRETO_CHAVE = re.compile(r"(?i)api[_-]?key|token|secret|password|senha|authorization|credential")
 _SECRETO_TEXTO = re.compile(r"(?i)\b(api[_-]?key|token|secret|password|senha|authorization|credential)\s*[:=]\s*(?:bearer\s+)?\S+")
 _current: contextvars.ContextVar["Logger | None"] = contextvars.ContextVar("clippia_logger", default=None)
+_fase: contextvars.ContextVar[str] = contextvars.ContextVar("clippia_fase", default="")
 
 
 class Logger:
@@ -35,9 +37,15 @@ class Logger:
         self.cmd, self.path, self.echo = cmd, Path(path), echo
         self.t0 = time.perf_counter()
         self.n = 0
+        self._lock = threading.RLock()                       # as chamadas LLM rodam em threads: contagem e escrita não podem se misturar
+        self.llm: dict[tuple[str, str], dict] = {}           # (fase, modelo) -> acumulado das chamadas LLM (resumo no FIM)
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def event(self, level: str, msg: str, *, echo: bool | None = None, **ctx: Any) -> None:
+        with self._lock:
+            self._event(level, msg, echo=echo, **ctx)
+
+    def _event(self, level: str, msg: str, *, echo: bool | None = None, **ctx: Any) -> None:
         self.n += 1
         def redact(s: str) -> str:
             return _SECRETO_TEXTO.sub(lambda m: m.group(1) + "=***", s)
@@ -46,7 +54,7 @@ class Logger:
         for k, v in ctx.items():
             if v is None:
                 continue
-            if _SECRETO_CHAVE.search(k):
+            if _SECRETO_CHAVE.search(k) and not k.endswith("_tokens"):          # contadores (prompt_tokens...) não são segredo
                 seguros[k] = "***"
             elif isinstance(v, str):
                 seguros[k] = redact(v)
@@ -80,8 +88,43 @@ class Logger:
     def metric(self, nome: str, valor: Any, **ctx: Any) -> None:
         self.event("METRICA", nome, valor=valor, **ctx)
 
+    def llm_call(self, *, model: str, prompt_id: str, latency_s: float, cache_hit: bool = False, tentativa: int = 1, usage: dict | None = None,
+                 requisicoes: int = 0, erro: str = "", timeout: bool = False) -> None:
+        """UM evento por chamada LLM (sucesso, cache ou falha) com tokens separados; acumula por (fase, modelo) para o resumo do FIM."""
+        u = usage or {}
+        pt, ct, tt = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0), int(u.get("total_tokens") or 0)
+        fase = _fase.get()
+        campos = dict(fase=fase or None, model=model, prompt_id=prompt_id, prompt_tokens=pt, completion_tokens=ct, total_tokens=tt or pt + ct,
+                      latency_s=round(float(latency_s), 3), cache_hit=bool(cache_hit), tentativa=int(tentativa), requisicoes=int(requisicoes))
+        with self._lock:
+            a = self.llm.setdefault((fase, model), {"chamadas": 0, "cache_hits": 0, "erros": 0, "timeouts": 0, "requisicoes": 0,
+                                                    "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "latency_s": 0.0})
+            a["chamadas"] += 1
+            a["cache_hits"] += bool(cache_hit)
+            a["erros"] += bool(erro)
+            a["timeouts"] += bool(timeout)
+            a["requisicoes"] += int(requisicoes)
+            a["prompt_tokens"] += pt
+            a["completion_tokens"] += ct
+            a["total_tokens"] += tt or pt + ct
+            a["latency_s"] = round(a["latency_s"] + float(latency_s), 3)
+            if erro:
+                self._event("ERROR", "llm_call falhou", erro=erro[:300], timeout=bool(timeout), **campos)
+            else:
+                self._event("METRICA", "llm_call", valor=tt or pt + ct, **campos)
+
+    def resumo_llm(self) -> list[dict]:
+        return [{"fase": f or "-", "model": m, **v} for (f, m), v in sorted(self.llm.items())]
+
     def finish(self, status: str, **ctx: Any) -> None:
         # sem eventos anteriores, o FIM é só o fechamento silencioso do comando (mantém o stdout limpo)
+        rows = self.resumo_llm()
+        for r in rows:
+            self.event("INFO", f"llm resumo {r['fase']} / {r['model']}", **{k: v for k, v in r.items() if k not in ("fase", "model")}, fase=r["fase"], model=r["model"])
+        if rows:
+            ctx = {"llm_chamadas": sum(r["chamadas"] for r in rows), "llm_cache_hits": sum(r["cache_hits"] for r in rows), "llm_erros": sum(r["erros"] for r in rows),
+                   "llm_prompt_tokens": sum(r["prompt_tokens"] for r in rows), "llm_completion_tokens": sum(r["completion_tokens"] for r in rows),
+                   "llm_total_tokens": sum(r["total_tokens"] for r in rows), **ctx}
         self.event("FIM", f"{self.cmd}: {status}", echo=self.n > 1, status=status, eventos=self.n,
                    wall_s=round(time.perf_counter() - self.t0, 3), **ctx)
 
@@ -114,6 +157,27 @@ def _eventos(lg: Logger) -> list[dict]:
 
 def current() -> Logger | None:
     return _current.get()
+
+
+@contextmanager
+def fase(nome: str):
+    """Marca a fase em curso: as chamadas LLM feitas dentro (inclusive nas threads criadas por `submit`) entram no resumo por fase/modelo."""
+    token = _fase.set(nome)
+    try:
+        yield
+    finally:
+        _fase.reset(token)
+
+
+def submit(ex, fn, *args, **kwargs):
+    """`ex.submit` que leva o contexto do logger (ContextVar) para a thread: sem isto, o log das chamadas em paralelo se perde.
+    Uma cópia do contexto POR chamada (um mesmo contexto não pode ser entrado por duas threads ao mesmo tempo)."""
+    return ex.submit(contextvars.copy_context().run, fn, *args, **kwargs)
+
+
+def llm_call(**kw: Any) -> None:
+    if lg := current():
+        lg.llm_call(**kw)
 
 
 def step(msg: str, **ctx: Any) -> None:

@@ -1,0 +1,351 @@
+"""Medidas desacopladas (PRD swarm-simplificacao rev. 7) e a medida `loop`: unidades sintéticas, golden no replay do Benavidez,
+"sem medidas = saída idêntica" (nota e moments.md), `--set` dos limites e `--estimar`. ZERO rede."""
+from __future__ import annotations
+
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(APP))
+
+from core import prompt_store  # noqa: E402
+from core.atomicio import read_json  # noqa: E402
+from core.contracts import Unit, UnitIndex  # noqa: E402
+from factories.agents.models import router  # noqa: E402
+from factories.agents.swarm import dimensionamento as dm, replay, runner  # noqa: E402
+from factories.agents.swarm.agentes import evidence, medidas, moments_md, nota  # noqa: E402
+from factories.agents.swarm.agentes.common import Ctx, script_lines  # noqa: E402
+from factories.agents.swarm.agentes.medidas import loop  # noqa: E402
+from tests.test_swarm_e2e import _grafo, rodar_grafo  # noqa: E402
+from tests.test_swarm_moments_md import _m  # noqa: E402
+from tests.test_swarm_nota import TransporteNota, _pool_doc  # noqa: E402
+from tests.test_swarm_pool import MODELO  # noqa: E402
+
+Q = "So why did he walk away from it?"          # pergunta
+FILL = "He kept on doing the same old routine for years."
+PAY = "Turns out he was completely broke at the time."
+
+
+def idx_de(unid: list[tuple[float, str]]) -> UnitIndex:
+    """Unidades sintéticas contíguas: [(duração, texto)] -> u0000, u0001..."""
+    t, us = 0.0, []
+    for i, (d, txt) in enumerate(unid):
+        us.append(Unit(uid=f"u{i:04d}", w0=i * 10, w1=i * 10 + 9, start=t, end=t + d, text=txt))
+        t += d
+    return UnitIndex(us)
+
+
+def parte(role, a, b=None, **kw):
+    return {"role": role, "u_start": f"u{a:04d}", "u_end": f"u{(a if b is None else b):04d}", **kw}
+
+
+def momento(partes):
+    return {"u_start": partes[0]["u_start"], "u_end": partes[-1]["u_end"], "parts": partes}
+
+
+class LoopSintetico(unittest.TestCase):
+    def test_abre_cedo_fecha_dentro_do_vao(self):
+        idx = idx_de([(2.0, Q), (6.0, FILL), (6.0, FILL), (4.0, FILL), (4.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 4), parte("payoff", 5)]))
+        self.assertEqual((d["abre_s"], d["fecha_s"], d["vao_s"], d["tipo"]), (0.0, 22.0, 22.0, "pergunta"))
+        self.assertTrue(d["abre_ok"] and d["vao_ok"] and d["fecha_dentro"])
+        self.assertFalse(d["spoiler"] or d["aninhado"] or d["final_aberto"])
+        self.assertEqual(loop.resumo(d), "0s→22s pergunta")
+
+    def test_abre_tarde(self):
+        idx = idx_de([(3.0, "He walked into the room."), (4.0, FILL), (3.0, Q), (10.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 3), parte("payoff", 4)]))
+        self.assertEqual(d["abre_s"], 7.0)
+        self.assertFalse(d["abre_ok"])
+        self.assertIn("abre tarde", loop.resumo(d))
+
+    def test_vao_curto_e_vao_longo(self):
+        curto = loop.medir(idx_de([(2.0, Q), (2.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertEqual((curto["vao_s"], curto["vao_lado"], curto["vao_ok"]), (4.0, "curto", False))
+        self.assertIn("vão curto", loop.resumo(curto))
+        longo = loop.medir(idx_de([(2.0, Q), (30.0, FILL), (30.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1, 2), parte("payoff", 3)]))
+        self.assertEqual((longo["vao_lado"], longo["vao_ok"]), ("longo", False))
+        self.assertIn("vão longo", loop.resumo(longo))
+
+    def test_spoiler_gancho_igual_perto_ou_dentro_do_payoff(self):
+        base = [(3.0, "Filler zero here."), (4.0, "Filler one here."), (3.0, "Filler two here."), (3.0, "Filler three."), (3.0, "Filler four."), (3.0, "Filler five."),
+                (3.0, "Filler six."), (3.0, PAY), (3.0, "And that was it.")]
+        idx = idx_de(base)
+        # gancho = 1ª unidade do payoff (u7), cold open com `drop` na parte payoff
+        igual = loop.medir(idx, momento([parte("hook", 7), parte("setup", 0, 6), parte("payoff", 7, 8, drop=["u0007"])]))
+        self.assertTrue(igual["spoiler"])
+        # a <= 3 unidades do início do payoff
+        perto = loop.medir(idx, momento([parte("hook", 4), parte("setup", 0, 6, drop=["u0004"]), parte("payoff", 7, 8)]))
+        self.assertTrue(perto["spoiler"])
+        self.assertIn("SPOILER", loop.resumo(perto))
+        # gancho a 4 unidades: não é spoiler
+        longe = loop.medir(idx, momento([parte("hook", 3), parte("setup", 0, 6, drop=["u0003"]), parte("payoff", 7, 8)]))
+        self.assertFalse(longe["spoiler"])
+
+    def test_aninhado_pergunta_dentro_da_pergunta(self):
+        idx = idx_de([(2.0, Q), (6.0, FILL), (4.0, "And what did the coach say about that?"), (8.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 3), parte("payoff", 4)]))
+        self.assertTrue(d["aninhado"])
+        self.assertIn("aninhado", loop.resumo(d))
+
+    def test_sem_payoff_nem_fecho(self):
+        contiguo = loop.medir(idx_de([(3.0, Q), (10.0, FILL), (10.0, FILL)]), {"u_start": "u0000", "u_end": "u0002"})
+        self.assertEqual((contiguo["tipo"], contiguo["fecha_s"], contiguo["fecha_dentro"], contiguo["spoiler"]), ("pergunta", None, False, False))
+        self.assertIn("sem fecho", loop.resumo(contiguo))
+        plano = loop.medir(idx_de([(3.0, "He sat down."), (10.0, FILL)]), {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual((plano["tipo"], plano["abre_s"]), ("nenhum", None))
+        self.assertEqual(loop.resumo(plano), "sem abertura")
+
+    def test_marcadores_em_ingles_promessa_misterio_numero_conflito(self):
+        for txt, tipo in (("You won't believe what happened next.", "promessa"), ("The thing is, nobody knew why.", "promessa"),
+                          ("Nobody knew the real reason.", "misterio"), ("He made 50 million dollars.", "numero"), ("It was good, but he never came back.", "conflito")):
+            d = loop.medir(idx_de([(3.0, txt), (10.0, FILL)]), {"u_start": "u0000", "u_end": "u0001"})
+            self.assertEqual(d["tipo"], tipo, txt)
+
+    def test_final_aberto_e_informativo(self):
+        idx = idx_de([(2.0, Q), (10.0, FILL), (5.0, PAY), (4.0, "And you know what the next one was?")])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2, 3)]))
+        self.assertTrue(d["final_aberto"])
+        self.assertTrue(d["fecha_dentro"])
+
+    def test_limites_configuraveis(self):
+        idx = idx_de([(3.0, "He walked into the room."), (4.0, FILL), (3.0, Q), (10.0, FILL), (5.0, PAY)])
+        m = momento([parte("hook", 0), parte("setup", 1, 3), parte("payoff", 4)])
+        self.assertFalse(loop.medir(idx, m)["abre_ok"])
+        self.assertTrue(loop.medir(idx, m, {"loop_abre_max_s": 8.0})["abre_ok"])
+        self.assertEqual(loop.medir(idx, m, {"loop_vao_max_s": 10.0})["vao_lado"], "longo")
+
+
+GOLDEN_LOOP = {
+    "m101": "14s→26s promessa · abre tarde", "m697": "31s→? conflito · abre tarde · sem fecho",
+    "m782": "1s→57s misterio · SPOILER · vão longo · aninhado", "m174": "1s→21s pergunta · aninhado",
+    "m783": "0s→6s pergunta · SPOILER · vão curto · final aberto", "m370": "17s→49s pergunta · SPOILER · abre tarde · aninhado",
+    "m809": "10s→19s pergunta · SPOILER · abre tarde", "m426": "34s→41s conflito · abre tarde · vão curto",
+    "m389": "17s→29s numero · SPOILER · abre tarde", "m030": "8s→29s pergunta · abre tarde · aninhado",
+    "m413": "6s→28s pergunta · abre tarde", "m660": "9s→33s pergunta · abre tarde · aninhado", "m701": "0s→? pergunta · sem fecho",
+    "m129": "5s→32s pergunta · aninhado", "m522": "10s→18s conflito · abre tarde · vão curto", "m997": "0s→35s pergunta · aninhado",
+    "m667": "0s→? pergunta · sem fecho", "m064": "12s→? pergunta · abre tarde · sem fecho", "m699": "12s→? promessa · abre tarde · sem fecho",
+    "m708": "7s→? pergunta · abre tarde · sem fecho", "m096": "26s→? conflito · abre tarde · sem fecho",
+    "m752": "19s→? promessa · abre tarde · sem fecho · final aberto",
+}
+
+
+class FaseEGolden(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = replay.load()
+        cls.idx = UnitIndex.from_doc(cls.fx["units"])
+        cls.pool = _pool_doc()
+
+    def _ctx(self, td, params_extra=None, **inputs):
+        c = replay._campaign(Path(td), self.fx)
+        p = {**replay._params(runner.load_graph(), "nota", c), **(params_extra or {})}
+        return c, Ctx(c, self.idx, "replay", replay.EPISODE, None, replay._catalog({"llm": {("x", MODELO): 1}}), router.load_routing(), p, inputs=inputs)
+
+    def test_golden_loop_no_replay_do_benavidez(self):
+        got = {c["id"]: loop.resumo(loop.medir(self.idx, c["moment"])) for c in self.pool["candidates"]}
+        self.assertEqual(got, GOLDEN_LOOP)
+
+    def test_fase_roda_as_medidas_listadas_e_grava_por_id(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, ctx = self._ctx(td, pool=self.pool)
+            data = medidas.run(ctx)
+        self.assertEqual(data["medidas"], ["loop"])
+        self.assertEqual(set(data["por_momento"]), {c["id"] for c in self.pool["candidates"]})
+        self.assertEqual(data["_files"]["medidas.json"]["por_momento"], data["por_momento"])
+        self.assertEqual(data["limites"], {"loop_abre_max_s": 5.0, "loop_vao_min_s": 8.0, "loop_vao_max_s": 40.0})
+
+    def test_medidas_vazio_nao_mede_nada(self):
+        with tempfile.TemporaryDirectory() as td:
+            c = replay._campaign(Path(td), self.fx)
+            p = replay._params(runner.load_graph(), "nota", c)
+            p["dimensionamento"] = dm.resolve(p["dimensionamento"], {"medidas": "nenhuma"})
+            data = medidas.run(Ctx(c, self.idx, "replay", replay.EPISODE, None, {}, {}, p, inputs={"pool": self.pool}))
+        self.assertEqual((data["medidas"], data["por_momento"]), ([], {}))
+
+
+def _legado_candidate_text(ctx, c):
+    """Cópia CONGELADA de `nota.candidate_text` de antes das medidas: referência da prova byte a byte."""
+    m, idx = c["moment"], ctx.idx
+    r = c.get("retention") or {}
+    hk = (m.get("flags") or {}).get("gancho") or {}
+    L = [f"## {c['id']} | origem {c.get('origem', '-')} | categoria {m.get('category', '-')}",
+         f"medidas do código (não discuta segundos): duração {m.get('dur', m['end'] - m['start']):.0f}s | gancho {hk.get('hook_s', '?')}s{' (' + hk['aviso'] + ')' if hk.get('aviso') else ''} | "
+         f"retenção {r.get('score', '?')} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
+         f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
+         f"origem do momento: {m.get('reason', '')}"]
+    pg = c.get("pregate") or {}
+    if pg.get("acoes"):
+        L.append("o pré-portão de código JÁ consertou: " + "; ".join(f"{a['achado']}: {a['acao']}" for a in pg["acoes"]))
+    if pg.get("anotacoes"):
+        L.append("anotações do pré-portão (sem conserto automático; são INFORMAÇÃO): " + "; ".join(f"{a['code']}" + (f" em {a['uid']}" if a.get("uid") else "") + f" ({a['detalhe'][:80]})" for a in pg["anotacoes"]))
+    i = idx.pos[m["u_start"]]
+    L.append("contexto ANTERIOR à história (o espectador NÃO ouve):")
+    L += [f"  [{u.uid}] {u.text}" for u in idx.units[max(i - 3, 0):i]]
+    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags(idx, ctx.c, ctx.episode))]
+    return "\n".join(L)
+
+
+class Gravador(TransporteNota):
+    """TransporteNota que guarda system e user de cada chamada."""
+    def __init__(self):
+        super().__init__()
+        self.systems, self.users = [], []
+
+    def complete_chain(self, models, **kw):
+        self.systems.append(kw["system"])
+        self.users.append(kw["user"])
+        return super().complete_chain(models, **kw)
+
+
+class SemMedidasIdentico(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = replay.load()
+        cls.idx = UnitIndex.from_doc(cls.fx["units"])
+        cls.pool = _pool_doc()
+        cls.por = {c["id"]: {"loop": loop.medir(cls.idx, c["moment"])} for c in cls.pool["candidates"]}
+
+    def _nota(self, **extra):
+        cl = Gravador()
+        with tempfile.TemporaryDirectory() as td:
+            c = replay._campaign(Path(td), self.fx)
+            p = replay._params(runner.load_graph(), "nota", c)
+            ctx = Ctx(c, self.idx, "replay", replay.EPISODE, cl, replay._catalog({"llm": {("x", MODELO): 1}}), router.load_routing(), p,
+                      inputs={"episode_map": self.fx["episode_map"], "pool": self.pool, **extra})
+            legado = [_legado_candidate_text(ctx, cd) for cd in self.pool["candidates"]]
+            doc = nota.run(ctx)
+        return doc, cl, legado
+
+    def test_candidate_text_sem_medidas_e_byte_a_byte_o_de_antes(self):
+        _, _, legado = self._nota()
+        with tempfile.TemporaryDirectory() as td:
+            c = replay._campaign(Path(td), self.fx)
+            ctx = Ctx(c, self.idx, "replay", replay.EPISODE, None, {}, router.load_routing(), {})
+            novo = [nota.candidate_text(ctx, cd) for cd in self.pool["candidates"]]
+        self.assertEqual(novo, legado)
+
+    def test_nota_sem_a_fase_e_com_medidas_vazias_saem_identicas(self):
+        a, ca, _ = self._nota()
+        b, cb, _ = self._nota(medidas={"por_momento": {}})
+        for k in ("candidates", "metrics", "n_candidatos", "status"):
+            if k != "metrics":
+                self.assertEqual(a[k], b[k], k)
+        self.assertEqual((sorted(ca.systems), sorted(ca.users)), (sorted(cb.systems), sorted(cb.users)))      # lotes em paralelo: ordem de chegada varia
+        self.assertNotIn("{MEDIDAS}", ca.systems[0])
+        self.assertNotIn("spoiler", ca.systems[0].lower())
+
+    def test_com_medidas_uma_linha_por_momento_e_frase_na_ancora_sem_mudar_a_nota(self):
+        a, ca, _ = self._nota()
+        b, cb, _ = self._nota(medidas={"por_momento": self.por})
+        self.assertEqual([(x["id"], x["nota"]) for x in a["candidates"]], [(x["id"], x["nota"]) for x in b["candidates"]])     # nada reordena nem filtra
+        self.assertNotIn("medidas", b["candidates"][0])
+        linhas = [l for u in cb.users for l in u.splitlines() if l.startswith("medidas: ")]
+        self.assertEqual(len(linhas), len(self.pool["candidates"]))
+        self.assertTrue(all(l.startswith("medidas: loop: ") for l in linhas))
+        self.assertIn("gancho que já entrega a resposta (spoiler) = nota menor", cb.systems[0])
+        sem = [re.sub(r"^medidas: .*\n", "", u, flags=re.M) for u in cb.users]
+        self.assertEqual(sorted(sem), sorted(ca.users))                                  # a única diferença no user é a linha `medidas:` (lotes em paralelo: ordem varia)
+        self.assertEqual(cb.systems[0].replace(medidas.frase_nota({"x": {"loop": {}}}), ""), ca.systems[0])
+
+    def test_prompt_nota_declara_o_placeholder(self):
+        p = prompt_store.load("nota")
+        self.assertIn("{MEDIDAS}", p.text)
+        self.assertRegex(p.path.read_text(encoding="utf-8"), r"(?m)^inputs: .*\bMEDIDAS\b")
+
+    def _docs(self, com):
+        ms = [_m(1, 8, 10, 40), _m(2, 5, 50, 90)]
+        if com:
+            ms[0]["flags"]["medidas"] = {"loop": {**loop.medir(idx_de([(2.0, Q), (10.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)])), "spoiler": True}}
+        return {"ep1": {"moments": {"moments": ms}, "pool": None, "nota_metrics": {}, "model": "m", "health": None}}
+
+    def test_moments_md_sem_medidas_colunas_de_sempre(self):
+        md = moments_md.render(self._docs(False), "camp", {"ep1": "r1"})
+        cab = next(l for l in md.splitlines() if l.startswith("| # |"))
+        self.assertEqual(cab, "| " + " | ".join(moments_md.COLUNAS) + " |")
+        self.assertNotIn("Medidas do código", md)
+        for l in md.splitlines():
+            if re.match(r"^\| \d+ \|", l):
+                self.assertEqual(len(l.strip().strip("|").split("|")), len(moments_md.COLUNAS))
+
+    def test_moments_md_com_medidas_uma_coluna_por_medida(self):
+        md = moments_md.render(self._docs(True), "camp", {"ep1": "r1"})
+        cab = next(l for l in md.splitlines() if l.startswith("| # |"))
+        self.assertEqual([x.strip() for x in cab.strip("|").split("|")], list(moments_md.COLUNAS[:-1]) + ["loop", "origem"])
+        l1 = next(l for l in md.splitlines() if "| m001 |" in l)
+        l2 = next(l for l in md.splitlines() if "| m002 |" in l)
+        self.assertIn("0s→", l1)
+        self.assertIn("SPOILER", l1)
+        self.assertEqual([x.strip() for x in l2.strip("|").split("|")][-2], moments_md.SEM)        # momento sem a medida: traço
+        self.assertEqual([x.strip() for x in l1.strip("|").split("|")][1], "m001")                # ordem da nota intacta
+
+
+class FimAFim(unittest.TestCase):
+    @staticmethod
+    def _sem_gerado(md):
+        return "\n".join(l for l in md.splitlines() if not l.startswith(("Gerado:", "# Momentos")))        # data e nome da campanha temporária
+
+    def _rodar(self, graph=None, set_=None):
+        t = tempfile.TemporaryDirectory(prefix="medidas-e2e-")
+        self.addCleanup(t.cleanup)
+        c, run, res = rodar_grafo(Path(t.name), graph, set_)
+        self.assertIsNone(res["stopped"], res)
+        md = moments_md.caminho(c).read_text(encoding="utf-8").replace(c.name, "CAMP")
+        return c, run, md
+
+    def test_sem_a_fase_ou_com_medidas_nenhuma_o_run_sai_identico(self):
+        g = _grafo()
+        g["phases"] = [p for p in g["phases"] if p["id"] != "medidas"]
+        for p in g["phases"]:
+            p["inputs"] = [i for i in p.get("inputs", []) if i != "medidas"]
+        _, run_sem, md_sem = self._rodar(g)
+        _, run_vazio, md_vazio = self._rodar(set_={"medidas": "nenhuma"})
+        _, run_com, md_com = self._rodar()
+        self.assertFalse((run_sem / "medidas.json").exists())
+        self.assertEqual(read_json(run_vazio / "medidas.json")["por_momento"], {})
+        self.assertEqual(self._sem_gerado(md_sem), self._sem_gerado(md_vazio))
+        ids = lambda r: [m["id"] for m in read_json(r / "moments.json")["moments"]]       # noqa: E731
+        self.assertEqual(ids(run_sem), ids(run_vazio))
+        self.assertEqual(ids(run_sem), ids(run_com))                                       # as medidas não reordenam nada
+        self.assertIn("| loop |", md_com)
+        self.assertNotIn("| loop |", md_sem)
+        self.assertEqual(len([l for l in md_com.splitlines() if re.match(r"^\| \d+ \|", l)]), len(ids(run_com)))
+
+    def test_set_dos_limites_chega_ao_medidas_json(self):
+        _, run, _ = self._rodar(set_={"loop_abre_max_s": "2", "loop_vao_min_s": "5", "loop_vao_max_s": "30"})
+        self.assertEqual(read_json(run / "medidas.json")["limites"], {"loop_abre_max_s": 2.0, "loop_vao_min_s": 5.0, "loop_vao_max_s": 30.0})
+        self.assertEqual(read_json(run / "run.json")["dimensionamento"]["loop_vao_max_s"], 30.0)
+
+
+class SetEEstimar(unittest.TestCase):
+    def test_set_dos_limites_e_validacao(self):
+        d = dm.resolve(None, dm.parse_set(["loop_abre_max_s=3", "loop_vao_max_s=30,5", "medidas=nenhuma"]))
+        self.assertEqual((d["loop_abre_max_s"], d["loop_vao_max_s"], d["medidas"]), (3.0, 30.5, []))
+        self.assertEqual(dm.resolve(None, dm.parse_set(["medidas=loop"]))["medidas"], ["loop"])
+        for ruim in (["loop_vao_min_s=50"], ["loop_abre_max_s=abc"], ["loop_abre_max_s=0"], ["medidas=xpto"]):
+            with self.assertRaises(SystemExit, msg=ruim):
+                dm.resolve(None, dm.parse_set(ruim))
+
+    def test_defaults_sao_hipoteses_documentadas(self):
+        d = dm.resolve(None)
+        self.assertEqual((d["medidas"], d["loop_abre_max_s"], d["loop_vao_min_s"], d["loop_vao_max_s"]), (["loop"], 5.0, 8.0, 40.0))
+        self.assertIn("HIPÓTESE", Path(dm.__file__).read_text(encoding="utf-8"))
+
+    def test_estimar_nao_muda_a_contagem_de_chamadas(self):
+        fx = replay.load()
+        with tempfile.TemporaryDirectory(prefix="med-est-") as td:
+            c = replay._campaign(Path(td), fx)
+            idx = UnitIndex.from_doc(fx["units"])
+            g, r = runner.load_graph(), router.load_routing()
+            com = dm.estimate(c, idx, replay.EPISODE, g, r, 0.0)
+            sem = dm.estimate(c, idx, replay.EPISODE, g, r, 0.0, {"medidas": "nenhuma"})
+        self.assertEqual([(f["fase"], f["chamadas"]) for f in com["fases"]], [(f["fase"], f["chamadas"]) for f in sem["fases"]])
+        self.assertEqual(com["total"]["chamadas"], sem["total"]["chamadas"])
+        self.assertNotIn("medidas", [f["fase"] for f in com["fases"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -152,8 +152,11 @@ def find_run(c: Campaign, name: str | None = None, new: bool = False) -> Path:
     return existing
 
 
+ARQUIVO_FASE = {"moments": "moments_fase.json", "medidas": "medidas_fase.json"}      # `moments.json` (doc moments/1) e `medidas.json` são `_files` dos agentes: o wrapper da fase NÃO pode ocupar o mesmo caminho
+
+
 def _out(run: Path, pid: str) -> Path:
-    return run / f"{pid}.json"
+    return run / ARQUIVO_FASE.get(pid, f"{pid}.json")
 
 
 def read_phase(run: Path, pid: str) -> dict | None:
@@ -371,7 +374,8 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
             ctx = Ctx(c, idx, ures.key, episode, client, catalog, routing, dict(params),
                       inputs={k: v["data"] for k, v in ups.items()}, run_dir=run)
             s0, t0 = client.budget.session, time.perf_counter()
-            data = mod.run(ctx)
+            with clog.fase(pid):
+                data = mod.run(ctx)
             spent = client.budget.session - s0
             phase_duration = time.perf_counter() - t0
             ex = exec_summary(ctx.calls, spent, phase_duration)
@@ -395,6 +399,8 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
                   "models": ctx.models, "calls": ctx.calls, "requests": spent, "wall_s": round(phase_duration, 1),
                   "exec": ex, "prompt_sha1": prompts, "data": data}
             for fn, doc in files.items():
+                if run / fn == _out(run, pid):
+                    raise RuntimeError(f"fase {pid}: o arquivo extra {fn} colide com o arquivo da própria fase (use ARQUIVO_FASE)")
                 write_json(run / fn, doc, indent=1)
             write_json(_out(run, pid), ph, indent=1)
             spent_total += spent

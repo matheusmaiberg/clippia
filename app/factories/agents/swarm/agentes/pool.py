@@ -13,7 +13,7 @@ import time
 from datetime import datetime
 
 from core import atomicio
-from core.contracts import DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, make_moment, validate_moment
+from core.contracts import DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, make_moment, norm, part_indices, parts_duration, validate_moment
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -267,8 +267,105 @@ def _prepare_raws(ctx: Ctx, raws: list, stories: list[dict], words, names: list[
     return out
 
 
+def _reparar_gap(idx, r: dict, a: float, b: float) -> tuple[dict | None, list[str]]:
+    """Conserto POR CÓDIGO de um momento cru da lacuna, antes de validar (nada some por falha objetiva): unidade repetida entre partes -> `drop` na parte posterior;
+    unidade fora do pedaço [a, b] -> `drop` (contíguo: apara as pontas). -> (momento | None se não sobra unidade alguma, ações aplicadas)."""
+    acoes: list[str] = []
+    dentro = lambda k: idx.units[k].start >= a - 1e-6 and idx.units[k].end <= b + 1e-6    # noqa: E731
+    try:
+        if r.get("parts"):
+            vistos: set[int] = set()
+            novas = []
+            for p in r["parts"]:
+                ks = part_indices(idx, p)
+                rep = [k for k in ks if k in vistos]
+                fora = [k for k in ks if k not in vistos and not dentro(k)]
+                if rep:
+                    acoes.append(f"unidade repetida entre partes: {len(rep)} em {p.get('role')}")
+                if fora:
+                    acoes.append(f"{len(fora)} unidade(s) fora da faixa do capítulo em {p.get('role')}")
+                vistos |= set(ks)
+                if len(rep) + len(fora) == len(ks):
+                    continue                                                  # a parte inteira caiu
+                q = dict(p)
+                if rep or fora:
+                    q["drop"] = sorted(set(p.get("drop") or []) | {idx.units[k].uid for k in rep + fora}, key=lambda u: idx.pos[u])
+                novas.append(q)
+            return ({**r, "parts": novas} if novas else None), acoes
+        i, j = idx.span(r["u_start"], r["u_end"])
+        ks = [k for k in range(i, j + 1) if dentro(k)]
+        if not ks:
+            return None, acoes
+        if (ks[0], ks[-1]) != (i, j):
+            acoes.append("aparado à faixa do capítulo")
+        return {**r, "u_start": idx.units[ks[0]].uid, "u_end": idx.units[ks[-1]].uid}, acoes
+    except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+        return None, acoes
+
+
+def _montar_gap(idx, r: dict, stats: dict) -> dict | None:
+    """Momento cru -> momento do pool SEM validar duração/gancho (isso vira risco em `objective_risks`). None só sem unidade válida. Gancho falado longo demais: vira contíguo."""
+    try:
+        parts = r.get("parts")
+        hook_txt = str(r.get("hook") or "")
+        aviso = None
+        if parts:
+            ks = [k for p in parts for k in part_indices(idx, p)]
+            if not ks:
+                return None
+            if parts[0].get("role") == "hook" and parts_duration(idx, parts[:1]) > HOOK_MAX_S + HOOK_TOL_S:
+                parts, aviso = None, "gancho falado longo demais; momento contíguo"      # mesma saída das fichas (`_from_story`)
+            u_s, u_e = idx.units[min(ks)].uid, idx.units[max(ks)].uid
+        else:
+            u_s, u_e = r["u_start"], r["u_end"]
+            idx.span(u_s, u_e)
+        i, j = idx.span(u_s, u_e)
+        texto = " ".join(idx.units[k].text for k in (part_indices(idx, parts[0]) if parts else range(i, j + 1)))
+        if not hook_txt or aviso or norm(hook_txt) not in norm(texto):
+            hook_txt = (idx.units[part_indices(idx, parts[0])[0]] if parts else idx.units[i]).text.strip()
+        title = str(r.get("title", ""))
+        return make_moment(idx, "m000", 0, u_s, u_e, 0.0, hook_txt, str(r.get("reason", "")), str(r.get("category", "outro")),
+                           flags={"gancho": {"aviso": aviso}} if aviso else None, parts=parts, overlay=mllm._clean_overlay(r.get("overlay"), stats),
+                           title="" if mllm.CJK.search(title) else title[:90], sense_check=str(r.get("sense_check", "")))
+    except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+        return None
+
+
+def _ingest_gap(ctx: Ctx, raws: list, a: float, b: float, stories, words, names) -> tuple[list[dict], dict]:
+    """Falha objetiva de um momento de lacuna (unidade repetida, gancho longo, fora da faixa, duração) é CONSERTADA por código ou vira risco anotado; só momento sem unidade
+    válida alguma fica de fora. Momento que já passa na validação normal sai igual a antes."""
+    idx = ctx.idx
+    t_min = float(ctx.params.get("t_min", 0.0))
+    stats = {"overlay_invalido": 0, "reparados": 0, "anotados": 0, "sem_unidade": 0, "erros": []}
+    out: list[dict] = []
+    for r in raws:
+        if not isinstance(r, dict):
+            stats["sem_unidade"] += 1
+            stats["erros"].append("momento malformado (não é objeto)")
+            continue
+        rep, acoes = _reparar_gap(idx, dict(r), a, b)
+        if rep is None:
+            stats["sem_unidade"] += 1
+            stats["erros"].append("sem unidade válida dentro da faixa do capítulo")
+            continue
+        pr = _prepare_raws(ctx, [rep], stories, words, names)[0]
+        ms, st = mllm.ingest(idx, [pr], t_min=t_min, min_dur=DUR_MIN, max_dur=DUR_MAX, top=1, hook_max=HOOK_MAX_S + HOOK_TOL_S)
+        if ms and not acoes:
+            out.append(ms[0])
+            continue
+        m = ms[0] if ms else _montar_gap(idx, pr, stats)
+        if m is None:
+            stats["sem_unidade"] += 1
+            stats["erros"].append("sem unidade válida")
+            continue
+        stats["reparados" if ms else "anotados"] += 1
+        m["flags"] = {**(m.get("flags") or {}), "reparo_lacuna": acoes + ([] if ms else (st.get("erros") or [])[:2])}
+        out.append(m)
+    return out[:5], stats
+
+
 def _ask_gap(ctx: Ctx, gap: dict, a: float, b: float, texto: str, mp: dict, stories: list[dict], words, names: list[str]) -> tuple[list[dict], str | None]:
-    """1 chamada por pedaço. -> (momentos válidos, erro). BudgetExceeded sobe; qualquer outra falha vira anotação."""
+    """1 chamada por pedaço. -> (momentos, erro). BudgetExceeded sobe; qualquer outra falha vira anotação. Momento com falha objetiva entra na lista (consertado ou com risco)."""
     t_min = float(ctx.params.get("t_min", 0.0))
     brief = episode_map.brief({"chapters": [{"u_start": "", "u_end": "", "title": gap["title"] or "", "tone": "", "summary": ""}],
                                "people": mp.get("people") or [], "brands": mp.get("brands") or [], "tone": mp.get("tone") or "", "candidates": []})
@@ -277,15 +374,9 @@ def _ask_gap(ctx: Ctx, gap: dict, a: float, b: float, texto: str, mp: dict, stor
         res = ctx.ask("moments_window", "moment_finder", user, _check, T_MIN=f"{t_min:g}", CH_IDX=gap["ch_idx"] + 1,
                       CAP_START=f"{gap['start']:.0f}", CAP_END=f"{gap['end']:.0f}", WINDOW_START=f"{a:.0f}", WINDOW_END=f"{b:.0f}",
                       task=f"lacuna {gap['ch_id']} [{a:.0f}-{b:.0f}]")
-        raws = _prepare_raws(ctx, res.data.get("moments", []), stories, words, names)
-        moments, stats = mllm.ingest(ctx.idx, raws, t_min=t_min, min_dur=DUR_MIN, max_dur=DUR_MAX, top=5, hook_max=HOOK_MAX_S + HOOK_TOL_S)
-        dentro = []
-        for m in moments:                                    # só o que cabe no pedaço pedido
-            i, j = ctx.idx.span(m["u_start"], m["u_end"])
-            if ctx.idx.units[i].start >= a - 1e-6 and ctx.idx.units[j].end <= b + 1e-6:
-                dentro.append(m)
+        dentro, stats = _ingest_gap(ctx, res.data.get("moments", []), a, b, stories, words, names)
         if not dentro:
-            return [], f"nenhum momento válido na resposta ({'; '.join(stats.get('erros') or [])[:200] or 'fora da faixa'})"
+            return [], f"nenhum momento com unidade válida na resposta ({'; '.join(stats.get('erros') or [])[:200] or 'resposta vazia'})"
         return dentro, None
     except BudgetExceeded:
         raise
@@ -378,7 +469,7 @@ def run(ctx: Ctx) -> dict:
     novos: list[dict] = []
     if pedidos:
         with ThreadPoolExecutor(max_workers=dimensionamento.of(ctx.params)["concorrencia"]) as ex:
-            futs = [ex.submit(_ask_gap, ctx, g, a, b, texto, mp, stories, words, names) for g, a, b, texto in pedidos]
+            futs = [clog.submit(ex, _ask_gap, ctx, g, a, b, texto, mp, stories, words, names) for g, a, b, texto in pedidos]
             respostas = [f.result() for f in futs]
         for (g, a, b, _t), (moments, erro) in zip(pedidos, respostas):
             if erro:

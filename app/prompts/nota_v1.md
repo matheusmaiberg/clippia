@@ -2,7 +2,7 @@
 id: nota
 version: 1
 task: critic_cold_viewer
-inputs: PERFIL, CRITERIO_IMAGEM_NEGATIVA
+inputs: PERFIL, CRITERIO_IMAGEM_NEGATIVA, MEDIDAS
 output_schema: nota/1 {"reviews":[{"id","nota_viral","motivo","riscos":[{"code","detail"}]}]}
 ---
 # Tarefa: NOTA de um espectador frio (só nota, sem veredito)
@@ -16,7 +16,7 @@ Sua única tarefa é dar **uma nota de 0 a 10** a cada momento: **o quanto um es
 {DUR_RULE}
 
 ## Âncoras da nota
-- **9–10:** gancho que para o dedo nos 3 primeiros segundos, história concreta e completa, payoff que responde ao gancho, entendível sem contexto.
+- **9–10:** gancho que para o dedo nos 3 primeiros segundos, história concreta e completa, payoff que responde ao gancho, entendível sem contexto.{MEDIDAS}
 - **7–8:** bom arco, um defeito pequeno (gancho morno, payoff fraco, uma frase de enrolação).
 - **5–6:** dá para assistir, mas falta gancho, falta payoff ou exige conhecimento de fora.
 - **3–4:** enrolado, pouco claro, ou o gancho promete algo que o clipe não entrega.
