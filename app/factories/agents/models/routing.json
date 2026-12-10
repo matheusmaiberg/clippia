@@ -27,37 +27,6 @@
   }
  },
  "capabilities": {
-  "tool_calling": {
-   "req": {
-    "min_ctx": 8000,
-    "requires": [
-     "tools"
-    ]
-   },
-   "models": [
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "particle-ai/particle-1:free",
-    "google/gemma-4-31b-it:free"
-   ]
-  },
-  "json_structured": {
-   "req": {
-    "min_ctx": 8000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "particle-ai/particle-1:free",
-    "google/gemma-4-31b-it:free"
-   ]
-  },
   "smoke": {
    "req": {
     "min_ctx": 8000
@@ -100,25 +69,6 @@
    "ensemble": 1,
    "reasoning": {"budget": 4096}
   },
-  "moments_discover": {
-   "req": {
-    "min_ctx": 60000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "google/gemma-4-31b-it:free",
-    "particle-ai/particle-1:free"
-   ],
-   "temperature": 0.4,
-   "max_tokens": 6000,
-   "ensemble": 3,
-   "diverse_vendors": true,
-   "reasoning": "off"
-  },
   "broll_plan": {
    "req": {
     "min_ctx": 8000
@@ -151,22 +101,6 @@
    "ensemble": 1,
    "reasoning": "off"
   },
-  "taste_judge": {
-   "req": {
-    "min_ctx": 32000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "google/gemma-4-31b-it:free"
-   ],
-   "temperature": 0.1,
-   "max_tokens": 6000,
-   "ensemble": 1
-  },
   "critic_cold_viewer": {
    "req": {
     "min_ctx": 16000
@@ -186,152 +120,6 @@
    "exclude_scout_winner": true,
    "reasoning": {"budget": 2048}
   },
-  "moment_fixer": {
-   "req": {
-    "min_ctx": 32000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "particle-ai/particle-1:free"
-   ],
-   "temperature": 0.3,
-   "max_tokens": 10000,
-   "ensemble": 1
-  },
-  "hook_writer": {
-   "req": {
-    "min_ctx": 8000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "google/gemma-4-31b-it:free",
-    "baidu/ernie-5.5-flash-preview:free"
-   ],
-   "temperature": 0.8,
-   "max_tokens": 3000,
-   "ensemble": 1
-  },
-  "title_writer": {
-   "req": {
-    "min_ctx": 8000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "google/gemma-4-31b-it:free",
-    "baidu/ernie-5.5-flash-preview:free"
-   ],
-   "temperature": 0.8,
-   "max_tokens": 4000,
-   "ensemble": 1
-  },
-  "title_judge": {
-   "req": {
-    "min_ctx": 8000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "google/gemma-4-26b-a4b-it:free"
-   ],
-   "temperature": 0.1,
-   "max_tokens": 3000,
-   "ensemble": 1,
-   "exclude_same_as": "title_writer"
-  },
-  "cards_planner": {
-   "req": {
-    "min_ctx": 8000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "google/gemma-4-31b-it:free",
-    "particle-ai/particle-1:free"
-   ],
-   "temperature": 0.5,
-   "max_tokens": 6000,
-   "ensemble": 1
-  },
-  "broll_scout": {
-   "req": {
-    "min_ctx": 8000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "google/gemma-4-26b-a4b-it:free",
-    "baidu/ernie-5.5-flash-preview:free"
-   ],
-   "temperature": 0.3,
-   "max_tokens": 2000,
-   "ensemble": 1
-  },
-  "visual_planner": {
-   "req": {
-    "min_ctx": 16000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "particle-ai/particle-1:free"
-   ],
-   "temperature": 0.6,
-   "max_tokens": 24000,
-   "ensemble": 1,
-   "lab_only": true
-  },
-  "storyboard_review": {
-   "req": {
-    "min_ctx": 8000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "google/gemma-4-31b-it:free"
-   ],
-   "temperature": 0.2,
-   "max_tokens": 4000,
-   "ensemble": 1
-  },
-  "compliance_second_pass": {
-   "req": {
-    "min_ctx": 8000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "google/gemma-4-31b-it:free",
-    "baidu/ernie-5.5-flash-preview:free"
-   ],
-   "temperature": 0.0,
-   "max_tokens": 6000,
-   "ensemble": 1
-  },
   "vision_check": {
    "req": {
     "min_ctx": 16000,
@@ -350,24 +138,6 @@
    "flag": "--allow-vision",
    "evidencia": "2026-11-30: swarm-visual no C14 b: gemma-4-31b respondeu HTTP 429 (provedor) apos 4 tentativas (4 requisicoes gastas) e nemotron-3.5-super-vl respondeu a 1a (1 requisicao). 1 amostra; ordem trocada para nemotron-vl primeiro, a revisar com mais dados."
   },
-  "json_repair": {
-   "req": {
-    "min_ctx": 16000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "particle-ai/particle-1:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "recursive/flint-v1.0:free",
-    "liquid/lfm-3-1.7b:free"
-   ],
-   "temperature": 0.0,
-   "max_tokens": 16000,
-   "ensemble": 1
-  },
   "creator": {
    "req": {
     "min_ctx": 32000
@@ -382,23 +152,6 @@
    ],
    "temperature": 0.6,
    "max_tokens": 6000,
-   "ensemble": 1,
-   "reasoning": "off"
-  },
-  "rules_review": {
-   "req": {
-    "min_ctx": 32000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "google/gemma-4-31b-it:free",
-    "baidu/ernie-5.5-flash-preview:free"
-   ],
-   "temperature": 0.1,
-   "max_tokens": 4000,
    "ensemble": 1,
    "reasoning": "off"
   },

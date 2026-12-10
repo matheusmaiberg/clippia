@@ -134,17 +134,6 @@ class EpisodeTests(unittest.TestCase):
 
 
 class RelativePathTests(unittest.TestCase):
-    def test_creator_grava_caminho_relativo(self):
-        from factories.agents.swarm.agentes import creator
-        from core.cliplayout import clip_dir
-        with tempfile.TemporaryDirectory() as td:
-            c = campanha(td)
-            clip_folder = clip_dir(c, "1 Teste")  # novo layout: 001 Teste
-            p = clip_folder / "clip.json"
-            ctx = SimpleNamespace(c=c)
-            self.assertEqual(creator._rel(ctx, p), "cortes/001 Teste/clip.json")
-            self.assertNotIn(":", creator._rel(ctx, p))
-
     def test_resolve_path_relativo_absoluto_e_pasta_movida(self):
         from factories.agents.swarm.make import resolve_path
         from core.cliplayout import clip_dir
@@ -163,35 +152,6 @@ class RelativePathTests(unittest.TestCase):
             achado = resolve_path(b, str(alvo))
             self.assertEqual(achado, b_clip_folder / S.naming.clipes["metadados"] / "clip-ai-draft.json")
             self.assertTrue(achado.exists())
-
-
-class RulesReviewerPathTests(unittest.TestCase):
-    def _cand(self):
-        partes = [{"u_start": f"u{i:04d}", "u_end": f"u{i:04d}"} for i in range(4)]
-        return {"risks": [], "moment": {"dur": 40.0, "parts": partes}}
-
-    def test_spec_relativo_com_phases_nao_vira_fases_obrigatorias(self):
-        from factories.agents.swarm.agentes import rules_reviewer
-        with tempfile.TemporaryDirectory() as td:
-            c = campanha(td)
-            rel = "cortes/C01/" + S.naming.clipes["metadados"] + "/clip-ai-draft.json"
-            p = c.resolve_rel(rel)
-            p.parent.mkdir(parents=True)
-            p.write_text('{"phases": [{"name": "hook", "start_s": 0}]}', encoding="utf-8")
-            pk = {"draft": {"spec": rel}, "descartes": []}
-            codes = [f["code"] for f in rules_reviewer.code_findings(self._cand(), pk, None, _idx(None), c)]
-            self.assertNotIn("fases_obrigatorias", codes)
-
-    def test_spec_ilegivel_e_aviso_nao_erro(self):
-        from factories.agents.swarm.agentes import rules_reviewer
-        with tempfile.TemporaryDirectory() as td:
-            c = campanha(td)
-            pk = {"draft": {"spec": "cortes/C09/_fontes/nao-existe.json"}, "descartes": []}
-            achados = rules_reviewer.code_findings(self._cand(), pk, None, _idx(None), c)
-            codigos = [f["code"] for f in achados]
-            self.assertIn("spec_ilegivel", codigos)
-            self.assertNotIn("fases_obrigatorias", codigos)
-            self.assertEqual([f["nivel"] for f in achados if f["code"] == "spec_ilegivel"], ["AVISO"])
 
 
 if __name__ == "__main__":

@@ -155,10 +155,6 @@ def clean_keywords(raw, ev: set[str]) -> tuple[list[str], list[dict]]:
     return keep, drop
 
 
-def keywords_csv(kws: list[str]) -> str:
-    return ", ".join(kws)
-
-
 # ---------------------------------------------------------------- descrição do YouTube
 def clean_ytdesc(raw, cfg: dict, hashtags: list[str], keywords: list[str]) -> tuple[str, list[dict], list[str]]:
     """-> (descrição final, descartes, avisos). A URL do episódio é a ÚNICA permitida; o código garante a linha de crédito e as hashtags no fim."""

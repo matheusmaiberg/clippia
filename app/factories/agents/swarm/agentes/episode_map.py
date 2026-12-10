@@ -1,9 +1,6 @@
-"""Agente episode_map v3: o episódio INTEIRO numa chamada (capacidade `episode_map` do roteador) -> mapa + FICHAS de história.
-
-Saída (episode_map/3): chapters, people, brands, tone, candidates (SEMPRE).
-`stories` (fichas: narrador, referentes, contexto que falta, ganchos por ID, payoff, riscos) é OPCIONAL — controlado por parâmetro `with_stories` (padrão: False).
-O código CONFERE o mapa sem LLM: IDs existentes/dentro da faixa; nome de cada pessoa aparece na unidade `first_uid` (senão corrige ou zera); `narrator` x câmera ativa (`speakers.py`); ganchos faltantes são preenchidos pelo código. O mapa é o contexto FIXO de todas as tarefas seguintes (`brief`).
-REQ-EPM-01: Output minimalista por padrão; stories só se pedido.
+"""Agente episode_map v3: o episódio INTEIRO numa chamada (capacidade `episode_map`) -> mapa + FICHAS de história. Saída (episode_map/3): chapters, people, brands, tone, candidates (SEMPRE);
+`stories` (fichas: narrador, referentes, ganchos por ID, payoff, riscos) só com o parâmetro `with_stories`. O código CONFERE o mapa sem LLM: IDs existentes/dentro da faixa; nome de cada pessoa na unidade `first_uid`;
+`narrator` x câmera ativa (`speakers.py`); ganchos faltantes preenchidos pelo código. O mapa é o contexto FIXO das tarefas seguintes (`brief`).
 """
 from __future__ import annotations
 

@@ -1,12 +1,5 @@
-"""Métricas do funil do swarm (`swarm_metrics/1`, PRD §6) — 0 requisição.
-
-Lê as fases já gravadas em `runs/<run>/` (episode_map, moment_finder, critic, fit,
-compliance_check, creator, rules_reviewer) e as unidades/capítulos do episódio. Nada aqui
-chama LLM ou renderiza: serve para comparar versões do funil e travar números no golden.
-
-Cobertura temporal = união dos intervalos dos candidatos ÷ duração do episódio (mesma conta de
-EVIDENCIAS §E3). Diversidade D = 0,4·H_cap + 0,2·pessoas + 0,2·tipos_gancho + 0,2·faixas_dur
-(PRD §6.3); `exec` lê `swarm_phase/2` quando existir e marca "desconhecido" nos runs antigos.
+"""Métricas do funil do swarm (`swarm_metrics/1`) — 0 requisição. Lê as fases gravadas em `runs/<run>/` (episode_map, pool, nota) e as unidades/capítulos do episódio.
+Cobertura = união dos intervalos dos momentos ÷ duração do episódio. Diversidade D = 0,4·H_cap + 0,2·pessoas + 0,2·tipos_gancho + 0,2·faixas_dur; `exec` lê `swarm_phase/2` e marca "desconhecido" nos runs antigos.
 """
 from __future__ import annotations
 
@@ -18,7 +11,7 @@ from pathlib import Path
 from core.atomicio import read_json
 from core.schemas import SCHEMA_SWARM_METRICS
 
-PHASES = ("episode_map", "pool", "candidate_pool", "moment_finder", "critic", "fit", "compliance_check", "creator", "rules_reviewer")
+PHASES = ("episode_map", "pool", "nota")
 HOOK_TYPES = ("numero", "confissao", "conflito", "pergunta", "humor", "reviravolta")
 
 
@@ -110,9 +103,8 @@ def compute(run_dir: Path, idx, chapters: list[dict], gold: dict | None = None) 
     run = Path(run_dir)
     ph = {pid: _phase(run, pid) for pid in PHASES}
     docs = {pid: _phase_doc(run, pid) for pid in PHASES}
-    mf = ph.get("pool") or ph.get("candidate_pool") or ph.get("moment_finder")
-    crit = ph["critic"]
-    clusters = (mf or {}).get("candidates") or (mf or {}).get("clusters") or []
+    mf, nt = ph["pool"], ph["nota"]
+    clusters = (mf or {}).get("candidates") or []
     intervals = [(float(c["moment"]["start"]), float(c["moment"]["end"])) for c in clusters]
     merged = _merge(intervals)
     total_s = max([float(idx.units[-1].end) if len(idx) else 0.0] + [float(ch["end"]) for ch in chapters])
@@ -164,36 +156,20 @@ def compute(run_dir: Path, idx, chapters: list[dict], gold: dict | None = None) 
                   "talvez": len(maybe), "talvez_achados": achados_m, "recall_ponderado": round((achados + 0.5 * achados_m) / (len(pos) + 0.5 * len(maybe)), 3) if pos or maybe else None}
 
     mmetrics = (mf or {}).get("metrics") or {}
-    votes = Counter(int(c.get("votes") or 0) for c in clusters)
+    nmetrics = (nt or {}).get("metrics") or {}
     speech_s = sum(float(u.dur) for u in idx.units)
-    only_heuristic = sum(1 for c in clusters if not c.get("votes") and not (c["moment"].get("title") or c["moment"].get("overlay")))
-    cverdicts = Counter(x["verdict"] for x in (crit or {}).get("candidates") or [])
-    risks = Counter(r["code"] for x in (crit or {}).get("candidates") or [] for r in x.get("risks") or [])
-    code_risks = Counter(str(r if isinstance(r, str) else r.get("code")) for x in (crit or {}).get("candidates") or []
-                         for r in (x.get("code_risks") if x.get("code_risks") is not None
-                                   else [r for r in x.get("risks") or [] if r.get("source") == "codigo"]))
-    creator = ph["creator"] or {}
+    code_risks = Counter(str(r if isinstance(r, str) else r.get("code")) for x in clusters for r in x.get("code_risks") or [])
 
     return {
         "schema": SCHEMA_SWARM_METRICS, "run": run.name, "episode_units_sha1": units_sha1,
         "funnel": {
             "episode_map": {"candidates": len(mp.get("candidates") or []), "stories": len(mp.get("stories") or [])},
-            "moment_finder": {"recebidos": mmetrics.get("votos_recebidos"), "validos": mmetrics.get("votos_validos"),
-                              "pct_validos": mmetrics.get("pct_validos"),
-                              "removidos": mmetrics.get("removidos"), "janelas_falhas": mmetrics.get("janelas_falhas"), "descartes": mmetrics.get("descartes") or {},
-                              "clusters": len(clusters), "votes": {str(k): v for k, v in sorted(votes.items())},
-                              "speech_s": round(speech_s, 1), "per_10min": round(len(clusters) / (speech_s / 600.0), 2) if speech_s else 0.0,
-                              "only_heuristic": only_heuristic,
-                              "pct_only_heuristic": round(only_heuristic / len(clusters), 3) if clusters else 0.0,
-                              "pregate": {k: v for k, v in ((mf or {}).get("pregate") or {}).items() if k in ("limpos", "consertados", "anotados")},
-                              "durs": sorted(round(d, 1) for d in durs)},
-            "critic": {"candidates": len((crit or {}).get("candidates") or []), "verdicts": {k: cverdicts.get(k, 0) for k in ("aprovado", "ajustar", "rejeitado")},
-                       "adjust_struct": sum(1 for x in (crit or {}).get("candidates") or [] if x.get("adjust_struct")),
-                       "code_risks": dict(code_risks), "risks": dict(risks), "regra_dura": (crit or {}).get("regra_dura")},
-            "fit": {"n_entrada": (ph["fit"] or {}).get("n_entrada"), "n_saida": (ph["fit"] or {}).get("n_saida")},
-            "compliance_check": {"n_candidatos": (ph["compliance_check"] or {}).get("n_candidatos")},
-            "creator": {"n_candidatos": creator.get("n_candidatos"), "n_pacotes_completos": creator.get("n_pacotes_completos"), "n_rascunhos_ok": creator.get("n_rascunhos_ok")},
-            "rules_reviewer": {"n": len((ph["rules_reviewer"] or {}).get("reviews") or []), "regra_dura": (ph["rules_reviewer"] or {}).get("regra_dura")},
+            "pool": {"gerados": mmetrics.get("gerados"), "listados": mmetrics.get("listados", len(clusters)), "fundidos": mmetrics.get("fundidos"), "removidos": mmetrics.get("removidos"),
+                     "por_origem": mmetrics.get("por_origem") or {}, "lacunas": mmetrics.get("lacunas"), "janelas_falhas": mmetrics.get("janelas_falhas"),
+                     "capitulos_cobertos": mmetrics.get("capitulos_cobertos"), "capitulos_total": mmetrics.get("capitulos_total"), "code_risks": dict(code_risks),
+                     "speech_s": round(speech_s, 1), "per_10min": round(len(clusters) / (speech_s / 600.0), 2) if speech_s else 0.0, "durs": sorted(round(d, 1) for d in durs)},
+            "nota": {"listados": nmetrics.get("listados"), "com_nota": nmetrics.get("com_nota"), "sem_nota_ia": nmetrics.get("sem_nota_ia"), "lotes": nmetrics.get("lotes"),
+                     "removidos": nmetrics.get("removidos")},
         },
         "coverage": {"total_s": round(total_s, 1), "union_s": round(union_s, 1), "pct_union": round(union_s / total_s, 3) if total_s else 0.0,
                      "sum_durations_s": sum(round(d) for d in durs), "merged": [[round(a, 1), round(b, 1)] for a, b in merged],
@@ -209,19 +185,14 @@ def compute(run_dir: Path, idx, chapters: list[dict], gold: dict | None = None) 
 
 def report_md(doc: dict) -> str:
     f, cov, div = doc["funnel"], doc["coverage"], doc["diversity"]
-    m = f.get("candidate_pool") or f.get("moment_finder") or {}
-    c = f["critic"]
-    pct = f"{m['pct_validos']:.1%}" if m.get("pct_validos") is not None else "-"
+    m, n = f["pool"], f["nota"]
     L = [f"# Métricas do swarm ({doc['run']})", "",
-         f"- candidatos: {m['clusters']} ({m['per_10min']}/10 min de fala) | votos válidos {m['validos']}/{m['recebidos']} ({pct}) | votos por cluster: {m['votes']}",
-         f"- só-heurística sem pacote LLM: {m['only_heuristic']} ({m['pct_only_heuristic']:.1%})",
-         f"- descartes do finder: {', '.join(f'{k}={v}' for k, v in sorted(m['descartes'].items())) or '-'}",
-         f"- pré-portão: limpo {m['pregate'].get('limpos', 0)} / consertado {m['pregate'].get('consertados', 0)} / anotado {m['pregate'].get('anotados', 0)}",
-         f"- critic: {c['candidates']} ({c['verdicts']['aprovado']} aprovado, {c['verdicts']['ajustar']} ajustar, {c['verdicts']['rejeitado']} rejeitado) | adjust_struct {c['adjust_struct']} | riscos de código {c['code_risks']}",
-         f"- fit: {f['fit']['n_entrada']} -> {f['fit']['n_saida']} | creator: {f['creator']['n_pacotes_completos']} pacotes, {f['creator']['n_rascunhos_ok']} rascunhos",
+         f"- momentos listados: {m['listados']} de {m['gerados']} gerados ({m['fundidos']} fundidos, {m['removidos']} removidos) | {m['per_10min']}/10 min de fala",
+         f"- origem: {', '.join(f'{k} {v}' for k, v in sorted(m['por_origem'].items())) or '-'} | lacunas {m['lacunas']} (sem resposta {m['janelas_falhas']}) | riscos de código: {', '.join(f'{k}={v}' for k, v in sorted(m['code_risks'].items())) or '-'}",
+         f"- nota: {n['com_nota']} com nota, {n['sem_nota_ia']} sem nota, {n['lotes']} lote(s), {n['removidos']} removidos",
          "", f"## Cobertura",
-         f"- união dos candidatos {cov['union_s']:.0f} s = **{cov['pct_union']:.1%}** do episódio ({cov['total_s']:.0f} s); soma das durações tocadas {cov['sum_durations_s']:.0f} s",
-         f"- capítulos com candidato: **{cov['chapters_with_candidate']}/{cov['chapters_total']}**; com ≥25 s de fala: {cov['chapters_useful_with_candidate']}/{cov['chapters_useful']}",
+         f"- união dos momentos {cov['union_s']:.0f} s = **{cov['pct_union']:.1%}** do episódio ({cov['total_s']:.0f} s); soma das durações {cov['sum_durations_s']:.0f} s",
+         f"- capítulos com momento: **{cov['chapters_with_candidate']}/{cov['chapters_total']}**; com ≥25 s de fala: {cov['chapters_useful_with_candidate']}/{cov['chapters_useful']}",
          "", f"## Diversidade D = **{div['D']:.2f}** (H_cap {div['H_cap']:.2f}, pessoas {div['people']}, tipos {div['hook_types_n']}, faixas de duração ok {div['dur_bands_ok']}/3)", ""]
     if doc.get("recall"):
         r = doc["recall"]

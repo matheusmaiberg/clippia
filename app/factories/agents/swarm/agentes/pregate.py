@@ -1,19 +1,9 @@
-"""PRÉ-PORTÃO de código (0 requisição), logo depois da votação e ANTES do crítico: o que o código já sabe detectar não precisa gastar crítico/árbitro nem chegar
-ao `rules_reviewer` só para ser bloqueado (caso Briggs: 6 de 6 pacotes bloqueados por pronome ou logo; Caleb: link/CTA do host dentro do payoff).
-
-Detecta, no roteiro TOCADO de cada candidato:
-  pronome_sem_dono      he/him/she/her nos primeiros ~12 s sem pessoa nomeada antes (fala, texto de tela ou nomes do mapa; vale para qualquer campanha)
-  referente_ambiguo     as regras do pré-voo (`edit/preflight`) com o registro de pessoas
-  abertura_host_cta     fala de abertura do host ("welcome back", "my guest today"), pedido de inscrição/link/cupom (CTA)
-  patrocinio            marca de patrocínio (motor heurístico + pré-voo)
-  logo_no_quadro        (só se a campanha define `logo_boxes` em cameras/cameras.json) câmera com logo dentro da janela da receita `split`
-  apresentador_ausente  (só se campanha.json `exige_apresentador`) o apresentador (p.ex. CALEB) fala em < `apresentador_min_share` das unidades com falante conhecido (ANOTAÇÃO)
-  anuncio_inteiro       >= 50% das unidades tocadas são patrocínio (descarta: objetivo)
-e CONSERTA o que der, registrando cada ação: trocar o gancho por opção da ficha (`hook_options` das fichas que o clipe toca), cortar unidades iniciais, cortar a
-unidade ofensora (`drop` do motor de edição), pôr o nome da pessoa no texto de tela (overlay) quando o pronome é da ficha. Depois reajusta a duração (`fit`).
-REGRA DO USUÁRIO (2026-12-01): a SELEÇÃO não filtra por risco. O que não tem conserto vira ANOTAÇÃO de risco (`pregate.anotacoes`: código, unidade, correção sugerida) que segue
-até o critic.gate.md; o usuário decide. Só descarta falha OBJETIVA: toca faixa excluída/antes do t_min (exclusoes.json) ou o clipe inteiro é anúncio. `imagem_negativa` não é checada aqui.
-Cada campanha é independente: nenhuma lista de nomes ou câmera do Briggs mora aqui.
+"""PRÉ-PORTÃO de código (0 requisição): detecta no roteiro TOCADO de cada candidato o que o código já sabe ver e CONSERTA o que der (registrando cada ação).
+Detecta: pronome_sem_dono (he/she nos primeiros ~12 s sem pessoa nomeada), referente_ambiguo (regras do pré-voo), abertura_host_cta, patrocinio, logo_no_quadro (só com `logo_boxes` na campanha),
+apresentador_ausente (só com `exige_apresentador`; anotação) e anuncio_inteiro (>= 50 % patrocínio).
+Conserta: troca o gancho por opção da ficha, corta unidades iniciais ou a ofensora (`drop`), põe o nome da pessoa no overlay; depois reajusta a duração (`fit`).
+REGRA DO USUÁRIO (2026-12-01): a SELEÇÃO não filtra por risco; o que não tem conserto vira ANOTAÇÃO (`pregate.anotacoes`) e o usuário decide. Só descarta falha OBJETIVA (faixa excluída/antes do t_min, anúncio inteiro).
+Cada campanha é independente: nenhuma lista de nomes ou câmera de outra campanha mora aqui.
 """
 from __future__ import annotations
 
@@ -327,43 +317,3 @@ def _sugestao(f: dict) -> str:
             "abertura_host_cta": "cortar a fala do host/CTA " + ", ".join(f.get("uids", [])[:3]), "patrocinio": "cortar o trecho de patrocínio " + ", ".join(f.get("uids", [])[:3]),
             "logo_no_quadro": "cortar as unidades " + ", ".join(f.get("uids", [])[:3]) + " ou usar outra câmera/receita", "apresentador_ausente": "conferir se o apresentador precisa aparecer"
             }.get(f["code"], "conferir no portão")
-
-
-def apply_adjust(g: Gate, m: dict, adj: dict) -> tuple[dict, dict]:
-    """Ajuste ESTRUTURADO do árbitro (critic/3: `adjust_struct`): {trocar_gancho_por: uID, cortar_inicio: [uID], cortar_fim: [uID]}; só IDs de unidades do clipe/da ficha,
-    nunca fala nova. -> (momento, relatório). Passo inválido é ignorado e registrado."""
-    rep, cur = {"aplicados": [], "ignorados": []}, m
-    if adj.get("trocar_gancho_por"):
-        n = g.swap_hook(cur, adj["trocar_gancho_por"])
-        if n is not None:
-            cur = n
-            rep["aplicados"].append(f"gancho -> {adj['trocar_gancho_por']}")
-        else:
-            rep["ignorados"].append(f"gancho {adj['trocar_gancho_por']} inválido")
-    for key in ("cortar_inicio", "cortar_fim"):
-        us = [u for u in adj.get(key) or [] if isinstance(u, str)]
-        if us:
-            n = g.drop_units(cur, us)
-            if n is not None:
-                cur = n
-                rep["aplicados"].append(f"{key}: {', '.join(us)}")
-            else:
-                rep["ignorados"].append(f"{key}: {', '.join(us)} não pôde ser cortado")
-    return cur, rep
-
-
-def parse_adjust(raw, idx, m: dict, alts: list[str]) -> dict:
-    """Valida o `ajuste` do árbitro: IDs existentes; trocar_gancho_por só entre as opções da ficha; cortes só de unidades tocadas (não do gancho)."""
-    if not isinstance(raw, dict):
-        return {}
-    ks = {idx.units[k].uid for k in played(idx, m)}
-    hk = {idx.units[k].uid for k in part_indices(idx, m["parts"][0])} if m.get("parts") and m["parts"][0].get("role") == "hook" else set()
-    out = {}
-    g = raw.get("trocar_gancho_por")
-    if isinstance(g, str) and g in alts:
-        out["trocar_gancho_por"] = g
-    for key in ("cortar_inicio", "cortar_fim"):
-        us = [u for u in raw.get(key) or [] if isinstance(u, str) and u in ks and u not in hk]
-        if us:
-            out[key] = us[:4]
-    return out

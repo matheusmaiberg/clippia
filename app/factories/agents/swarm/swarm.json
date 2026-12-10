@@ -1,6 +1,6 @@
 {
  "schema": "swarm/1",
- "nota": "Grafo de fases do swarm v4 (so nota, sem portao humano). fase -> agente (modulo em agentes/) -> capacidade do roteador -> entradas (fases anteriores; 'units' e implicita). Uma fase so roda se as entradas existem; `optional: true` so roda com `swarm-run --with <fase>` (fit, compliance_check, creator, rules_reviewer, visual_check, interludes rodam so para os ids que o usuario escolheu). O swarm run termina em `moments` (moments.json com todos os momentos em ordem de nota).",
+ "nota": "Grafo de fases do swarm v4 (so nota, sem portao humano). fase -> agente (modulo em agentes/) -> capacidade do roteador -> entradas (fases anteriores; 'units' e implicita). Uma fase so roda se as entradas existem; `optional: true` so roda com `swarm run --with <fase>` (hoje nenhuma). O swarm run termina em `moments` (moments.json com todos os momentos em ordem de nota). Clipes (`swarm make --ids`, `post`, `visual-plan`, `interludes`, `visual`) sao comandos, nao fases.",
  "params": {
   "t_min": 0.0,
   "nota_batch": 10,
@@ -31,8 +31,7 @@
    "stretch_to": 58.0,
    "gap_max_s": 1.5,
    "stretch": true
-  },
-  "drafts": 3
+  }
  },
  "phases": [
   {
@@ -69,74 +68,6 @@
     "pool",
     "nota"
    ]
-  },
-  {
-   "id": "fit",
-   "agent": "fit",
-   "capability": null,
-   "inputs": [
-    "episode_map",
-    "nota"
-   ],
-   "optional": true
-  },
-  {
-   "id": "compliance_check",
-   "agent": "compliance_check",
-   "capability": null,
-   "inputs": [
-    "episode_map",
-    "fit",
-    "pool"
-   ],
-   "optional": true
-  },
-  {
-   "id": "creator",
-   "agent": "creator",
-   "capability": "creator",
-   "inputs": [
-    "episode_map",
-    "fit",
-    "compliance_check"
-   ],
-   "optional": true
-  },
-  {
-   "id": "rules_reviewer",
-   "agent": "rules_reviewer",
-   "capability": "rules_review",
-   "inputs": [
-    "episode_map",
-    "fit",
-    "compliance_check",
-    "creator"
-   ],
-   "optional": true
-  },
-  {
-   "id": "visual_check",
-   "agent": "visual_check",
-   "capability": "vision_check",
-   "inputs": [
-    "creator",
-    "compliance_check"
-   ],
-   "optional": true
-  },
-  {
-   "id": "interludes",
-   "agent": "interlude_designer",
-   "capability": "interlude_plan",
-   "inputs": [
-    "creator"
-   ],
-   "optional": true,
-   "params": {
-    "candidates": 3,
-    "new_types": 3,
-    "max_clips": 1
-   }
   }
  ]
 }

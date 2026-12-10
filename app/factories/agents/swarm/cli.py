@@ -1,21 +1,11 @@
-"""Comandos da factory swarm: swarm-run, swarm-status, swarm-approve (orquestrador de fases do swarm de IA, OpenRouter free + NVIDIA direto).
-
-  clippia swarm-run [--provider openrouter|nvidia] [--until FASE] [--new] [--session-limit N]   # roda o grafo
-  clippia swarm-status
-  clippia swarm-approve   # DEPRECADO: o portão saiu; escolha ids em documentos/moments.md e rode `swarm make --ids`
-  clippia swarm-visual --video <mp4> [--frames 10]     # conferência VISUAL (quadros JPEG, modelo com visão); 1 requisição
-  clippia swarm-benchmark                                # mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs
-  clippia swarm-visual-plan --campaign C --clip C24 [--candidates 3]   # plano visual do nível avançado (visual_planner) -> <campanha>/cortes/C24/<metadados>/clip-adv-swarm.json + .md
-  clippia swarm-interludes --campaign C --clip C24 [--candidates 3] [--new-types 3] [--render]   # interlúdios com tipos NOVOS criados por IA (interlude-template/1) -> clip-i-swarm.json + interludes_swarm.json
-  clippia swarm-make --campaign C --ids m101,m203 [--episode E] [--render]   # simple-plus: clip.json + _fontes/<v>/broll.md (1 req/clipe) -> pré-voo -> [render -> score]; resumo em runs/<run>/RESULTADO.md
-  clippia swarm-make --campaign C --clips C24,C25 [--recipe R] [--render] [--visual]   # clipes existentes: visual_planner -> pré-voo -> render -> score -> visão
-  clippia swarm-doctor --campaign C                    # valida chaves, campanha, episódios, budget, modelos (0 requisição)
-Sem portão humano: `swarm run` termina na nota (pool -> nota -> moments.json). Os ids escolhidos (`swarm make --ids`) viram clip.json simple-plus + plano de B-roll por código (sem creator); `swarm-run --with visual_check` inclui a visão (opcional).
+"""Comandos da factory swarm: `clippia swarm <run|status|approve|visual|replay|metrics|visual-plan|interludes|make|post|doctor>` (NVIDIA direto; OpenRouter só `:free`).
+  swarm run [--provider nvidia|openrouter] [--until FASE] [--new] [--episode E|all]   # pool -> nota -> moments.json + documentos/moments.md (sem portão)
+  swarm make --ids m101,m203 [--episode E] [--render]   # simple-plus: clip.json + _fontes/<v>/broll.md (1 req/clipe); --clips C24 (existentes) | --recipes standard,standard-interludes (massa)
+  swarm post | visual | visual-plan | interludes: contrato congelado em tests/test_swarm_contrato_comandos.py; `swarm approve` é DEPRECADO (use `swarm make --ids`)
 Saída final: <campanha>/runs/<data>_swarm/moments.json (moments/1), consumível por `clip --run <data>_swarm --moment m001`.
 """
 from __future__ import annotations
 
-import os
 import sys
 
 from core import cliargs
@@ -266,7 +256,6 @@ def cmd_approve(a) -> None:
 
 
 def cmd_visual(a) -> None:
-    import json
     from pathlib import Path
     from core.atomicio import write_json
     from core.units_index import units_for
@@ -350,39 +339,6 @@ def cmd_metrics(a) -> None:
         print(_json.dumps(doc, ensure_ascii=False))
         return
     print(metrics.report_md(doc))
-
-
-def cmd_migrate_paths(a) -> None:
-    """Reescreve caminhos absolutos de runs antigos para relativos. Dry-run por padrão; escreve só com --apply."""
-    from . import runner
-    c = Campaign.find(a.campaign)
-    run = runner.find_run(c, a.run)
-    changes = runner.migrate_paths(c, run, apply=bool(a.apply))
-    for ch in changes[:20]:
-        print(f"  {ch['file']} [{ch['campo']}]: {ch['antes']} -> {ch['depois']}")
-    if len(changes) > 20:
-        print(f"  … {len(changes) - 20} outro(s)")
-    print(f"{'APLICADO' if a.apply else 'DRY-RUN'}: {len(changes)} caminho(s) absoluto(s) em {run.name}")
-    if changes and not a.apply:
-        print("nada foi escrito; confira a lista e rode de novo com --apply")
-    return {"run": run.name, "changes": len(changes), "apply": bool(a.apply), "samples": changes[:20]}
-
-
-def cmd_benchmark(a) -> None:
-    from pathlib import Path
-    from core.paths import PROJECT_ROOT
-    from . import benchmark, runner
-    c = Campaign.find(a.campaign)
-    run = runner.find_run(c, a.run)
-    t_min = resolve_t_min(a.t_min, FilePolicy().load(c))
-    doc = benchmark.run(c, t_min, PROJECT_ROOT / "docs" / "planejamento" / "06_swarm" / "benchmark-swarm.md", run)
-    print(f"benchmark -> {run / 'benchmark.json'} e docs/planejamento/06_swarm/benchmark-swarm.md")
-    for rn, r in doc["runs"].items():
-        for k in ("clusters_do_finder", "aprovados_ajustar", "pos_fit", "COMBINACAO_aprovados+heuristico"):
-            v = r["medidas"].get(k)
-            if v:
-                print(f"  {rn} {k:34} prata {v['prata']['acertos']}/{v['prata']['total']} | rótulos nota2 {v['rotulos']['nota2_achados']}/{v['rotulos']['nota2_total']} | n={v['duracao'].get('n')} 25-60s={v['duracao'].get('dentro_25_60')}")
-    print("inconsistências do gabarito:", len(doc["inconsistencias"]))
 
 
 def cmd_visual_plan(a) -> None:
@@ -704,7 +660,7 @@ def register(sub) -> None:
         parser.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml); `all` em `swarm run` (roda todos) e em `swarm make --ids` (procura o id em todos; repetido = `ep:m003`); sempre explícito")
         parser.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
     
-    swarm_parser = sub.add_parser("swarm", help="swarm de IA (OpenRouter free): orquestra fases, portões, visual planner, interlúdios, make, post, doctor")
+    swarm_parser = sub.add_parser("swarm", help="swarm de IA (NVIDIA direto; OpenRouter só :free): pool -> nota -> moments.md, make --ids, post, visual-plan, interludes, visual, doctor")
     # Parser pai: flags OPCIONAIS (required=False) para não bloquear quando subcommand vem antes
     _add_global_args(swarm_parser, required_campaign=False)
     
@@ -714,7 +670,7 @@ def register(sub) -> None:
     sp_run = swarm_sub.add_parser("run", help="roda o grafo do swarm (retomável): pool -> nota -> moments.json (sem portão)")
     _add_global_args(sp_run, required_campaign=True)
     sp_run.add_argument("--until", default="", help="para depois desta fase")
-    sp_run.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
+    sp_run.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (hoje nenhuma fase opcional)")
     sp_run.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
     sp_run.add_argument("--fresh", action="store_true", help="com --new: namespace novo de cache (ns-<run>) para medir custo real; nada é apagado")
     sp_run.add_argument("--ignore-transcript-health", action="store_true",
@@ -752,17 +708,6 @@ def register(sub) -> None:
     sp_metrics.add_argument("--json", action="store_true", help="saída JSON (para scripts)")
     sp_metrics.set_defaults(fn=cmd_metrics)
 
-    # swarm migrate-paths
-    sp_migrate = swarm_sub.add_parser("migrate-paths", help="reescreve caminhos absolutos de runs antigos para relativos (dry-run por padrão)")
-    _add_global_args(sp_migrate, required_campaign=True, add_session_limit=False)
-    sp_migrate.add_argument("--apply", action="store_true", help="escreve as mudanças (sem isso é só dry-run)")
-    sp_migrate.set_defaults(fn=cmd_migrate_paths)
-
-    # swarm benchmark
-    sp_benchmark = swarm_sub.add_parser("benchmark", help="mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs/planejamento/benchmark-swarm.md")
-    _add_global_args(sp_benchmark, required_campaign=True)
-    sp_benchmark.set_defaults(fn=cmd_benchmark)
-    
     # swarm visual-plan
     sp_visual_plan = swarm_sub.add_parser("visual-plan", help="plano visual (visual_plan/1) do nível avançado escrito por modelos free e validado pelo código -> cortes/C##/<metadados>/clip-adv-swarm.json")
     _add_global_args(sp_visual_plan, required_campaign=True, add_session_limit=False)
@@ -811,87 +756,3 @@ def register(sub) -> None:
     _add_global_args(sp_doctor, required_campaign=True, add_session_limit=False)
     sp_doctor.add_argument("--session-limit", type=int, default=150)
     sp_doctor.set_defaults(fn=cmd_doctor)
-    
-    # ========================================================================
-    # COMPATIBILIDADE: mantém os comandos antigos swarm-* como aliases
-    # (para não quebrar scripts existentes)
-    # ========================================================================
-    def _wrap_old(cmd_name, new_fn):
-        """Wrapper que traduz args antigos para a nova estrutura."""
-        def wrapper(a):
-            # Converte args do formato antigo para o novo
-            a.campaign = getattr(a, 'campaign', None) or getattr(a, 'campaign', '')
-            return new_fn(a)
-        return wrapper
-    
-    # swarm-run (alias)
-    sp = sub.add_parser("swarm-run", help="[DEPRECADO] Use 'clippia swarm run' — roda o grafo do swarm (retomável): pool -> nota -> moments.json")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
-    cliargs.add_campaign_args(sp)
-    sp.add_argument("--run", default="", help="pasta runs/<...>_swarm (padrão: a mais recente)"); sp.add_argument("--new", action="store_true", help="começa um run novo")
-    sp.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
-    sp.add_argument("--until", default="", help="para depois desta fase"); sp.add_argument("--session-limit", type=int, default=150)
-    sp.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
-    sp.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
-    sp.add_argument("--fresh", action="store_true", help="com --new: namespace novo de cache (ns-<run>) para medir custo real")
-    sp.add_argument("--ignore-transcript-health", action="store_true",
-                    help="[DEPRECADA, sem efeito] a saúde da transcrição só avisa; nada bloqueia o run")
-    sp.set_defaults(fn=cmd_run)
-    
-    # swarm-status (alias)
-    sp = sub.add_parser("swarm-status", help="[DEPRECADO] Use 'clippia swarm status' — estado de cada fase do run do swarm")
-    cliargs.add_campaign_args(sp); sp.add_argument("--run", default=""); sp.set_defaults(fn=cmd_status)
-    
-    # swarm-approve (alias)
-    sp = sub.add_parser("swarm-approve", help="[DEPRECADO] o portão saiu: escolha ids em documentos/moments.md e rode `clippia swarm make --ids`")
-    cliargs.add_campaign_args(sp); sp.add_argument("phase", nargs="?", default=""); sp.add_argument("--ids", default=""); sp.add_argument("--run", default="")
-    sp.set_defaults(fn=cmd_approve)
-    
-    # swarm-visual (alias)
-    sp = sub.add_parser("swarm-visual", help="[DEPRECADO] Use 'clippia swarm visual' — conferência visual de um MP4 renderizado")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
-    cliargs.add_campaign_args(sp); sp.add_argument("--video", default="", help="MP4 (padrão: cuts/C14/standard-interludes-b.mp4)"); sp.add_argument("--frames", type=int, default=10)
-    sp.add_argument("--run", default=""); sp.add_argument("--session-limit", type=int, default=20); sp.set_defaults(fn=cmd_visual)
-    
-    # swarm-benchmark (alias)
-    sp = sub.add_parser("swarm-benchmark", help="[DEPRECADO] Use 'clippia swarm benchmark' — mede o swarm contra prata/rótulos (0 requisição)")
-    cliargs.add_campaign_args(sp); sp.add_argument("--run", default=""); sp.add_argument("--t-min", type=float, default=None); sp.set_defaults(fn=cmd_benchmark)
-    
-    # swarm-visual-plan (alias)
-    sp = sub.add_parser("swarm-visual-plan", help="[DEPRECADO] Use 'clippia swarm visual-plan' — plano visual do nível avançado")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
-    cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True); sp.add_argument("--candidates", type=int, default=1)
-    sp.add_argument("--run", default=""); sp.add_argument("--session-limit", type=int, default=300); sp.set_defaults(fn=cmd_visual_plan)
-    
-    # swarm-interludes (alias)
-    sp = sub.add_parser("swarm-interludes", help="[DEPRECADO] Use 'clippia swarm interludes' — interlúdios com tipos novos")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
-    cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True); sp.add_argument("--run", default="")
-    sp.add_argument("--candidates", type=int, default=3); sp.add_argument("--new-types", type=int, default=0)
-    sp.add_argument("--render", action="store_true"); sp.add_argument("--version", default="c")
-    sp.add_argument("--session-limit", type=int, default=300); sp.set_defaults(fn=cmd_interludes)
-    
-    # swarm-make (alias)
-    sp = sub.add_parser("swarm-make", help="[DEPRECADO] Use 'clippia swarm make' — pipeline completo por clipe")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
-    cliargs.add_campaign_args(sp); sp.add_argument("--run", default=""); sp.add_argument("--new", action="store_true")
-    sp.add_argument("--ids", default=""); sp.add_argument("--clips", default="")
-    sp.add_argument("--recipe", default=""); sp.add_argument("--render", action="store_true"); sp.add_argument("--visual", action="store_true")
-    sp.add_argument("--version", default=""); sp.add_argument("--candidates", type=int, default=1)
-    sp.add_argument("--session-limit", type=int, default=300)
-    sp.add_argument("--recipes", default=""); sp.add_argument("--post", action="store_true", default=True)
-    sp.set_defaults(fn=cmd_make)
-    
-    # swarm-post (alias)
-    sp = sub.add_parser("swarm-post", help="[DEPRECADO] Use 'clippia swarm post' — pacote de postagem (SEO) de um clipe")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
-    cliargs.add_campaign_args(sp); sp.add_argument("--clip", required=True)
-    sp.add_argument("--spec", default=""); sp.add_argument("--regen", action="store_true")
-    sp.add_argument("--run", default=""); sp.add_argument("--session-limit", type=int, default=30); sp.set_defaults(fn=cmd_post)
-    
-    # swarm-doctor (alias)
-    sp = sub.add_parser("swarm-doctor", help="[DEPRECADO] Use 'clippia swarm doctor' — valida chaves, campanha, budget, modelos")
-    sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
-    cliargs.add_campaign_args(sp)
-    sp.add_argument("--run", default=""); sp.add_argument("--new", action="store_true")
-    sp.add_argument("--session-limit", type=int, default=150); sp.set_defaults(fn=cmd_doctor)

@@ -1,19 +1,9 @@
-"""Agente pool (F2): lista de momentos por CÓDIGO, a 0 requisição. Substitui o `candidate_pool` por janelas de LLM.
-
-Fontes (nenhuma chama modelo):
-  (a) fichas `stories[]` do episode_map -> momento montado (gancho = `hook_options[0]` via `hook.fit_hook`; payoff = `payoff_uid`; `fit` ajusta a duração;
-      o `pregate.Gate` conserta o que der);
-  (b) heurístico `moments.heuristic.find_moments(top=K)`, K = minutos de fala útil (arredondado para cima).
-Fusão por sobreposição >= 50 % das unidades tocadas: fica a de maior retenção; as outras vão para `variantes[]`.
-NUNCA remove: falha objetiva (duração fora de 25-60 s, ID/faixa inválida, pré-portão sem conserto) vira risco (`duracao_fora`, `nao_renderizavel`) e o
-momento continua na lista. `listados + fundidos == gerados`; `removidos == 0`.
-IDs `m###` estáveis (sha1 das unidades tocadas), persistidos em `runs/<run>/moment_ids.json`.
-
-LACUNAS (F3): capítulo (`core.chapters.load`) com fala >= 20 s e SEM momento depois da fusão -> 1 chamada `moments_window`/`moment_finder` com o texto do
-capítulo inteiro (<= 4 000 tokens; acima disso, 2 metades), 4 em paralelo. Falha de modelo/validação -> `lacunas_sem_ia[]` (capítulo, faixa, motivo); nada é removido.
-Sem lacuna = 0 requisição. O plano (nº de pedidos) é conferido contra o orçamento ANTES da 1ª chamada.
-
-Saída `pool/1`: candidates[] (id, origem ficha|heuristico|lacuna_llm, ch_id, ch_title, moment, retention, pregate, code_risks, variantes[]), lacunas[], lacunas_sem_ia[], metrics.
+"""Agente pool: lista de momentos por CÓDIGO, a 0 requisição (substitui o `candidate_pool` por janelas de LLM).
+Fontes: (a) fichas `stories[]` do episode_map -> momento montado (gancho `hook.fit_hook`, payoff `payoff_uid`, `fit` ajusta a duração, `pregate.Gate` conserta); (b) heurístico `find_moments(top=K)`.
+Fusão por sobreposição >= 50 %: fica a de maior retenção, as outras vão para `variantes[]`. NUNCA remove: falha objetiva vira risco (`duracao_fora`, `nao_renderizavel`) e o momento segue na lista
+(`listados + fundidos == gerados`; `removidos == 0`). IDs `m###` estáveis (sha1 das unidades), persistidos em `runs/<run>/moment_ids.json`.
+LACUNAS: capítulo com fala >= 20 s e SEM momento -> 1 chamada `moments_window` com o texto do capítulo (<= 4 000 tokens; acima, 2 metades), 4 em paralelo. Falha -> `lacunas_sem_ia[]`;
+sem lacuna = 0 requisição; o plano de pedidos é conferido contra o orçamento ANTES da 1ª chamada. Saída `pool/1`: candidates[], lacunas[], lacunas_sem_ia[], metrics.
 """
 from __future__ import annotations
 

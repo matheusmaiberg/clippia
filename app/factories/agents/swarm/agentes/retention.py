@@ -1,20 +1,12 @@
-"""Nota de RETENÇÃO calculada por código (0 requisição), função pura sobre dados que já estão em disco (unidades + palavras alinhadas ~20 ms).
-
-Componentes (cada um 0-1; nota = média ponderada, pesos em swarm.json -> params.retention.weights):
-  pace          palavras/min de articulação do trecho tocado (fala mole/arrastada pontua menos; faixa pace_lo..pace_hi)
-  pauses        maior silêncio e fração de silêncio entre palavras consecutivas tocadas
-  fillers       muletas por 100 palavras ("you know", "I mean", "kind of"...)
-  hook_density  fração das frases tocadas com força de gancho (exclamação, número, palavra forte, risada, pergunta, negação/superlativo)
-  hook_size     tamanho do gancho falado (<= 3 s ideal; 3,5 s limite; acima disso a nota cai)
-  payoff        a história FECHA: há parte payoff, termina em frase completa, dura 2-8 s e tem frase de fecho forte
-O bônus de duração perto de 60 s (peso em votos; NEUTRO = 0 por padrão, só liga com `peso_60s` na campanha.json) SÓ vale se a nota >= `min_score` (swarm.json): esticar com enrolação mata a retenção.
-Medidas, não opinião: sem LLM, sem rede, determinístico.
+"""Nota de RETENÇÃO por código (0 requisição, determinística): função pura sobre unidades + palavras alinhadas; nota = média ponderada (pesos em swarm.json -> params.retention.weights).
+Componentes 0-1: pace (palavras/min), pauses (maior silêncio e fração), fillers (muletas por 100 palavras), hook_density, hook_size (<= 3 s ideal) e payoff (a história FECHA: parte payoff, frase completa, 2-8 s).
+O bônus de duração perto de 60 s é NEUTRO por padrão (`peso_60s` na campanha.json) e só vale com nota >= `min_score`. Medidas, não opinião: sem LLM, sem rede.
 """
 from __future__ import annotations
 
 import re
 
-from core.contracts import DUR_MAX, DUR_MIN, dur_pref, part_indices
+from core.contracts import part_indices
 
 from factories.moments import heuristic
 
@@ -79,8 +71,3 @@ def retention(idx, moment: dict, words: list[dict] | None = None, cfg: dict | No
                        "frases_fortes": round(dens, 2), "hook_s": round(hook_s, 2), "palavras": n_words}}
 
 
-def duration_bonus(dur: float, ret: dict, cfg: dict | None = None) -> tuple[float, bool]:
-    """(bônus em votos, aplicado?): dur_weight * dur_pref(dur) SÓ se a nota de retenção >= min_score."""
-    cfg = {**DEFAULT_CFG, **(cfg or {})}
-    ok = ret["score"] >= cfg["min_score"]
-    return (round(cfg["dur_weight"] * dur_pref(dur, DUR_MIN, DUR_MAX), 3) if ok else 0.0), ok

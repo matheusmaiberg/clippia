@@ -7,7 +7,6 @@ reprovar no código), valida por código (agentes/seo.py + creator.clean_*) e es
 """
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from pathlib import Path
 

@@ -1,14 +1,9 @@
 """Agente interlude_designer v1: interlúdios de motion de UM clipe, com TIPOS NOVOS de animação inventados por modelos free e validados/renderizados pelo CÓDIGO.
-
-  A. PLANEJADOR   lê roteiro + ficha da história + catálogo e propõe 4-6 itens (interlúdios e/ou lower-cards) ancorados em frases `say` (nunca segundos), escolhendo
-                  tipos do catálogo OU pedindo TIPO NOVO (nome, intenção visual, parâmetros). N candidatos com modelos DIFERENTES; escolha por nota de código.
-  B. DESIGNER     para cada tipo novo, 3 modelos DIFERENTES escrevem o template `interlude-template/1` (JSON declarativo; nada de código Python de modelo). O código faz lint,
-                  sonda o JS (node:vm), renderiza stills (HyperFrames) e roda `hyperframes check`; um modelo com VISÃO critica JPEGs (legibilidade, sobreposição, zona da marca d'água).
-                  Até 3 rodadas de reparo guiadas por (erros do código + crítica visual). Escolha por nota objetiva: 0 erros, stills ok, graves da crítica, contraste, variedade.
-  C. MONTAGEM     grava `clip-i-swarm.json` (draft + interludes/1 + split_cards + hook), roda o pré-voo e repara os ERROS (modelo; depois, por código).
-Tipos aceitos viram `motion/catalog_ai/<tipo>.json` (somados ao CATALOG); os recusados ficam em `runs/<run>/interludes_swarm/recusados/`. TUDO por chamada é registrado em
-`runs/<run>/interludes_swarm.json` (modelo, tarefa, requisições, aceitou/recusou e por quê). Respeita os limites da receita (<= 2,5 s cada, <= 30% do clipe, podcast >= 60%,
-gancho 0-2,5 s e payoff protegidos). O texto de tela só usa fala/ficha/título; citação só literal. Nada gerado por IA vai para o vídeo: o que modelo escreve é HTML/GSAP declarativo, revisado por código.
+  A. PLANEJADOR  roteiro + ficha + catálogo -> 4-6 itens ancorados em frases `say` (nunca segundos), com tipos do catálogo OU pedido de TIPO NOVO; N candidatos com modelos DIFERENTES, escolha por nota de código.
+  B. DESIGNER    para cada tipo novo, 3 modelos escrevem o template `interlude-template/1` (JSON declarativo); o código faz lint, sonda o JS, renderiza stills e roda `hyperframes check`; um modelo com VISÃO critica os JPEGs; até 3 rodadas de reparo.
+  C. MONTAGEM    grava `clip-i-swarm.json`, roda o pré-voo e repara os ERROS (modelo; depois, código).
+Tipos aceitos viram `motion/catalog_ai/<tipo>.json`; recusados ficam em `runs/<run>/interludes_swarm/recusados/`; cada chamada é registrada em `runs/<run>/interludes_swarm.json`.
+Respeita os limites da receita (<= 2,5 s cada, <= 30 % do clipe, podcast >= 60 %, gancho e payoff protegidos). Nada gerado por IA vai para o vídeo: o que o modelo escreve é HTML/GSAP declarativo revisado por código.
 """
 from __future__ import annotations
 
@@ -20,7 +15,6 @@ from datetime import datetime
 from pathlib import Path
 
 from core.atomicio import read_json, write_json
-from core.paths import PROJECT_ROOT
 
 from factories.edit import people, recipe as R, scorecard
 from core import compliance
@@ -51,7 +45,6 @@ def builtin_doc() -> dict[str, str]:
     return out
 CARD_DOC = 'lower_cards: cartão pequeno no terço de baixo (não conta como interlúdio): {"kind":"counter","say":..,"eyebrow":"ETIQUETA","from":3,"to":5} | {"kind":"card","say":..,"eyebrow":..,"title":..} | {"kind":"quote","say":..,"eyebrow":..,"title":"FALA LITERAL"}'
 MAX_REPAIRS_PLAN = 2
-DESIGN_ROUNDS = 3
 SLOT_STYLE = ["Estilo da sua variante: TIPOGRÁFICO e cinético (letras que batem, carimbos, números), poucos elementos grandes.",
               "Estilo da sua variante: GRÁFICO (formas SVG, linhas que se desenham, medidores, réguas) com tipografia de apoio.",
               "Estilo da sua variante: PAPEL/COLAGEM (tiras, rasgos, selos, fita) com ritmo de impacto e respiro."]
@@ -805,16 +798,3 @@ def post_render(ctx: Ctx, clip_id: str, run_dir: Path, version: str = "c", log=p
     except Exception as e:
         out["visual_check"] = {"falhou": f"{type(e).__name__}: {str(e)[:200]}"}
     return out
-
-
-# ---------------------------------------------------------------- fase do grafo (opcional)
-def run(ctx: Ctx) -> dict:
-    """Fase `interludes` (opcional, depois do creator): roda o agente nos rascunhos do creator (`params.clips`, padrão: o primeiro). Retorna só o resumo; o registro completo vai a interludes_swarm.json."""
-    crt = ctx.inputs["creator"]
-    want = ctx.params.get("clips") or [d["segment_id"] for d in crt.get("drafts", [])][:int(ctx.params.get("max_clips", 1))]
-    outs = []
-    for cid in want:
-        d = run_clip(ctx, cid, candidates=int(ctx.params.get("candidates", 3)), new_types=int(ctx.params.get("new_types", 0)), run_dir=ctx.run_dir)
-        outs.append({"clip": cid, "ok": d["montagem"]["ok"], "requisicoes": d["requisicoes_total"], "aceitos": [n for n, t in d["tipos_novos"].items() if t["aceito"]],
-                     "recusados": [n for n, t in d["tipos_novos"].items() if not t["aceito"]], "spec": d["montagem"]["spec"]})
-    return {"schema": "interlude_designer_phase/1", "clips": outs}

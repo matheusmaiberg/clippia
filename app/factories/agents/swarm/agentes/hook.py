@@ -1,12 +1,6 @@
-"""Gancho por ID: a IA indica `hook_uid` (+ `hook_words` opcional, índices de palavra); o CÓDIGO monta a parte `hook`, recorta a frase literal e
-aplica o limite de tempo. Nada de "gancho não literal" (o texto sai das unidades) nem reprovação por 0,1 s quando há como caber.
-
-Ordem de ajuste (a unidade é o menor corte que o motor de edição toca; recorte DENTRO da unidade exigiria contrato novo em `parts`):
-  1. a faixa inteira da parte `hook` cabe em HOOK_MAX_S: mantém;
-  2. janela menor de unidades consecutivas da parte `hook` que contém o `hook_uid` e cabe: recorta;
-  3. `hook_uid` sozinho passa do limite: tenta as opções de gancho da ficha (IDs do episode_map) que caibam: troca;
-  4. `hook_uid` entre HOOK_MAX_S e HOOK_MAX_S + HOOK_TOL_S: mantém com AVISO (flags.hook_aviso) para crítico/usuário, não descarta;
-  5. senão descarta com motivo `hook_longo`.
+"""Gancho por ID: a IA indica `hook_uid` (+ `hook_words` opcional); o CÓDIGO monta a parte `hook`, recorta a frase literal e aplica o limite de tempo.
+Ordem de ajuste: (1) a parte `hook` inteira cabe em HOOK_MAX_S: mantém; (2) menor janela de unidades consecutivas que contém o `hook_uid` e cabe: recorta; (3) `hook_uid` sozinho passa do limite:
+troca por opção de gancho da ficha que caiba; (4) entre HOOK_MAX_S e HOOK_MAX_S + HOOK_TOL_S: mantém com AVISO (flags.hook_aviso); (5) senão descarta com motivo `hook_longo`.
 """
 from __future__ import annotations
 

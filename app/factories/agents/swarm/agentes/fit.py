@@ -1,15 +1,7 @@
-"""Ajustador DETERMINÍSTICO de duração (0 requisição): leva um candidato fora de DUR_MIN-DUR_MAX (core/contracts) para dentro da janela.
-
-LONGO (> DUR_MAX): corta enrolação na ordem do menor valor para o maior, SEM quebrar a história:
-  - nunca toca na parte `hook`, na parte `payoff`, em unidade com negação/ressalva (not, never, n't, but, however, unless...) nem na 1ª unidade que
-    cita cada pessoa do mapa (preserva o referente dos pronomes);
-  - valor de uma unidade = força de gancho + tamanho útil + número/nome - lixo (muleta, "yeah.", repetição da vizinha); quanto menor, antes cai;
-  - 1ª passada só corta onde a frase anterior e a própria fecham em ponto (emenda limpa); a 2ª relaxa isso e avisa (`corte_no_meio_de_frase`);
-  - máximo `max_drops` cortes; vira `drop` da própria parte (o motor de edição faz o jump cut). Não coube = devolve None com o motivo.
-CURTO (< DUR_MIN): estende com unidades vizinhas coerentes (sem pausa > gap_max_s, sem patrocínio, mesma história <= STORY_MAX_S, nunca dentro do que já toca):
-  para trás da 1ª parte de corpo (contexto) ou para frente do payoff, escolhendo o passo que mantém a nota de retenção mais alta; depois de >= DUR_MIN
-  só continua até `stretch_to` enquanto a nota de retenção NÃO cai (e fica >= min_score). Termina o payoff em frase completa.
-Cada ajuste vira um registro (`acoes`) com a unidade, o motivo e a nota de retenção antes/depois. A IA nunca participa; o resultado passa por validate_moment.
+"""Ajustador DETERMINÍSTICO de duração (0 requisição): leva um momento fora de DUR_MIN-DUR_MAX (core/contracts) para dentro da janela; a IA nunca participa e o resultado passa por validate_moment.
+LONGO: corta enrolação do menor valor ao maior sem quebrar a história (nunca toca em `hook`/`payoff`, em unidade com negação/ressalva nem na 1ª que cita cada pessoa); máximo `max_drops` cortes; 1ª passada só em emenda limpa.
+CURTO: estende com unidades vizinhas coerentes (sem pausa > gap_max_s, sem patrocínio, mesma história), escolhendo o passo que mantém a nota de retenção; termina o payoff em frase completa.
+Cada ajuste vira um registro (`acoes`) com a unidade, o motivo e a nota de retenção antes/depois.
 """
 from __future__ import annotations
 
@@ -17,10 +9,9 @@ import re
 
 from core.contracts import DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, STORY_MAX_S, part_indices, parts_duration, validate_moment
 
-from factories.moments import features, heuristic
+from factories.moments import features
 
 from . import retention
-from .common import Ctx
 
 VERSION = "2"
 PROMPTS: list[str] = []
@@ -244,42 +235,3 @@ def names_from_map(mp: dict | None) -> list[str]:
             if t.lower() not in [x.lower() for x in out]:
                 out.append(t)
     return out
-
-
-def run(ctx: Ctx) -> dict:
-    """Fase `fit` (opcional, só com `--with fit`): reajusta a lista de trabalho (os `ids` pedidos, ou todos os momentos da nota) que ainda estiver fora da janela."""
-    import time
-    from core import log as clog
-    clog.step("iniciando fit")
-    t0 = time.perf_counter()
-    from .common import selected
-    sel, provisional = selected(ctx.inputs["nota"], ctx.params.get("ids"))
-    cfg = {**DEFAULTS, **(ctx.params.get("fit") or {})}
-    words, names = ctx.words(), names_from_map(ctx.inputs.get("episode_map"))
-    out, rep = [], []
-    from . import pregate
-    gate = pregate.Gate(ctx, (ctx.inputs.get("episode_map") or {}).get("stories") or [], names)
-    for c in sel:
-        m0, adj_rep = c["moment"], None
-        if c.get("adjust_struct"):                                # ajuste ESTRUTURADO do árbitro (só IDs: trocar gancho por opção da ficha, cortar unidades); nunca fala nova
-            m0, adj_rep = pregate.apply_adjust(gate, m0, c["adjust_struct"])
-        m2, info = fit_parts(ctx.idx, m0, words, cfg, ctx.params.get("retention"), names, ctx.params["t_min"])
-        if m2 is None and m0 is not c["moment"]:                  # ajuste estragou a duração: volta ao momento original
-            m0, m2, info = c["moment"], *fit_parts(ctx.idx, c["moment"], words, cfg, ctx.params.get("retention"), names, ctx.params["t_min"])
-            adj_rep = {**(adj_rep or {}), "revertido": "o ajuste deixou a duração sem conserto"}
-        rep.append({"id": c["id"], **info, **({"ajuste_estruturado": adj_rep} if adj_rep else {})})
-        if m2 is None:
-            continue
-        c2 = dict(c)
-        c2["moment"] = m2
-        if adj_rep and adj_rep.get("aplicados") and not adj_rep.get("revertido"):
-            c2["retention"] = {**(c.get("retention") or {}), **retention.retention(ctx.idx, m2, words, {**retention.DEFAULT_CFG, **(ctx.params.get("retention") or {})}), "recalculada_pelo_fit": True}
-            c2["dur"] = m2.get("dur", c.get("dur"))
-        if info["estado"] == "ajustado":
-            c2["retention"] = {**(c.get("retention") or {}), **retention.retention(ctx.idx, m2, words, {**retention.DEFAULT_CFG, **(ctx.params.get("retention") or {})}), "recalculada_pelo_fit": True}
-            c2["dur"] = m2["dur"]
-        out.append(c2)
-    dt = time.perf_counter() - t0
-    clog.step(f"fit concluído: {len(sel)} entradas, {len(out)} saídas, {sum(1 for r in rep if r.get('estado') == 'ajustado')} ajustados")
-    clog.metric("phase_duration_s", round(dt, 3), phase="fit", entrada=len(sel), saida=len(out))
-    return {"schema": "fit/1", "provisional": provisional, "n_entrada": len(sel), "n_saida": len(out), "relatorio": rep, "candidates": out}

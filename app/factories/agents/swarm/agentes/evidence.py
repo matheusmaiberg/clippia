@@ -9,7 +9,6 @@ from __future__ import annotations
 import re
 
 from core.atomicio import read_json
-from core.contracts import DUR_MAX, DUR_MIN
 
 from factories.moments import heuristic
 
@@ -109,12 +108,6 @@ def touches_blocked(idx, ks, t_min: float, excl: list[tuple[float, float]]) -> s
     return None
 
 
-def allowed_index(idx, t_min: float, excl: list[tuple[float, float]]):
-    """UnitIndex só com as unidades permitidas (para montar a ENTRADA dos agentes sem o trecho antes do t_min nem as faixas excluídas)."""
-    from core.contracts import UnitIndex
-    return UnitIndex([u for u in idx.units if not blocked(u, t_min, excl)])
-
-
 def exclusion_note(a: float, b: float, why: str = "") -> str:
     return f"[faixa excluída da campanha: {a:.0f}–{b:.0f} s{(' (' + why + ')') if why else ''}; nada daqui pode virar clipe]"
 
@@ -144,6 +137,3 @@ def annotated_units(c, idx, t_min: float = 0.0, excl: list[tuple[float, float]] 
     return "\n".join(lines)
 
 
-def heuristic_moments(c, idx, t_min: float, top: int = 10) -> list[dict]:
-    """Voto determinístico do motor antigo (0 requisição): mesma chamada do `find --method heuristic`."""
-    return heuristic.find_moments(idx, min_dur=DUR_MIN, max_dur=DUR_MAX, t_min=t_min, exclude=exclude_ranges(c), top=top)

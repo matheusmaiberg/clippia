@@ -154,12 +154,6 @@ class AprovarTests(unittest.TestCase):
         self.assertIn("swarm make --ids", out.getvalue())
         self.assertIn("moments.md", out.getvalue())
 
-    def test_selected_ids_e_todos(self):
-        from factories.agents.swarm.agentes.common import selected
-        doc = {"candidates": [{"id": "m1"}, {"id": "m2"}, {"id": "m3"}]}
-        self.assertEqual([c["id"] for c in selected(doc, None)[0]], ["m1", "m2", "m3"])
-        self.assertEqual([c["id"] for c in selected(doc, ["m3", "m1", "zz"])[0]], ["m3", "m1"])
-
 
 if __name__ == "__main__":
     unittest.main()

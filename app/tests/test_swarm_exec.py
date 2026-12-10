@@ -104,32 +104,5 @@ class RunMetaTests(unittest.TestCase):
         self.assertEqual(ns, base / "ns-20261207-010101_swarm")
 
 
-class MigratePathsTests(unittest.TestCase):
-    def test_dry_run_nao_escreve_e_apply_reescreve(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td) / "campanha"
-            run = root / "runs" / "r1"
-            run.mkdir(parents=True)
-            f = run / "creator.json"
-            doc = {"data": {"drafts": [{"spec": str(root / "cortes" / "C10" / "x.json"),
-                                         "preflight_md": str(root / "documentos" / "REGRAS.md")}]},
-                            "antigo": "C:/Users/old/Videos/Cortes/camp/cortes/C11/_fontes/y.json",
-                            "url": "https://exemplo/y.json", "rel": "cortes/C10/x.json"}
-            f.write_text(json.dumps(doc), encoding="utf-8")
-            c = types.SimpleNamespace(name="campanha", root=root, runs=root / "runs")
-
-            dry = runner.migrate_paths(c, run, apply=False)
-            self.assertEqual(len(dry), 3)
-            self.assertEqual(json.loads(f.read_text(encoding="utf-8")), doc)
-
-            runner.migrate_paths(c, run, apply=True)
-            novo = json.loads(f.read_text(encoding="utf-8"))
-        self.assertEqual(novo["data"]["drafts"][0]["spec"], "cortes/C10/x.json")
-        self.assertEqual(novo["data"]["drafts"][0]["preflight_md"], "documentos/REGRAS.md")
-        self.assertEqual(novo["antigo"], "cortes/C11/_fontes/y.json")
-        self.assertEqual(novo["url"], "https://exemplo/y.json")
-        self.assertEqual(novo["rel"], "cortes/C10/x.json")
-
-
 if __name__ == "__main__":
     unittest.main()

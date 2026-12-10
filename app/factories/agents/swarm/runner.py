@@ -1,9 +1,5 @@
-"""Runner de FASES do swarm: executa o grafo declarado em swarm.json (swarm/1), fase a fase, em <campanha>/runs/<data>_swarm/.
-
-- Cada fase grava <fase>.json (`swarm_phase/1`, escrita atômica): modelo usado, trilha de fallback, requisições gastas, sha1 dos prompts, sha1 da entrada.
-- RETOMÁVEL: fase com `input_sha1` igual ao de agora é pulada (0 requisição, nem cache é consultado). Entrada mudou = a fase e as seguintes rodam de novo
-  (o cache por sha1 do cliente LLM ainda evita requisição repetida).
-- `optional: true`: a fase só roda com `--with` (ex.: visual_check precisa de MP4 renderizado e usa um modelo com visão).
+"""Runner de FASES do swarm: executa o grafo de swarm.json (swarm/1), fase a fase, em <campanha>/runs/<data>_swarm/. Cada fase grava <fase>.json (`swarm_phase/1`, escrita atômica): modelo, trilha de fallback, requisições, sha1 dos prompts e da entrada.
+RETOMÁVEL: fase com `input_sha1` igual ao de agora é pulada (0 requisição); entrada mudou = a fase e as seguintes rodam de novo. `optional: true`: só roda com `--with` (hoje nenhuma fase).
 Agente = módulo em agentes/ com VERSION, PROMPTS (ids em app/prompts/) e run(ctx) -> dict. Não há portão humano (swarm v4): o usuário escolhe os ids em documentos/moments.md.
 """
 from __future__ import annotations
@@ -12,7 +8,6 @@ import contextlib
 import importlib
 import json
 import os
-import random
 import time
 from datetime import datetime
 from pathlib import Path
@@ -78,7 +73,6 @@ GRAPH_PATH = Path(__file__).with_name("swarm.json")
 SCHEMA = "swarm/1"
 RUN_SCHEMA = "swarm_run/1"
 PHASE_SCHEMA = "swarm_phase/2"
-PHASE_SCHEMA_LEGACY = "swarm_phase/1"
 
 
 def load_graph(path: Path = GRAPH_PATH) -> dict:
@@ -242,63 +236,6 @@ def record_health(run: Path, health: dict, *, override: bool = False, blocked: b
     doc["updated"] = datetime.now().isoformat(timespec="seconds")
     write_json(p, doc, indent=1)
     return doc
-
-
-def _rel_path(raw: str, root: Path) -> str | None:
-    """Caminho absoluto -> relativo à campanha (`/`), ou None se não for caminho absoluto."""
-    if not raw or raw.startswith(("http://", "https://")):
-        return None
-    p = Path(raw)
-    if not p.is_absolute():
-        return None
-    try:
-        return p.resolve().relative_to(root.resolve()).as_posix()  # type: ignore[arg-type]
-    except ValueError:
-        pass
-    low, norm = raw.replace("\\", "/").lower(), raw.replace("\\", "/")
-    for marker in ("/cortes/", "/documentos/", "/runs/", "/transcricao/", "/bruto/", "/avaliacao/",
-                   "/cameras/", "/identidade/", "/.clippia/"):
-        k = low.rfind(marker)
-        if k >= 0:
-            return norm[k + 1:]
-    return None
-
-
-def _rewrite_paths(node, root: Path, changes: list[dict], where: str):
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if isinstance(v, str):
-                rel = _rel_path(v, root)
-                if rel is not None:
-                    changes.append({"file": where, "campo": k, "antes": v, "depois": rel})
-                    node[k] = rel
-            else:
-                _rewrite_paths(v, root, changes, where)
-    elif isinstance(node, list):
-        for i, v in enumerate(node):
-            if isinstance(v, str):
-                rel = _rel_path(v, root)
-                if rel is not None:
-                    changes.append({"file": where, "campo": f"[{i}]", "antes": v, "depois": rel})
-                    node[i] = rel
-            else:
-                _rewrite_paths(v, root, changes, where)
-
-
-def migrate_paths(c: Campaign, run: Path, apply: bool = False) -> list[dict]:
-    """Reescreve caminhos ABSOLUTOS de um run antigo para relativos à campanha. Dry-run por padrão."""
-    changes: list[dict] = []
-    for p in sorted(Path(run).rglob("*.json")):
-        try:
-            doc = read_json(p)
-        except ValueError:
-            continue
-        rel = p.relative_to(run).as_posix()
-        before = len(changes)
-        _rewrite_paths(doc, c.root, changes, rel)
-        if apply and len(changes) > before:
-            write_json(p, doc, indent=1)
-    return changes
 
 
 def fingerprint(phase: dict, mod, params: dict, units_key: str, ups: dict) -> tuple[str, dict]:

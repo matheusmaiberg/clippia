@@ -1,16 +1,9 @@
-"""Agente visual_planner v1: PLANO VISUAL do nível avançado (receita `podcasts/advanced-papel`) escrito por modelos free, validado pelo CÓDIGO.
-Antes desse plano ser escrito por um subagente Opus (gabaritos em exemplos/); agora: entrada = clip.json draft + roteiro tocado (palavras) + ficha da história
-+ REGRAS da campanha (injetadas por Ctx.ask) + VOCABULÁRIO REAL extraído de `factories/motion/elements.REGISTRY` e de `advanced.py` (nunca descrito à mão fora das
-notas de uma linha por elemento) + 2 exemplos few-shot (C23 e C24; o do próprio clipe é omitido, para não vazar o gabarito).
-Saída = `visual_plan/1`. A IA nunca devolve segundos: só frases `say` literais; o código resolve os tempos (advanced.resolve).
-Validação em código (`check`): elemento/parâmetro/som/motion existentes, âncoras achadas nas palavras TOCADAS, box dentro da mesa (y >= 960), texto cabe no box,
-texto só com fala literal ou fatos do roteiro/ficha/título, marca/IA/japonês/hashtag, podcast visível >= 60%, nada sobre rosto/marca d'água (preflight.advanced_findings),
-evento visual a cada <= 2,5 s, o HTML de cada elemento é de fato gerado (build_html). LOOP DE REPARO: lista de erros devolvida ao modelo (até MAX_REPAIRS=1 voltas), depois troca
-de modelo pela cadeia da capacidade `visual_plan`. Modo N candidatos: N modelos diferentes, escolhe por pontuação objetiva de código.
-
-REQ-VPL-01: Static check ANTES da 1ª chamada LLM (valida estrutura, elementos, params, boxes).
-REQ-VPL-02: MAX_REPAIRS=1 (era até 3/18) + cache agressivo por `input_sha1` do plano.
-REQ-VPL-03: Exemplos de campanha: carregar de `campanha.documentos/exemplos/visual_plan_*.json`; fallback globais.
+"""Agente visual_planner v1: PLANO VISUAL do nível avançado (receita `podcasts/advanced-papel`) escrito por modelos free e validado pelo CÓDIGO.
+Entrada: clip.json draft + roteiro tocado + ficha da história + REGRAS da campanha (Ctx.ask) + VOCABULÁRIO REAL de `factories/motion/elements.REGISTRY`/`advanced.py` + 2 exemplos few-shot (C23 e C24; o do próprio clipe é omitido).
+Saída `visual_plan/1`: a IA nunca devolve segundos, só frases `say` literais; o código resolve os tempos (advanced.resolve).
+Validação em código (`check`): elemento/parâmetro/som/motion existentes, âncoras nas palavras TOCADAS, box dentro da mesa, texto cabe e só com fala/fatos do roteiro, marca/IA/japonês/hashtag, podcast visível >= 60 %,
+nada sobre rosto/marca d'água, evento visual a cada <= 2,5 s, HTML gerado. Static check ANTES da 1ª chamada; reparo guiado pelos erros (MAX_REPAIRS=1), depois troca de modelo; modo N candidatos escolhe por nota de código.
+Exemplos de campanha: `campanha.documentos/exemplos/visual_plan_*.json`; fallback globais em `exemplos/`.
 """
 from __future__ import annotations
 
@@ -22,7 +15,7 @@ from pathlib import Path
 
 from core import campaign_cfg
 from core.atomicio import read_json
-from factories.edit import advanced, preflight, recipe as R, resolve as RS, scorecard
+from factories.edit import advanced, preflight, recipe as R, resolve as RS
 from core import compliance
 from factories.edit.timeline import Timeline
 from factories.motion import elements as E

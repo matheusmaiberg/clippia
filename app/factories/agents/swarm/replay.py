@@ -1,13 +1,6 @@
-"""Replay OFFLINE do funil do swarm (Fase 0.2 do PRD candidatos v3).
-
-Respostas cruas do LLM congeladas em `app/tests/golden/swarm_benavidez/` + unidades, mapa do
-episódio e palavras do MESMO episódio. O cliente de replay serve SÓ fixture: qualquer chamada
-sem fixture levanta `ReplayMiss` — a rede nunca é tocada, o orçamento nem é lido.
-
-O que roda é o CÓDIGO de verdade (`pool`: fichas, heurístico, fusão, pré-portão, lacunas), então
-mudança de comportamento aparece no funil. Serve para medir sem gastar requisição e é a base do
-`test_replay_funnel_golden`. As fixtures de LLM são só as das LACUNAS (1 por capítulo sem momento;
-campo `match` casa o capítulo no texto do prompt, porque as chamadas rodam em paralelo).
+"""Replay OFFLINE do funil do swarm: respostas cruas do LLM congeladas em `app/tests/golden/swarm_benavidez/` + unidades, mapa do episódio e palavras do MESMO episódio.
+O cliente de replay serve SÓ fixture: chamada sem fixture levanta `ReplayMiss` (a rede nunca é tocada). Roda o CÓDIGO de verdade (`pool`, `nota`); as fixtures de LLM são as das LACUNAS e dos lotes da nota
+(`match` casa o capítulo no texto do prompt, porque as chamadas rodam em paralelo).
 """
 from __future__ import annotations
 

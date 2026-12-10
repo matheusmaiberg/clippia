@@ -1,10 +1,6 @@
-"""Agente nota (F4): UMA rodada de nota por espectador frio sobre os momentos do pool, SEM veredito, sem árbitro, sem portão.
-
-O modelo devolve `{id, nota_viral 0-10, motivo <= 140, riscos[]}` por momento (lotes de `nota_batch`=10, 4 em paralelo; `critic_cold_viewer`).
-O código mede (duração, retenção, gancho, riscos de pré-voo/compliance) e ordena: nota desc, nulos no fim, empate por `params.nota.desempate`
-(retenção, heat). Lote que falha -> `nota: null` + `sem_nota_ia` (o momento continua na lista). Riscos de código entram sempre (fonte `codigo`).
-Nada é removido, nada rejeita, nada bloqueia: o usuário escolhe os ids em `documentos/moments.md`.
-Saída `nota/1`. `code_risks`, `preflight_risks` e `pregate_risks` são usados pelo `pool` (riscos calculados uma vez).
+"""Agente nota: UMA rodada de nota por espectador frio sobre os momentos do pool, SEM veredito, sem árbitro, sem portão. O modelo devolve `{id, nota_viral 0-10, motivo <= 140, riscos[]}` por momento
+(lotes de `nota_batch`=10, 4 em paralelo; `critic_cold_viewer`); o código mede e ordena: nota desc, nulos no fim, empate por `params.nota.desempate`. Lote que falha -> `nota: null` + `sem_nota_ia`
+(o momento continua na lista). Riscos de código entram sempre (fonte `codigo`). Nada é removido ou bloqueado: o usuário escolhe os ids em `documentos/moments.md`. Saída `nota/1`.
 """
 from __future__ import annotations
 
