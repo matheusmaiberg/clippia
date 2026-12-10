@@ -175,7 +175,7 @@ def artifact(clip_folder: Path, ref: str, version: str, name: str) -> Path:
       clip.json, <receita>-<v>.recipe.json, <receita>-<v>.filter.txt,
       <receita>-<v>.filter.final.txt, <receita>-<v>.loudnorm.json,
       <receita>-<v>.loudnorm.measured.json, <receita>-<v>.track.json,
-      saida.json, preflight.md, review.json, score.json  -> _fontes/<v>/
+      saida.json, preflight.md, review.json, score.json, broll.md  -> _fontes/<v>/
     Nomes legados (<rn>.<ext>): mantidos para leitura.
     """
     layout = layout_of(clip_folder)
@@ -186,7 +186,7 @@ def artifact(clip_folder: Path, ref: str, version: str, name: str) -> Path:
     METADATA_FILES = {
         "clip.json", "recipe.json", "filter.txt", "filter.final.txt",
         "loudnorm.json", "loudnorm.measured.json", "track.json",
-        "saida.json", "preflight.md", "review.json", "score.json"
+        "saida.json", "preflight.md", "review.json", "score.json", "broll.md"
     }
     
     # Para layout novo
@@ -210,7 +210,9 @@ def artifact(clip_folder: Path, ref: str, version: str, name: str) -> Path:
         # Demais vão em _fontes/<version>/
         return version_dir(clip_folder, version) / name
 
-    # Layout legado: mp4/md na raiz, resto em _fontes/
+    # Layout legado: mp4/md na raiz, resto em _fontes/ (o plano de B-roll é metadado)
+    if name == "broll.md":
+        return clip_folder / metadados / name
     if name.endswith(".mp4") or name.endswith(".md"):
         return clip_folder / name
     return clip_folder / metadados / name

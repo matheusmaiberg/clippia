@@ -1,0 +1,149 @@
+"""Plano de B-roll por clipe (`_fontes/<v>/broll.md`): parse, render e consumo. Puro (só lê o próprio `.md`; a existência de arquivo vem de `existe`).
+
+Formato (PRD swarm-simplificacao §7.6): cabeçalho livre + UMA tabela fixa de 9 colunas. O código lê só a tabela.
+`início`/`fim` em segundos do clipe FINAL (2 casas); `arquivo` = nome em `cortes/<clipe>/assets/` ou `asset:<sha12>` (biblioteca); `—` = vazio;
+`status` ∈ pendente | ok | sem_material. Linha fora do formato = `PlanoInvalido` com o número da linha.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable
+
+COLUNAS = ("n", "início", "fim", "palavra", "o que mostrar", "busca", "arquivo", "src_start", "status")
+STATUS = ("pendente", "ok", "sem_material")
+VAZIO = "—"
+NOME = "broll.md"
+
+
+class PlanoInvalido(ValueError):
+    """`broll.md` ilegível. `linha` é o número (1-based) da linha do arquivo."""
+
+    def __init__(self, msg: str, linha: int):
+        super().__init__(f"{NOME} linha {linha}: {msg}")
+        self.linha = linha
+
+
+def path(clip_folder: Path, version: str) -> Path:
+    """`_fontes/<v>/broll.md` (porta única de caminhos: `cliplayout.artifact`)."""
+    from core.cliplayout import artifact
+    return artifact(clip_folder, "", version, NOME)
+
+
+def _cells(line: str) -> list[str]:
+    s = line.strip()
+    s = s[1:] if s.startswith("|") else s
+    s = s[:-1] if s.endswith("|") else s
+    return [c.strip() for c in s.split("|")]
+
+
+def _num(txt: str, campo: str, linha: int, vazio_ok: bool = False) -> float | None:
+    if txt == VAZIO and vazio_ok:
+        return None
+    try:
+        v = float(txt)
+    except ValueError:
+        raise PlanoInvalido(f"`{campo}` = {txt!r} não é número", linha) from None
+    if v != v or v in (float("inf"), float("-inf")) or v < 0:
+        raise PlanoInvalido(f"`{campo}` = {txt!r} fora do intervalo", linha)
+    return v
+
+
+def parse_doc(text: str) -> tuple[str, list[dict]]:
+    """-> (cabeçalho livre, linhas). Sem tabela = `PlanoInvalido`."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    ini = next((i for i, ln in enumerate(lines) if ln.lstrip().startswith("|")), None)
+    if ini is None:
+        raise PlanoInvalido("sem a tabela de pontos (cabeçalho `| n | início | fim | ...`)", 1)
+    if tuple(_cells(lines[ini])) != COLUNAS:
+        raise PlanoInvalido(f"cabeçalho da tabela deve ser {' | '.join(COLUNAS)}", ini + 1)
+    if ini + 1 >= len(lines) or not set(lines[ini + 1].replace("|", "").strip()) <= set("-: ") or "-" not in lines[ini + 1]:
+        raise PlanoInvalido("falta a linha separadora (`|---|---|...`)", ini + 2)
+    rows: list[dict] = []
+    for k in range(ini + 2, len(lines)):
+        ln = lines[k]
+        if not ln.strip():
+            if any(x.lstrip().startswith("|") for x in lines[k + 1:]):
+                raise PlanoInvalido("linha em branco no meio da tabela", k + 1)
+            continue
+        if not ln.lstrip().startswith("|"):
+            raise PlanoInvalido("texto solto dentro da tabela (só linhas `| ... |`)", k + 1)
+        c = _cells(ln)
+        if len(c) != len(COLUNAS):
+            raise PlanoInvalido(f"{len(c)} colunas; esperava {len(COLUNAS)}", k + 1)
+        n_txt, ini_txt, fim_txt, palavra, mostrar, busca, arq, src, status = c
+        if not n_txt.isdigit():
+            raise PlanoInvalido(f"`n` = {n_txt!r} não é inteiro", k + 1)
+        if status not in STATUS:
+            raise PlanoInvalido(f"`status` = {status!r}; use {' | '.join(STATUS)}", k + 1)
+        t0, t1 = _num(ini_txt, "início", k + 1), _num(fim_txt, "fim", k + 1)
+        if t1 <= t0:
+            raise PlanoInvalido(f"`fim` ({t1:g}) deve ser maior que `início` ({t0:g})", k + 1)
+        s0 = _num(src, "src_start", k + 1, vazio_ok=True)
+        arquivo = None if arq in ("", VAZIO) else arq
+        if status == "ok" and (arquivo is None or s0 is None):
+            raise PlanoInvalido("status `ok` exige `arquivo` e `src_start`", k + 1)
+        rows.append({"n": int(n_txt), "inicio": t0, "fim": t1, "palavra": palavra, "mostrar": mostrar, "busca": busca,
+                     "arquivo": arquivo, "src_start": s0, "status": status, "linha": k + 1})
+    if not rows:
+        raise PlanoInvalido("tabela sem nenhum ponto", ini + 3)
+    return "\n".join(lines[:ini]).rstrip("\n"), rows
+
+
+def parse(text: str) -> list[dict]:
+    return parse_doc(text)[1]
+
+
+def _cel(x: str) -> str:
+    x = " ".join(str(x or "").replace("|", "/").split())
+    return x or VAZIO
+
+
+def render(rows: list[dict], header: str = "") -> str:
+    """Tabela fixa (+ cabeçalho livre). `parse_doc(render(...))` devolve as mesmas linhas e o mesmo cabeçalho; `render` é idempotente."""
+    out = [header.rstrip("\n"), ""] if header.strip() else []
+    out.append("| " + " | ".join(COLUNAS) + " |")
+    out.append("|" + "---|" * len(COLUNAS))
+    for i, r in enumerate(rows, 1):
+        out.append("| " + " | ".join([
+            str(int(r.get("n") or i)), f"{float(r['inicio']):.2f}", f"{float(r['fim']):.2f}", _cel(r.get("palavra")),
+            _cel(r.get("mostrar")), _cel(r.get("busca")), _cel(r.get("arquivo")),
+            VAZIO if r.get("src_start") is None else f"{float(r['src_start']):.2f}", r.get("status") or "pendente"]) + " |")
+    return "\n".join(out) + "\n"
+
+
+def to_items(rows: list[dict], existe: Callable[[str], bool] | None = None) -> list[dict]:
+    """Itens `broll[]` do clip.json: só `status ok` com arquivo existente (`existe(nome)`; padrão: confia na linha)."""
+    out = []
+    for r in rows:
+        if r["status"] != "ok" or not r.get("arquivo"):
+            continue
+        if existe is not None and not existe(r["arquivo"]):
+            continue
+        out.append({"file": r["arquivo"], "start": round(r["inicio"], 4), "end": round(r["fim"], 4),
+                    "src_start": float(r["src_start"] or 0.0), "termo": r["palavra"] if r["palavra"] != VAZIO else ""})
+    return sorted(out, key=lambda b: b["start"])
+
+
+def carregar(p: Path | None, existe: Callable[[str], bool] | None = None) -> dict:
+    """Lê o `broll.md`: {"existe", "rows", "items", "achados"}. Achados no formato do pré-voo (`nivel`, `codigo`, `t`, `msg`):
+    `broll_plano_invalido` (ilegível), `broll_pendente` (linha `pendente` ou `ok` sem arquivo). `sem_material` não gera achado aqui (a lacuna acusa)."""
+    res = {"existe": False, "rows": [], "items": [], "achados": []}
+    if p is None or not Path(p).is_file():
+        return res
+    res["existe"] = True
+    try:
+        _, rows = parse_doc(Path(p).read_text(encoding="utf-8"))
+    except PlanoInvalido as e:
+        res["achados"].append({"nivel": "ERRO", "codigo": "broll_plano_invalido", "t": 0.0, "msg": str(e)})
+        return res
+    res["rows"] = rows
+    res["items"] = to_items(rows, existe)
+    ok_nomes = {b["start"] for b in res["items"]}
+    for r in rows:
+        if r["status"] == "pendente":
+            res["achados"].append({"nivel": "ERRO", "codigo": "broll_pendente", "t": r["inicio"],
+                                   "msg": f"ponto {r['n']} ({r['inicio']:.2f}-{r['fim']:.2f}s, «{r['palavra']}») sem B-roll: baixe e preencha `arquivo`/`src_start`/`status ok`; busca sugerida: \"{r['busca']}\""})
+        elif r["status"] == "ok" and round(r["inicio"], 4) not in ok_nomes:
+            res["achados"].append({"nivel": "ERRO", "codigo": "broll_pendente", "t": r["inicio"],
+                                   "msg": f"ponto {r['n']} ({r['inicio']:.2f}s): status ok mas o arquivo {r['arquivo']!r} não existe; busca sugerida: \"{r['busca']}\""})
+    return res

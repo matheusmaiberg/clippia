@@ -617,6 +617,7 @@
     "min_s": {"type": "number"},
     "lead_s": {"type": "number"},
     "gap_max_s": {"type": "number"},
+    "cada_s": {"type": "number", "exclusiveMinimum": 0},
     "spacing_s": {"type": "number"},
     "density_cap_s": {"type": "number"},
     "seam_guard_s": {"type": "number"},

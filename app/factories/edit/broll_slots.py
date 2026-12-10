@@ -1,6 +1,6 @@
 """Momentos onde cabe B-roll: pessoas citadas e eventos/objetos filmáveis, em tempo FINAL. Determinístico, sem IA, sem rede.
 
-Função pura `plan(...)`: usada pelo pré-voo (a mensagem de bloqueio lista os slots) e pela fase `broll_planner` do swarm; não existe comando próprio.
+Função pura `plan(...)`: usada pelo pré-voo (a mensagem de bloqueio lista os slots) e pelo `swarm make` (via `broll_plan.py`, que grava o `broll.md`); não existe comando próprio.
 Regras (PRD `docs/prds/broll-momentos-prd.md` §3): o B-roll entra `lead_s` antes da palavra, dura até `max_s`, nunca cobre o gancho, a última
 1 s nem a zona de ±`seam_guard_s` de uma emenda; garante que nenhuma lacuna passe de `gap_max_s`; depois completa com pessoas registradas.
 """
@@ -38,7 +38,10 @@ def lex_do_gatilhos(gatilhos) -> dict:
 
 def params(recipe: dict | None) -> dict:
     p = dict(DEFAULTS)
-    p.update({k: v for k, v in ((recipe or {}).get("broll") or {}).items() if k in DEFAULTS})
+    rb = (recipe or {}).get("broll") or {}
+    p.update({k: v for k, v in rb.items() if k in DEFAULTS})
+    if "cada_s" in rb:                                   # cadência da receita (fala entre B-rolls) = lacuna máxima
+        p["gap_max_s"] = float(rb["cada_s"])
     return p
 
 

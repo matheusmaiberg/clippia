@@ -129,8 +129,9 @@ def cmd_clip(a) -> None:
     if snap_report:
         spec["segments_origem"], spec["snap_report"] = segs_orig, snap_report
     out_dir = clip_dir(c, cid)
-    _preflight(c, spec, recipe, words, out_dir, a)
-    info = RD.render(c, spec, out_dir, dry=a.spec_only, version=getattr(a, "version", ""))
+    bmd = _broll_md(out_dir, getattr(a, "version", ""))
+    _preflight(c, spec, recipe, words, out_dir, a, broll_md=bmd)
+    info = RD.render(c, spec, out_dir, dry=a.spec_only, version=getattr(a, "version", ""), broll_md=bmd)
     for w in warns + info["warnings"]:
         print("  aviso:", w)
         logevt.warn(w)
@@ -139,6 +140,15 @@ def cmd_clip(a) -> None:
     print(f"{cid} ({a.name}): {info['recipe']} -> {info['mp4']} ({info['final_dur']:.1f}s)" + ("" if a.spec_only else f" em {info.get('wall_s')}s"))
     return {"id": cid, "nome": a.name, "receita": info["recipe"], "mp4": str(info["mp4"]),
             "dur_s": round(info["final_dur"], 3), "avisos": len(warns) + len(info["warnings"]), "spec_only": bool(a.spec_only)}
+
+
+def _broll_md(out_dir: Path, version: str, spec_dir: Path | None = None) -> Path | None:
+    """`broll.md` da versão: `--version` manda; senão a pasta do `clip.json` (`_fontes/<v>/`). None se não existe (o clip.json manual segue valendo)."""
+    from factories.edit import broll_plan
+    cand = [broll_plan.path(out_dir, version)] if version else []
+    if spec_dir is not None:
+        cand.append(spec_dir / broll_plan.NOME)
+    return next((p for p in cand if p.is_file()), None)
 
 
 def cmd_render(a) -> None:
@@ -176,8 +186,9 @@ def cmd_render(a) -> None:
         new, rep = seams.snap_segments(seams.Audio(wav), words, [tuple(s) for s in spec["segments"]], units=idx0.units)
         spec["segments_origem"], spec["segments"], spec["snap_report"] = spec["segments"], [list(s) for s in new], rep
         print("  emendas ajustadas ao vale de silêncio:", sum(1 for r in rep if r["acao"] != "-"), "emenda(s) mexida(s);", sum(1 for r in rep if r["ruim_depois"]), "com fala dos dois lados")
-    _preflight(c, spec, rec, words, out_dir, a)
-    info = RD.render(c, spec, out_dir, recipe_name=a.recipe, version=getattr(a, "version", ""))
+    bmd = _broll_md(out_dir, getattr(a, "version", ""), spec_path.parent)
+    _preflight(c, spec, rec, words, out_dir, a, broll_md=bmd)
+    info = RD.render(c, spec, out_dir, recipe_name=a.recipe, version=getattr(a, "version", ""), broll_md=bmd)
     for w in info["warnings"]:
         print("  aviso:", w)
     print(f"{info['recipe']} -> {info['mp4']} ({info['final_dur']:.1f}s) em {info.get('wall_s')}s")

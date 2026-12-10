@@ -444,22 +444,30 @@ BROLL_CADA_S = 15.0
 BROLL_MAX_S = 2.0           # teto de cada B-roll na tela
 BROLL_TOL_S = 0.05
 BROLL_ESPACO_S = 4.0        # folga mínima entre o fim de um B-roll e o início do próximo
-BROLL_TRAVA = frozenset({"broll_obrigatorio", "broll_lacuna", "broll_longo", "broll_no_gancho", "broll_na_emenda", "broll_receita_sem_suporte"})   # só `--ignore-broll` libera; logo/IA/arquivo ausente seguem `--ignore-preflight`
+BROLL_TRAVA = frozenset({"broll_obrigatorio", "broll_lacuna", "broll_longo", "broll_no_gancho", "broll_na_emenda", "broll_receita_sem_suporte",
+                         "broll_pendente", "broll_plano_invalido"})   # só `--ignore-broll` libera; logo/IA/arquivo ausente seguem `--ignore-preflight`
 
 
-def broll_gaps(items: list[dict], final_dur: float) -> list[tuple[float, float]]:
-    """Lacunas (início, fim) sem B-roll maiores que `BROLL_CADA_S`, contando do 0 s e até o fim do clipe."""
+def broll_cadencia(recipe: dict | None) -> tuple[float, float, float]:
+    """(cada_s, max_s, spacing_s) da receita (`broll.cada_s`/`max_s`/`spacing_s`); padrões 15,0 / 2,0 / 4,0 (as outras receitas não mudam).
+    `cada_s` = maior trecho de FALA sem B-roll: do fim de um até o início do próximo."""
+    rb = (recipe or {}).get("broll") or {}
+    return float(rb.get("cada_s", BROLL_CADA_S)), float(rb.get("max_s", BROLL_MAX_S)), float(rb.get("spacing_s", BROLL_ESPACO_S))
+
+
+def broll_gaps(items: list[dict], final_dur: float, cada_s: float = BROLL_CADA_S) -> list[tuple[float, float]]:
+    """Lacunas (início, fim) sem B-roll maiores que `cada_s`, contando do 0 s e até o fim do clipe."""
     sp = sorted((float(b.get("start", 0)), float(b.get("end", 0))) for b in items)
     starts, ends = [0.0] + [x for x, _ in sp] + [final_dur], [0.0] + [y for _, y in sp]
-    return [(ends[i], starts[i + 1]) for i in range(len(starts) - 1) if starts[i + 1] - ends[i] > BROLL_CADA_S + 1e-6]
+    return [(ends[i], starts[i + 1]) for i in range(len(starts) - 1) if starts[i + 1] - ends[i] > cada_s + 1e-6]
 
 
-def _instrucao_ia(c_hint: str, slots: str) -> str:
+def _instrucao_ia(c_hint: str, slots: str, max_s: float = BROLL_MAX_S) -> str:
     return (f"INSTRUÇÃO PARA A IA: (1) slots sugeridos (pessoas citadas/eventos, fora do gancho e das emendas): {slots}. "
             f"(2) para cada slot que cobre uma lacuna: `clippia download-asset --campaign <c> --clip {c_hint} --url <link> --start <s> --dur <s do trecho> --note \"o que aparece\"` "
-            f"(procure o vídeo pela consulta sugerida; o trecho usado na tela tem no máximo {BROLL_MAX_S:g} s); "
+            f"(procure o vídeo pela consulta sugerida; o trecho usado na tela tem no máximo {max_s:g} s); "
             "(3) leia a folha de quadros `_manifest/<arquivo>.frames.jpg` e preencha o sidecar (visual.tags, defaults.ia_gerado, visual.lido_por); "
-            f"(4) acrescente em `broll` do clip.json {{file, start, end (<= {BROLL_MAX_S:g} s), src_start}} com `start`/`end` do slot; (5) rode `--preflight-only` de novo. Não renderize antes.")
+            f"(4) acrescente em `broll` do clip.json {{file, start, end (<= {max_s:g} s), src_start}} com `start`/`end` do slot; (5) rode `--preflight-only` de novo. Não renderize antes.")
 
 
 def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str = "", seams: list[float] | None = None, hook_end: float = 0.0) -> list[dict]:
@@ -472,18 +480,19 @@ def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str =
                      "msg": f"o clip.json tem {len(items)} B-roll(s) mas a receita {recipe.get('name')} não liga `broll` (só simple/plus): use outra receita ou apague `broll`"}]
         return []
     cid = spec.get("id", "C##")
+    cada, max_s, espaco = broll_cadencia(recipe)
     out: list[dict] = []
     if not items:
         out.append({"nivel": "ERRO", "codigo": "broll_obrigatorio", "t": 0.0,
-                    "msg": f"BLOQUEADO: a receita pede B-roll e o clip.json não tem nenhum (no mínimo 1 a cada {BROLL_CADA_S:g} s). " + _instrucao_ia(cid, slots_text)})
+                    "msg": f"BLOQUEADO: a receita pede B-roll e o clip.json não tem nenhum (no máximo {cada:g} s de fala entre um B-roll e o próximo). " + _instrucao_ia(cid, slots_text, max_s)})
     else:
-        for g0, g1 in broll_gaps(items, final_dur):
+        for g0, g1 in broll_gaps(items, final_dur, cada):
             out.append({"nivel": "ERRO", "codigo": "broll_lacuna", "t": round(g0, 2),
-                        "msg": f"BLOQUEADO: {g1 - g0:.1f} s sem B-roll entre {g0:.1f}s e {g1:.1f}s (máximo {BROLL_CADA_S:g} s). " + _instrucao_ia(cid, slots_text)})
+                        "msg": f"BLOQUEADO: {g1 - g0:.1f} s sem B-roll entre {g0:.1f}s e {g1:.1f}s (máximo {cada:g} s). " + _instrucao_ia(cid, slots_text, max_s)})
     for b in items:
         s0, e0 = float(b.get("start", 0)), float(b.get("end", 0))
-        if e0 - s0 > BROLL_MAX_S + BROLL_TOL_S:
-            out.append({"nivel": "ERRO", "codigo": "broll_longo", "t": s0, "msg": f"B-roll {s0}-{e0}s dura {e0 - s0:.2f}s; o teto é {BROLL_MAX_S:g}s (corte o `end`)"})
+        if e0 - s0 > max_s + BROLL_TOL_S:
+            out.append({"nivel": "ERRO", "codigo": "broll_longo", "t": s0, "msg": f"B-roll {s0}-{e0}s dura {e0 - s0:.2f}s; o teto é {max_s:g}s (corte o `end`)"})
         if s0 < hook_end - BROLL_TOL_S:
             out.append({"nivel": "ERRO", "codigo": "broll_no_gancho", "t": s0, "msg": f"B-roll em {s0}s cobre o gancho (até {hook_end:.1f}s): comece depois"})
         for sm in seams or []:
@@ -491,9 +500,9 @@ def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str =
                 out.append({"nivel": "ERRO", "codigo": "broll_na_emenda", "t": s0, "msg": f"B-roll {s0}-{e0}s cobre a emenda em {sm:.2f}s (o corte some atrás dele)"})
     ordered = sorted(items, key=lambda b: float(b.get("start", 0)))
     for a, b in zip(ordered, ordered[1:]):
-        if float(b["start"]) - float(a["start"]) < BROLL_MAX_S + BROLL_ESPACO_S - 1e-6:
+        if float(b["start"]) - float(a["start"]) < max_s + espaco - 1e-6:
             out.append({"nivel": "AVISO", "codigo": "broll_proximo", "t": float(b["start"]),
-                        "msg": f"B-rolls em {a['start']}s e {b['start']}s estão a menos de {BROLL_MAX_S + BROLL_ESPACO_S:g} s (início a início): a tela vira só B-roll"})
+                        "msg": f"B-rolls em {a['start']}s e {b['start']}s estão a menos de {max_s + espaco:g} s (início a início): a tela vira só B-roll"})
     for b in items:
         tp = b.get("t_palavra")
         if tp is not None and not (float(tp) - 0.35 <= float(b.get("start", 0)) <= float(tp) - 0.05):

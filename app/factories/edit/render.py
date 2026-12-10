@@ -602,11 +602,23 @@ def resolve_broll_file(name: str, c: Campaign, clip_dir: Path | None, episode: s
     return recipe_mod.resolve_path(name, c)
 
 
-def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | None = None) -> tuple[list[dict], dict | None, list[str]]:
+def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | None = None, broll_md: Path | None = None) -> tuple[list[dict], dict | None, list[str]]:
     """B-roll (`spec.broll`) e trilha (`spec.music`): só valem se a receita liga (`broll.enabled` / `music.enabled`); senão viram aviso e são ignorados.
     Arquivos de B-roll e trilha são externos (nunca gerados por IA); caminhos aceitam {assets}/{identity} ou absolutos."""
     warns: list[str] = []
     broll: list[dict] = []
+    if broll_md is not None and not spec.get("broll") and recipe.get("broll", {}).get("enabled"):
+        from . import broll_plan                                          # plano da versão (`_fontes/<v>/broll.md`): só em memória, o clip.json não muda
+        def _existe(nome: str) -> bool:
+            try:
+                return resolve_broll_file(nome, c, clip_dir, spec.get("episode", "")).exists()
+            except SystemExit:
+                return False
+        plano = broll_plan.carregar(broll_md, _existe)
+        inv = [f["msg"] for f in plano["achados"] if f["codigo"] == "broll_plano_invalido"]
+        if inv:
+            raise SystemExit(inv[0])
+        spec = {**spec, "broll": plano["items"]}
     if spec.get("broll"):
         if not recipe.get("broll", {}).get("enabled"):
             warns.append(f"receita {recipe.get('name')} não liga broll: {len(spec['broll'])} B-roll(s) do clip.json ignorados")
@@ -646,7 +658,7 @@ def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | N
     return broll, music, warns
 
 
-def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = None, dry: bool = False, version: str = "") -> dict:
+def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = None, dry: bool = False, version: str = "", broll_md: Path | None = None) -> dict:
     """Renderiza um clipe no layout novo.
     
     Novo layout (P2):
@@ -786,7 +798,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
         warns += [f"interlúdios: {finding_text(a) if isinstance(a, dict) else a}" for a in (ometa.get("avisos") or [])]
         if ometa.get("nivel_entregue") != "N2":
             warns.append(f"interlúdios caíram para {ometa['nivel_entregue']}: {ometa.get('erro', '')[:120]}")
-    broll, music, wx = resolve_extras(spec, recipe, tl, c, output_root(out_dir))
+    broll, music, wx = resolve_extras(spec, recipe, tl, c, output_root(out_dir), broll_md)
     warns += wx
     trk, wtrk = resolve_track(c, spec, recipe, tl, src, fonts, rn)
     warns += wtrk

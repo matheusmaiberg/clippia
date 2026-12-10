@@ -27,8 +27,34 @@ def _fx_conflitos(spec: dict, recipe: dict, registry=None) -> list[dict]:
     return [{**f, "t": float(f.get("t", 0.0) or 0.0)} for f in CF.mesclar_achados([], novos)]
 
 
-def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir: Path, a, *, policy=None) -> None:
-    """Pré-voo: roteiro como espectador frio + achados determinísticos. ERRO bloqueia, a menos que --ignore-preflight."""
+def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md: Path | None) -> tuple[dict, list[dict]]:
+    """Spec efetivo (com o `broll[]` do `_fontes/<v>/broll.md`, só em memória) + achados do plano. O `broll` do clip.json manual manda (AVISO)."""
+    if broll_md is None or not recipe.get("broll", {}).get("enabled"):
+        return spec, []
+    from . import broll_plan
+    from .render import output_root, resolve_broll_file
+    raiz, ep = output_root(out_dir), spec.get("episode", "")
+
+    def existe(nome: str) -> bool:
+        try:
+            return resolve_broll_file(nome, c, raiz, ep).exists()
+        except SystemExit:
+            return False
+
+    plano = broll_plan.carregar(broll_md, existe)
+    if not plano["existe"]:
+        return spec, []
+    if spec.get("broll"):
+        return spec, [{"nivel": "AVISO", "codigo": "broll_plano_ignorado", "t": 0.0,
+                       "msg": f"o clip.json tem `broll` próprio: o {broll_plan.NOME} ({broll_md}) foi ignorado"}]
+    return {**spec, "broll": plano["items"]}, plano["achados"]
+
+
+def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir: Path, a, *, policy=None, broll_md: Path | None = None) -> None:
+    """Pré-voo: roteiro como espectador frio + achados determinísticos. ERRO bloqueia, a menos que --ignore-preflight.
+    `broll_md`: plano de B-roll da versão (`_fontes/<v>/broll.md`), lido em memória quando o clip.json não traz `broll`."""
+    # `spec` = clip.json; `spec_b` (com o plano de B-roll, só em memória) alimenta conflitos e B-roll
+    spec_b, achados_plano = _plano_broll(c, spec, recipe, out_dir, broll_md)
     from factories.edit import people, preflight
     from factories.edit.timeline import Timeline
     from core.policy import FilePolicy
@@ -63,7 +89,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
 
     # --- etapa 6 (PRD §8.5): conflitos entre efeitos ativos + D14 (overlay duplo = ERRO, sem junção) ---
     from factories.effects.core.conflicts import mesclar_achados
-    fx_novos = _fx_conflitos(spec, recipe)
+    fx_novos = _fx_conflitos(spec_b, recipe)
     fx_cod = {f["codigo"] for f in fx_novos}
     fs = [f for f in fs if f["codigo"] not in fx_cod] + mesclar_achados([f for f in fs if f["codigo"] in fx_cod], fx_novos)
     fs += [{**f, "t": 0.0} for f in RD1.audio_findings(recipe, tl, c)]      # cue/bed: a mesma fonte do render (G-FONTE)
@@ -79,17 +105,18 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     fs += chg_f + preflight.structural_findings(script, segs_t, words, tl.final_dur)
     fs += preflight.camera_findings(segs_t, spec.get("cameras", []), cams.exists())
     fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur)
+    fs += achados_plano
     if not recipe.get("broll", {}).get("enabled"):
         fs += preflight.broll_findings(spec, recipe, tl.final_dur)         # só `broll_receita_sem_suporte` (B-roll no spec de uma receita sem suporte)
     else:
         from . import broll_slots
-        pl = broll_slots.plan(words, tl, reg_efetiva, recipe, spec, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
+        pl = broll_slots.plan(words, tl, reg_efetiva, recipe, spec_b, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
         seams = [pl_z[0] + broll_slots.params(recipe)["seam_guard_s"] for pl_z in pl["zonas"][2:]]
-        fs += preflight.broll_findings(spec, recipe, tl.final_dur, broll_slots.format_slots(pl), seams, broll_slots.hook_end(recipe))
-    if recipe.get("broll", {}).get("enabled") and spec.get("broll"):
+        fs += preflight.broll_findings(spec_b, recipe, tl.final_dur, broll_slots.format_slots(pl), seams, broll_slots.hook_end(recipe))
+    if recipe.get("broll", {}).get("enabled") and spec_b.get("broll"):
         from .render import output_root, resolve_broll_file
         clip_dir = output_root(out_dir)
-        fs += preflight.broll_source_findings(spec, lambda n: resolve_broll_file(n, c, clip_dir, spec.get("episode", "")))
+        fs += preflight.broll_source_findings(spec_b, lambda n: resolve_broll_file(n, c, clip_dir, spec.get("episode", "")))
     ep = c.episode_id(spec.get("episode", ""))
     wav = c.audio(ep)
     if wav.exists():
