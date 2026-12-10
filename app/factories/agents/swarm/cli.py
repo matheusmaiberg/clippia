@@ -7,9 +7,10 @@
   clippia swarm-benchmark                                # mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs
   clippia swarm-visual-plan --campaign C --clip C24 [--candidates 3]   # plano visual do nível avançado (visual_planner) -> <campanha>/cortes/C24/<metadados>/clip-adv-swarm.json + .md
   clippia swarm-interludes --campaign C --clip C24 [--candidates 3] [--new-types 3] [--render]   # interlúdios com tipos NOVOS criados por IA (interlude-template/1) -> clip-i-swarm.json + interludes_swarm.json
-  clippia swarm-make --campaign C [--ids m101,m203 | --clips C24,C25] [--recipe R] [--render] [--visual]   # fit -> creator -> visual_planner -> pré-voo -> render -> score -> visão; resumo em runs/<run>/RESULTADO.md
+  clippia swarm-make --campaign C --ids m101,m203 [--episode E] [--render]   # simple-plus: clip.json + _fontes/<v>/broll.md (1 req/clipe) -> pré-voo -> [render -> score]; resumo em runs/<run>/RESULTADO.md
+  clippia swarm-make --campaign C --clips C24,C25 [--recipe R] [--render] [--visual]   # clipes existentes: visual_planner -> pré-voo -> render -> score -> visão
   clippia swarm-doctor --campaign C                    # valida chaves, campanha, episódios, budget, modelos (0 requisição)
-Sem portão humano: `swarm run` termina na nota (pool -> nota -> moments.json). Fases fit -> creator -> rules_reviewer só rodam para os ids escolhidos (`swarm make --ids`); `swarm-run --with visual_check` inclui a visão (opcional).
+Sem portão humano: `swarm run` termina na nota (pool -> nota -> moments.json). Os ids escolhidos (`swarm make --ids`) viram clip.json simple-plus + plano de B-roll por código (sem creator); `swarm-run --with visual_check` inclui a visão (opcional).
 Saída final: <campanha>/runs/<data>_swarm/moments.json (moments/1), consumível por `clip --run <data>_swarm --moment m001`.
 """
 from __future__ import annotations
@@ -476,11 +477,52 @@ def cmd_make_mass(a) -> None:
     print(f"requisições nesta sessão: {client.budget.session} | resumo: {p}", flush=True)
 
 
+def cmd_make_ids(a, c, ids: list[str]) -> None:
+    """`swarm make --ids m003,m007`: clip.json `simple-plus` por código + `_fontes/<v>/broll.md` (1 chamada de LLM por clipe) + pré-voo; com `--render`, render + clip-score
+    só se o pré-voo não tiver ERRO. `--episode X` resolve ids repetidos entre episódios (`all` + `ep:m003` também)."""
+    from core.llm_client import mask
+    from . import make
+    make.exigir_simple_plus(a.recipe)                                  # falha antes de qualquer rede
+    resolvidos = make.localizar_momentos(c, ids, a.episode, a.run)
+    exit_code = _validate_early(c, resolvidos[0]["ep"], getattr(a, "session_limit", 300))
+    if exit_code is not None:
+        raise SystemExit(exit_code)
+    client, catalog, key = _make_client(c, a)
+    print(f"swarm-make --ids | {len(resolvidos)} momento(s) | receita {make.SIMPLE_PLUS} | provedor: {(getattr(a, 'provider', '') or 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
+    ctxs: dict = {}
+
+    def ctx_for(ep, run):
+        if (ep, str(run)) not in ctxs:
+            ctxs[(ep, str(run))] = make.make_ctx(c, client, catalog, run, ep)
+        return ctxs[(ep, str(run))]
+    try:
+        results = make.make_ids(c, a, resolvidos, client, ctx_for, log=lambda *x: print(*x, flush=True))
+    except Exception as e:
+        raise SystemExit(f"{type(e).__name__}: {mask(e, key)}"[:400])
+    por_run: dict[str, list] = {}
+    for r in results:
+        por_run.setdefault(r["run"], []).append(r)
+    for run_dir, rs in por_run.items():
+        p = make.write_result(Path(run_dir), rs)
+        print(f"resumo: {p}", flush=True)
+    for r in results:
+        bp = r["passos"].get("broll_plan") or {}
+        print(f"{r['label']}: {r['status']} | plano {bp.get('arquivo', '-')} ({bp.get('pontos', '?')} pontos, {bp.get('pendentes', '?')} pendentes)", flush=True)
+    print(f"requisições nesta sessão: {client.budget.session}", flush=True)
+
+
 def cmd_make(a) -> None:
     if a.recipes:
         return cmd_make_mass(a)
     from . import make, runner
     c = Campaign.find(a.campaign)
+    ids = [x.strip() for x in (a.ids or "").split(",") if x.strip()]
+    if ids:
+        cmd_make_ids(a, c, ids)
+        if not (a.clips or "").strip():
+            return
+    elif not (a.clips or "").strip():
+        raise SystemExit("informe --ids m003,m007 (momentos de documentos/moments.md; receita simple-plus) ou --clips C24,C25 (clipes que já existem)")
     
     # Early validation
     exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit)
@@ -659,7 +701,7 @@ def register(sub) -> None:
         parser.add_argument("--provider", default="nvidia", choices=["openrouter", "nvidia"], help="provedor LLM (padrão: nvidia; openrouter = só modelos :free)")
         if add_session_limit:
             parser.add_argument("--session-limit", type=int, default=150, help="limite de requisições nesta sessão")
-        parser.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml); `all` só em `swarm run`, explícito: roda todos")
+        parser.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml); `all` em `swarm run` (roda todos) e em `swarm make --ids` (procura o id em todos; repetido = `ep:m003`); sempre explícito")
         parser.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
     
     swarm_parser = sub.add_parser("swarm", help="swarm de IA (OpenRouter free): orquestra fases, portões, visual planner, interlúdios, make, post, doctor")
@@ -743,12 +785,12 @@ def register(sub) -> None:
     # swarm make
     sp_make = swarm_sub.add_parser("make", help="por clipe: fit -> creator -> visual_planner -> pré-voo -> (--render) render -> clip-score -> (--visual) visão; resumo em runs/<run>/RESULTADO.md")
     _add_global_args(sp_make, required_campaign=True, add_session_limit=False)
-    sp_make.add_argument("--ids", default="", help="ids de documentos/moments.md (m101,m203): fit -> creator e usa os rascunhos")
+    sp_make.add_argument("--ids", default="", help="ids de documentos/moments.md (m101,m203 ou ep:m101): monta o clip.json simple-plus + _fontes/<v>/broll.md + pré-voo (--render renderiza sem ERRO); com --episode resolve ids repetidos")
     sp_make.add_argument("--clips", default="", help="clipes já existentes em cuts/ (C24,C25)")
-    sp_make.add_argument("--recipe", default="", help="receita (padrão: a do rascunho; podcasts/advanced-papel aciona o visual_planner)")
+    sp_make.add_argument("--recipe", default="", help="com --ids só podcasts/simple/plus (simple-plus); com --clips: a do rascunho (podcasts/advanced-papel aciona o visual_planner)")
     sp_make.add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO (local, sem tokens)")
     sp_make.add_argument("--visual", action="store_true", help="conferência por quadros (modelo free com visão; 1 requisição por clipe renderizado)")
-    sp_make.add_argument("--version", default="", help="letra da versão do MP4 (padrão: s)")
+    sp_make.add_argument("--version", default="", help="letra da versão do MP4 (padrão: a com --ids; s com --clips)")
     sp_make.add_argument("--candidates", type=int, default=1)
     sp_make.add_argument("--session-limit", type=int, default=300)
     sp_make.add_argument("--recipes", default="", help="rodada em massa (use com --clips e --render): standard,standard-interludes -> MP4s novos + post.md + sheet")

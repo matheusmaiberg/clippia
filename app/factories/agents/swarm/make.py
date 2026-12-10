@@ -2,7 +2,8 @@
 Reaproveita as fases e os agentes existentes (runner.run_graph, creator, visual_planner, visual_check) e os comandos do app (`render`, `clip-score`) por subprocesso;
 nenhuma lógica nova de corte/edição. Falha de um passo ou de um clipe NUNCA derruba os outros. Retomável: o estado de cada clipe fica em runs/<run>/make/<C##>.json
 (preso ao sha1 do clip.json + receita + flags); chamadas LLM repetidas saem do cache (0 requisição); MP4 já renderizado para a mesma entrada é reaproveitado.
-Não há portão (swarm v4): as fases pós-escolha (fit, compliance_check, creator) rodam só para os ids pedidos. Resultado: runs/<run>/RESULTADO.md + resultado.json.
+Não há portão (swarm v4). `swarm make --ids m003,m007` (F7) monta por código o clip.json `podcasts/simple/plus` + o plano `_fontes/<v>/broll.md` (1 chamada de LLM por clipe), sem `creator`.
+Resultado: runs/<run>/RESULTADO.md + resultado.json.
 """
 from __future__ import annotations
 
@@ -115,7 +116,8 @@ def preflight(c: Campaign, spec: Path, recipe: str) -> dict:
     p = app_cmd("render", "--campaign", c.name, "--spec", str(spec), "--recipe", recipe, "--preflight-only", timeout=900)
     lines = [x.strip() for x in (p.stdout or "").splitlines() if "pré-voo" in x]
     errs = [x for x in lines if "pré-voo ERRO" in x]
-    return {"rc": p.returncode, "erros": errs, "avisos": [x for x in lines if "pré-voo AVISO" in x], "md": str(spec.parent / "preflight.md"),
+    pasta = spec.parent.parent if spec.parent.parent.name == settings().naming.clipes["metadados"] else spec.parent        # `_fontes/<v>/clip.json` -> o pré-voo grava em `_fontes/`
+    return {"rc": p.returncode, "erros": errs, "avisos": [x for x in lines if "pré-voo AVISO" in x], "md": str(pasta / "preflight.md"),
             "falha": (p.stderr or p.stdout or "")[-500:] if p.returncode not in (0,) else ""}
 
 
@@ -279,6 +281,10 @@ def write_result(run: Path, new: list[dict]) -> Path:
             vp = ps["visual_plan"]
             if vp.get("stats"):
                 L.append(f"- plano visual: {vp['chosen']['model']} | {vp['stats']['n_itens']} itens, {len(vp['stats']['elementos'])} elementos, buraco máx. {vp['stats']['max_gap_s']} s, {vp.get('erros', '?')} erro(s) | spec `{vp['spec']}` | relatório `{vp['md']}`")
+        if ps.get("broll_plan"):
+            bp = ps["broll_plan"]
+            L.append(f"- plano de B-roll: {bp.get('pontos', '?')} pontos ({bp.get('ok', 0)} ok, {bp.get('pendentes', 0)} pendentes, {bp.get('sem_material', 0)} sem material; {bp.get('reuso', 0)} reaproveitados da biblioteca)"
+                     f"{' | sem_ia' if bp.get('sem_ia') else ''} | `{bp.get('arquivo')}`")
         if ps.get("preflight"):
             pf = ps["preflight"]
             L.append(f"- pré-voo: {len(pf.get('erros', []))} ERRO, {len(pf.get('avisos', []))} AVISO | roteiro: `{pf.get('md')}`")
@@ -296,37 +302,249 @@ def write_result(run: Path, new: list[dict]) -> Path:
     return p
 
 
-# ---------------------------------------------------------------- lista de trabalho
+# ---------------------------------------------------------------- lista de trabalho (--clips)
 def work_items(c: Campaign, a, run: Path, client, catalog, log=print) -> tuple[list[dict], list[dict]]:
-    """-> (itens, pulados). --clips: clipes existentes em cuts/. --ids: momentos da nota (m###); roda fit -> creator (fases do grafo, retomáveis) e usa os rascunhos."""
+    """-> (itens, pulados). `--clips`: clipes que já existem em cortes/ (rascunho `clip-ai-draft.json` ou `clip.json`). `--ids` NÃO passa por aqui: vai para `make_ids` (simple-plus)."""
     items, skipped = [], []
     for cid in [x.strip() for x in (a.clips or "").split(",") if x.strip()]:
         try:
             items.append({"cid": cid, "label": cid, "draft": str(find_draft(c, cid))})
         except SystemExit as e:
             skipped.append({"clip": cid, "label": cid, "status": "falhou", "recipe": a.recipe or "-", "motivos": [str(e)], "passos": {}})
-    ids = [x.strip() for x in (a.ids or "").split(",") if x.strip()]
-    if ids or not items:
-        from . import runner
-        graph = runner.load_graph()
-        log(f"fases fit -> creator no run {run.name} para {len(ids) or 'todos os'} momentos (retomável) ...")
-        out = runner.run_graph(c, c.episode_id(a.episode), run, graph, client, catalog, __import__("factories.agents.models.router", fromlist=["x"]).load_routing(), "creator", log=log, with_optional=("fit", "compliance_check", "creator"), ids=ids)
-        log(f"  requisições das fases: {out['requests']}")
-        cr = runner.read_phase(run, "creator")
-        if cr is None:
-            raise SystemExit("fase creator não rodou (veja as mensagens acima)")
-        pk = {p["id"]: p for p in cr["data"]["packages"]}
-        want = ids or [d["id"] for d in cr["data"]["drafts"]]
-        draft = {d["id"]: d for d in cr["data"]["drafts"]}
-        for k in want:
-            if k in draft:
-                items.append({"cid": draft[k]["segment_id"], "label": k, "draft": draft[k]["spec"]})
-            else:
-                why = (pk.get(k) or {}).get("draft") or {}
-                motivo = f"candidato {k} sem rascunho aprovado: {why.get('estado') or ('sem pacote completo' if k in pk else 'fora da lista de trabalho do fit/nota')}"
-                extra = [str(x) for x in (why.get("descartes") or why.get("revalidacao_descartes") or [])][:3]
-                skipped.append({"clip": k, "label": k, "status": "sem_rascunho", "recipe": a.recipe or "-", "passos": {}, "motivos": [motivo] + extra})
+    if not items and not skipped:
+        raise SystemExit("informe --ids m003,m007 (momentos de documentos/moments.md, receita simple-plus) ou --clips C24,C25 (clipes que já existem)")
     return items, skipped
+
+
+# ---------------------------------------------------------------- swarm make --ids: simple-plus + broll.md (F7)
+SIMPLE_PLUS = "podcasts/simple/plus"
+VERSAO_IDS = "a"
+
+
+def exigir_simple_plus(recipe: str | None) -> str:
+    """`--ids` só renderiza em simple-plus (O7). Aceita o apelido (`simple-plus`) e o nome atual; outra receita = erro."""
+    from core.naming import canonical
+    r = canonical(recipe) if recipe else SIMPLE_PLUS
+    r = r if r.startswith("podcasts/") else "podcasts/" + r
+    if r != SIMPLE_PLUS:
+        raise SystemExit(f"swarm make --ids só aceita a receita {SIMPLE_PLUS} (simple-plus); recebi {recipe!r}")
+    return r
+
+
+def localizar_momentos(c: Campaign, ids: list[str], episode: str = "", run: str = "") -> list[dict]:
+    """Resolve cada id de `documentos/moments.md` no `moments.json` do ÚLTIMO run do episódio. -> [{ep, run, moment}].
+    `--episode X` restringe a X (resolve ids repetidos entre episódios); `--episode all` olha todos e exige `ep:m003` se o id repetir;
+    `ep:m003` fixa o episódio no próprio id. Id ausente ou ambíguo = erro (nada é escolhido em silêncio)."""
+    from core.cliargs import DEFAULT_EPISODE
+    from . import runner
+    if run:
+        runner.validate_run(run)
+        d = c.runs / run
+        if not (d / "moments.json").is_file():
+            raise SystemExit(f"run {run!r} sem moments.json: rode `clippia swarm run` antes")
+        runs = {str(read_json(d / "run.json").get("episode") or "") if (d / "run.json").is_file() else "": d}
+    else:
+        runs = runner.latest_run_por_episodio(c)
+    ep_arg = (episode or "").strip()
+    if ep_arg and ep_arg != "all":
+        ep_ok = c.episode_id(ep_arg)
+        runs = {k: v for k, v in runs.items() if k == ep_ok or not k}
+        if not runs:
+            raise SystemExit(f"episódio {ep_ok!r} sem run com moments.json: rode `clippia swarm run --campaign {c.name} --episode {ep_ok}` antes")
+    elif not ep_arg or ep_arg == DEFAULT_EPISODE:
+        ep_ok = c.episode_id(DEFAULT_EPISODE)                        # 2+ lives sem --episode: erro da regra dura
+        runs = {k: v for k, v in runs.items() if k == ep_ok or not k}
+    if not runs:
+        raise SystemExit(f"nenhum run com moments.json em {c.runs}: rode `clippia swarm run --campaign {c.name}` antes")
+    docs = {ep: read_json(d / "moments.json").get("moments", []) for ep, d in runs.items()}
+    out, vistos = [], set()
+    for tok in ids:
+        ep_t, _, mid = tok.rpartition(":")
+        alvo = [(ep, m) for ep, ms in docs.items() for m in ms if m.get("id") == mid and (not ep_t or ep.lower() == ep_t.lower())]
+        if not alvo:
+            raise SystemExit(f"momento {tok!r} não existe em {', '.join(sorted(docs)) or 'nenhum run'} (ids em documentos/moments.md)")
+        if len(alvo) > 1:
+            raise SystemExit(f"id {mid} repete nos episódios {', '.join(sorted(e for e, _ in alvo))}: use --episode <id> ou {alvo[0][0]}:{mid}")
+        ep, m = alvo[0]
+        if (ep, mid) in vistos:
+            continue
+        vistos.add((ep, mid))
+        out.append({"ep": ep, "run": runs[ep], "moment": m})
+    return out
+
+
+def _estado_ids(run: Path, ep: str, mid: str) -> Path:
+    d = run / "make_ids"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{ep}__{mid}.json"
+
+
+def cabecalho_broll(*, titulo: str, cid: str, mid: str, versao: str, dur: float, gancho: float, cada: float, max_s: float, modelo: str, sha_tl: str,
+                    avisos: list[str], sem_ia: bool, pontos: int, camp: str, numero: int) -> str:
+    L = [f"# Plano de B-roll — {titulo} (versão {versao})",
+         f"Clipe: {mid} ({cid}) · receita {SIMPLE_PLUS} · duração final {dur:.1f} s · gancho até {gancho:.1f} s · cadência: até {cada:g} s de fala entre B-rolls (máx. {max_s:g} s cada) · {pontos} pontos",
+         f"Gerado: {datetime.now():%Y-%m-%d %H:%M} por swarm make ({modelo or 'sem IA'}) · linha do tempo: {sha_tl} · não editar `início`/`fim` sem rodar o pré-voo de novo"]
+    if sem_ia:
+        L.append("AVISO sem_ia: a chamada do plano falhou; `o que mostrar` vem das palavras-âncora e `busca` do código. Edite à vontade.")
+    L += [f"AVISO plano: {x}" for x in avisos]
+    L += [f"Preencher: `clippia download-asset --campaign {camp} --clip {numero:03d} --url <link> --start <s> --dur <s> --note \"<o que aparece>\"`, "
+          "depois escrever `asset:<sha12>` (ou o nome do arquivo em assets/) em `arquivo`, o `src_start` e mudar `status` para `ok`. Sem material: `sem_material`."]
+    return "\n".join(L)
+
+
+def _check_plano(pontos_n: int):
+    def check(d) -> str | None:
+        if not isinstance(d, dict) or not isinstance(d.get("pontos"), list):
+            return "campo 'pontos' (lista) ausente"
+        ids = [str(x.get("id")) for x in d["pontos"] if isinstance(x, dict)]
+        falta = [f"p{k + 1}" for k in range(pontos_n) if f"p{k + 1}" not in ids]
+        if falta:
+            return f"ids sem resposta: {', '.join(falta[:5])}"
+        for x in d["pontos"]:
+            if not isinstance(x, dict) or not str(x.get("mostrar", "")).strip() or not str(x.get("busca", "")).strip():
+                return f"ponto {x.get('id') if isinstance(x, dict) else x!r}: `mostrar` e `busca` são obrigatórios"
+        return None
+    return check
+
+
+def textos_do_plano(ctx, pts: list[dict]) -> tuple[dict[int, dict], str, str | None]:
+    """1 chamada `broll_plan` por clipe: o que mostrar + busca de cada ponto (a IA nunca vê nem escreve segundos). -> (textos por índice, modelo, erro)."""
+    from core.llm_budget import BudgetExceeded
+    linhas = [f"- p{k + 1}: palavra «{p['palavra']}» · em volta: {p['contexto']}" + (f" · busca_do_codigo: {p['busca_codigo']}" if p.get("busca_codigo") else "")
+              for k, p in enumerate(pts)]
+    user = "# Pontos de B-roll do clipe\n" + "\n".join(linhas) + "\n"
+    try:
+        res = ctx.ask("broll_plan", "broll_plan", user, _check_plano(len(pts)), task="broll_plan")
+    except BudgetExceeded:
+        raise
+    except Exception as e:
+        return {}, "", f"{type(e).__name__}: {str(e)[:200]}"
+    out: dict[int, dict] = {}
+    for x in res.data.get("pontos", []):
+        m = re.fullmatch(r"p(\d+)", str(x.get("id", "")))
+        if m and 1 <= int(m.group(1)) <= len(pts):
+            out[int(m.group(1)) - 1] = {"mostrar": " ".join(str(x["mostrar"]).split())[:110], "busca": " ".join(str(x["busca"]).split())[:80]}
+    return out, res.model, None
+
+
+def montar_plano_broll(c: Campaign, ctx, spec: dict, recipe: dict, words: list[dict], md: Path, *, cid: str, mid: str, titulo: str, versao: str, numero: int,
+                       indice: list[dict] | None = None) -> dict:
+    """Gera/atualiza `_fontes/<v>/broll.md`. Pontos e tempos pelo código (`broll_plan.pontos`); 1 chamada de LLM (`ctx.ask`) só para `mostrar`/`busca`;
+    biblioteca reaproveitada por palavra-chave (`broll_reuse`, só leitura). Re-execução: linha `ok`/`sem_material` fica; a linha do tempo igual não chama a IA de novo."""
+    from factories.edit import broll_plan as BP, broll_reuse as RU, broll_slots as BS, people
+    from factories.edit.timeline import Timeline
+    from factories.effects.core.triggers import carregar_gatilhos
+    tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
+    sha_tl = BP.sha_linha_do_tempo(spec, recipe["speed"])
+    antigo_header, antigas = "", []
+    if md.is_file():
+        try:
+            antigo_header, antigas = BP.parse_doc(md.read_text(encoding="utf-8"))
+        except BP.PlanoInvalido as e:
+            raise SystemExit(f"{e}; corrija ou apague {md} (o swarm make não sobrescreve plano que não consegue ler)")
+    igual = bool(antigas) and f"linha do tempo: {sha_tl}" in antigo_header
+    gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
+    reg, _ = people.registro_efetivo(c)
+    sufixo = gatilhos.busca_sufixo if gatilhos else ""
+    convidado = gatilhos.pessoas[0]["nome"] if (gatilhos and gatilhos.pessoas) else ""
+    pl = BP.pontos(words, tl, recipe, spec, reg, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
+    res = {"requisicoes_llm": 0, "modelo": "", "sem_ia": False, "avisos": pl["avisos"], "regerado": not igual}
+    if igual:                                                       # mesma linha do tempo: o plano do usuário manda; só completa o que a biblioteca já tem
+        rows = antigas
+        res["sem_ia"] = "sem_ia" in antigo_header
+    else:
+        textos, modelo, erro = textos_do_plano(ctx() if callable(ctx) else ctx, pl["pontos"]) if pl["pontos"] else ({}, "", None)
+        res["requisicoes_llm"] = 1 if pl["pontos"] else 0
+        res["sem_ia"] = erro is not None or len(textos) < len(pl["pontos"])
+        res["modelo"], res["erro_llm"] = modelo, erro
+        rows = BP.mesclar(BP.linhas(pl["pontos"], textos, sem_ia=res["sem_ia"], sufixo=sufixo), antigas)
+    antes = sum(1 for r in rows if r["status"] == "ok")
+    indice = RU.build_index(c.root) if indice is None else indice
+    RU.preencher(rows, indice)
+    res["reuso"] = sum(1 for r in rows if r["status"] == "ok") - antes
+    header = antigo_header if igual else cabecalho_broll(titulo=titulo, cid=cid, mid=mid, versao=versao, dur=tl.final_dur, gancho=pl["gancho_s"], cada=BS.params(recipe)["gap_max_s"],
+                                                          max_s=BS.params(recipe)["max_s"], modelo=res["modelo"], sha_tl=sha_tl, avisos=pl["avisos"], sem_ia=res["sem_ia"],
+                                                          pontos=len(rows), camp=c.name, numero=numero)
+    write_text(md, BP.render(rows, header))
+    res.update(arquivo=str(md), pontos=len(rows), ok=sum(1 for r in rows if r["status"] == "ok"), pendentes=sum(1 for r in rows if r["status"] == "pendente"),
+               sem_material=sum(1 for r in rows if r["status"] == "sem_material"))
+    return res
+
+
+def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflight_fn=None, render_fn=None, score_fn=None, spec_fn=None, indice=None, log=print) -> list[dict]:
+    """`swarm make --ids`: por momento, clip.json `simple-plus` por código + `broll.md` + pré-voo (+ render e clip-score só sem ERRO). Um clipe nunca derruba os outros.
+    `ctx_for(ep, run)` devolve o Ctx do episódio (só é chamado quando o plano precisa da IA). Injetáveis (testes sem subprocesso/rede): `preflight_fn(c, spec, recipe)`, `render_fn(c, spec, recipe, versao, cid)`, `score_fn(c, cid, rn)`, `spec_fn(c, ns, momento)`, `indice` (biblioteca)."""
+    from argparse import Namespace
+    from core.cliplayout import artifact, clip_dir, parse_clip_ref, safe_title
+    from factories.edit import montar as ecli, recipe as R, render as RD
+    recipe_nome = exigir_simple_plus(getattr(a, "recipe", ""))
+    preflight_fn, render_fn, score_fn = preflight_fn or preflight, render_fn or render, score_fn or score
+    spec_fn = spec_fn or ecli.montar_spec
+    versao = getattr(a, "version", "") or VERSAO_IDS
+    out: list[dict] = []
+    for it in resolvidos:
+        ep, run, m = it["ep"], it["run"], it["moment"]
+        mid = m["id"]
+        res = {"clip": f"{ep}:{mid}", "label": mid, "recipe": recipe_nome, "passos": {}, "status": "?", "motivos": [], "run": str(run)}
+        r0 = client.budget.session if getattr(client, "budget", None) is not None else 0
+        try:
+            stf = _estado_ids(run, ep, mid)
+            st = read_json(stf) if stf.is_file() else {}
+            titulo = safe_title(m.get("title") or " ".join(m.get("overlay") or []) or mid) or mid
+            ns = Namespace(campaign=c.name, episode=ep, id=st.get("cid", ""), name=titulo, recipe=recipe_nome, segs=None, units=None, moment=mid, run=None, hook="", title="",
+                           say=[], cards="", cta="", no_camera=False, no_snap=False, version=versao)
+            folder = Path(st["folder"]) if st.get("folder") and Path(st["folder"]).is_dir() else None
+            if folder is None:
+                ns.id = RD.next_clip_id(c)
+                num = int(ns.id[1:])
+                folder = clip_dir(c, f"{num:03d} {titulo}")          # layout novo: cortes/<NNN Título>/ (cria a pasta)
+            else:
+                num = int(st["cid"][1:])
+            cid = ns.id
+            spec_p = artifact(folder, cid, versao, "clip.json")
+            if spec_p.is_file():
+                spec = read_json(spec_p)                              # re-execução: o clip.json da versão fica como está (pode ter edição do usuário)
+                recipe = R.load(spec.get("recipe") or recipe_nome, spec.get("overrides"))
+                from factories.edit import resolve as RS
+                words = RS.load_words(c, spec.get("episode", ep))
+            else:
+                spec, recipe, words, warns = spec_fn(c, ns, momento=m)
+                spec_p.parent.mkdir(parents=True, exist_ok=True)
+                write_json(spec_p, spec, indent=1)
+                res["motivos"] += [f"aviso: {w}" for w in warns[:4]]
+            write_json(stf, {"cid": cid, "folder": str(folder), "version": versao, "episode": ep}, indent=1)
+            md = artifact(folder, cid, versao, "broll.md")
+            pb = montar_plano_broll(c, lambda: ctx_for(ep, run), spec, recipe, words, md, cid=cid, mid=mid, titulo=titulo, versao=versao, numero=num, indice=indice)
+            res["passos"]["broll_plan"] = {"ok": True, **pb}
+            res["clip_dir"], res["spec"], res["broll_md"] = str(folder), str(spec_p), str(md)
+            res["label"] = f"{mid} {titulo}"
+            pf = preflight_fn(c, spec_p, recipe_nome)
+            res["passos"]["preflight"] = {"ok": True, **pf}
+            if pf.get("rc") not in (0, None):
+                res["status"], res["motivos"] = "falhou", res["motivos"] + [f"pré-voo não rodou: {pf.get('falha', '')[:300]}"]
+            elif pf.get("erros"):
+                res["status"], res["motivos"] = "reprovado_no_preflight", res["motivos"] + pf["erros"][:6]
+            else:
+                res["status"] = "aprovado_no_preflight"
+                if getattr(a, "render", False):
+                    rd = render_fn(c, spec_p, recipe_nome, versao, cid)
+                    res["passos"]["render"] = rd
+                    if not rd.get("ok"):
+                        res["status"], res["motivos"] = "falhou_no_render", res["motivos"] + [rd.get("falha", "")[-300:]]
+                    else:
+                        res["status"], res["mp4"], res["md"] = "renderizado", rd["mp4"], rd.get("md")
+                        sc = score_fn(c, cid, rd["rn"])
+                        res["passos"]["score"] = sc
+                        if sc.get("ok") and sc.get("fora_da_meta"):
+                            res["motivos"] += [f"score: {x}" for x in sc["fora_da_meta"]]
+        except SystemExit as e:
+            res["status"], res["motivos"] = "falhou", res["motivos"] + [f"SystemExit: {str(e)[:300]}"]
+        except Exception as e:
+            res["status"], res["motivos"] = "falhou", res["motivos"] + [f"{type(e).__name__}: {str(e)[:300]}"]
+        res["requisicoes"] = (client.budget.session - r0) if getattr(client, "budget", None) is not None else res["passos"].get("broll_plan", {}).get("requisicoes_llm", 0)
+        log(f"   -> {res['status']}{(' | ' + '; '.join(res['motivos'][:2])) if res['motivos'] else ''}")
+        out.append(res)
+    return out
 
 
 # ---------------------------------------------------------------- rodada em massa: standard + standard-interludes + post por clipe

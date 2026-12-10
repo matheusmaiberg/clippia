@@ -119,6 +119,20 @@
    "diverse_vendors": true,
    "reasoning": "off"
   },
+  "broll_plan": {
+   "req": {
+    "min_ctx": 8000
+   },
+   "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free"
+   ],
+   "temperature": 0.3,
+   "max_tokens": 3000,
+   "ensemble": 1,
+   "reasoning": "off",
+   "nota": "swarm make --ids: 1 chamada por clipe escreve 'o que mostrar' e a busca de cada ponto do broll.md (os tempos sao do codigo)."
+  },
   "moments_window": {
    "req": {
     "min_ctx": 16000

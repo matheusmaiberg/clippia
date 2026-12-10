@@ -147,3 +147,120 @@ def carregar(p: Path | None, existe: Callable[[str], bool] | None = None) -> dic
             res["achados"].append({"nivel": "ERRO", "codigo": "broll_pendente", "t": r["inicio"],
                                    "msg": f"ponto {r['n']} ({r['inicio']:.2f}s): status ok mas o arquivo {r['arquivo']!r} não existe; busca sugerida: \"{r['busca']}\""})
     return res
+
+
+# ------------------------------------------------------------------ pontos (tempo pelo código; PRD D10)
+_FUNC = frozenset("""about above after again also always another because been before being both can could does doing done down each even ever every from
+gonna gotta have here into just keep kind know like made make many maybe more most much must never only other over really right said same
+should since some still such take than that their them then there these they thing things think this those through today very want well were
+what when where which while will with would yeah your you're don't it's that's i'm i've""".split())
+
+
+def _txt(w: dict) -> str:
+    return str(w.get("w", "")).strip(" ,.?!;:\"'()[]")
+
+
+def _pontuar(pw: list[dict], i: int) -> float:
+    """Quão concreta/filmável é a palavra `i` (0 = não serve de âncora)."""
+    k, txt = pw[i].get("k", ""), _txt(pw[i])
+    if len(k) < 4 or k in _FUNC or not txt:
+        return 0.0
+    s = 1.0 + min(len(k), 10) / 10.0
+    inicio_frase = i == 0 or str(pw[i - 1].get("w", "")).rstrip().endswith((".", "?", "!"))
+    if txt[:1].isupper() and not inicio_frase:
+        s += 2.0
+    if any(ch.isdigit() for ch in txt):
+        s += 1.0
+    return s
+
+
+def pontos(words: list[dict], tl, recipe: dict | None, spec: dict | None = None, registry: dict | None = None, lex: dict | None = None,
+           gatilhos=None, sufixo: str = "", convidado: str = "") -> dict:
+    """Pontos do plano de B-roll em tempo FINAL, na cadência da receita: no máximo `cada_s` de fala entre o fim de um B-roll e o início do próximo
+    (>= `spacing_s`), até `max_s` cada, fora do gancho, das emendas e do último 1 s, cada um ancorado numa palavra concreta (`broll_slots.fit`).
+    Pessoa/evento reconhecido mantém a consulta do código. -> {"pontos": [{inicio, fim, palavra, t, contexto, busca_codigo, tipo}], "avisos": [...], "gancho_s": float}.
+    Determinístico: sem IA, sem rede."""
+    from . import broll_slots as BS
+    if gatilhos is not None:
+        lex = BS.lex_do_gatilhos(gatilhos)
+    p, lex = BS.params(recipe), lex or BS.load_lexico()
+    cada, folga = float(p["gap_max_s"]), 0.05
+    dur = tl.final_dur
+    gancho = BS.hook_end(recipe)
+    for ph in (spec or {}).get("phases") or []:                      # o gancho do momento (cold open) também é zona proibida
+        if ph.get("role") == "hook":
+            gancho = max(gancho, float(ph.get("end", 0.0)))
+    avisos: list[str] = []
+    teto_gancho = cada - p["min_s"] - 0.1                            # gancho maior que isso impede cumprir a cadência: o pré-voo acusará a lacuna
+    if gancho > teto_gancho:
+        avisos.append(f"gancho até {gancho:.1f}s deixa o 1º B-roll depois de {cada:g}s: a lacuna inicial é inevitável")
+        gancho = teto_gancho
+    zs = BS.zones(tl, dur, p, gancho)
+    pw = BS.played_words(words, tl)
+    cands_reg = {round(c["t"], 2): c for c in BS.candidates(pw, registry or {}, zs, dur, p, lex, sufixo=sufixo, convidado=convidado)}
+    cand = []
+    for i, w in enumerate(pw):
+        base = _pontuar(pw, i)
+        reg = cands_reg.get(round(w["t"], 2))
+        janela = BS.fit(w["t"], zs, dur, p)
+        if janela is None or not w.get("k"):
+            continue
+        cand.append({"t": w["t"], "janela": janela, "score": base + (reg["score"] if reg else 0.0), "i": i, "reg": reg, "fraca": base <= 0 and reg is None})
+    chosen: list[dict] = []
+    fim_ant = 0.0
+    for _ in range(400):
+        if dur - fim_ant <= cada - folga:
+            break
+        lo = (fim_ant + p["spacing_s"]) if chosen else 0.0
+        hi = fim_ant + cada - folga
+        pool = [c for c in cand if lo - 1e-6 <= c["janela"][0] <= hi]
+        fortes = [c for c in pool if not c["fraca"]]
+        if fortes:
+            pool = fortes
+        elif pool:                                                   # nenhuma palavra concreta na janela: a mais longa serve de âncora (o usuário troca a busca)
+            avisos.append(f"âncora fraca em {max(pool, key=lambda c: len(pw[c['i']]['k']))['t']:.1f}s (sem palavra concreta entre {lo:.1f}s e {hi:.1f}s)")
+            pool = [max(pool, key=lambda c: (len(pw[c["i"]]["k"]), -c["janela"][0]))]
+        if not pool:
+            avisos.append(f"sem palavra concreta viável entre {fim_ant:.1f}s e {hi:.1f}s: lacuna de B-roll (o pré-voo acusa)")
+            fim_ant = hi
+            continue
+        pick = max(pool, key=lambda c: (round(c["score"], 3), -c["janela"][0]))
+        chosen.append(pick)
+        fim_ant = pick["janela"][1]
+    out = []
+    for c in chosen:
+        i = c["i"]
+        ctx_words = " ".join(_txt(x) for x in pw[max(0, i - 7):i + 8])
+        out.append({"inicio": round(c["janela"][0], 2), "fim": round(c["janela"][1], 2), "palavra": _txt(pw[i]), "t": round(c["t"], 2), "contexto": ctx_words,
+                    "busca_codigo": (c["reg"] or {}).get("consulta", ""), "tipo": (c["reg"] or {}).get("tipo", "palavra")})
+    return {"pontos": out, "avisos": avisos, "gancho_s": round(gancho, 2)}
+
+
+def linhas(pts: list[dict], textos: dict[int, dict] | None = None, sem_ia: bool = False, sufixo: str = "") -> list[dict]:
+    """Linhas `pendente` do plano. `textos[k]` = {mostrar, busca} da IA (k = índice do ponto). Ponto sem texto da IA (ou `sem_ia`) fica com a busca do código
+    ou com a palavra-âncora, e `mostrar` leva a marca `[sem_ia]`."""
+    rows = []
+    for k, pt in enumerate(pts):
+        tx = (textos or {}).get(k) or {}
+        busca = tx.get("busca") or pt.get("busca_codigo") or f"{pt['palavra']} {sufixo}".strip()
+        mostrar = tx.get("mostrar") or f"[sem_ia] «{pt['palavra']}»: {pt['contexto']}"[:110]
+        rows.append({"n": k + 1, "inicio": pt["inicio"], "fim": pt["fim"], "palavra": pt["palavra"], "mostrar": mostrar, "busca": busca,
+                     "arquivo": None, "src_start": None, "status": "pendente"})
+    return rows
+
+
+def mesclar(novas: list[dict], antigas: list[dict], tol_s: float = 0.05) -> list[dict]:
+    """Re-execução: linha `ok`/`sem_material` do plano anterior com a mesma palavra e o mesmo início (±tol) substitui a nova; o resto vem das novas."""
+    out = []
+    for r in novas:
+        velha = next((o for o in antigas if o["status"] in ("ok", "sem_material") and o["palavra"] == r["palavra"] and abs(o["inicio"] - r["inicio"]) <= tol_s), None)
+        out.append({**velha, "n": r["n"]} if velha else r)
+    return out
+
+
+def sha_linha_do_tempo(spec: dict, speed: float) -> str:
+    """Identidade da linha do tempo da versão (trechos + velocidade): se mudou, o plano antigo não vale mais."""
+    import hashlib
+    import json
+    raw = json.dumps({"segments": [[round(float(a), 3), round(float(b), 3)] for a, b in spec.get("segments", [])], "speed": speed}, sort_keys=True)
+    return hashlib.sha1(raw.encode()).hexdigest()[:12]
