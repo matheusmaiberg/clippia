@@ -288,23 +288,3 @@ def register(sub) -> None:
     sp.add_argument("--confirm", default="", help="SHA1 (curto ou longo) para confirmar; omitir para todos")
     sp.add_argument("--rollback", action="store_true", help="desfazer última migração (requer --confirm)")
     sp.set_defaults(fn=cmd_assets_migrate)
-
-
-def register(sub) -> None:
-    sp = sub.add_parser("assets-scan"); sp.set_defaults(fn=cmd_assets_scan)
-    sp.add_argument("--no-probe", action="store_true")
-    sp.add_argument("--import-media-use", action="store_true", help="importa 19 sons do media-use (Pixabay) para content/assets/sons/")
-    sp.add_argument("--import-synth", action="store_true", help="importa sons sintetizados do sfx_bus (synth:<nome>) para content/assets/sons/")
-    sp = sub.add_parser("assets-check"); sp.set_defaults(fn=cmd_assets_check)
-    sp.add_argument("--only-ok", action="store_true")
-    sp = sub.add_parser("assets-find"); sp.set_defaults(fn=cmd_assets_find)
-    sp.add_argument("q", nargs="+"); sp.add_argument("--folder", default=""); sp.add_argument("--blocked", action="store_true"); sp.add_argument("--limit", type=int, default=8)
-    sp = sub.add_parser("assets-fetch"); sp.set_defaults(fn=cmd_assets_fetch)
-    sp.add_argument("--q", action="append", required=True, help="busca no Commons (repetível)")
-    sp.add_argument("--dest", required=True, help="pasta relativa a content/assets/, ex.: imagens/pessoas/mike-tyson")
-    sp.add_argument("--max", type=int, default=12); sp.add_argument("--must", default="", help="texto que o título do arquivo precisa conter")
-    sp.add_argument("--min-w", type=int, default=700)
-    sp.add_argument("--allow-cc-by", action="store_true", help="aceita CC BY (o crédito entra automático no .md do post)")
-    sp = sub.add_parser("assets-index", help="gera/atualiza manifesto.json por episódio e lista duplicatas")
-    sp.add_argument("--campaign-root", default="", help="raiz da campanha (padrão: settings/paths.yaml saida)")
-    sp.set_defaults(fn=cmd_assets_index)
