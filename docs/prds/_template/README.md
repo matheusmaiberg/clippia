@@ -24,9 +24,9 @@ Ponto de partida de todo PRD novo do Clippia. Exemplo completo preenchido: `docs
 
 - Comandos sempre `clippia <comando>`, nunca `py -3.12 ... app/run.py`.
 - Caminhos de saída só em `settings/*.yaml`; nenhuma flag muda diretório.
-- `bruto/` e `content/` somente leitura; `.clippia/` só escrito pelo sistema; `documentos/` só por comando explícito do usuário.
+- `bruto/` e `content/` somente leitura; `.clippia/` só escrito pelo sistema; `documentos/` só por comando explícito do usuário, **exceto** `documentos/moments.md` (`swarm run`, nunca sobrescreve arquivo sem o cabeçalho `Gerado: ... swarm`).
 - **Fase que move dados do usuário** (`C:\Users\mathe\Videos\Cortes\...`) precisa de: dry-run obrigatório que não escreve, aplicação com `--confirm <sha1 do plano>` dada pelo usuário, diário com mapa inverso, verificação por sha1, rollback, nada apagado. O gate dela tem os itens "dry-run não escreve", "idempotente", "reversível" e "nenhum arquivo perdido".
-- A IA só usa modelos `:free`, devolve IDs (nunca segundos), e rascunho da IA exige pré-voo e OK do usuário.
+- IA: provedor padrão **NVIDIA direto, qualquer modelo NVIDIA** (decisão do usuário, 2026-12-10); OpenRouter só `:free`. A IA devolve IDs (nunca segundos), e rascunho da IA exige pré-voo e OK do usuário.
 - Campanhas independentes: nenhum dado de campanha em código ou em receita genérica.
 
 ## Como atualizar `docs/prds/prds.resumo.md`

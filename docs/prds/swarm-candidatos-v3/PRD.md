@@ -1,6 +1,6 @@
 # PRD — Swarm de candidatos v3: de "triagem conservadora" a fábrica de clipes entregáveis
 
-**Status:** proposta do revisor (Opus, adversarial, somente leitura — nenhum código de produção alterado, 0 requisição LLM, 0 render).
+**Status:** superado em parte por `swarm-simplificacao` (2026-12-10: o swarm só dá nota, sem árbitro/portão; pool por código + lacunas). Proposta original do revisor (Opus, adversarial, somente leitura — nenhum código de produção alterado, 0 requisição LLM, 0 render).
 **Data:** 2026-12-07 · **Campanha de evidência:** Double Coverage × David Benavidez (episódio `benavidez`, 24,7 min).
 **Documentos irmãos:** [EVIDENCIAS.md](EVIDENCIAS.md) (números, comandos, amostras; as referências `E#` abaixo apontam para lá) · [PLANO-IMPLEMENTACAO.md](PLANO-IMPLEMENTACAO.md) (tarefas T#, arquivos, aceite).
 **Legenda:** **[F]** fato medido/lido · **[E]** estimativa (premissa dita) · **[H]** hipótese (como testar dito).

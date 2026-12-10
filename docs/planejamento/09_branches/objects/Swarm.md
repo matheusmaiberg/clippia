@@ -1,21 +1,20 @@
 # Swarm — System Map Object
 
 ## Descrição
-Pipeline de 10 fases com contratos `swarm/1` por fase: `episode_map` → `finder` → `critic` → `fit` → `creator` → `rules_review` → `visual_check` → `visual_planner` → `make` → `post`. Roteador modelos OpenRouter :free. Configuração por campanha via `.clippia/campanha.json` → `swarm`.
+Swarm v4 com contratos `swarm/1` por fase: `episode_map` → `pool` → `nota` → `moments` (`documentos/moments.md`); por clipe: `swarm make --ids` (simple-plus + `broll.md`), `post`, `visual-plan`, `interludes`, `visual`. Roteador modelos OpenRouter :free. Configuração por campanha via `.clippia/campanha.json` → `swarm`.
 
 ## Contratos/Schemas Envolvidos
-- `swarm/1` — contratos das 10 fases
-- `routing/1` — roteador modelos OpenRouter :free
-- `creator/1` — creator phase
+- `swarm/1` — contratos das 4 fases do grafo
+- `routing/1` — roteador por capacidade (NVIDIA direto; OpenRouter só :free)
 - `visual_plan/1` — planejamento visual (visual_planner phase)
 
 ## Arquivos de Código
-- `app/factories/agents/swarm/` (cli.py, make.py, runner.py, postpack.py, benchmark.py)
-- `app/factories/agents/swarm/agentes/` (common.py, creator.py, critic.py, episode_map.py, evidence.py, pregate.py, speakers.py, visual_check.py, visual_planner.py)
+- `app/factories/agents/swarm/` (cli.py, make.py, runner.py, postpack.py, replay.py)
+- `app/factories/agents/swarm/agentes/` (common.py, creator.py (validadores), episode_map.py, evidence.py, fit.py, hook.py, pool.py, nota.py, moments_md.py, pregate.py, retention.py, seo.py, speakers.py, metrics.py, visual_check.py, visual_planner.py, interlude_designer.py)
 - `app/factories/agents/models/factory.json`
 - `app/factories/agents/models/cli.py`
 - `docs/planejamento/06_swarm/plano-openrouter-multifase.md`
-- `docs/planejamento/06_swarm/benchmark-swarm.md`
+- `docs/planejamento/06_swarm/benchmark-swarm.md` (histórico)
 - `docs/planejamento/06_swarm/openrouter-modelos-free.md`
 - `.clippia/campanha.json` → `swarm`
 

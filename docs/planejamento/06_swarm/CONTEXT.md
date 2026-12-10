@@ -1,52 +1,45 @@
-# CONTEXT.md — Shelf Swarm 10 Fases (06_swarm)
+# CONTEXT.md — Swarm v4: nota, `moments.md` e `simple-plus` (06_swarm)
+
+O swarm lê o episódio, acha **todos** os momentos com potencial, dá uma **nota** a cada um e entrega a lista ordenada em `documentos/moments.md`. Nada é vetado, votado ou aprovado por IA: o usuário escolhe os ids; os escolhidos saem em `simple-plus` com B-roll a cada ~5 s de fala.
+Fonte de verdade: `app/ARCHITECTURE.md` (seções "IA - passo 1" e "Swarm v4"; linhas no índice `../00_contexto/architecture.indice.md`) e o PRD `docs/prds/swarm-simplificacao/`.
 
 ## Inputs
-- `.clippia/campanha.json` → `swarm` — configuração do swarm por campanha (modelos, fatias, budget)
-- `cortes/C##/_fontes/moments.json` — momentos selecionados (schema `moments/1`)
-- `cortes/C##/_fontes/clip-*.json` — specs dos clipes
-- `docs/planejamento/03_estilo/guia-de-estilo.md` — shelf (medianas + qualitativo)
-- `docs/planejamento/05_interludios/catalogo.md` + `tipos/*.md` — catálogo interlúdios
-- `docs/planejamento/06_swarm/openrouter-modelos-free.md` — catálogo 10 modelos free (snapshot 2026-12-02)
-- `plano-openrouter-multifase.resumo.md` — digest do plano de 96 KB (leia o digest, não o plano)
+- `<campanha>/transcricao/<episodio>.json` (units) e `yt_meta.json` (capítulos do YouTube); `documentos/fontes.yaml` (episódios) e `REGRAS.md` (só a nota lê).
+- `app/factories/agents/models/routing.json` — capacidade -> modelos (NVIDIA direto por padrão; OpenRouter só `:free`).
+- `docs/planejamento/05_interludios/catalogo.md` + `tipos/*.md` — catálogo dos interlúdios (usado por `swarm interludes`).
 
-## Como rodar (fonte de verdade: `app/ARCHITECTURE.md`, seções "IA - passo 2" a "IA - seleção v3" e "IA - SEO"; linhas no índice `../00_contexto/architecture.indice.md`)
-- `clippia swarm-run --campaign <c>` → para no portão do `critic` (grava `<fase>.gate.md`) → `clippia swarm-status` → `clippia swarm-approve critic [--ids k001,...]` → `clippia swarm-make --campaign <c> [--clips C01,C02] [--render]` → `clippia swarm-post --campaign <c> --clip C##`.
-- Artefatos reais: `.clippia/runs/<data>_swarm/<fase>.json` (`swarm_phase/1`, retomável por `input_sha1`); saída `runs/<data>_swarm/moments.json` (`moments/1`) → `clippia clip --run <data>_swarm --moment m001`.
-- Rascunho da IA ainda exige `/clip-preflight` e OK do usuário antes de renderizar. Só modelos `:free`; custo = requisições (`--session-limit`), não US$.
-- Atenção: os nomes de modelo, `budget_usd` e `swarm-run.json` abaixo vêm do esboço ICM e não foram conferidos com o código; em conflito, vale o ARCHITECTURE.
+## Como rodar (comandos sempre `clippia <comando> --compact`)
+1. `clippia swarm run --campaign <c> --episode <e|all> [--new [--fresh]]` → grafo `episode_map → pool → nota → moments`; escreve `runs/<data>_swarm/` e `<campanha>/documentos/moments.md`. Falha total = exit ≠ 0; falha parcial vira anotação.
+2. O usuário lê `documentos/moments.md` (todos os momentos, nota desc, riscos só anotados) e escolhe os ids.
+3. `clippia swarm make --campaign <c> --ids m003,m007 [--episode <e|all>]` → `clip.json` em `podcasts/simple/plus` + `cortes/<NNN Título>/_fontes/<v>/broll.md` (1 chamada por clipe). Sem material o render não roda (`broll_pendente`/`broll_lacuna`); `--ignore-broll` só por decisão do usuário.
+4. Pré-voo (`/clip-preflight`, `clippia render --preflight-only`) → render só com OK do usuário → `clip-score`.
+5. Comandos por clipe mantidos: `swarm post` (SEO), `swarm visual-plan`, `swarm interludes`, `swarm visual`, `swarm make --recipes`.
+6. Sem rede: `clippia swarm replay` (fixtures congeladas do Benavidez), `clippia swarm metrics`, `clippia swarm doctor`, `clippia llm-budget`.
+- Artefatos: `.clippia/runs/<data>_swarm/<fase>.json` (`swarm_phase/2`, retomável por `input_sha1`), `moments.json` (`moments/1`) → `clippia clip --run <data>_swarm --moment m001`.
+- Rascunho da IA ainda exige `/clip-preflight` e OK do usuário antes de renderizar. Custo = requisições (`--session-limit`), não US$.
 
-## Processo (10 fases, contratos `swarm/1`)
-1. **episode_map** — mapeia episódio: falantes, tópicos, estrutura, ganchos candidatos
-2. **finder** — seleção heurística → subagente → crítica → moments → portão humano (ref: `selecao-heuristica-ia.md` em `01_extracao/`)
-3. **critic** — revisão fria dos moments: gancho, clareza, retenção, compliance, imagem negativa
-4. **fit** — encaixa moments em receitas (`split`, `split-cards`, `standard-interludes`, `advanced-papel`)
-5. **creator** — gera `recipe.json` + `preflight.md` (storyboard) por clipe
-6. **rules_review** — valida regras duras da campanha (marcas, duração, hashtags, imagem negativa)
-7. **visual_check** — pré-voo visual: `hyperframes check`, `clip-preflight` 7 perguntas espectador frio
-8. **visual_planner** — planeja motion/overlay: interlúdios, cartões, timeline, style pack papel-meio-tom
-9. **make** — render via adapters (ffmpeg-skill, remocn, hyperframes-cli) → MP4
-10. **post** — clip-audit, clip-score, metadados, prepara assets para publicação
+## Processo (grafo `swarm.json`, 4 fases)
+1. **episode_map** — 1 chamada: capítulos, pessoas, marcas, tom, candidatos (+ fichas com `--with-stories`).
+2. **pool** — momentos por código (fichas + heurístico, fusão, pré-portão, IDs `m###` estáveis, nunca remove) + 1 chamada por capítulo sem momento (lacunas).
+3. **nota** — espectador frio em lotes de 10: `nota_viral` 0-10, motivo e riscos; ordena por nota (nulos no fim). Sem veredito.
+4. **moments** — sem LLM: `moments.json` + `documentos/moments.md` (todos os episódios; nunca sobrescreve arquivo do usuário).
 
-## Roteador de Modelos (OpenRouter :free)
-- Cada fase usa modelo otimizado: `episode_map` → `qwen2.5-72b-instruct:free`, `finder` → `llama-3.3-70b-instruct:free`, `critic` → `nemotron-3-ultra:free`, `creator` → `deepseek-r1:free`, etc.
-- Roteador: `routing.json` por capacidade (resumo em `plano-openrouter-multifase.resumo.md`)
-- Budget por campanha em `.clippia/campanha.json` → `swarm.budget_usd`
+## Roteador de modelos
+- Por **capacidade** (`routing.json`), nunca por id fixo no código: `episode_map`, `moments_window`, `critic_cold_viewer`, `broll_plan`, `creator`, `visual_plan`, `vision_check`, `interlude_*`.
+- Cadeia de no máximo 2 modelos por chamada, 1 reparo de JSON, timeout 120 s; modelos e limites mudam: `clippia llm-models-refresh --provider nvidia` e `clippia doctor`/`swarm doctor` mostram o estado.
+- Orçamento por requisição (`llm_budget`: diário por campanha + sessão + 20 req/min); o plano de requisições é conferido antes da rede.
 
 ## Outputs
-- `cortes/C##/_fontes/swarm-run.json` — registro da execução (fases, modelos, tokens, custos)
-- `cortes/C##/_fontes/preflight.md` — storyboard validado (fase creator + visual_check)
-- `cortes/C##/<receita>.mp4` — clipe renderizado (fase make)
-- `cortes/C##/_fontes/clip-audit.md` + `clip-score.json` — pós-render (fase post)
-- `docs/planejamento/06_swarm/benchmark-swarm.md` — gabarito prata, 3 runs, métricas, inconsistências (Product)
+- `<campanha>/documentos/moments.md` — lista única, todos os momentos, nota desc (arquivo gerado pelo swarm).
+- `cortes/<NNN Título>/_fontes/<v>/clip.json` + `broll.md` + `preflight.md` — clipe `simple-plus` e plano de B-roll por versão.
+- `cortes/<NNN Título>/post.md` e `<clip>.post.json` — pacote de postagem (`swarm post`).
+- `cortes/<NNN Título>/<receita>.mp4` — só depois do OK do usuário.
 
 ## Check
-- `swarm-run` completa 10 fases sem erro; `swarm-status` mostra progresso
-- `benchmark-swarm.md` reproduzível: 3 runs, métricas batem (latência, custo, qualidade)
-- Roteador escolhe modelo certo por tarefa (ver `plano-openrouter-multifase.md` tabela)
-- `clippia render --preflight-only` em clipe do swarm → 0 ERRO
-- `clip-score` ≥ threshold; `clip-audit` 0 ERRO
-- `python docs/planejamento/_tools/links.py --graph` → links válidos entre fases, modelos, catálogo
-- `selecao-heuristica-ia.md` (em `01_extracao/`) referenciado cruzado no CONTEXT.md
+- `clippia test` verde (inclui `test_swarm_contrato_comandos.py`, `test_routing_orfas.py`); `clippia swarm replay --json` → exit 0, 0 requisição.
+- `clippia prompts-check --compact` → 0 ERRO.
+- `python docs/planejamento/_tools/links.py --graph` → 0 link quebrado; `python -I docs/planejamento/_tools/indice_check.py` → exit 0.
+- `benchmark-swarm.md` é histórico (o `swarm benchmark` saiu na F8; a medição agora é `swarm metrics` + `swarm replay`).
 
 ## Próximas Stages
 - **Advanced**: [07_avancado](../07_avancado/CONTEXT.md) — advanced-papel N3, style pack papel-meio-tom

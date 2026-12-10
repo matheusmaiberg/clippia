@@ -16,7 +16,7 @@
 5. **Estilo ([03_estilo](../03_estilo/CONTEXT.md))**: skill `estudo-de-referencia` sobre vídeos de referência + `metas.json` + `marcas_bloqueadas.json` → `guia-de-estilo.md` (shelf)
 6. **Edição ([04_edicao](../04_edicao/CONTEXT.md))**: 4 passos (config → ferramentas → estilo → edição) usando `recipe.json` + `guia-de-estilo.md` → `preflight.md` storyboard → render → clip-audit → clip-score
 7. **Interlúdios ([05_interludios](../05_interludios/CONTEXT.md))**: catálogo `catalogo.md` + `tipos/*.md` integrados via `recipe.json` (ex: `standard-interludes`, `split-cards`)
-8. **Swarm ([06_swarm](../06_swarm/CONTEXT.md))**: 10 fases (episode_map → finder → critic → fit → creator → rules_review → visual_check → visual_planner → make → post) com contratos `swarm/1`
+8. **Swarm ([06_swarm](../06_swarm/CONTEXT.md))**: Swarm v4 (episode_map → pool → nota → `documentos/moments.md`; `swarm make --ids` em `simple-plus` com `broll.md`) com contratos `swarm/1`
 9. **Avançado ([07_avancado](../07_avancado/CONTEXT.md))**: receita `advanced-papel` (N3, C23+), style pack papel-meio-tom, 3 camadas, 28 elementos, 18 beats, A/B contra `split-cards`
 10. **Ferramentas ([08_ferramentas](../08_ferramentas/CONTEXT.md))**: adapters para ffmpeg-skill, remocn, hyperframes-cli via `recipe.json` campo `engine`
 11. **Branches ([09_branches](../09_branches/CONTEXT.md))**: System Map (objects/, verbs/, impact-index.md) para merge controlado

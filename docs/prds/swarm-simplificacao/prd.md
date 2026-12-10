@@ -1,7 +1,7 @@
 # PRD — Swarm enxuto que só dá nota: todos os momentos num `moments.md`, render em `simple-plus` com plano de B-roll
 
 **Arquivo:** `docs/prds/swarm-simplificacao/prd.md`
-**Status:** proposto, aguardando OK (rev. 4: Q1-Q9 respondidas)
+**Status:** em execução: F0-F9 feitas (2026-12-10); F10 (medição real, autorizada na Q7) pendente (rev. 4: Q1-Q9 respondidas)
 **Data:** 2026-12-09
 **Documentos irmãos:** `plano-implementacao.md` (fases F0-F10, arquivos, testes) · `gates.md` (critério de passa/falha por fase).
 **Relação com PRDs anteriores:**
@@ -355,6 +355,8 @@ Regras do formato: `início`/`fim` em segundos do clipe final (2 casas); `status
 | `docs/prds/swarm-candidatos-v3/PRD.md` | cabeçalho | status "superado em parte por `swarm-simplificacao`" |
 | `app/factories/edit/broll_slots.py:3` | docstring cita a fase `broll_planner` que não existe | apontar para `swarm make` / `broll_plan.py` |
 | Memória do usuário `feedback-o-que-funcionou-edicao.md` / `project-recipes-and-naming.md` | se citarem `split` como padrão | conferir e ajustar (fora do repo; só com OK) |
+
+**Estado em 2026-12-10 (F9):** FEITO: `AGENTS.md` §2 e `CLAUDE.md` (Q1/Q9, pelo usuário), skill `clippia`, `app/ARCHITECTURE.md` ("IA - passo 1" com NVIDIA direto, seção "Swarm v4" no lugar de passo 2 a seleção v3, trava de B-roll com cadência 5 s, `broll_pendente`/`broll_plano_invalido`, `swarm post`), `architecture.indice.md` (regenerado, `indice_check.py` exit 0), `06_swarm/CONTEXT.md` (reescrito), `docs/planejamento/AGENTS.md` (roteador), `00_contexto/`, `04_edicao/` e `05_interludios/CONTEXT.md` (sem "10 fases"), `docs/prds/_template/README.md` (exceção `documentos/moments.md`, provedor NVIDIA), `swarm-candidatos-v3/PRD.md` (status "superado em parte"), `app/prompts/README.md` (reescrito), docstring de `broll_slots.py` (já apontava para `swarm make`/`broll_plan.py` desde a F6), `prds.resumo.md`. PENDENTE (fora do repo, só com OK do usuário): memória `feedback-o-que-funcionou-edicao.md` e `project-recipes-and-naming.md`.
 
 ## Não verificado
 

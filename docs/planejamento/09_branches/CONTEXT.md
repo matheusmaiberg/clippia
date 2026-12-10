@@ -16,7 +16,7 @@
    - `Schemas.md` — `units/1`, `moments/1`, `clip/1`, `recipe/1`, `clipscore/1`, `errors/1`, `split_cards/1`, `interludes/1`, `fit/1`, `creator/1`, `swarm/1`, `routing/1`, `visual_plan/1`, `motion/1`, `overlay/1`
    - `Compliance.md` — `core.compliance` + `marcas_bloqueadas.json` + `checklist` campanha
    - `Motion.md` — `motion/elements.py`, `catalog/`, `advanced-papel` style pack
-   - `Swarm.md` — 10 fases, contratos `swarm/1`, roteador modelos free
+   - `Swarm.md` — Swarm v4 (nota → `moments.md`), contratos `swarm/1`, roteador por capacidade
    - `Recipes.md` — `app/factories/edit/recipes/*/recipe.json`, engine field
    - `Adapters.md` — `app/factories/edit/adapters/` (ffmpeg-skill, remocn, hyperframes)
    - `Settings.md` — `settings/*.yaml`, `Campaign.find`, alias/sufixo

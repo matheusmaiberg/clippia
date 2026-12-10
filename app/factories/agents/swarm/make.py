@@ -1,9 +1,7 @@
-"""Orquestração de ponta a ponta do swarm por clipe: `swarm-visual-plan` (plano visual do nível avançado) e `swarm-make` (fit -> creator -> visual_planner -> pré-voo -> render -> score -> visão).
-Reaproveita as fases e os agentes existentes (runner.run_graph, creator, visual_planner, visual_check) e os comandos do app (`render`, `clip-score`) por subprocesso;
-nenhuma lógica nova de corte/edição. Falha de um passo ou de um clipe NUNCA derruba os outros. Retomável: o estado de cada clipe fica em runs/<run>/make/<C##>.json
-(preso ao sha1 do clip.json + receita + flags); chamadas LLM repetidas saem do cache (0 requisição); MP4 já renderizado para a mesma entrada é reaproveitado.
-Não há portão (swarm v4). `swarm make --ids m003,m007` (F7) monta por código o clip.json `podcasts/simple/plus` + o plano `_fontes/<v>/broll.md` (1 chamada de LLM por clipe), sem `creator`.
-Resultado: runs/<run>/RESULTADO.md + resultado.json.
+"""Orquestração por clipe do swarm: `swarm make --ids` (simple-plus + `broll.md`), `--clips` (clipes existentes: visual_planner -> pré-voo -> render -> score -> visão), `--recipes` (massa) e `swarm visual-plan`.
+Chama os agentes (visual_planner, visual_check, interlude_designer, postpack) e os comandos do app (`render`, `clip-score`) por subprocesso; nenhuma lógica nova de corte/edição. Falha de um passo ou de um clipe NUNCA derruba os outros.
+Retomável: estado por clipe em runs/<run>/make/<C##>.json (preso ao sha1 do clip.json + receita + flags); LLM repetido sai do cache; MP4 já renderizado para a mesma entrada é reaproveitado.
+Não há portão (swarm v4). `--ids m003,m007` monta por código o clip.json `podcasts/simple/plus` + `_fontes/<v>/broll.md` (1 chamada de LLM por clipe). Resultado: runs/<run>/RESULTADO.md + resultado.json.
 """
 from __future__ import annotations
 

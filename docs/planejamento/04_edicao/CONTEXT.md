@@ -42,6 +42,6 @@
 
 ## Próximas Stages
 - **Interlúdios**: [05_interludios](../05_interludios/CONTEXT.md) — catálogo + tipos integrados via recipe.json
-- **Swarm**: [06_swarm](../06_swarm/CONTEXT.md) — 10 fases, contratos swarm/1, roteador modelos free
+- **Swarm**: [06_swarm](../06_swarm/CONTEXT.md) — Swarm v4 (nota → `moments.md`), contratos swarm/1, roteador por capacidade (NVIDIA direto)
 - **Advanced**: [07_avancado](../07_avancado/CONTEXT.md) — advanced-papel N3, style pack papel-meio-tom
 - **Ferramentas**: [08_ferramentas](../08_ferramentas/CONTEXT.md) — adapters ffmpeg-skill, remocn, hyperframes-cli

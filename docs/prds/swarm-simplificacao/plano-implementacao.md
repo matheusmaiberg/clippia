@@ -138,6 +138,7 @@ Arquivos: os listados + `app/tests/test_routing_orfas.py` (novo), `app/tests/tes
 Testes: F8.0 verde antes e depois, sem mudança no snapshot; `clippia test`; replay verde; contagem de linhas.
 Rollback: `git revert` por sub-fase (F8.1 e F8.2 em commits separados).
 Gate: G8.
+**Estado (2026-12-10): FEITO** em 3 commits (F8.0 contrato, F8.1 remoções, F8.2 cliente). `agentes/swarm` de 7 490 para 5 799 linhas (`Measure-Object -Line`). Contrato de `interludes` congelado por help + assinaturas + chaves do documento (o `run_clip` ponta a ponta exige render/preflight de modelos gerados e não roda em transporte falso); `post`, `visual-plan`, `visual` e `make --recipes` têm também a saída em disco congelada. Também saíram `pool_seed.py` (sem leitor), `metrics`/`benchmark` com fallbacks legados (fixture `metrics_run` trocada por um run v4 gerado do replay) e os 13 apelidos `swarm-*`. O circuit breaker nunca disparava (a contagem zerava a cada chamada) e foi consertado ao torná-lo só de memória.
 
 ## F9 — Docs · P · Sonnet
 Entregáveis: aplicar a tabela "Docs a ajustar" do PRD §12 (regra `split` (Q1): **feito** nos docs de regra; provedor NVIDIA, qualquer modelo (Q9): **feito** no `AGENTS.md` §2, **restam** `ARCHITECTURE` e template de PRD; seção "Swarm v4"; regras de B-roll de `simple-plus`; `06_swarm/CONTEXT.md` reescrito; roteador de `docs/planejamento/AGENTS.md`; template de PRD; status do PRD v3; docstring do `broll_slots`). Regenerar `architecture.indice.md`. Atualizar `prds.resumo.md` (status deste PRD).
@@ -145,6 +146,7 @@ Arquivos: os da tabela §12.
 Testes: `python -I docs/planejamento/_tools/indice_check.py`; `python docs/planejamento/_tools/links.py --graph`; grep de `"sai em .split"` e `"10 fases"` = 0.
 Rollback: `git revert`.
 Gate: G9.
+**Estado (2026-12-10): FEITO** (ver §12 do PRD, "Estado em 2026-12-10"). Pendente fora do repo: memória do usuário (`feedback-o-que-funcionou-edicao.md`, `project-recipes-and-naming.md`), só com OK.
 
 ## F10 — Medição real · P · Sonnet com OK já dado (Q7)
 Entregáveis: 1 execução, e só uma:

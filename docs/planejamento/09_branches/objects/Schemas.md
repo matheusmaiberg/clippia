@@ -14,7 +14,7 @@ Contratos versionados (cache por sha1) para todos os formatos de dados: transcri
 - `interludes/1` — interlúdios v2 (5 tipos)
 - `fit/1` — fit/crop (9:16, crop/cover)
 - `creator/1` — creator swarm
-- `swarm/1` — fases swarm (10 fases)
+- `swarm/1` — fases swarm (episode_map, pool, nota, moments)
 - `routing/1` — roteador modelos OpenRouter :free
 - `visual_plan/1` — planejamento visual
 - `motion/1` — elementos motion
