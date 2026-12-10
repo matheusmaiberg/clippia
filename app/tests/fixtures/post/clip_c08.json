@@ -1,0 +1,197 @@
+{
+ "schema": "clip/1",
+ "recipe": "podcasts/simple/plus",
+ "campaign": "david-benavidez",
+ "episode": "benavidez",
+ "segments": [
+  [
+   1218.63,
+   1236.53
+  ],
+  [
+   1244.51,
+   1253.35
+  ],
+  [
+   1276.75,
+   1279.58
+  ],
+  [
+   1280.55,
+   1287.07
+  ]
+ ],
+ "cameras": [],
+ "hook": [
+  "DAVID BENAVIDEZ FAT KID",
+  "WILD CARD KNOCKOUT"
+ ],
+ "title": "David Benavidez Fat Kid Wild Card Knockout Story",
+ "tags": [
+  "DoubleCoverage",
+  "boxing",
+  "Benavidez",
+  "WildCard",
+  "underdog",
+  "knockout"
+ ],
+ "triggers": [],
+ "description_yt": "David Benavidez shares his Wild Card gym story where he was called the 'fat kid' then knocked out an amateur champion. The Mexican Monster reveals his underdog moment before becoming a world champion.\n\nIn this clip from Double Coverage, Benavidez recounts walking into Freddie Roach's legendary Wild Card gym as a teenager and being dismissed as the 'fat kid.' He details how he embraced the challenge, telling himself he'd show everybody who he is, and proceeded to knock out an amateur champion, earning instant respect.\n\nTopics: David Benavidez, Wild Card gym, Freddie Roach, amateur champion, knockout, boxing story, Mexican Monster, underdog, sparring\n\nFrom the full episode of Double Coverage.\n\nFull episode: https://www.youtube.com/watch?v=FyAd-W8-D7s\n\n#DoubleCoverage #boxing #Benavidez #WildCard #underdog",
+ "caption_short": "David Benavidez reveals being called 'fat kid' at Wild Card gym then knocking out an amateur champion 🥊 #DoubleCoverage #boxing #Benavidez #WildCard #underdog",
+ "keywords": [
+  "David Benavidez",
+  "Wild Card gym",
+  "Freddie Roach",
+  "amateur champion",
+  "boxing story",
+  "Mexican Monster",
+  "boxing gym",
+  "Benavidez childhood",
+  "fat kid story",
+  "boxing motivation",
+  "Double Coverage podcast"
+ ],
+ "hashtags": [
+  "DoubleCoverage",
+  "boxing",
+  "Benavidez",
+  "WildCard",
+  "underdog"
+ ],
+ "phases": [
+  {
+   "role": "hook",
+   "start": 0.0,
+   "end": 0.798
+  },
+  {
+   "role": "setup",
+   "start": 0.798,
+   "end": 23.201
+  },
+  {
+   "role": "tension",
+   "start": 23.201,
+   "end": 25.768
+  },
+  {
+   "role": "payoff",
+   "start": 25.768,
+   "end": 31.38
+  }
+ ],
+ "split_cards": {
+  "schema": "split_cards/1",
+  "items": [
+   {
+    "kind": "card",
+    "say": "I'm like two 30 and I walk",
+    "eyebrow": "WILD CARD",
+    "title": "CALLED FAT KID AT GYM"
+   },
+   {
+    "kind": "card",
+    "say": "I was kind of scared",
+    "eyebrow": "FEAR",
+    "title": "ADMITS BEING SCARED"
+   },
+   {
+    "kind": "card",
+    "say": "And we got an amateur champion",
+    "eyebrow": "PAYOFF",
+    "title": "KNOCKED OUT AMATEUR CHAMP"
+   }
+  ]
+ },
+ "cta_question": "Have you ever been underestimated then proved everyone wrong?",
+ "interludes": {
+  "schema": "interludes/1",
+  "pack": "registry-basico@1",
+  "limits": {
+   "payoff_window": [
+    25.79,
+    31.38
+   ]
+  },
+  "items": [
+   {
+    "id": "i1",
+    "type": "title-slam@1",
+    "start": {
+     "say": "I'm like two 30 and I walk",
+     "lead_s": 0.1
+    },
+    "end": {
+     "dur_s": 2.0
+    },
+    "params": {
+     "name": "DAVID BENAVIDEZ",
+     "sub": "MEXICAN MONSTER",
+     "stamp": "WILD CARD STORY"
+    }
+   },
+   {
+    "id": "i2",
+    "type": "speech-bubbles@1",
+    "start": {
+     "say": "this is the fat kid that",
+     "lead_s": 0.1
+    },
+    "end": {
+     "dur_s": 2.0
+    },
+    "params": {
+     "bubbles": [
+      {
+       "text": "THIS IS THE FAT KID THAT",
+       "quote_say": "this is the fat kid that"
+      },
+      {
+       "text": "?!"
+      }
+     ],
+     "tag": "DISMISSED"
+    }
+   }
+  ]
+ },
+ "id": "C08",
+ "nome": "david-benavidez-fat-kid-wild-card-knocko",
+ "ai_draft": {
+  "run": "david-benavidez",
+  "candidate": "k001",
+  "titles": [
+   "David Benavidez Fat Kid Wild Card Knockout Story",
+   "Benavidez Called Fat Kid Then KOs Amateur Champ",
+   "David Benavidez Wild Card Gym Underdog Moment"
+  ],
+  "description": "David Benavidez reveals being called 'fat kid' at Wild Card gym then knocking out an amateur champion #DoubleCoverage",
+  "generated": "2026-12-06T12:56:05",
+  "aviso": "RASCUNHO da IA: texto validado pelo código, mas ninguém assistiu ao clipe; rode /clip-preflight e leia o roteiro antes de renderizar."
+ },
+ "broll": [
+  {
+   "file": "bruto/13-year-old-david-benavidez-training-alo--e4_B-mbQ4w-0s.mp4",
+   "src_start": 0.3,
+   "start": 1.2,
+   "end": 3.0
+  },
+  {
+   "file": "bruto/david-benavidez-shows-his-speed-with-his-wup0gj_evjk-0s-42e62cb6d642-0s.mp4",
+   "src_start": 4.0,
+   "start": 10.83,
+   "end": 12.83
+  },
+  {
+   "file": "bruto/david-benavidez-puts-in-final-mitt-work-trak0iupehu-0s-816616a21c22-0s.webm",
+   "src_start": 5.0,
+   "start": 23.27,
+   "end": 25.27
+  }
+ ],
+ "music": {
+  "file": "bruto/hasta.mp3",
+  "start_s": 0,
+  "volume": 0.26
+ }
+}
