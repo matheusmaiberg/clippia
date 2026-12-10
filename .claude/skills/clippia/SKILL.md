@@ -44,7 +44,7 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 | Medir clipe pronto | `clippia clip-score --campaign <c> --clip C## [--all]` → depois pedir avaliação do usuário |
 | Ajustar emendas | `clippia seams --campaign <c> --clip C##` |
 | Biblioteca de elementos | `clippia assets-scan` · `assets-check` · `assets-find` · `assets-fetch` |
-| Baixar B-roll de um clipe | `clippia download-asset --campaign <c> --clip C## --url <link> --start <s> --dur <s> --note "o que aparece"` → `cortes/C##/assets/` + `_manifest/<arquivo>.meta.json` + `_manifest/<arquivo>.frames.jpg` (a pasta assets/ fica só com os vídeos) (ler a folha, preencher `visual.logos`, `defaults.ia_gerado`, `visual.lido_por`; B-roll: ≤ 2 s na tela, 1 a cada 15 s no mínimo; o pré-voo lista os slots) |
+| Baixar B-roll de um clipe | `clippia download-asset --campaign <c> --clip C## --url <link> --start <s> --dur <s> --note "o que aparece"` → `<campanha>/assets/<ep>/broll/<arquivo>` (assets são POR EPISÓDIO) + `assets/<ep>/_manifest/<arquivo>.meta.json` + `<arquivo>.frames.jpg` + `manifesto.json`; referencie no `clip.json` (`broll[].file`) como `asset:<sha12>` (12 primeiros chars do sha1 no manifesto; caminho absoluto também vale) (ler a folha, preencher `visual.logos`, `defaults.ia_gerado`, `visual.lido_por`; B-roll: ≤ 2 s na tela, 1 a cada 15 s no mínimo; o pré-voo lista os slots) |
 | Baixar o episódio | `clippia download-episode --campaign <c> --url <link>` → `bruto/` (só por pedido explícito do usuário) |
 | Referências de estilo | `clippia ref-add <url> --slug x` · `ref-analyze x` · `ref-style` |
 | IA (só modelos `:free`) | `clippia llm-ping` · `clippia llm-models-refresh` · `clippia swarm-run --campaign <c>` · `swarm-status` · `swarm-approve critic` |
