@@ -1,0 +1,10 @@
+{
+  "schema": "factory/1",
+  "nome": "context",
+  "camada": "diagnostico",
+  "descricao": "Estado da campanha recalulado das fontes: checklist, momentos, clipes e assets (somente leitura fora de documentos/)",
+  "entradas": ["campanha", "episodio"],
+  "saidas": ["documentos/checklist.md", "documentos/moments.md", "documentos/clips.md", "documentos/assets.md"],
+  "versao": "1",
+  "comandos": ["context", "moment"]
+}

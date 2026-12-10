@@ -5,6 +5,7 @@ Camadas: cli -> factories -> core. O core não importa factories nem cli; uma fa
 """
 import ast
 import hashlib
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -168,6 +169,68 @@ class TestDependencias(unittest.TestCase):
             self.fail("GP1.2 violado: c.cortes / fora de cliplayout.py:\n  " + "\n  ".join(ruins_cortes))
         if ruins_regex:
             self.fail("GP1.2 violado: re.fullmatch C\\d+ fora de cliplayout.py:\n  " + "\n  ".join(ruins_regex))
+
+    def test_context_importa_so_core_stdlib_yaml(self):
+        """G-ARQ.1: `factories.context` só importa core, stdlib, yaml e a si mesma."""
+        std = set(sys.stdlib_module_names)
+        ruins = []
+        for p in py_files(APP / "factories" / "context"):
+            for m in imports_of(p, APP):
+                raiz = m.split(".")[0]
+                if raiz == "factories":
+                    if m != "factories.context" and not m.startswith("factories.context."):
+                        ruins.append(f"{p.relative_to(APP)} -> {m}")
+                elif raiz not in ("core", "yaml") and raiz not in std:
+                    ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual(ruins, [])
+
+    def test_nenhuma_factory_importa_context(self):
+        """G-ARQ.2: a factory `context` é folha — ninguém a importa."""
+        ruins = []
+        for d in sorted(p for p in fc.FACTORIES_DIR.iterdir() if p.is_dir() and p.name != "context"):
+            for p in py_files(d):
+                for m in imports_of(p, APP):
+                    if m == "factories.context" or m.startswith("factories.context."):
+                        ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual(ruins, [])
+
+    def test_context_neutro_quanto_a_campanha(self):
+        """G-NEUTRO: nomes de campanha/marca não vazam para o código nem para o yaml."""
+        import yaml
+
+        proibidos = {
+            "boxe",
+            "boxing",
+            "podcast",
+            "doublecoverage",
+            "fanduel",
+            "betmgm",
+            "budweiser",
+            "fathead",
+            "reebok",
+            "showtime",
+            "dazn",
+            "top rank",
+            "k-1",
+        }
+        camps = APP.parent / "settings" / "campaigns.yaml"
+        dados = yaml.safe_load(camps.read_text(encoding="utf-8")) or {}
+        for chave, valor in (dados.get("aliases") or {}).items():
+            proibidos.add(str(chave).lower())
+            proibidos.update(parte.lower() for parte in str(valor).replace("\\", "/").split("/") if parte)
+        marcas = APP.parent / "docs" / "planejamento" / "03_estilo" / "marcas_bloqueadas.json"
+        if marcas.is_file():
+            for marca in (json.loads(marcas.read_text(encoding="utf-8")).get("marcas") or []):
+                proibidos.add(str(marca).lower())
+        proibidos.discard("campanhas")
+        ruins = []
+        base = APP / "factories" / "context"
+        for p in sorted(x for x in base.rglob("*") if x.suffix in (".py", ".json", ".yaml", ".yml")):
+            texto = p.read_text(encoding="utf-8").lower()
+            for termo in proibidos:
+                if termo and termo in texto:
+                    ruins.append(f"{p.relative_to(APP)}: {termo}")
+        self.assertEqual(ruins, [])
 
     def test_effects_imports_only_core(self):
         """GG3: effects importa SÓ core; não importa factories.edit, factories.motion, cli."""
