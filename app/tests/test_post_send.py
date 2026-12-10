@@ -56,7 +56,7 @@ class T(unittest.TestCase):
         return ok('{"id": "post1"}')
 
     def args(self, **kw):
-        base = dict(campaign="x", clip="C20", episode="", platforms="instagram,youtube", integration="", when="+12m", public=False, confirm=False, again=False)
+        base = dict(campaign="x", clip="C20", episode="", platforms="instagram,youtube", integration="", when="+12m", public=False, private=False, confirm=False, again=False)
         return Namespace(**{**base, **kw})
 
     def roda(self, **kw):
@@ -68,22 +68,22 @@ class T(unittest.TestCase):
         self.roda()
         self.assertEqual([c[0] for c in self.chamadas], ["integrations:list"])
 
-    def test_confirm_retry_upload_youtube_private_e_registro(self):
+    def test_confirm_retry_upload_youtube_publico_e_registro(self):
         self.roda(confirm=True)
         self.assertEqual(self.uploads, 2)
         self.assertEqual(self.esperas, [5])
         yt = next(c for c in self.chamadas if c[0] == "posts:create" and "yt1" in c)
         self.assertEqual(yt[yt.index("-t") + 1], "schedule")
         st = json.loads(yt[yt.index("--settings") + 1])
-        self.assertEqual((st["type"], len(st["title"])), ("private", 100))
+        self.assertEqual((st["type"], len(st["title"])), ("public", 100))
         self.assertEqual(yt.count("-c"), 2)
         reg = json.loads((self.c.interno / "postiz" / "C20.json").read_text(encoding="utf-8"))
         self.assertEqual({p["integracao"] for p in reg["posts"]}, {"ig1", "yt1"})
 
-    def test_public_muda_visibilidade(self):
-        self.roda(confirm=True, public=True, platforms="youtube")
+    def test_private_muda_visibilidade(self):
+        self.roda(confirm=True, private=True, platforms="youtube")
         yt = next(c for c in self.chamadas if c[0] == "posts:create")
-        self.assertEqual(json.loads(yt[yt.index("--settings") + 1])["type"], "public")
+        self.assertEqual(json.loads(yt[yt.index("--settings") + 1])["type"], "private")
 
     def test_duplicata_recusa_sem_again(self):
         self.roda(confirm=True)
@@ -126,3 +126,20 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ComandoWindows(unittest.TestCase):
+    def test_shim_cmd_vira_node_direto(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        if not shutil.which("node"):
+            self.skipTest("sem node")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "x" / "dist").mkdir(parents=True)
+            (Path(d) / "x" / "dist" / "index.js").write_text("")
+            cmd = Path(d) / "postiz.cmd"
+            cmd.write_text('@node  "%~dp0' + chr(92) + 'x' + chr(92) + 'dist' + chr(92) + 'index.js" %*\n')
+            r = PS._comando(str(cmd))
+            self.assertEqual(len(r), 2)
+            self.assertTrue(r[1].endswith("index.js"))

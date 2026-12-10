@@ -15,9 +15,18 @@ SLEEP = time.sleep
 PLATAFORMAS = ("instagram", "youtube")
 
 
+def _comando(exe: str) -> list[str]:
+    """No Windows o `postiz` é um shim `.cmd` (pnpm) que o cmd.exe usa para quebrar aspas e espaços do `--settings` JSON: chama o `node` direto no `index.js` que o shim aponta."""
+    if exe.lower().endswith(".cmd") and Path(exe).is_file() and shutil.which("node"):
+        m = re.search(r'"%~dp0[\\/]([^"]+index\.js)"', Path(exe).read_text(encoding="utf-8", errors="replace"))
+        if m and (Path(exe).parent / m.group(1)).is_file():
+            return [shutil.which("node"), str(Path(exe).parent / m.group(1))]
+    return [exe]
+
+
 def _postiz(*args: str):
     exe = shutil.which("postiz") or "postiz"
-    return RUN([exe, *args], capture_output=True, text=True, encoding="utf-8", timeout=600)
+    return RUN([*_comando(exe), *args], capture_output=True, text=True, encoding="utf-8", timeout=600)
 
 
 def _json(txt: str):
@@ -72,7 +81,7 @@ def _textos(c, folder: Path):
     if not pk:
         raise SystemExit(f"sem post.json nem *.post.json em {fx} (rode `clippia swarm post`)")
     d = json.loads(pk.read_text(encoding="utf-8"))
-    t = {"instagram": {"texto": d["caption_short"]}, "youtube": {"texto": d["youtube_description"], "titulo": d["titles"][0]}}
+    t = {"instagram": {"texto": d["caption_short"]}, "youtube": {"texto": d["youtube_description"], "titulo": d["titles"][0], "tags": [k if isinstance(k, str) else k.get("kw", "") for k in d.get("keywords", [])]}}
     erros = [f"falta #{h} em {pl}" for h in pol.hashtags_base for pl, v in t.items()
              if not re.search(r"(?<![\w/#])#" + re.escape(h) + r"(?!\w)", v["texto"], re.I)]
     return t, d.get("cta_question", ""), erros
@@ -122,7 +131,7 @@ def cmd_post_send(a, campanha=None) -> None:
     ja = {p["integracao"] for p in reg["posts"]}
     if ja & set(canais) and not a.again:
         raise SystemExit(f"já postado em {sorted(ja & set(canais))}; use --again para repostar")
-    vis = "public" if a.public else "private"
+    vis = "private" if a.private else "public"      # decisão do usuário 2026-12-10: tudo público; `--private` só por pedido
     mp4 = mp4s[-1]
     for iid, pl in canais.items():
         t = textos[pl]
@@ -134,7 +143,7 @@ def cmd_post_send(a, campanha=None) -> None:
     url = _upload(mp4)
     for iid, pl in canais.items():
         t = textos[pl]
-        st = {"title": t["titulo"][:100], "type": vis, "selfDeclaredMadeForKids": "no"} if pl == "youtube" else {"post_type": "post"}
+        st = {"title": t["titulo"][:100], "type": vis, "selfDeclaredMadeForKids": "no", "tags": [{"value": k, "label": k} for k in t.get("tags", []) if k]} if pl == "youtube" else {"post_type": "post"}
         cmd = ["posts:create", "-c", t["texto"], "-m", url] + (["-c", pergunta] if pergunta else []) + ["-i", iid, "-s", data, "-t", "schedule", "--settings", json.dumps(st)]
         p = _postiz(*cmd)
         if p.returncode != 0:
@@ -156,7 +165,8 @@ def add_parser(sub) -> None:
     p.add_argument("--platforms", default="instagram,youtube")
     p.add_argument("--integration", default="")
     p.add_argument("--when", default="+12m")
-    p.add_argument("--public", action="store_true")
+    p.add_argument("--public", action="store_true", help="(padrão desde 2026-12-10; mantido por compatibilidade)")
+    p.add_argument("--private", action="store_true", help="YouTube privado")
     p.add_argument("--confirm", action="store_true")
     p.add_argument("--again", action="store_true")
     p.set_defaults(fn=cmd_post_send)
