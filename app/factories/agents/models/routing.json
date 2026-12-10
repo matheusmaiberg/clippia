@@ -46,8 +46,8 @@
     "min_ctx": 1000
    },
    "models": [
-    "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
     "google/gemma-4-26b-a4b-it:free"
    ]
   },
@@ -143,8 +143,8 @@
     "min_ctx": 32000
    },
    "models": [
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "google/gemma-4-31b-it:free",
@@ -160,8 +160,8 @@
     "min_ctx": 60000
    },
    "models": [
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
     "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     "baidu/ernie-5.5-flash-preview:free",
@@ -179,9 +179,9 @@
     "min_ctx": 32000
    },
    "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
     "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-super-vl:free",
     "google/gemma-4-31b-it:free",
     "baidu/ernie-5.5-flash-preview:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
@@ -198,9 +198,9 @@
     "min_ctx": 32000
    },
    "models": [
+    "nvidia/nemotron-3.5-super-vl:free",
     "nvidia/nemotron-3.5-lightning:free",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-super-vl:free",
     "google/gemma-4-31b-it:free",
     "baidu/ernie-5.5-flash-preview:free",
     "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
