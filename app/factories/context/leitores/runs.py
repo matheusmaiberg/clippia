@@ -5,6 +5,7 @@ nunca quebra. Nada é escrito (cache/units só é lido).
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -194,16 +195,17 @@ def _candidatos(dados: dict, *, stage: str, prioridade: int, run: str, episode: 
             )
 
 
-def _sha_das_transcricoes(campanha: Campaign) -> dict[str, str]:
-    """sha1 do arquivo de transcrição -> id do episódio (ignora progress/metadata)."""
-    t = campanha.transcricao
+def _transcricoes(t: Path) -> list[Path]:
+    """Só `<ep>.json` e `<ep>.vN.json`: fora ficam aligned/progress/repair/yt_meta."""
     if not t.is_dir():
-        return {}
+        return []
+    return [p for p in sorted(t.glob("*.json")) if re.fullmatch(r"[^.]+\.json|[^.]+\.v\d+\.json", p.name)]
+
+
+def _sha_das_transcricoes(campanha: Campaign) -> dict[str, str]:
+    """sha1 do arquivo de transcrição -> id do episódio (para inferir o episódio do run)."""
     mapa: dict[str, str] = {}
-    for p in sorted(t.glob("*.json")):
-        nome = p.name
-        if nome.endswith((".progress.json", ".repair.preview.json")) or nome == "yt_meta.json":
-            continue
+    for p in _transcricoes(campanha.transcricao):
         try:
             sha = sha1_file(p)
         except OSError:
@@ -213,16 +215,13 @@ def _sha_das_transcricoes(campanha: Campaign) -> dict[str, str]:
 
 
 def _sha_atual_por_episodio(campanha: Campaign) -> dict[str, str]:
-    t = campanha.transcricao
-    if not t.is_dir():
-        return {}
+    """sha1 de `<ep>.json` (o vigente). Versões `.vN` e `.aligned` não entram."""
     mapa: dict[str, str] = {}
-    for p in sorted(t.glob("*.json")):
-        nome = p.name
-        if nome.endswith((".progress.json", ".repair.preview.json")) or nome == "yt_meta.json":
+    for p in _transcricoes(campanha.transcricao):
+        if p.stem.count("."):
             continue
         try:
-            mapa.setdefault(p.stem.split(".")[0], sha1_file(p))
+            mapa.setdefault(p.stem, sha1_file(p))
         except OSError:
             continue
     return mapa

@@ -1,0 +1,139 @@
+schema: context-etapas/1
+# Conteúdo = tabela §7.6 do PRD. O avaliador é genérico: não conhece nenhum `id`.
+# Condições (vocabulário fechado): existe, igual, em, min, todos, algum, nao.
+# `{c}` campanha, `{e}` episódio, `{n}` clipe (NNN), `{saida}` receita da versão final.
+etapas:
+  - id: fontes
+    nivel: episodio
+    rotulo: fontes
+    ok: {fato: "ep.{e}.fonte_declarada", igual: true}
+    bloqueia: true
+    quem: usuario
+    proximo: "editar documentos/fontes.yaml"
+
+  - id: download
+    nivel: episodio
+    rotulo: download
+    ok: {fato: "ep.{e}.download", igual: true}
+    bloqueia: true
+    quem: usuario
+    proximo: "clippia download-episode --campaign {c} --url <link>"
+
+  - id: transcricao
+    nivel: episodio
+    rotulo: transcrição
+    ok:
+      todos:
+        - {fato: "ep.{e}.transcricao", igual: true}
+        - {fato: "ep.{e}.wav", igual: true}
+    bloqueia: true
+    quem: ia
+    proximo: "clippia transcribe --campaign {c} --episode {e}"
+
+  - id: saude
+    nivel: episodio
+    rotulo: saúde
+    ok: {fato: "ep.{e}.saude", em: [ok, aviso]}
+    bloqueia: true
+    quem: ia
+    proximo: "clippia transcribe --campaign {c} --episode {e} --repair-gaps"
+
+  - id: alinhamento
+    nivel: episodio
+    rotulo: alinhamento
+    ok: {fato: "ep.{e}.alinhado", igual: true}
+    bloqueia: false
+    quem: ia
+    proximo: "clippia align --campaign {c} --episode {e}"
+
+  - id: sinais
+    nivel: episodio
+    rotulo: sinais
+    aplica: {fato: "ep.{e}.sinais_ligado", igual: true}
+    ok: {fato: "ep.{e}.sinais", igual: true}
+    bloqueia: false
+    quem: ia
+    proximo: "clippia signals --campaign {c} --episode {e}"
+
+  - id: momentos
+    nivel: episodio
+    rotulo: momentos
+    ok: {fato: "ep.{e}.momento_pronto", igual: true}
+    bloqueia: true
+    quem: ia
+    proximo: "clippia swarm-run --campaign {c} --episode {e} --new"
+
+  - id: selecao
+    nivel: episodio
+    rotulo: seleção
+    ok: {fato: "ep.{e}.portao_aprovado", igual: true}
+    bloqueia: true
+    quem: usuario
+    proximo: "clippia swarm-approve critic --campaign {c} --ids <ids>"
+
+  - id: spec
+    nivel: clipe
+    rotulo: clipe
+    ok: {fato: "clipe.{n}.spec", igual: true}
+    bloqueia: true
+    quem: ia
+    proximo: "clippia clip --campaign {c} --episode {e} --segs <a-b> --name <titulo> --recipe <receita> --preflight-only"
+
+  - id: rascunho_ia
+    nivel: clipe
+    rotulo: OK do rascunho IA
+    aplica: {fato: "clipe.{n}.rascunho_ia", igual: true}
+    ok: {fato: "clipe.{n}.spec", igual: true}
+    bloqueia: true
+    quem: usuario
+    proximo: "pedir OK do usuário para renderizar"
+
+  - id: preflight
+    nivel: clipe
+    rotulo: pré-voo
+    ok: {fato: "clipe.{n}.preflight_ok", igual: true}
+    alerta: {fato: "clipe.{n}.preflight_erros", min: 1}
+    bloqueia: true
+    quem: ia
+    proximo: "/clip-preflight --campaign {c} --clip {n}"
+
+  - id: render
+    nivel: clipe
+    rotulo: render
+    ok: {fato: "clipe.{n}.mp4", igual: true}
+    bloqueia: true
+    quem: ia
+    proximo: "clippia render --campaign {c} --spec <clip.json> --recipe {saida}"
+
+  - id: score
+    nivel: clipe
+    rotulo: score
+    ok: {fato: "clipe.{n}.score", igual: true}
+    bloqueia: false
+    quem: ia
+    proximo: "clippia clip-score --campaign {c} --clip {n}"
+
+  - id: review
+    nivel: clipe
+    rotulo: review
+    ok: {fato: "clipe.{n}.review", em: [aprovado, postado]}
+    alerta: {fato: "clipe.{n}.review", em: [desatualizado]}
+    bloqueia: true
+    quem: usuario
+    proximo: "clippia clip-review --campaign {c} --clip {n} --saida {saida} --estado aprovado|rejeitado"
+
+  - id: post_json
+    nivel: clipe
+    rotulo: post.json
+    ok: {fato: "clipe.{n}.post_ok", igual: true}
+    bloqueia: false
+    quem: ia
+    proximo: "clippia post-build --campaign {c} --clip {n}"
+
+  - id: postado
+    nivel: clipe
+    rotulo: postado
+    ok: {fato: "clipe.{n}.postado", igual: true}
+    bloqueia: false
+    quem: usuario
+    proximo: "clippia campaign-tracking --campaign {c} --clip {n} --status posted"
