@@ -28,7 +28,7 @@ def _risks(raw) -> list[dict]:
 def preflight_risks(idx, m: dict) -> list[dict]:
     """Mesmas regras do pré-voo (`edit/preflight.findings`) sobre o roteiro tocado: pronome sem dono, referente ambíguo, patrocínio. Falha = sem achado (nunca inventa)."""
     try:
-        from factories.edit import people, preflight
+        from factories.edit.api import people, preflight
         t, script = 0.0, []
         for k in played(idx, m):
             u = idx.units[k]

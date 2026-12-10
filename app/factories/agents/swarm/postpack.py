@@ -25,8 +25,8 @@ class PostEnv:
     """Ambiente mínimo de validação para um clipe JÁ montado: trechos finais do clip.json -> linha do tempo -> palavras tocadas (mesma interface do creator.Env usada pelos clean_*)."""
 
     def __init__(self, ctx, spec: dict, recipe: dict):
-        from factories.edit import scorecard
-        from factories.edit.timeline import Timeline
+        from factories.edit.api import scorecard
+        from factories.edit.api import Timeline
         self.c, self.idx, self.words, self.recipe = ctx.c, ctx.idx, ctx.words(), recipe
         self.segs = [tuple(s) for s in spec["segments"]]
         self.tl = Timeline(self.segs, recipe["speed"])
@@ -89,7 +89,7 @@ def _mp4_stem(c: Campaign, cid: str, spec: dict) -> str:
 
 
 def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run_dir: Path, episode: str = "episodio", log=print) -> dict:
-    from factories.edit import post, recipe as R
+    from factories.edit.api import post, recipe as R
     if spec_name:
         p = Path(spec_name)
         if p.name != spec_name or p.is_absolute() or ".." in p.parts or "/" in spec_name or "\\" in spec_name:

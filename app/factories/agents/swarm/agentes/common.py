@@ -41,7 +41,7 @@ class Ctx:
     def words(self) -> list[dict]:
         """Palavras alinhadas do episódio (mesmos índices w0/w1 das unidades); carga preguiçosa, 0 requisição."""
         if self._words is None:
-            from factories.edit import resolve
+            from factories.edit.api import resolve
             self._words = resolve.load_words(self.c, self.episode)
         return self._words
 

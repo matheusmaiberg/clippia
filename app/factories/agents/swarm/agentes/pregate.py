@@ -64,9 +64,9 @@ class Gate:
             return []
         try:
             if self.recipe is None:
-                from factories.edit import recipe as R
+                from factories.edit.api import recipe as R
                 self.recipe = R.load("podcasts/split")
-            from factories.edit import preflight
+            from factories.edit.api import preflight
             x0, y0, x1, y1 = preflight.crop_window(self.recipe, float(cfg["cx"]))
         except Exception:
             return [lg.get("nome", "logo") for lg in cfg["logo_boxes"]]           # sem receita para medir: conservador, a câmera inteira conta

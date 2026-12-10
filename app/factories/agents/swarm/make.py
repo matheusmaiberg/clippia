@@ -377,104 +377,12 @@ def _estado_ids(run: Path, ep: str, mid: str) -> Path:
     return d / f"{ep}__{mid}.json"
 
 
-def cabecalho_broll(*, titulo: str, cid: str, mid: str, versao: str, dur: float, gancho: float, cada: float, max_s: float, modelo: str, sha_tl: str,
-                    avisos: list[str], sem_ia: bool, pontos: int, camp: str, numero: int) -> str:
-    L = [f"# Plano de B-roll — {titulo} (versão {versao})",
-         f"Clipe: {mid} ({cid}) · receita {SIMPLE_PLUS} · duração final {dur:.1f} s · gancho até {gancho:.1f} s · cadência: até {cada:g} s de fala entre B-rolls (máx. {max_s:g} s cada) · {pontos} pontos",
-         f"Gerado: {datetime.now():%Y-%m-%d %H:%M} por swarm make ({modelo or 'sem IA'}) · linha do tempo: {sha_tl} · não editar `início`/`fim` sem rodar o pré-voo de novo"]
-    if sem_ia:
-        L.append("AVISO sem_ia: a chamada do plano falhou; `o que mostrar` vem das palavras-âncora e `busca` do código. Edite à vontade.")
-    L += [f"AVISO plano: {x}" for x in avisos]
-    L += [f"Preencher: `clippia download-asset --campaign {camp} --clip {numero:03d} --url <link> --start <s> --dur <s> --note \"<o que aparece>\"`, "
-          "depois escrever `asset:<sha12>` (ou o nome do arquivo em assets/) em `arquivo`, o `src_start` e mudar `status` para `ok`. Sem material: `sem_material`."]
-    return "\n".join(L)
-
-
-def _check_plano(pontos_n: int):
-    def check(d) -> str | None:
-        if not isinstance(d, dict) or not isinstance(d.get("pontos"), list):
-            return "campo 'pontos' (lista) ausente"
-        ids = [str(x.get("id")) for x in d["pontos"] if isinstance(x, dict)]
-        falta = [f"p{k + 1}" for k in range(pontos_n) if f"p{k + 1}" not in ids]
-        if falta:
-            return f"ids sem resposta: {', '.join(falta[:5])}"
-        for x in d["pontos"]:
-            if not isinstance(x, dict) or not str(x.get("mostrar", "")).strip() or not str(x.get("busca", "")).strip():
-                return f"ponto {x.get('id') if isinstance(x, dict) else x!r}: `mostrar` e `busca` são obrigatórios"
-        return None
-    return check
-
-
-def textos_do_plano(ctx, pts: list[dict]) -> tuple[dict[int, dict], str, str | None]:
-    """1 chamada `broll_plan` por clipe: o que mostrar + busca de cada ponto (a IA nunca vê nem escreve segundos). -> (textos por índice, modelo, erro)."""
-    from core.llm_budget import BudgetExceeded
-    linhas = [f"- p{k + 1}: palavra «{p['palavra']}» · em volta: {p['contexto']}" + (f" · busca_do_codigo: {p['busca_codigo']}" if p.get("busca_codigo") else "")
-              for k, p in enumerate(pts)]
-    user = "# Pontos de B-roll do clipe\n" + "\n".join(linhas) + "\n"
-    try:
-        res = ctx.ask("broll_plan", "broll_plan", user, _check_plano(len(pts)), task="broll_plan")
-    except BudgetExceeded:
-        raise
-    except Exception as e:
-        return {}, "", f"{type(e).__name__}: {str(e)[:200]}"
-    out: dict[int, dict] = {}
-    for x in res.data.get("pontos", []):
-        m = re.fullmatch(r"p(\d+)", str(x.get("id", "")))
-        if m and 1 <= int(m.group(1)) <= len(pts):
-            out[int(m.group(1)) - 1] = {"mostrar": " ".join(str(x["mostrar"]).split())[:110], "busca": " ".join(str(x["busca"]).split())[:80]}
-    return out, res.model, None
-
-
-def montar_plano_broll(c: Campaign, ctx, spec: dict, recipe: dict, words: list[dict], md: Path, *, cid: str, mid: str, titulo: str, versao: str, numero: int,
-                       indice: list[dict] | None = None) -> dict:
-    """Gera/atualiza `_fontes/<v>/broll.md`. Pontos e tempos pelo código (`broll_plan.pontos`); 1 chamada de LLM (`ctx.ask`) só para `mostrar`/`busca`;
-    biblioteca reaproveitada por palavra-chave (`broll_reuse`, só leitura). Re-execução: linha `ok`/`sem_material` fica; a linha do tempo igual não chama a IA de novo."""
-    from factories.edit import broll_plan as BP, broll_reuse as RU, broll_slots as BS, people
-    from factories.edit.timeline import Timeline
-    from factories.effects.core.triggers import carregar_gatilhos
-    tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
-    sha_tl = BP.sha_linha_do_tempo(spec, recipe["speed"])
-    antigo_header, antigas = "", []
-    if md.is_file():
-        try:
-            antigo_header, antigas = BP.parse_doc(md.read_text(encoding="utf-8"))
-        except BP.PlanoInvalido as e:
-            raise SystemExit(f"{e}; corrija ou apague {md} (o swarm make não sobrescreve plano que não consegue ler)")
-    igual = bool(antigas) and f"linha do tempo: {sha_tl}" in antigo_header
-    gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
-    reg, _ = people.registro_efetivo(c)
-    sufixo = gatilhos.busca_sufixo if gatilhos else ""
-    convidado = gatilhos.pessoas[0]["nome"] if (gatilhos and gatilhos.pessoas) else ""
-    pl = BP.pontos(words, tl, recipe, spec, reg, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
-    res = {"requisicoes_llm": 0, "modelo": "", "sem_ia": False, "avisos": pl["avisos"], "regerado": not igual}
-    if igual:                                                       # mesma linha do tempo: o plano do usuário manda; só completa o que a biblioteca já tem
-        rows = antigas
-        res["sem_ia"] = "sem_ia" in antigo_header
-    else:
-        textos, modelo, erro = textos_do_plano(ctx() if callable(ctx) else ctx, pl["pontos"]) if pl["pontos"] else ({}, "", None)
-        res["requisicoes_llm"] = 1 if pl["pontos"] else 0
-        res["sem_ia"] = erro is not None or len(textos) < len(pl["pontos"])
-        res["modelo"], res["erro_llm"] = modelo, erro
-        rows = BP.mesclar(BP.linhas(pl["pontos"], textos, sem_ia=res["sem_ia"], sufixo=sufixo), antigas)
-    antes = sum(1 for r in rows if r["status"] == "ok")
-    indice = RU.build_index(c.root) if indice is None else indice
-    RU.preencher(rows, indice)
-    res["reuso"] = sum(1 for r in rows if r["status"] == "ok") - antes
-    header = antigo_header if igual else cabecalho_broll(titulo=titulo, cid=cid, mid=mid, versao=versao, dur=tl.final_dur, gancho=pl["gancho_s"], cada=BS.params(recipe)["gap_max_s"],
-                                                          max_s=BS.params(recipe)["max_s"], modelo=res["modelo"], sha_tl=sha_tl, avisos=pl["avisos"], sem_ia=res["sem_ia"],
-                                                          pontos=len(rows), camp=c.name, numero=numero)
-    write_text(md, BP.render(rows, header))
-    res.update(arquivo=str(md), pontos=len(rows), ok=sum(1 for r in rows if r["status"] == "ok"), pendentes=sum(1 for r in rows if r["status"] == "pendente"),
-               sem_material=sum(1 for r in rows if r["status"] == "sem_material"))
-    return res
-
-
 def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflight_fn=None, render_fn=None, score_fn=None, spec_fn=None, indice=None, log=print) -> list[dict]:
     """`swarm make --ids`: por momento, clip.json `simple-plus` por código + `broll.md` + pré-voo (+ render e clip-score só sem ERRO). Um clipe nunca derruba os outros.
     `ctx_for(ep, run)` devolve o Ctx do episódio (só é chamado quando o plano precisa da IA). Injetáveis (testes sem subprocesso/rede): `preflight_fn(c, spec, recipe)`, `render_fn(c, spec, recipe, versao, cid)`, `score_fn(c, cid, rn)`, `spec_fn(c, ns, momento)`, `indice` (biblioteca)."""
     from argparse import Namespace
     from core.cliplayout import artifact, clip_dir, parse_clip_ref, safe_title
-    from factories.edit import montar as ecli, recipe as R, render as RD
+    from factories.edit.api import broll_plan as BP, montar as ecli, recipe as R, render as RD
     recipe_nome = exigir_simple_plus(getattr(a, "recipe", ""))
     preflight_fn, render_fn, score_fn = preflight_fn or preflight, render_fn or render, score_fn or score
     spec_fn = spec_fn or ecli.montar_spec
@@ -503,7 +411,7 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
             if spec_p.is_file():
                 spec = read_json(spec_p)                              # re-execução: o clip.json da versão fica como está (pode ter edição do usuário)
                 recipe = R.load(spec.get("recipe") or recipe_nome, spec.get("overrides"))
-                from factories.edit import resolve as RS
+                from factories.edit.api import resolve as RS
                 words = RS.load_words(c, spec.get("episode", ep))
             else:
                 spec, recipe, words, warns = spec_fn(c, ns, momento=m)
@@ -512,7 +420,7 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
                 res["motivos"] += [f"aviso: {w}" for w in warns[:4]]
             write_json(stf, {"cid": cid, "folder": str(folder), "version": versao, "episode": ep}, indent=1)
             md = artifact(folder, cid, versao, "broll.md")
-            pb = montar_plano_broll(c, lambda: ctx_for(ep, run), spec, recipe, words, md, cid=cid, mid=mid, titulo=titulo, versao=versao, numero=num, indice=indice)
+            pb = BP.montar_plano_broll(c, lambda pts: BP.textos_do_plano(ctx_for(ep, run).ask, pts), spec, recipe, words, md, cid=cid, mid=mid, titulo=titulo, versao=versao, numero=num, receita=recipe_nome, indice=indice)
             res["passos"]["broll_plan"] = {"ok": True, **pb}
             res["clip_dir"], res["spec"], res["broll_md"] = str(folder), str(spec_p), str(md)
             res["label"] = f"{mid} {titulo}"

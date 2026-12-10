@@ -40,7 +40,7 @@ def speaker_track(c, idx, units_key: str, uids: list[str], log=None, episode: st
     todo = [u for u in dict.fromkeys(uids) if u not in have]
     if todo:
         try:
-            from factories.edit import camera
+            from factories.edit.api import camera
             cfg = read_json(cams)
             refs = camera.load_refs(c.cameras)
             for u in todo:
@@ -102,7 +102,7 @@ def camera_track(c, idx, units_key: str, uids: list[str], log=None, episode: str
     todo = [u for u in dict.fromkeys(uids) if u not in have]
     if todo:
         try:
-            from factories.edit import camera
+            from factories.edit.api import camera
             refs = camera.load_refs(c.cameras)
             for u in todo:
                 un = idx.units[idx.pos[u]]

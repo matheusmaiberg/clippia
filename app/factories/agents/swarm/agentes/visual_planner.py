@@ -15,9 +15,8 @@ from pathlib import Path
 
 from core import campaign_cfg
 from core.atomicio import read_json
-from factories.edit import advanced, preflight, recipe as R, resolve as RS
+from factories.edit.api import Timeline, advanced, preflight, recipe as R, resolve as RS
 from core import compliance
-from factories.edit.timeline import Timeline
 from factories.motion import elements as E
 
 from .common import Ctx

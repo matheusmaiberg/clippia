@@ -131,6 +131,30 @@ class TestDependencias(unittest.TestCase):
                         ruins.append(f"{p.relative_to(APP)} -> {m} (cli.py de outra factory)")
         self.assertEqual(ruins, [])
 
+    def test_swarm_so_importa_do_edit_pela_api(self):
+        """G4.1: `agents/swarm` importa de `factories.edit` apenas `api` (exceções: lista vazia)."""
+        EXCECOES: list[str] = []
+        ruins = []
+        for p in py_files(APP / "factories" / "agents" / "swarm"):
+            for m in imports_of(p, APP):
+                t = m.split(".")
+                if t[:2] == ["factories", "edit"] and len(t) >= 3 and t[2] != "api":
+                    ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual([r for r in ruins if r not in EXCECOES], [])
+
+    def test_edit_nao_importa_swarm(self):
+        """G4.3: dependência de mão única (swarm -> edit)."""
+        ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "edit") for m in imports_of(p, APP)
+                 if m.startswith("factories.agents.swarm")]
+        self.assertEqual(ruins, [])
+
+    def test_edit_api_sem_logica(self):
+        """G4.2: `edit/api.py` só tem import/`__all__`: 0 def/class, <= 40 linhas."""
+        p = APP / "factories" / "edit" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
     def test_sem_imports_de_caminhos_antigos(self):
         ruins = []
         for p in py_files(APP):
