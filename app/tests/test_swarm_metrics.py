@@ -56,6 +56,11 @@ class MetricsGoldenTests(unittest.TestCase):
         self.assertEqual((m["only_heuristic"], m["pct_only_heuristic"]), (7, 0.389))
         self.assertEqual([round(d) for d in m["durs"]], [25, 26, 26, 26, 26, 26, 27, 32, 32, 32, 32, 34, 35, 37, 38, 50, 54, 55])
 
+    def test_metrics_removidos(self):
+        m = self.doc["funnel"]["moment_finder"]
+        self.assertIn("removidos", m)
+        self.assertIn("janelas_falhas", m)
+
     def test_e3_critic_e_riscos(self):
         c = self.doc["funnel"]["critic"]
         self.assertEqual(c["candidates"], 18)

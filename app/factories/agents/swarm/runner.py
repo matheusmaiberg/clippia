@@ -188,6 +188,16 @@ def phase_exec(ph: dict | None) -> dict:
             "wall_s_origin": round(float(origin_s), 1), "origin": origin}
 
 
+def classificar_fase(data: dict) -> tuple[str, int]:
+    """-> (status, janelas_falhas) do `data` devolvido por uma fase: 'ok' | 'parcial' | 'erro'.
+    'erro' = falha total: a fase não é gravada, para o grafo não pular depois um resultado vazio."""
+    st = str((data or {}).get("status") or "ok")
+    if st not in ("ok", "parcial", "erro"):
+        st = "ok"
+    falhas = int(((data or {}).get("metrics") or {}).get("janelas_falhas") or 0)
+    return st, falhas
+
+
 def exec_summary(calls: list[dict], spent: int, wall_s: float) -> dict:
     """`exec` de uma fase a partir dos calls do Ctx (o que foi rede, o que veio do L1 e quanto custou)."""
     hits = [c for c in calls if c.get("cache")]
@@ -406,7 +416,7 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
     from core.units_index import units_for
     from factories import stages  # noqa: F401  (registra o estágio units)
     from .agentes.common import Ctx
-    from .cli import EXIT_OK, EXIT_HUMAN_GATE
+    from .cli import EXIT_OK, EXIT_HUMAN_GATE, EXIT_ERROR
     from core import log as clog
     ures, idx = units_for(c, episode)
     names = [p["id"] for p in graph["phases"]]
@@ -439,7 +449,8 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
     skipped = hits_total = 0
     wall_real_total = wall_origin_total = 0.0
     exit_code = EXIT_OK
-    
+    janelas_falhas_total, falha_total = 0, ""
+
     clog.step("grafo iniciado", run=run.name, fases=len(names))
     for p in graph["phases"]:
         pid, mod, params = p["id"], agent_module(p["agent"]), _params(graph, p, c, t_min)
@@ -472,6 +483,17 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
             spent = client.budget.session - s0
             phase_duration = time.perf_counter() - t0
             ex = exec_summary(ctx.calls, spent, phase_duration)
+            status_fase, falhas = classificar_fase(data)
+            if status_fase == "erro":
+                spent_total += spent
+                falha_total = f"{pid}: {falhas} janelas sem resposta, nenhuma aproveitável (fase não gravada)"
+                clog.error(f"[{display_name}] FALHA TOTAL: {falha_total}", janelas_falhas=falhas)
+                stopped = stopped or falha_total
+                exit_code = EXIT_ERROR
+                break
+            if status_fase == "parcial":
+                ex["status"] = "parcial"
+                janelas_falhas_total += falhas
             hits_total += ex["cache_hits"]
             wall_real_total += phase_duration
             wall_origin_total += ex["wall_s_origin"]
@@ -510,4 +532,5 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
     clog.step("grafo finalizado", run=run.name, total_requests=spent_total, stopped=stopped or "fim do grafo", exit_code=exit_code)
     return {"requests": spent_total, "stopped": stopped, "run": run.name, "exit_code": exit_code,
             "net_requests": spent_total, "cache_hits": hits_total, "skipped": skipped,
+            "janelas_falhas": janelas_falhas_total, "falha_total": falha_total,
             "wall_s_real": round(wall_real_total, 1), "wall_s_origin": round(wall_origin_total, 1)}

@@ -92,5 +92,157 @@ class CandidatePoolUnitTests(unittest.TestCase):
         self.assertEqual(len(chamadas), 1)
 
 
+GOLDEN = Path(__file__).resolve().parent / "golden" / "swarm_benavidez"
+
+
+def _boom(*a, **k):
+    raise RuntimeError("sem rede")
+
+
+class _Budget:
+    def __init__(self, restam):
+        self._r = restam
+
+    def restantes(self):
+        return self._r
+
+
+class CapituloPorUidTests(unittest.TestCase):
+    """F0: a faixa do capitulo vem de u_start/u_end (o episode_map real nao tem start/end em segundos)."""
+
+    def test_capitulos_por_uid_nao_viram_episodio_inteiro(self):
+        import re
+        units = _make_units([f"palavra {k}" for k in range(120)])  # 240 s
+        idx = UnitIndex(units)
+        caps = [{"u_start": "u0000", "u_end": "u0049", "title": "Cap 1"},    # 0-100 s
+                {"u_start": "u0050", "u_end": "u0119", "title": "Cap 2"}]   # 100-240 s
+        mp = {"chapters": caps, "stories": [], "people": [], "brands": [], "tone": ""}
+        faixas = {0: (0.0, 100.0), 1: (100.0, 240.0)}
+        vistos = []
+
+        def ask(capability, prompt_id, user, validate, models=None, T_MIN="0", task=""):
+            vistos.append(task)
+            raise RuntimeError("sem rede")
+
+        ctx = types.SimpleNamespace(c=None, idx=idx, params={"second_pass_n": 1}, inputs={"episode_map": mp}, episode="ep",
+                                    ranked=lambda cap, exclude=(): ["m"], ask=ask)
+        res = candidate_pool.run(ctx)
+        por_cap = {0: 0, 1: 0}
+        for t in vistos:
+            m = re.match(r"janela (\d+) \[(\d+)-(\d+)\]", t)
+            k, a, b = int(m.group(1)) - 1, float(m.group(2)), float(m.group(3))
+            self.assertGreaterEqual(a, faixas[k][0] - 1e-6)
+            self.assertLessEqual(b, faixas[k][1] + 1e-6)
+            por_cap[k] += 1
+        for k, (a, b) in faixas.items():
+            self.assertLessEqual(por_cap[k], -(-int(b - a) // 45))
+        self.assertEqual(res["metrics"]["capitulos_sem_faixa"], [])
+
+    def test_capitulo_sem_faixa_e_pulado_e_registrado(self):
+        idx = UnitIndex(_make_units([f"p {k}" for k in range(40)]))
+        mp = {"chapters": [{"title": "Sem faixa"}, {"u_start": "u0000", "u_end": "u0039", "title": "Ok"}]}
+        ctx = types.SimpleNamespace(c=None, idx=idx, params={"second_pass_n": 1}, inputs={"episode_map": mp}, episode="ep",
+                                    ranked=lambda cap, exclude=(): ["m"], ask=_boom)
+        res = candidate_pool.run(ctx)
+        self.assertEqual(res["metrics"]["capitulos_sem_faixa"], ["Sem faixa"])
+
+    def test_sem_janela_duplicada(self):
+        idx = UnitIndex(_make_units([f"p {k}" for k in range(300)]))
+        caps = [{"u_start": "u0000", "u_end": "u0149", "title": f"Cap {k}"} for k in range(10)]
+        faixas = []
+
+        def ask(capability, prompt_id, user, validate, models=None, T_MIN="0", task=""):
+            faixas.append(task.split(" ", 2)[2])
+            raise RuntimeError("x")
+
+        ctx = types.SimpleNamespace(c=None, idx=idx, params={"second_pass_n": 1, "max_first_pass": 100},
+                                    inputs={"episode_map": {"chapters": caps}}, episode="ep",
+                                    ranked=lambda cap, exclude=(): ["m"], ask=ask)
+        res = candidate_pool.run(ctx)
+        self.assertEqual(len(faixas), len(set(faixas)))
+        self.assertEqual(res["metrics"]["janelas"], len(set(faixas)))
+
+    def test_benavidez_janelas_cobrem_o_episodio(self):
+        units = json.loads((GOLDEN / "units.json").read_text(encoding="utf-8"))
+        idx = UnitIndex.from_doc(units)
+        mp = json.loads((GOLDEN / "episode_map.json").read_text(encoding="utf-8"))
+        tasks = []
+
+        def ask(capability, prompt_id, user, validate, models=None, T_MIN="0", task=""):
+            tasks.append(task)
+            raise RuntimeError("x")
+
+        ctx = types.SimpleNamespace(c=None, idx=idx, params={"second_pass_n": 1, "max_first_pass": 1000},
+                                    inputs={"episode_map": mp}, episode="benavidez",
+                                    ranked=lambda cap, exclude=(): ["m"], ask=ask)
+        res = candidate_pool.run(ctx)
+        self.assertLessEqual(res["metrics"]["janelas"], 40)   # antes do conserto: 330
+        capitulos = {t.split(" ")[1] for t in tasks}
+        self.assertGreaterEqual(len(capitulos), 8)            # antes: 2 faixas
+
+
+class FalhaNaoDescartaTests(unittest.TestCase):
+    def _ctx(self, ask, restam=None, params=None):
+        idx = UnitIndex(_make_units([f"p {k}" for k in range(120)]))
+        mp = {"chapters": [{"u_start": "u0000", "u_end": "u0119", "title": "Cap"}]}
+        client = types.SimpleNamespace(budget=_Budget(restam)) if restam is not None else None
+        return types.SimpleNamespace(c=None, idx=idx, params=params or {"second_pass_n": 1}, inputs={"episode_map": mp},
+                                     episode="ep", client=client, ranked=lambda cap, exclude=(): ["m"], ask=ask)
+
+    def test_orcamento_insuficiente_para_antes_da_rede(self):
+        chamadas = []
+        ctx = self._ctx(lambda *a, **k: chamadas.append(1), restam=1)
+        with self.assertRaises(SystemExit) as cm:
+            candidate_pool.run(ctx)
+        self.assertEqual(chamadas, [])
+        self.assertIn("previstas", str(cm.exception))
+        self.assertIn("restam", str(cm.exception))
+
+    def test_budget_exceeded_nao_vira_lista_vazia(self):
+        from core.llm_budget import BudgetExceeded
+
+        def ask(*a, **k):
+            raise BudgetExceeded("estourou")
+
+        with self.assertRaises(BudgetExceeded):
+            candidate_pool.run(self._ctx(ask))
+
+    def test_falha_total_marca_erro_e_parcial_marca_parcial(self):
+        res = candidate_pool.run(self._ctx(_boom))
+        self.assertEqual(res["status"], "erro")
+        self.assertEqual(res["metrics"]["janelas_falhas"], res["metrics"]["janelas"])
+
+        n = {"i": 0}
+
+        def meio(capability, prompt_id, user, validate, models=None, T_MIN="0", task=""):
+            n["i"] += 1
+            if n["i"] % 2:
+                raise RuntimeError("x")
+            return types.SimpleNamespace(data={"moments": []})
+
+        with mock.patch.object(candidate_pool.mllm, "ingest", return_value=([], {})):
+            res = candidate_pool.run(self._ctx(meio, params={"second_pass_n": 1}))
+        self.assertEqual(res["status"], "parcial")
+        self.assertGreaterEqual(res["metrics"]["janelas_falhas"], 1)
+
+    def test_falha_total_sai_com_erro(self):
+        from factories.agents.swarm import cli, runner
+        self.assertEqual(runner.classificar_fase({"status": "erro", "metrics": {"janelas_falhas": 3}}), ("erro", 3))
+        self.assertEqual(runner.classificar_fase({"status": "parcial", "metrics": {"janelas_falhas": 2}}), ("parcial", 2))
+        self.assertEqual(runner.classificar_fase({"candidates": []}), ("ok", 0))
+        self.assertEqual(cli._codigo_saida({"falha_total": "candidate_pool: 3 janelas", "exit_code": 0}), cli.EXIT_ERROR)
+        self.assertEqual(cli._codigo_saida({"falha_total": "", "exit_code": 0}), 0)
+        self.assertEqual(cli._codigo_saida({"exit_code": cli.EXIT_HUMAN_GATE}), cli.EXIT_HUMAN_GATE)
+
+    def test_budget_restantes(self):
+        import tempfile
+        from core.llm_budget import Budget
+        with tempfile.TemporaryDirectory() as d:
+            b = Budget(Path(d), "c", daily_limit=100, session_limit=10)
+            self.assertEqual(b.restantes(), 10)
+            b.charge()
+            self.assertEqual(b.restantes(), 9)
+
+
 if __name__ == "__main__":
     unittest.main()

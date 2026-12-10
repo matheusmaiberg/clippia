@@ -81,6 +81,13 @@ def _validate_early(c: Campaign, episode: str, session_limit: int) -> int | None
     return None
 
 
+def _codigo_saida(res: dict) -> int:
+    """Falha total de uma fase = erro (≠ 0); portão humano e fim normal mantêm o código do runner."""
+    if res.get("falha_total"):
+        return EXIT_ERROR
+    return int(res.get("exit_code") or 0)
+
+
 def _make_client(c, a, cache_ns: str | None = None):
     from core.llm_setup import make_client
     return make_client(c, a.session_limit, provider=getattr(a, "provider", "") or "nvidia", cache_ns=cache_ns)
@@ -166,8 +173,14 @@ def cmd_run(a) -> None:
     if not res["net_requests"] and not res["cache_hits"] and res["skipped"]:
         print("AVISO: nenhuma fase rodou nesta invocação (todas já concluídas). Use --new para refazer ou --new --fresh para medir o custo real.")
     print(f"Parou em:      {res['stopped'] or 'fim do grafo'}")
-    print(f"Exit code:     {res.get('exit_code', 0)}")
+    if res.get("falha_total"):
+        print(f"ERRO: falha total em {res['falha_total']}")
+    elif res.get("janelas_falhas"):
+        print(f"PARCIAL: {res['janelas_falhas']} janelas sem resposta (ver metrics.janelas_falhas)")
+    print(f"Exit code:     {_codigo_saida(res)}")
     print(f"{'─'*60}")
+    if res.get("falha_total"):
+        raise SystemExit(EXIT_ERROR)
 
 
 def cmd_status(a) -> None:

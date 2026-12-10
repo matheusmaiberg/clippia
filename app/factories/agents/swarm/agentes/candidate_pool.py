@@ -24,10 +24,12 @@ from core.schemas import check_schema
 from factories.moments import llm as mllm, features, heuristic
 from factories.moments.windows import pick_non_overlapping
 
+from core.llm_budget import BudgetExceeded
+
 from . import evidence, fit, episode_map
 from .common import Ctx
 
-VERSION = "1"
+VERSION = "2"
 SCHEMA = "candidate_pool/1"
 PROMPTS = ["moment_finder"]
 
@@ -57,6 +59,25 @@ def _chapter_windows(ch_start: float, ch_end: float, dur: float = WINDOW_DUR,
             break
         a = b - overlap
     return wins
+
+
+def _chapter_range(idx: UnitIndex, ch: dict) -> tuple[float, float] | None:
+    """Faixa em segundos de um capitulo do episode_map: `u_start`/`u_end` (ids de unidade) mandam;
+    `start`/`end` em segundos so como alternativa. Sem nenhum dos dois -> None (capitulo pulado, nunca o episodio inteiro)."""
+    us, ue = ch.get("u_start"), ch.get("u_end")
+    if isinstance(us, str) and isinstance(ue, str) and us in idx.pos and ue in idx.pos:
+        try:
+            i, j = idx.span(us, ue)
+        except ValueError:
+            return None
+        return idx.units[i].start, idx.units[j].end
+    if ch.get("start") is not None and ch.get("end") is not None:
+        i0 = idx.first_starting_at_or_after(float(ch["start"]))
+        i1 = idx.last_ending_at_or_before(float(ch["end"]))
+        if i1 < i0:
+            return None
+        return idx.units[i0].start, idx.units[i1].end
+    return None
 
 
 def _strong_count(text: str) -> int:
@@ -113,19 +134,21 @@ def run(ctx: Ctx) -> dict:
     top_per_chapter = int(ctx.params.get("top_per_chapter", TOP_PER_CHAPTER))
     second_pass_n = int(ctx.params.get("second_pass_n", SECOND_PASS_N))
 
-    # 1. Gera janelas por capitulo.
+    # 1. Gera janelas por capitulo (faixa por u_start/u_end; janela repetida entre capitulos vira uma so).
     janelas: list[dict] = []   # {ch_idx, ch_title, a, b, texto, strong_score}
+    vistas: set[tuple[float, float]] = set()
+    caps_sem_faixa: list[str] = []
     for ch_k, ch in enumerate(caps):
-        ch_start = float(ch.get("start", 0.0))
-        ch_end = float(ch.get("end", 1e9))
-        # converte segundos para indices de unidade
-        i0 = idx.first_starting_at_or_after(ch_start)
-        i1 = idx.last_ending_at_or_before(ch_end)
-        if i1 < i0:
+        faixa = _chapter_range(idx, ch)
+        if faixa is None:
+            caps_sem_faixa.append(str(ch.get("title") or f"capitulo {ch_k + 1}"))
             continue
-        u_start = idx.units[i0].start
-        u_end = idx.units[i1].end
+        u_start, u_end = faixa
         for a, b in _chapter_windows(u_start, u_end, dur=window_dur, overlap=window_overlap):
+            chave = (round(a, 3), round(b, 3))
+            if chave in vistas:
+                continue
+            vistas.add(chave)
             texto = _window_text(idx, a, b, t_min)
             if not texto.strip():
                 continue
@@ -146,6 +169,16 @@ def run(ctx: Ctx) -> dict:
     MAX_FIRST_PASS = int(ctx.params.get("max_first_pass", 20))
     janelas.sort(key=lambda j: -j["strong"])
     primeiro_passada = janelas[:MAX_FIRST_PASS]
+
+    # Plano de requisicoes ANTES da rede: se nao cabe no orcamento, para sem chamada parcial.
+    n_segunda_prev = min(top_per_chapter, len(primeiro_passada)) if second_pass_n > 1 else 0
+    n_previstas = len(primeiro_passada) + n_segunda_prev
+    budget = getattr(getattr(ctx, "client", None), "budget", None)
+    if budget is not None and n_previstas:
+        restam = budget.restantes()
+        if n_previstas > restam:
+            raise SystemExit(f"orçamento insuficiente para o candidate_pool: previstas {n_previstas} requisições "
+                             f"({len(primeiro_passada)} na 1ª passada + {n_segunda_prev} na 2ª), restam {restam}; use --session-limit")
 
     def vote_window(j: dict, models: list[str]) -> tuple[dict, list[dict], str | None]:
         """-> (janela, momentos_validos, erro)."""
@@ -185,7 +218,9 @@ def run(ctx: Ctx) -> dict:
                     m["_janela"] = {"ch_idx": j["ch_idx"], "a": j["a"], "b": j["b"]}
                     dentro.append(m)
             return j, dentro, None
-        except Exception as e:  # falha de janela nao derruba as outras
+        except BudgetExceeded:
+            raise  # orcamento estourado vale para a fase inteira; nunca vira "janela sem momento"
+        except Exception as e:  # falha de modelo/validacao de uma janela nao derruba as outras (fica registrada)
             return j, [], str(e)[:300]
 
     resultados: list[tuple[dict, list[dict], str | None]] = []
@@ -239,6 +274,17 @@ def run(ctx: Ctx) -> dict:
         m["id"] = f"cp{rank:03d}"
         m["rank"] = rank
 
+    removidos = len(todos) - len(finais)
+    n_falhas = len(erros)
+    if resultados and n_falhas == len(resultados):
+        status = "erro"
+    elif n_falhas:
+        status = "parcial"
+    else:
+        status = "ok"
+    if status != "ok":
+        clog.warn(f"candidate_pool {status}: {n_falhas} de {len(resultados)} janelas sem resposta", janelas_falhas=n_falhas)
+
     dt = _t.perf_counter() - t0
     n_segunda = len(second_results)
     clog.step(f"candidate_pool concluído: {len(finais)} candidatos, {len(janelas)} janelas, {n_segunda} segunda-passada")
@@ -269,7 +315,10 @@ def run(ctx: Ctx) -> dict:
     return {"schema": SCHEMA, "version": VERSION, "created": datetime.now().isoformat(timespec="seconds"),
             "candidates": clusters,
             "clusters": clusters,
+            "status": status,
             "metrics": {"janelas": len(janelas), "requisicoes": len(resultados) + n_segunda,
+                        "janelas_falhas": n_falhas, "removidos": removidos,
+                        "capitulos_sem_faixa": caps_sem_faixa,
                         "segunda_passada": n_segunda, "candidatos_brutos": len(todos),
-                        "apos_dedupe": len(finais), "erros_janela": len(erros),
+                        "apos_dedupe": len(finais), "erros_janela": n_falhas,
                         "wall_s": round(dt, 3), "erros": erros[:10]}}

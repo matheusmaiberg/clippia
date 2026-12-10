@@ -179,7 +179,8 @@ def compute(run_dir: Path, idx, chapters: list[dict], gold: dict | None = None) 
         "funnel": {
             "episode_map": {"candidates": len(mp.get("candidates") or []), "stories": len(mp.get("stories") or [])},
             "moment_finder": {"recebidos": mmetrics.get("votos_recebidos"), "validos": mmetrics.get("votos_validos"),
-                              "pct_validos": mmetrics.get("pct_validos"), "descartes": mmetrics.get("descartes") or {},
+                              "pct_validos": mmetrics.get("pct_validos"),
+                              "removidos": mmetrics.get("removidos"), "janelas_falhas": mmetrics.get("janelas_falhas"), "descartes": mmetrics.get("descartes") or {},
                               "clusters": len(clusters), "votes": {str(k): v for k, v in sorted(votes.items())},
                               "speech_s": round(speech_s, 1), "per_10min": round(len(clusters) / (speech_s / 600.0), 2) if speech_s else 0.0,
                               "only_heuristic": only_heuristic,

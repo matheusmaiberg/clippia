@@ -60,6 +60,10 @@ class Budget:
         self._migrate_if_needed()
         return read_json(self.path) if self.path.exists() else {"schema": "llm_budget/1", "days": {}}
 
+    def restantes(self) -> int:
+        """Requisições que ainda cabem agora: o menor entre o que resta da sessão e do dia."""
+        return max(0, min(self.session_limit - self.session, self.daily_limit - self.used_today()))
+
     def used_today(self) -> int:
         return int(self._read()["days"].get(self.today(), {}).get("calls", 0))
 
