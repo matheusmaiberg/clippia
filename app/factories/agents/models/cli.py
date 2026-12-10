@@ -129,7 +129,7 @@ def cmd_ping(a) -> None:
                             params={"temperature": 0.0}, expect_json=False, use_cache=False)
     except Exception as e:
         _fail(e, key)
-    print(f"ok  modelo={model}  servido_por={r.served_by or '?'}  latência={r.latency_s:.1f}s  requisições={r.requests}  tokens={r.usage}")
+    print(f"ok  modelo={model}  servido_por={r.served_by or '?'}  latência={r.latency_s:.1f}s  requisições={r.requests_rede}  tokens={r.usage}")
     print(f"resposta: {r.text.strip()[:120]!r}")
 
 
@@ -199,7 +199,7 @@ def cmd_smoke(a) -> None:
     for t in trail[:-1]:
         print(f"  fallback: {t['model']} falhou ({t.get('erro', '')[:100]})")
     print(f"trecho: {a.start:.0f}-{a.start + a.dur:.0f} s ({len(trecho.split())} palavras) | modelo={model} | cache={'HIT' if r.cached else 'miss'} | "
-          f"requisições gastas={r.requests} | tokens={r.usage} | gastas hoje={client.budget.used_today()}")
+          f"requisições gastas={r.requests_rede} | tokens={r.usage} | gastas hoje={client.budget.used_today()}")
     print(f"tópico: {r.data['topic']}\npalavras-chave: {', '.join(r.data['keywords'])}")
 
 
