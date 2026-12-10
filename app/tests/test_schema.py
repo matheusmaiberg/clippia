@@ -99,10 +99,6 @@ class Validador(unittest.TestCase):
             self.assertTrue(bool(erros_mine) == bool(erros_ref))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ComprimentoDeTexto(unittest.TestCase):
     """minLength/maxLength (post-json F1, G1.1): conta code points, como `len()` do Python."""
     SCH = {"type": "string", "minLength": 2, "maxLength": 100}
@@ -123,3 +119,32 @@ class ComprimentoDeTexto(unittest.TestCase):
 
     def test_emoji_conta_um_code_point(self):
         self.assertEqual(JL.validate("\U0001F94A" * 3, {"type": "string", "maxLength": 3}), [])
+
+
+class PadraoComoEcma(unittest.TestCase):
+    r"""`$` do schema só casa no fim do texto (ECMA); o `$` do Python também casa antes de um \n final e deixaria 'ab\n' passar."""
+
+    def test_lf_final_nao_passa_em_padrao_ancorado(self):
+        sch = {"type": "string", "pattern": "^[a-z]+$"}
+        self.assertEqual(JL.validate("ab", sch), [])
+        self.assertEqual([f["codigo"] for f in JL.validate("ab\n", sch)], ["schema_valor"])
+
+    def test_padrao_de_uma_linha(self):
+        sch = {"type": "string", "pattern": r"^[^\r\n]*$"}
+        self.assertEqual(JL.validate("uma linha", sch), [])
+        for ruim in ("a\nb", "a\rb", "a\n", "a\r\n"):
+            self.assertEqual([f["codigo"] for f in JL.validate(ruim, sch)], ["schema_valor"], repr(ruim))
+
+    def test_cifrao_em_classe_e_escapado_ficam_como_estao(self):
+        self.assertEqual(JL._ecma(r"^[$a]+\$$"), r"^[$a]+\$\Z")
+        self.assertEqual(JL.validate("a$", {"type": "string", "pattern": r"^[$a]+\$$"}), [])
+
+    def test_alternancia_com_cifrao(self):
+        sch = {"type": "string", "pattern": "^$|:free$"}
+        self.assertEqual(JL.validate("", sch), [])
+        self.assertEqual(JL.validate("x:free", sch), [])
+        self.assertEqual([f["codigo"] for f in JL.validate("x:free\n", sch)], ["schema_valor"])
+
+
+if __name__ == "__main__":
+    unittest.main()
