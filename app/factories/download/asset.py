@@ -20,7 +20,7 @@ from core.hashing import sha1_file
 from core.paths import Campaign
 from core.settings import load as settings
 from core.cliplayout import (
-    clip_dir, parse_clip_ref, episode_assets_dir, episode_manifest_dir,
+    parse_clip_ref, episode_assets_dir, episode_manifest_dir,
     asset_file_name, load_episode_manifest, save_episode_manifest, register_asset_use
 )
 
@@ -99,7 +99,9 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     
     # Resolver clipe para obter o episódio
     cr = parse_clip_ref(c.root, clip)
-    clip_folder = clip_dir(c, cr.folder.name)
+    clip_folder = cr.folder                     # sem mkdir (`clip_dir` criaria pasta vazia para um --clip errado)
+    if not clip_folder.is_dir():
+        raise SystemExit(f"--clip {clip!r}: o clipe não existe ({clip_folder}); crie/monte o clipe antes de baixar B-roll")
     
     # Obter episódio do clip.json (precisa ler o clip.json)
     episode = ""
