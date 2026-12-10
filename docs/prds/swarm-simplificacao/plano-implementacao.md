@@ -1,0 +1,174 @@
+# Plano de implementação (rev. 4) — Swarm enxuto (só nota, `moments.md`, `simple-plus` + `broll.md`)
+
+**PRD:** `docs/prds/swarm-simplificacao/prd.md` · **Gates:** `docs/prds/swarm-simplificacao/gates.md`
+**Regra de execução:** o Opus planeja e revisa (só leitura); o Sonnet executa. Uma fase = um commit (ou poucos), com testes verdes e o gate da fase aprovado antes da próxima. Depois de fase que toca código: `graphify update .`. Comandos sempre `clippia <comando> --compact`.
+**Estimativa relativa:** P (≤ meia sessão), M (1 sessão), G (2+ sessões).
+**Nenhuma fase move dados do usuário** em `Cortes\`. Só a F5 e a F7 escrevem lá, e só arquivos novos: `documentos/moments.md` e `cortes/<NNN>/_fontes/<v>/{clip.json,broll.md}`. Só a F10 gasta requisições, com autorização do usuário (Q7).
+**Proibido em todas as fases:** rodar `clip-review` ou `gatilhos-approve`; ler ou imprimir `.env`; escrever em `bruto/`; editar `.clippia/` à mão; chamar LLM fora da F10 (os testes usam transporte falso ou o replay).
+
+## Linha do tempo e dependências
+
+| Ordem | Fase | Depende de | Pode correr junto com | Ganho |
+|---|---|---|---|---|
+| 1 | F0 Hotfix do capítulo (`u_start`/`u_end`) | — | — | imediato: o pool volta a cobrir o episódio |
+| 2 | F1 Falha não descarta + plano de requisições | F0 | — | imediato: fim do "0 candidatos" silencioso |
+| 3 | F2 Pool por código (fichas + heurístico) | F1 | F6 | ≥ 20 momentos a 0 requisição |
+| 4 | F3 Lacunas por capítulo; sai `moment_finder` e as janelas | F2 | F4, F6 | −20 chamadas |
+| 5 | F4 Nota sem veredito; saem árbitro, portão e bloqueio de saúde | F2 | F3, F6 | só nota; nada bloqueia |
+| 6 | F5 `documentos/moments.md` + `--episode all` | F3, F4 | F6 | saída única |
+| 7 | F6 Plano de B-roll: formato, cadência e consumo no pré-voo/render | F0 (independente do swarm) | F2-F5 | `broll.md` legível pelo pré-voo |
+| 8 | F7 `swarm make --ids` → `simple-plus` + `broll.md` | F5, F6 | — | render do jeito novo |
+| 9 | F8 Desinchar (com contrato dos 5 comandos mantidos) | F7 | — | −1 600 linhas |
+| 10 | F9 Docs de regra e de arquitetura | F8 | — | docs batem com o código |
+| 11 | F10 Medição real (1 run `--fresh`, ~8 req, autorizado) | F9 | — | prova O3/O4/O5 |
+
+A F6 mexe só em `factories/edit/` e não disputa arquivo com F2-F5 (que mexem em `agents/swarm/`), por isso pode correr em paralelo. F3 e F4 mexem em arquivos diferentes (`pool` × `critic`/`runner`), mas ambas mudam o `swarm.json`. Quem fechar por último resolve o conflito nesse arquivo.
+
+---
+
+## F0 — Hotfix do capítulo · P · Sonnet · [muda comportamento]
+Entregáveis:
+- `candidate_pool.py:119-128`: a faixa do capítulo vem de `idx.span(ch["u_start"], ch["u_end"])` quando o capítulo tem `u_start`/`u_end`; `start`/`end` em segundos só como alternativa. Capítulo sem nenhum dos dois é pulado, com registro em `metrics.capitulos_sem_faixa`.
+- Dedupe de janelas idênticas: a mesma faixa `[a, b]` vinda de dois capítulos vira uma janela só.
+Arquivos: `app/factories/agents/swarm/agentes/candidate_pool.py`, `app/tests/test_candidate_pool.py`.
+Testes (escrever vermelhos antes do conserto):
+- `test_capitulos_por_uid_nao_viram_episodio_inteiro`: 2 capítulos só com `u_start`/`u_end` (como o `episode_map/3` real) → toda janela dentro da faixa do seu capítulo; nº de janelas ≤ ⌈dur_cap/45⌉ por capítulo.
+- `test_sem_janela_duplicada`: 10 capítulos → nenhuma faixa `[a, b]` repetida.
+- Reprodução do run 034338 no replay (`clippia swarm replay --json`): as janelas escolhidas cobrem mais de 2 faixas.
+Rollback: `git revert` do commit.
+Gate: G0.
+
+## F1 — Falha não descarta + plano de requisições · P · Sonnet · [muda comportamento]
+Entregáveis:
+- `candidate_pool.run`: antes da 1ª chamada calcula `n_previstas = janelas_1a + 2a_passada` e, se `budget.session + n_previstas > session_limit`, levanta `SystemExit` com a conta ("previstas N, restam M; use --session-limit"). Sem chamada parcial.
+- `BudgetExceeded` deixa de ser engolido pelo `except Exception` da janela (`candidate_pool.py:188`): sobe e para a fase.
+- Erros de modelo por janela continuam isolados, mas a fase grava `exec.status = "parcial"` e `metrics.janelas_falhas`. O `swarm run` imprime "PARCIAL: N janelas sem resposta" no resumo; com 100 % de falha, sai com código ≠ 0 em vez de "ok".
+- `swarm metrics` ganha `removidos` (descartes sem motivo objetivo) e `janelas_falhas`.
+- Log do `swarm run`: o `FIM` usa `status: erro` quando houve `ERROR` (corrige o "swarm-run: ok" do log do shannon-briggs).
+Arquivos: `agentes/candidate_pool.py`, `runner.py` (resumo/status), `agentes/metrics.py`, `cli.py` (resumo e código de saída), `core/llm_budget.py` (expor `restantes()`), `app/tests/test_candidate_pool.py`, `app/tests/test_swarm_metrics.py`.
+Testes: `test_orcamento_insuficiente_para_antes_da_rede` (transporte falso conta 0 chamadas); `test_budget_exceeded_nao_vira_lista_vazia`; `test_falha_total_sai_com_erro`; `test_metrics_removidos`.
+Rollback: `git revert`.
+Gate: G1.
+
+## F2 — Pool por código · M · Sonnet · [muda comportamento]
+Entregáveis:
+- Agente novo `agentes/pool.py` (substitui `candidate_pool` no grafo; `candidate_pool.py` fica até a F3). Faz, a 0 requisição:
+  (a) fichas `stories[]` → momento (`hook_options[0]` → parte `hook` via `hook.py`; `payoff_uid` → `payoff`; `fit.fit_moment`; consertos do `pregate.Gate`);
+  (b) heurístico `moments.heuristic.find_moments(top=K)`, com K = ⌈minutos de fala útil⌉;
+  (c) fusão por sobreposição ≥ 50 % das unidades tocadas: fica a de maior `retention.score` e as outras vão para `variantes[]`;
+  (d) `code_risks` calculado uma vez sobre o momento final (`critic.code_risks` + `pregate_risks` + `compliance.text_findings`);
+  (e) falha objetiva vira risco `nao_renderizavel` (o momento não sai);
+  (f) id `m###` estável por sha1 das unidades tocadas, persistido em `runs/<run>/moment_ids.json`.
+- Saída `pool/1`: `candidates[]` com `id`, `origem` (`ficha|heuristico|lacuna_llm`), `ch_id`, `ch_title`, `moment` (`moments/1`), `retention`, `pregate`, `code_risks`, `variantes[]`; `lacunas[]`, `lacunas_sem_ia[]`; `metrics` (`por_origem`, `fundidos`, `removidos`, `capitulos_cobertos`, `requisicoes`, `wall_s`).
+- `swarm.json`: `pool` entra no lugar de `candidate_pool`; `critic` lê `pool`.
+Arquivos: `agentes/pool.py` (novo), `swarm.json`, `agentes/critic.py` (aceitar `pool`), `agentes/metrics.py`, `app/tests/test_swarm_pool.py` (novo), `app/tests/golden/swarm_benavidez/` (fixture `episode_map` já existente).
+Testes: `test_pool_fichas_viram_momentos` (17 fichas → ≥ 15 momentos válidos ou anotados); `test_pool_heuristico_recupera_C01_C02` (faixas 169–204 e 115–164 s cobertas ≥ 50 %); `test_pool_funde_e_guarda_variantes`; `test_pool_nao_remove` (`listados + fundidos == gerados`); `test_pool_ids_estaveis` (2 execuções → mesmos ids); `test_pool_zero_requisicao`.
+Rollback: `swarm.json` volta a `candidate_pool` (1 linha) + `git revert`.
+Gate: G2.
+
+## F3 — Lacunas por capítulo; saem `moment_finder` e as janelas · M · Sonnet · [muda comportamento]
+Entregáveis:
+- `pool.py`: capítulos (`core.chapters.load`: YouTube → mapa → 120 s) com fala ≥ 20 s e sem momento após a F2 → 1 chamada `ctx.ask("moments_window", "moment_finder", ...)` com o texto do capítulo inteiro (≤ 4 000 tokens; acima disso, divide em 2 metades). `ThreadPoolExecutor(4)`. Raciocínio `off` (já no `routing.json`).
+- Plano de requisições (F1) aplicado ao nº de lacunas.
+- Falha → `lacunas_sem_ia[]` (capítulo, faixa, motivo); nada removido.
+- Ficam de fora do grafo: `moment_finder` e `candidate_pool`. Os arquivos `agentes/moment_finder.py` e `agentes/candidate_pool.py` são apagados; `prompts/moment_finder_v1..v3` vão para `app/prompts/_archive/`.
+- `replay.py`: fixtures de janela trocadas por fixtures de lacuna (ou o caso "sem lacuna" a 0 fixture).
+Arquivos: `agentes/pool.py`, `swarm.json`, `replay.py`, `app/prompts/index.json`, `app/prompts/_archive/`, `app/tests/test_swarm_lacunas.py` (novo), `app/tests/test_swarm_replay.py`, `app/tests/test_candidate_pool.py` (apagado).
+Testes: `test_lacuna_uma_chamada_por_capitulo`; `test_lacuna_falha_vira_anotacao`; `test_sem_lacuna_zero_requisicao`; `test_plano_de_requisicoes_lacunas`; replay verde.
+Rollback: `git revert` (os arquivos voltam).
+Gate: G3.
+
+## F4 — Nota sem veredito; saem árbitro, portão e bloqueio de saúde · M · Sonnet · [muda comportamento]
+Entregáveis:
+- `agentes/critic.py` vira `agentes/nota.py` (VERSION 4): lotes de 10, 4 workers, prompt novo `prompts/nota_v1.md` (derivado de `critic_v3`: espectador frio, devolve `{id, nota_viral 0-10, motivo ≤140, riscos[]}`; âncoras por faixa de nota). Sem `verdict`, `aggravate`, `objective_failure` como rejeição, `merge_risks` com árbitro ou rodada 2. Lote que falha → `nota: null`, `sem_nota_ia`.
+- Nota final pelo código (`swarm.json params.nota`: `{"desempate": ["retention", "heat"]}`).
+- `runner.py`: saem `gate`, `soft_gate`, `approval`, `invalidate_soft_gate_dependents`, `_gate_md`; `transcript_health` grava o veredito e **nunca** para o run (`record_health(..., blocked=False)`); a flag `--ignore-transcript-health` fica aceita e sem efeito (aviso de deprecada).
+- `cli.py`: `swarm approve` imprime "portão removido: escolha ids em documentos/moments.md e rode `clippia swarm make --ids`" e sai com 0.
+- Saem: `prompts/arbiter_v1..v3`, `critic_v1..v2` (para `_archive/`), a capacidade `swarm_arbiter`.
+Arquivos: `agentes/critic.py` → `agentes/nota.py`, `prompts/nota_v1.md` (novo), `prompts/index.json`, `runner.py`, `cli.py`, `swarm.json`, `factories/agents/models/routing.json`, `app/tests/test_swarm_nota.py` (novo), `app/tests/test_swarm_runs.py`, `app/tests/test_swarm_exec.py`.
+Testes: `test_nota_sem_veredito` (saída sem `verdict`); `test_nota_lote_falha_mantem_momentos`; `test_nota_ordem_e_desempate`; `test_saude_erro_nao_bloqueia`; `test_approve_avisa_portao_removido`; `Select-String 'aggravate|verdict_do_arbitro|soft_gate' app/factories/agents/swarm` = 0.
+Rollback: `git revert`.
+Gate: G4.
+
+## F5 — `documentos/moments.md` + `--episode all` · M · Sonnet · [muda comportamento] (escreve arquivo novo em `Cortes\`)
+Entregáveis:
+- `settings/naming.yaml`: `documentos.moments: "moments.md"`; leitor em `core/settings.py`.
+- Agente `agentes/moments_md.py` (substitui `assemble.py`): grava `runs/<run>/moments.json` (`moments/1`, para `clip --run`) e regera `<campanha>/documentos/moments.md` juntando o último run de cada episódio (`runner.latest_run_por_episodio`). Formato exato do PRD §7.3. Escrita atômica. Não sobrescreve arquivo sem a linha `Gerado: … swarm` (sai com ERRO explicando).
+- `cli.py swarm run --episode all`: itera `sources.ids(c)`; falha de um episódio vai para o cabeçalho e os outros seguem; sem `--episode` com 2+ lives continua sendo erro (regra dura).
+Arquivos: `settings/naming.yaml`, `core/settings.py`, `agentes/moments_md.py` (novo), `agentes/assemble.py` (apagado), `runner.py`, `cli.py`, `swarm.json`, `app/tests/test_swarm_moments_md.py` (novo).
+Testes: `test_md_uma_linha_por_momento`; `test_md_ordenado_nota_desc_nulos_no_fim`; `test_md_colunas_sem_vazio`; `test_md_mmss_bate_com_segundos` (±0,5 s); `test_md_nao_sobrescreve_arquivo_do_usuario`; `test_md_junta_episodios`; `test_episode_all_falha_parcial`; `test_caminho_vem_do_settings`.
+Rollback: `git revert`; o `moments.md` gerado é arquivo novo e pode ser apagado com OK do usuário.
+Gate: G5.
+
+## F6 — Plano de B-roll: formato, cadência e consumo · M · Sonnet · [muda comportamento] (só `simple-plus`)
+Entregáveis:
+- `factories/edit/broll_reuse.py` (novo, puro, rev. 4/Q8): índice de reuso da biblioteca (`cortes/*/assets/_manifest/*.meta.json` + `assets/`, só leitura) e `rank(ponto, indice, usados_no_clipe) -> candidatos` por palavra-chave, com `src_start` por janela; penaliza repetição só dentro do mesmo clipe; um arquivo pode servir a vários clipes. `broll_plan.to_items` aceita linhas `ok` apontando para arquivos reaproveitados.
+- `factories/edit/broll_plan.py` (novo, puro): `parse(md_text) -> list[row]` (tabela do PRD §7.6; erro com nº da linha), `render(rows, header) -> str`, `to_items(rows, assets_dir) -> broll[]` (só `status ok` com arquivo existente), `path(clip_folder, v)` = `_fontes/<v>/broll.md` (via `cliplayout`).
+- Receita `recipes/podcasts/simple/plus/recipe.json`, bloco `broll`: `cada_s 5.0` (rev. 4: 5 s de FALA entre um B-roll e o próximo, medido do fim de um ao início do seguinte), `spacing_s 3.0`, `density_cap_s 5.0` (+ `max_s 2.0` explícito). Schema `recipe-1.schema.json` aceita `cada_s`.
+- `preflight.py`: `BROLL_CADA_S`/`BROLL_ESPACO_S` passam a padrão; `broll_findings` lê `recipe.broll.cada_s`/`spacing_s`; códigos novos `broll_pendente` (ERRO, lista a busca) e `broll_plano_invalido` (ERRO); ambos entram em `BROLL_TRAVA`.
+- `helpers.py:82-89` e `render.py:606`: se a versão tem `broll.md` e o `clip.json` não tem `broll`, usa `broll_plan.to_items` em memória; linhas `pendente` viram findings `broll_pendente`.
+- `broll_slots.py`: `params` já lê a receita; ajustar a docstring (sem a fase `broll_planner`).
+- Efeito `video.broll.fullscreen@1`: densidade compatível com 12/min para `simple-plus` (via parâmetro da receita, ou `max_per_min` 12 e `min_gap_s` 3). Confirmar antes em `effects/core/conflicts.py` se o valor é aplicado (PRD R6).
+Arquivos: `app/factories/edit/broll_plan.py` (novo), `edit/broll_reuse.py` (novo), `edit/preflight.py`, `edit/helpers.py`, `edit/render.py`, `edit/broll_slots.py`, `edit/recipes/podcasts/simple/plus/recipe.json`, `edit/schemas/recipe-1.schema.json`, `effects/lib/video/broll/fullscreen/effect.json`, `app/tests/test_broll_plan.py` (novo), `app/tests/test_broll_reuse.py` (novo), `app/tests/test_broll_trava.py`, `app/tests/test_broll_slots.py`, golden de filtro de `simple/plus` (`tests/golden/recipes/`).
+Testes: `test_parse_render_ida_e_volta` (byte-idêntico); `test_parse_linha_ruim_da_erro_com_numero`; `test_to_items_so_ok_com_arquivo`; `test_cadencia_5s_simple_plus` (rev. 4: fala sem B-roll > 5 s entre fim de um e início do próximo → `broll_lacuna`; 2 s de B-roll + 5 s de fala = início a início 7 s passa); `test_reuso_ranking_palavra_chave`; `test_reuso_mesmo_arquivo_varios_clipes`; `test_reuso_penaliza_so_no_mesmo_clipe`; `test_reuso_src_start_distinto`; `test_outras_receitas_mantem_15s`; `test_pendente_trava`; `test_sem_material_nao_cobre`; `test_clip_json_manual_manda`; `test_ignore_broll_libera`; golden de filtro de `simple/plus` sem `broll.md` byte-idêntico ao de hoje; `clippia effects` (validação) sem conflito novo.
+Rollback: `git revert` (a receita volta a 15 s).
+Gate: G6.
+
+## F7 — `swarm make --ids` → `simple-plus` + `broll.md` · M · Sonnet · [muda comportamento] (escreve `clip.json`/`broll.md` novos em `cortes/`)
+Entregáveis:
+- `make.py` (`swarm make --ids m003,m007`): lê `runs/<run>/moments.json`; monta o `clip.json` por código (partes, gancho, overlay, `recipe: podcasts/simple/plus`) na pasta `cortes/<NNN Título>/_fontes/<v>/` (`cliplayout`, `creator_ids` → `moment_ids`); qualquer `--recipe` diferente de `simple/plus` = erro.
+- Plano de B-roll: `broll_slots.plan` com a cadência da receita → pontos (tempo final, palavra) → 1 chamada `ctx.ask("broll_plan", "broll_plan", ...)` (prompt novo `prompts/broll_plan_v1.md`: para cada ponto, `o que mostrar` + `busca`; IDs de ponto, nunca segundos; raciocínio `off`) → `broll_plan.render` → `_fontes/<v>/broll.md`. Falha do LLM → busca do código + `sem_ia`. Re-execução preserva linhas `ok`/`sem_material`.
+- `render --preflight-only`; com `--render`, render + `clip-score` só se o `preflight.md` não tiver ERRO. Resumo em `runs/<run>/RESULTADO.md` (já existe).
+- `creator` sai do caminho do `--ids` (continua usado por `swarm post`).
+- `routing.json`: capacidade `broll_plan` (Super VL → Lightning, `reasoning: off`, `max_tokens 3000`).
+Arquivos: `agents/swarm/make.py`, `agents/swarm/cli.py` (`make --ids`), `edit/broll_plan.py`, `prompts/broll_plan_v1.md` (novo), `prompts/index.json`, `factories/agents/models/routing.json`, `app/tests/test_swarm_make_simple_plus.py` (novo).
+Testes (transporte falso): `test_make_ids_gera_clip_simple_plus`; `test_make_recusa_outra_receita`; `test_make_gera_broll_md_cadencia` (40 s → ≥ 5 pontos (rev. 4), nenhum no gancho/emenda); `test_make_broll_llm_falha_usa_busca_do_codigo`; `test_make_preserva_linhas_ok`; `test_make_nao_renderiza_com_broll_pendente`; `test_make_uma_chamada_por_clipe`.
+Rollback: `git revert`; arquivos gerados em `cortes/` são novos (versão `<v>` nova) e não sobrescrevem nada.
+Gate: G7.
+
+## F8 — Desinchar · G · Sonnet (revisão do Opus antes do merge) · [muda comportamento interno, não a CLI]
+**F8.0 — contrato antes de mexer (obrigatório):** `app/tests/test_swarm_contrato_comandos.py` congela, para `swarm post`, `swarm visual-plan`, `swarm interludes`, `swarm visual` e `swarm make --recipes`: (a) `--help` (flags e padrões), (b) saída em disco num caso de replay/transporte falso (nomes de arquivo e chaves do JSON). Sem esse teste verde, o módulo do comando **não** é tocado.
+**F8.1 — remoções:**
+- Apagar: `agentes/compliance_check.py` (lógica que sobrou já está no `code_risks` do pool), `agentes/rules_reviewer.py` + `prompts/rules_reviewer_v1.md`, `benchmark.py` + `swarm benchmark` (o que importa vai para `metrics`), `swarm migrate-paths`, os 13 apelidos `swarm-*` (após 1 ciclo com aviso, ou já, se o usuário não usa), `fewshot.py` se ficar sem leitor, `fit` como fase.
+- `agentes/creator.py`: remover `run()` da fase, rascunhos (`drafts`, `draft_spec`, `preflight_cli`), cards/interlúdios que só a fase usava; manter o que `postpack.py`/`make --recipes` importam (verificado com grep). Consertar `criar_um` só se algum comando mantido o usar.
+- `routing.json`: apagar as 12 capacidades órfãs + `moments_discover`, `swarm_arbiter`, `rules_review`; teste que cruza capacidades × código.
+- `prompts/`: v1/v2 sem leitor para `app/prompts/_archive/`; `prompts-check` verde.
+**F8.2 — cliente LLM:** `llm_setup.make_client(timeout=120)`; cadeia limitada a 2 modelos no `complete_chain`; sai a passada `temperature=0`; `MAX_REPAIRS=1`; circuit breaker só em memória (confirmar antes que nenhum teste dependa do arquivo); `REGRAS.md` injetado só nas capacidades `critic_cold_viewer`/nota (`common.py:59-63` com lista de capacidades).
+Arquivos: os listados + `app/tests/test_routing_orfas.py` (novo), `app/tests/test_llm_rate_limit.py`, `app/tests/test_arquitetura.py`.
+Testes: F8.0 verde antes e depois, sem mudança no snapshot; `clippia test`; replay verde; contagem de linhas.
+Rollback: `git revert` por sub-fase (F8.1 e F8.2 em commits separados).
+Gate: G8.
+
+## F9 — Docs · P · Sonnet
+Entregáveis: aplicar a tabela "Docs a ajustar" do PRD §12 (regra `split` (Q1): **feito** nos docs de regra; provedor NVIDIA, qualquer modelo (Q9): **feito** no `AGENTS.md` §2, **restam** `ARCHITECTURE` e template de PRD; seção "Swarm v4"; regras de B-roll de `simple-plus`; `06_swarm/CONTEXT.md` reescrito; roteador de `docs/planejamento/AGENTS.md`; template de PRD; status do PRD v3; docstring do `broll_slots`). Regenerar `architecture.indice.md`. Atualizar `prds.resumo.md` (status deste PRD).
+Arquivos: os da tabela §12.
+Testes: `python -I docs/planejamento/_tools/indice_check.py`; `python docs/planejamento/_tools/links.py --graph`; grep de `"sai em .split"` e `"10 fases"` = 0.
+Rollback: `git revert`.
+Gate: G9.
+
+## F10 — Medição real · P · Sonnet com OK já dado (Q7)
+Entregáveis: 1 execução, e só uma:
+`clippia swarm run --campaign david-benavidez --episode benavidez --new --fresh --session-limit 10 --compact`
+(~8 requisições previstas; o plano de requisições da F1 aborta antes da rede se passar de 10). Depois: `clippia swarm metrics --campaign david-benavidez --json` e leitura do `documentos/moments.md`. Registrar em `docs/prds/swarm-simplificacao/medicao-F10.md`: parede por fase, requisições, momentos listados, capítulos cobertos, distribuição da nota, comparação com a baseline do PRD §1.2-D. Sem `swarm make --render` (render é decisão do usuário).
+Rollback: não se aplica (o run fica em `.clippia/runs/`; o `moments.md` é regerado).
+Gate: G10.
+
+---
+
+## Resumo
+
+| Fase | Tamanho | Executa | Toca dados do usuário? | Muda comportamento? | Gate |
+|---|---|---|---|---|---|
+| F0 Hotfix capítulo | P | Sonnet | não | sim | G0 |
+| F1 Falha não descarta | P | Sonnet | não | sim | G1 |
+| F2 Pool por código | M | Sonnet | não | sim | G2 |
+| F3 Lacunas | M | Sonnet | não | sim | G3 |
+| F4 Nota, sem portão | M | Sonnet | não | sim | G4 |
+| F5 `moments.md` | M | Sonnet | escreve arquivo novo em `documentos/` | sim | G5 |
+| F6 Plano de B-roll (edit) | M | Sonnet | não | sim (só `simple-plus`) | G6 |
+| F7 `swarm make` simple-plus | M | Sonnet | escreve `clip.json`/`broll.md` novos | sim | G7 |
+| F8 Desinchar | G | Sonnet + revisão Opus | não | interno; CLI dos 5 comandos igual | G8 |
+| F9 Docs | P | Sonnet | não | não | G9 |
+| F10 Medição | P | Sonnet (OK dado) | escreve run e `moments.md` | não | G10 |
+
+Fora do plano, de propósito: download automático de B-roll (regra "sem IA", fonte conferida); migração do `swarm post` para `post.json` (PRD post-json); mudança de modelo ou de transcrição; render automático no `swarm run`; apagar `visual-plan`, `interludes`, `visual`, `post` e `make --recipes` (Q4).
