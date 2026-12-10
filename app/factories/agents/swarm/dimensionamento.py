@@ -17,7 +17,12 @@ DEFAULTS: dict = {
     "concorrencia": 3,                            # chamadas em paralelo (fichas, lacunas, nota)
     "max_momentos_prompt": 10,                    # teto global de momentos injetados num prompt
     "max_tokens": {},                             # {capacidade: teto de saída}; vazio = o do routing.json
+    "medidas": ["loop"],                          # fase `medidas` (só código, 0 requisição): quais medidas rodar; [] = nenhuma (nota/moments.md saem como sem a fase)
+    "loop_abre_max_s": 5.0,                       # HIPÓTESE: tensão abre em até 5 s
+    "loop_vao_min_s": 8.0,                        # HIPÓTESE: vão entre abrir e fechar com pelo menos 8 s ...
+    "loop_vao_max_s": 40.0,                       # ... e no máximo 40 s (a calibrar com retenção real)
 }
+FLOAT_RANGES: dict[str, tuple[float, float]] = {"loop_abre_max_s": (0.5, 30.0), "loop_vao_min_s": (1.0, 120.0), "loop_vao_max_s": (2.0, 300.0)}
 RANGES: dict[str, tuple[int, int]] = {
     "capitulos_min": (1, 40), "capitulos_max": (1, 60), "fichas_min": (0, 20), "fichas_max": (1, 30),
     "janela_min_s": (30, 1800), "janela_max_s": (60, 3600), "sobreposicao_s": (0, 300),
@@ -47,6 +52,28 @@ def _int(chave: str, v) -> int:
         raise SystemExit(f"dimensionamento: {chave} precisa ser inteiro (recebi {v!r})")
 
 
+def _num(chave: str, v) -> float:
+    try:
+        if isinstance(v, bool):
+            raise ValueError
+        return float(str(v).strip().replace(",", ".")) if isinstance(v, str) else float(v)
+    except (ValueError, TypeError):
+        raise SystemExit(f"dimensionamento: {chave} precisa ser número (recebi {v!r})")
+
+
+def _medidas(v) -> list[str]:
+    """`["loop"]`, `"loop,x"` ou `"nenhuma"` (--set medidas=nenhuma) -> lista validada contra o registro (`agentes/medidas`)."""
+    from .agentes import medidas as reg
+    if isinstance(v, str):
+        v = [] if v.strip().lower() in ("nenhuma", "nenhum", "-", "[]") else [x.strip() for x in v.split(",") if x.strip()]
+    if not isinstance(v, (list, tuple)):
+        raise SystemExit("dimensionamento: medidas precisa ser lista de nomes (ex.: [\"loop\"]) ou 'nenhuma'")
+    ruins = [x for x in v if x not in reg.REGISTRO]
+    if ruins:
+        raise SystemExit(f"dimensionamento: medida desconhecida {ruins}; válidas: {', '.join(reg.REGISTRO)}")
+    return list(dict.fromkeys(v))
+
+
 def parse_set(itens: list[str] | tuple | None) -> dict[str, str]:
     """`['lote_nota=5', 'max_tokens.episode_fichas=1800']` -> {chave: valor-texto}. Sem `=` ou chave vazia = erro claro."""
     out: dict[str, str] = {}
@@ -63,11 +90,11 @@ def parse_set(itens: list[str] | tuple | None) -> dict[str, str]:
 
 def resolve(raw: dict | None = None, set_: dict | None = None) -> dict:
     """Defaults + `raw` (swarm.json/campanha) + `set_` (--set) -> dict COMPLETO e validado. Idempotente (resolver o resultado dá o mesmo)."""
-    dim = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAULTS.items()}
+    dim = {k: (dict(v) if isinstance(v, dict) else list(v) if isinstance(v, list) else v) for k, v in DEFAULTS.items()}
     for k, v in (raw or {}).items():
         if k not in DEFAULTS:
             raise SystemExit(f"dimensionamento: chave desconhecida {k!r}; válidas: {', '.join(sorted(DEFAULTS))}")
-        dim[k] = dict(v) if k == "max_tokens" else v
+        dim[k] = dict(v) if k == "max_tokens" else (list(v) if isinstance(v, (list, tuple)) else v)
     if not isinstance(dim["max_tokens"], dict):
         raise SystemExit("dimensionamento: max_tokens precisa ser {capacidade: inteiro}")
     for k, v in (set_ or {}).items():
@@ -81,6 +108,13 @@ def resolve(raw: dict | None = None, set_: dict | None = None) -> dict:
         dim[k] = _int(k, dim[k])
         if not lo <= dim[k] <= hi:
             raise SystemExit(f"dimensionamento: {k}={dim[k]} fora do intervalo {lo}..{hi}")
+    for k, (lo, hi) in FLOAT_RANGES.items():
+        dim[k] = _num(k, dim[k])
+        if not lo <= dim[k] <= hi:
+            raise SystemExit(f"dimensionamento: {k}={dim[k]:g} fora do intervalo {lo:g}..{hi:g}")
+    if dim["loop_vao_min_s"] > dim["loop_vao_max_s"]:
+        raise SystemExit(f"dimensionamento: loop_vao_min_s={dim['loop_vao_min_s']:g} não pode passar de loop_vao_max_s={dim['loop_vao_max_s']:g}")
+    dim["medidas"] = _medidas(dim["medidas"])
     for lo_k, hi_k in (("capitulos_min", "capitulos_max"), ("fichas_min", "fichas_max"), ("janela_min_s", "janela_max_s")):
         if dim[lo_k] > dim[hi_k]:
             raise SystemExit(f"dimensionamento: {lo_k}={dim[lo_k]} não pode passar de {hi_k}={dim[hi_k]}")

@@ -33,7 +33,7 @@ def rodar_grafo(root: Path, graph: dict | None = None, set_: dict | None = None)
     run.mkdir(parents=True)
     graph = graph or _grafo()
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        res = runner.run_graph(c, replay.EPISODE, run, graph, client, client.catalog, router.load_routing())
+        res = runner.run_graph(c, replay.EPISODE, run, graph, client, client.catalog, router.load_routing(), set_=set_)
     return c, run, res
 
 

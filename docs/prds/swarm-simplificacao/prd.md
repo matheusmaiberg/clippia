@@ -1,7 +1,7 @@
 # PRD — Swarm enxuto que só dá nota: todos os momentos num `moments.md`, render em `simple-plus` com plano de B-roll
 
 **Arquivo:** `docs/prds/swarm-simplificacao/prd.md`
-**Status:** em execução: F0-F9 feitas (2026-12-10); F10 (medição real, autorizada na Q7) pendente (rev. 5: Q1-Q9 respondidas; Q4 revista: `interludes` removido; rev. 6: `episode_map` em dois estágios + dimensionamento central)
+**Status:** em execução: F0-F9 feitas (2026-12-10); F10 (medição real, autorizada na Q7) pendente (rev. 5: Q1-Q9 respondidas; Q4 revista: `interludes` removido; rev. 6: `episode_map` em dois estágios + dimensionamento central; rev. 7: medidas desacopladas (`loop`) + correções da G10 real)
 **Data:** 2026-12-09
 **Documentos irmãos:** `plano-implementacao.md` (fases F0-F10, arquivos, testes) · `gates.md` (critério de passa/falha por fase).
 **Relação com PRDs anteriores:**
@@ -31,6 +31,12 @@ Campanha de evidência: Double Coverage × David Benavidez, episódio `benavidez
 | 4 | Q1 (execução) | A regra do `split` **já foi removida** dos docs de regra | F9 (feito) |
 
 ---
+
+## Rev. 7 (2026-12-10): medidas desacopladas (`loop`) e correções achadas na G10 real
+
+- **Medidas:** fase `medidas` só de código entre `pool` e `nota` (`agentes/medidas/`, registro nome -> função, sem classes nem plugins), `medidas.json` por id de momento, `dimensionamento.medidas` (padrão `["loop"]`, `--set medidas=nenhuma`). Primeira medida: `loop` (abrir/fechar tensão no clipe montado: `abre_s`, `fecha_s`, `vao_s`, `aninhado`, `spoiler`, `final_aberto`, `tipo`). A nota vê uma linha `medidas:` por momento e uma frase na âncora (`{MEDIDAS}`); o `moments.md` ganha uma coluna por medida. **Não filtra nem reordena**; sem a fase tudo sai idêntico (teste byte a byte). Limites `loop_abre_max_s` 5 / `loop_vao_min_s` 8 / `loop_vao_max_s` 40 são **hipóteses** a calibrar (Rev. 7 não mede retenção; só instrumenta).
+- **G10 real (Benavidez, 160 s, 17 req, 25 momentos) achou 3 bugs, corrigidos:** (1) `moments.md` vazio: o wrapper da fase `moments` sobrescrevia `moments.json` (doc `moments/1`); wrappers agora em `moments_fase.json`/`medidas_fase.json` (`runner.ARQUIVO_FASE`; colisão de `_files` vira erro) e há teste fim a fim com o runner real; (2) lacunas descartavam momento por validação (unidade repetida entre partes, gancho > 4,1 s, fora da faixa): agora conserta por código (`drop`, aparar, contíguo) ou anota risco; só "sem unidade válida" fica sem momento; (3) log LLM só saía no 1º thread: `core.log.submit` leva o contexto às threads e há um evento `llm_call` por chamada (modelo, prompt, tokens separados, latência, cache, tentativa, erro/timeout) + resumo por fase/modelo no `FIM`.
+- **Risco:** o fingerprint das fases inclui o `dimensionamento` inteiro: mudar um limite do `loop` refaz as fases (o cache LLM por sha1 evita requisições, exceto a `nota`, cujo prompt muda com as medidas).
 
 ## Rev. 6 (2026-12-10): `episode_map` em dois estágios e dimensionamento central
 

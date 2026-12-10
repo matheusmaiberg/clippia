@@ -152,7 +152,7 @@ def find_run(c: Campaign, name: str | None = None, new: bool = False) -> Path:
     return existing
 
 
-ARQUIVO_FASE = {"moments": "moments_fase.json"}      # `moments.json` é o doc moments/1 (`_files` do agente moments_md, lido por clip/make): o wrapper da fase NÃO pode ocupar o mesmo caminho
+ARQUIVO_FASE = {"moments": "moments_fase.json", "medidas": "medidas_fase.json"}      # `moments.json` (doc moments/1) e `medidas.json` são `_files` dos agentes: o wrapper da fase NÃO pode ocupar o mesmo caminho
 
 
 def _out(run: Path, pid: str) -> Path:
@@ -399,6 +399,8 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
                   "models": ctx.models, "calls": ctx.calls, "requests": spent, "wall_s": round(phase_duration, 1),
                   "exec": ex, "prompt_sha1": prompts, "data": data}
             for fn, doc in files.items():
+                if run / fn == _out(run, pid):
+                    raise RuntimeError(f"fase {pid}: o arquivo extra {fn} colide com o arquivo da própria fase (use ARQUIVO_FASE)")
                 write_json(run / fn, doc, indent=1)
             write_json(_out(run, pid), ph, indent=1)
             spent_total += spent
