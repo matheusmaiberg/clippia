@@ -194,7 +194,7 @@ def plan(src: Path, segments: list[tuple[float, float]], cam_dir: Path, default_
          words: list[dict] | None = None, *, roi: tuple[float, float, float, float] | None = None,
          source_w: float | None = None, face_offset_x: float = 0.0,
          track_y: bool = False, source_h: float | None = None, default_y: float | None = None,
-         face_offset_y: float = 0.0, face_detect=None) -> tuple[list[list[float]], list[str], list[tuple[float, float]]]:
+         face_offset_y: float = 0.0, face_detect=None, tracking: bool = False) -> tuple[list[list[float]], list[str], list[tuple[float, float]]]:
     """-> ([[de, ate, cx] ou [de, ate, cx, cy], ...], avisos, trechos ajustados). Planos iguais e adjacentes são fundidos; sobras de tomada nas pontas são aparadas.
 
     `roi` (normalizada, x0 y0 x1 y1) liga a detecção de rosto por tomada: o cx vem do maior bloco de pele
@@ -204,9 +204,13 @@ def plan(src: Path, segments: list[tuple[float, float]], cam_dir: Path, default_
 
     `face_detect` (opcional) substitui a máscara de pele por um detector local injetado — assinatura
     `(src, t, roi, source_w, source_h) -> (cx, cy) | None`, igual a `face_box`. A factory `vision`
-    fornece o MediaPipe; sem ele o comportamento permanece o de antes."""
+    fornece o MediaPipe; sem ele o comportamento permanece o de antes.
+
+    `tracking` (receita com `tracking.enabled`): sem `cameras.json` e sem `roi` não há aviso "sem cameras.json"."""
     has_cfg = (cam_dir / "cameras.json").exists()
     if not has_cfg and roi is None:
+        if tracking:                                                     # receita com tracking.enabled: o rosto é seguido no render; sem aviso falso
+            return [], [], list(segments)
         return [], [f"sem {cam_dir / 'cameras.json'}: usando cx padrão {default_cx:g} em todo o clipe"], list(segments)
     if roi is not None and not source_w:
         roi = None

@@ -22,3 +22,8 @@ Decisão do usuário (F1): as duas `--output` (`campaign/cli.py:62`, `effects/cl
 
 `<id>.phase.json` é o wrapper; `core.atomicio.read_phase` (usado por `runner.read_phase`, `metrics.py` e `core/chapters.py`) tenta o novo, depois `<id>_fase.json`, depois `<id>.json` só se parecer wrapper (`phase`/`data`). `ARQUIVO_FASE` removido. `_files` terminando em `.phase.json` -> `RuntimeError` antes de gravar qualquer extra/wrapper.
 Gates: G1.1 0 ocorrências de `ARQUIVO_FASE`; G1.2 e2e (`moments.json` = `moments/1`, `moments.phase.json` = `swarm_phase/2`); G1.3 `test_run_antigo_com_nomes_legados_continua_legivel`; G1.4 `test_extra_com_sufixo_phase_json_falha_antes_de_gravar`; G1.5 `test_retomada_pula_as_fases_feitas` (`net_requests == 0`, skipped = todas). `clippia test`: 1060 testes OK. `graphify update .` exit 0.
+
+## F2 — avisos de câmera honestos (2026-12-10)
+
+`camera.plan(..., tracking=)`: sem `cameras.json` e sem `roi`, receita com `tracking.enabled` não avisa (montar passa o flag). `helpers.py`: o nome do falante sem `cameras.json` cai em `policy.falantes[0]`, depois `spec["referents"][0].refers_to`, depois `?`. `preflight.to_markdown(..., nao_verificado=)` imprime `## Não verificado:` (logo, narrador, janelas de câmera) só quando não há `cameras.json`. `montar` não grava `referents` no clip.json (campo desconhecido gera AVISO de schema; entra na F5).
+Gates: G2.1 `test_g21`; G2.2 `test_g22` (3 linhas); G2.3 `test_g23` (aviso mantido); G2.4 `test_g24` + testes de `camera_findings` com arquivo inalterados. `clippia test`: 1063 OK.

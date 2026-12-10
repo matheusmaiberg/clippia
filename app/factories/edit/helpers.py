@@ -61,7 +61,8 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
 
     policy = policy or FilePolicy().load(c)
     cams = c.cameras / "cameras.json"
-    names = {float(v["cx"]): v.get("speaker", k).upper() for k, v in read_json(cams).items() if v.get("kind") != "ad"} if cams.exists() else {float(recipe.get("framing", {}).get("default_cx", 960.0)): (list(policy.falantes)[0] if policy.falantes else "?")}
+    refs = [str(r.get("refers_to", "")) for r in spec.get("referents") or [] if isinstance(r, dict) and r.get("refers_to")]    # ficha do momento (episode_map)
+    names = {float(v["cx"]): v.get("speaker", k).upper() for k, v in read_json(cams).items() if v.get("kind") != "ad"} if cams.exists() else {float(recipe.get("framing", {}).get("default_cx", 960.0)): (list(policy.falantes)[0] if policy.falantes else (refs[0] if refs else "?"))}
     tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
     script = preflight.build_script(spec, words, tl, names)
     from factories.edit import compliance, scorecard
@@ -164,7 +165,8 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         vclips, vsrc, _ = RD0.resolve_video_clips(spec, recipe, words, tl, c)
         fs += preflight.video_findings(vclips, vsrc, recipe["layout"])
     meta = settings().naming.clipes["metadados"]
-    write_text(out_dir / meta / "preflight.md", preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs, regras=policy.regras_text))
+    write_text(out_dir / meta / "preflight.md", preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs, regras=policy.regras_text,
+                                                                          nao_verificado=None if cams.exists() else preflight.NAO_VERIFICADO_SEM_CAMERAS))
     for f in fs:
         print(f"  pré-voo {f['nivel']} [{f['codigo']}] {f['t']:.1f}s: {f['msg']}")
     print(f"  roteiro e perguntas para a revisão: {out_dir / meta / 'preflight.md'}")

@@ -58,7 +58,8 @@ def montar_spec(c, a, momento: dict | None = None):
                                         roi=fr.get("webcam_roi"), source_w=recipe.get("canvas", {}).get("source_w"),
                                         face_offset_x=fr.get("face_offset_x", 0.0), track_y=bool(fr.get("track_y")),
                                         source_h=fr.get("src_h"), default_y=recipe.get("layout", {}).get("anchor_y_src"),
-                                        face_offset_y=fr.get("face_offset_y", 0.0), face_detect=detect)
+                                        face_offset_y=fr.get("face_offset_y", 0.0), face_detect=detect,
+                                        tracking=bool(recipe.get("tracking", {}).get("enabled")))
     snap_report = []
     wav = c.transcricao / "audio" / f"{a.episode}.wav"
     if wav.exists() and not a.no_snap:

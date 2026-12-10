@@ -256,7 +256,8 @@ def cards_markdown(cards: list[dict]) -> str:
 
 
 def to_markdown(spec: dict, script: list[dict], fs: list[dict], pops: list[dict], final_dur: float, photos: list[dict] | None = None,
-                changes: list[dict] | None = None, vclips: list[dict] | None = None, cards: list[dict] | None = None, regras: str = "") -> str:
+                changes: list[dict] | None = None, vclips: list[dict] | None = None, cards: list[dict] | None = None, regras: str = "",
+                nao_verificado: list[str] | None = None) -> str:
     rows = "\n".join(f"| {l['t']:>5.1f} | {l['speaker']} | {l['text']} |" for l in script)
     fl = "\n".join(f"- **{f['nivel']}** `{f['codigo']}` ({f['t']:.1f}s): {f['msg']}" for f in fs) or "- nenhum achado determinístico"
     pp = "\n".join(f"- {p.get('said', '?')} -> {Path(p['file']).name} em {p['at']:.1f}s" for p in pops) or "- nenhum"
@@ -274,6 +275,7 @@ def to_markdown(spec: dict, script: list[dict], fs: list[dict], pops: list[dict]
             for v in vclips) or "- nenhum") + "\n"
     if cards is not None:
         ph += cards_markdown(cards)
+    nv = ("\n## Não verificado:\n" + "\n".join(f"- {x}" for x in nao_verificado) + "\n") if nao_verificado else ""
     reg = ("\n## Regras da campanha\n\n" + regras.strip() + "\n") if regras and regras.strip() else ""
     return f"""# Pré-voo · {spec.get('id', '')} {spec.get('nome', '')}
 
@@ -290,7 +292,7 @@ Duração final {final_dur:.1f} s · texto na tela: {' / '.join(spec.get('hook',
 {ph}{ch}
 ## Achados determinísticos
 {fl}
-
+{nv}
 ## Para a revisão com a skill `clip-preflight`
 Responda, lendo SÓ o roteiro acima (como alguém que nunca viu o podcast): 1) Sobre quem/o quê é o vídeo, em uma frase? 2) Cada
 "he/him/they" aponta para quem? 3) O que o espectador precisa saber de fora? 4) O gancho se cumpre no final? 5) Algum trecho faz o
@@ -380,6 +382,13 @@ def structural_findings(script: list[dict], segs: list[tuple[float, float]], wor
     if len(seams) > 6 or (final_dur > 0 and len(seams) > final_dur / 4):
         out.append({"nivel": "AVISO", "codigo": "emendas_demais", "t": 0.0, "msg": f"{len(seams)} emendas em {final_dur:.0f}s (máx. 6 e 1 a cada 4 s): pode soar picotado"})
     return out
+
+
+NAO_VERIFICADO_SEM_CAMERAS = [
+    "logo: sem cameras.json, as caixas de logo não foram cruzadas com o quadro (regra 12)",
+    "narrador: sem cameras.json, o nome de quem fala vem de policy.falantes/referents, não da câmera",
+    "janelas de câmera: sem cameras.json, a cobertura de câmera por trecho não foi checada",
+]
 
 
 def camera_findings(segments: list[tuple[float, float]], cameras: list, tem_referencias: bool) -> list[dict]:
