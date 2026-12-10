@@ -24,7 +24,7 @@
 | Definir/atualizar estilo da campanha | `03_estilo/CONTEXT.md` | Estudo referência → guia-de-estilo.md (medianas + qualitativo) |
 | Editar clipe (preflight → render → audit → score) | `04_edicao/CONTEXT.md` | 4 passos, recipe.json, preflight.md, clip-audit, clip-score |
 | Usar/criar interlúdio reutilizável | `05_interludios/catalogo.md` | 5 tipos + `tipos/*.md` (stat-counter, quote-torn, photo-collage, headline-stack, timeline-ruler) |
-| Rodar/entender swarm (Swarm v4: nota → `documentos/moments.md`) | `06_swarm/CONTEXT.md` | episode_map → pool → nota → moments; `swarm make --ids` (simple-plus + `broll.md`), `post`, `visual-plan`, `interludes` |
+| Rodar/entender swarm (Swarm v4: nota → `documentos/moments.md`) | `06_swarm/CONTEXT.md` | episode_map → pool → nota → moments; `swarm make --ids` (simple-plus + `broll.md`), `post`, `visual-plan` |
 | Advanced-papel (N3, C23+) | `07_avancado/CONTEXT.md` | Style pack papel-meio-tom, 3 camadas, 28 elementos, 18 beats, A/B split-cards |
 | Usar ffmpeg-skill / remocn / hyperframes-cli | `08_ferramentas/CONTEXT.md` | Adapters, recipe.json engine, paridade SSIM, fallback internal |
 | Integrar branch feature | `09_branches/impact-index.md` | Matriz branch × arquivos/contratos; `objects/`, `verbs/` |

@@ -18,7 +18,7 @@ Cinco tipos novos, escritos à mão (sem IA), em `app/factories/motion/catalog/`
 
 ## Integração
 - `interludes.prepare_assets` assa o sprite (`motion/sprite.py`), `render.make_interludes` recebe o vídeo de origem, e `cache_key` inclui os bytes do sprite e das fontes.
-- O planejador do swarm (`interlude_designer.catalog_doc`) gera a documentação do catálogo a partir do `META` (`descricao`, `dur_s`, `params_doc`). Tipo novo aparece sozinho. O prompt `interlude_planner_v1.md` só aponta para o catálogo gerado.
+- (Removido em 2026-12-10: o planejador de interlúdios do swarm, `interlude_designer.catalog_doc`, e o prompt `interlude_planner_v1.md` não existem mais; o `META` segue sendo a fonte do catálogo.)
 
 ## Prova (sem IA)
 `cuts/C24/_fontes/clip-i-catalogo.json` -> `cuts/C24/standard-interludes-d.mp4`: headline-stack (comeback, linhas no ritmo da fala), timeline-ruler 20 -> 54 ("do the math"), photo-collage do Briggs (meio-tom, quadro de "I hold my own"), quote-torn "yo champ, you know, it's not fair", stat-counter 47 -> 54 ("at this age"). Pré-voo sem ERRO; `hyperframes check` rc 0.

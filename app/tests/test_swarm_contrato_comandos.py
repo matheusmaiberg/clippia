@@ -1,8 +1,8 @@
-"""F8.0 (swarm-simplificacao): congela o contrato dos 5 comandos mantidos: `swarm post`, `swarm visual-plan`, `swarm interludes`, `swarm visual` e `swarm make --recipes`.
+"""F8.0 (swarm-simplificacao): congela o contrato dos 4 comandos mantidos: `swarm post`, `swarm visual-plan`, `swarm visual` e `swarm make --recipes`.
 
 (a) `--help` (flags e padrões) contra `tests/golden/swarm_contrato/<cmd>.help.txt`.
 (b) saída em disco com transporte falso (0 requisição, sem render): nomes de arquivo e chaves dos JSON contra `tests/golden/swarm_contrato/saidas.json`.
-Regerar de propósito (só com decisão do usuário): `SWARM_CONTRATO_UPDATE=1`. `swarm interludes` roda render/preflight de modelos gerados: aqui só help + assinaturas + chaves do documento."""
+Regerar de propósito (só com decisão do usuário): `SWARM_CONTRATO_UPDATE=1`."""
 from __future__ import annotations
 
 import contextlib
@@ -22,12 +22,12 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
 from factories.agents.swarm import make, postpack, replay  # noqa: E402
-from factories.agents.swarm.agentes import interlude_designer as ID, visual_check, visual_planner as VP  # noqa: E402
+from factories.agents.swarm.agentes import visual_check, visual_planner as VP  # noqa: E402
 from tests.test_swarm_make_simple_plus import Base  # noqa: E402
 
 GOLD = APP / "tests" / "golden" / "swarm_contrato"
 UPDATE = os.environ.get("SWARM_CONTRATO_UPDATE") == "1"
-COMANDOS = {"post": ["swarm", "post"], "visual-plan": ["swarm", "visual-plan"], "interludes": ["swarm", "interludes"],
+COMANDOS = {"post": ["swarm", "post"], "visual-plan": ["swarm", "visual-plan"],
             "visual": ["swarm", "visual"], "make": ["swarm", "make"]}
 
 
@@ -78,7 +78,7 @@ class _Gold:
 
 
 class Ajuda(unittest.TestCase):
-    def test_help_dos_5_comandos(self):
+    def test_help_dos_comandos(self):
         for nome, argv in COMANDOS.items():
             with self.subTest(comando=nome):
                 txt = _help(argv)
@@ -102,17 +102,11 @@ class Assinaturas(unittest.TestCase):
         sig = lambda f: str(inspect.signature(f))  # noqa: E731
         atual = {
             "postpack.run": sig(postpack.run), "make.write_plan": sig(make.write_plan), "make.mass_one": sig(make.mass_one),
-            "make.write_mass_result": sig(make.write_mass_result), "ID.run_clip": sig(ID.run_clip), "ID.post_render": sig(ID.post_render),
+            "make.write_mass_result": sig(make.write_mass_result),
             "visual_check.check_video": sig(visual_check.check_video), "visual_check.extract_frames": sig(visual_check.extract_frames),
-            "ID.OUT_NAME": ID.OUT_NAME, "ID.RECIPE": ID.RECIPE, "make.ADV": make.ADV,
+            "make.ADV": make.ADV,
         }
         _Gold.check(self, "assinaturas", atual)
-
-    def test_documento_do_interludes_tem_as_chaves_lidas_pela_cli(self):
-        """`cmd_interludes` lê estas chaves de `run_clip`; o `run_clip` as escreve (checagem sobre o código-fonte)."""
-        src = inspect.getsource(ID.run_clip)
-        for k in ("requisicoes_total", "requisicoes_por_fase", "tipos_novos", "montagem", '"ok"', '"spec"', "interludes_swarm.json"):
-            self.assertIn(k, src)
 
 
 class Visual(unittest.TestCase):
@@ -138,7 +132,7 @@ class Mass(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             run = Path(td) / "20261201_make"
             run.mkdir()
-            r = {"clip": "C01", "label": "C01", "recipe": "standard,standard-interludes", "status": "ok", "motivos": [], "requisicoes": 2, "spec": "clip.json", "post": "post.md",
+            r = {"clip": "C01", "label": "C01", "recipe": "standard", "status": "ok", "motivos": [], "requisicoes": 2, "spec": "clip.json", "post": "post.md",
                  "saidas": {"standard": {"mp4": "x/standard.mp4", "status": "ok", "erros": [], "avisos": [], "score": {"ok": True, "dur_s": 30, "wpm": 150, "lufs": -14, "gap_visual_max_s": 2, "fora_da_meta": []}}}}
             p = make.write_mass_result(run, [r])
             txt = p.read_text(encoding="utf-8")

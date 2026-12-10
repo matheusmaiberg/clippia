@@ -127,7 +127,7 @@ Rollback: `git revert`; arquivos gerados em `cortes/` são novos (versão `<v>` 
 Gate: G7.
 
 ## F8 — Desinchar · G · Sonnet (revisão do Opus antes do merge) · [muda comportamento interno, não a CLI]
-**F8.0 — contrato antes de mexer (obrigatório):** `app/tests/test_swarm_contrato_comandos.py` congela, para `swarm post`, `swarm visual-plan`, `swarm interludes`, `swarm visual` e `swarm make --recipes`: (a) `--help` (flags e padrões), (b) saída em disco num caso de replay/transporte falso (nomes de arquivo e chaves do JSON). Sem esse teste verde, o módulo do comando **não** é tocado.
+**F8.0 — contrato antes de mexer (obrigatório):** `app/tests/test_swarm_contrato_comandos.py` congela, para `swarm post`, `swarm visual-plan`, `swarm visual` (`swarm interludes` saiu na rev. 5, 2026-12-10) e `swarm make --recipes`: (a) `--help` (flags e padrões), (b) saída em disco num caso de replay/transporte falso (nomes de arquivo e chaves do JSON). Sem esse teste verde, o módulo do comando **não** é tocado.
 **F8.1 — remoções:**
 - Apagar: `agentes/compliance_check.py` (lógica que sobrou já está no `code_risks` do pool), `agentes/rules_reviewer.py` + `prompts/rules_reviewer_v1.md`, `benchmark.py` + `swarm benchmark` (o que importa vai para `metrics`), `swarm migrate-paths`, os 13 apelidos `swarm-*` (após 1 ciclo com aviso, ou já, se o usuário não usa), `fewshot.py` se ficar sem leitor, `fit` como fase.
 - `agentes/creator.py`: remover `run()` da fase, rascunhos (`drafts`, `draft_spec`, `preflight_cli`), cards/interlúdios que só a fase usava; manter o que `postpack.py`/`make --recipes` importam (verificado com grep). Consertar `criar_um` só se algum comando mantido o usar.

@@ -10,7 +10,7 @@ Swarm v4 com contratos `swarm/1` por fase: `episode_map` → `pool` → `nota` �
 
 ## Arquivos de Código
 - `app/factories/agents/swarm/` (cli.py, make.py, runner.py, postpack.py, replay.py)
-- `app/factories/agents/swarm/agentes/` (common.py, creator.py (validadores), episode_map.py, evidence.py, fit.py, hook.py, pool.py, nota.py, moments_md.py, pregate.py, retention.py, seo.py, speakers.py, metrics.py, visual_check.py, visual_planner.py, interlude_designer.py)
+- `app/factories/agents/swarm/agentes/` (common.py, creator.py (validadores), episode_map.py, evidence.py, fit.py, hook.py, pool.py, nota.py, moments_md.py, pregate.py, retention.py, seo.py, speakers.py, metrics.py, visual_check.py, visual_planner.py)
 - `app/factories/agents/models/factory.json`
 - `app/factories/agents/models/cli.py`
 - `docs/planejamento/06_swarm/plano-openrouter-multifase.md`

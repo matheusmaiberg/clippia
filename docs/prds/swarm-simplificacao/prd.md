@@ -1,7 +1,7 @@
 # PRD — Swarm enxuto que só dá nota: todos os momentos num `moments.md`, render em `simple-plus` com plano de B-roll
 
 **Arquivo:** `docs/prds/swarm-simplificacao/prd.md`
-**Status:** em execução: F0-F9 feitas (2026-12-10); F10 (medição real, autorizada na Q7) pendente (rev. 4: Q1-Q9 respondidas)
+**Status:** em execução: F0-F9 feitas (2026-12-10); F10 (medição real, autorizada na Q7) pendente (rev. 5: Q1-Q9 respondidas; Q4 revista: `interludes` removido)
 **Data:** 2026-12-09
 **Documentos irmãos:** `plano-implementacao.md` (fases F0-F10, arquivos, testes) · `gates.md` (critério de passa/falha por fase).
 **Relação com PRDs anteriores:**
@@ -22,7 +22,7 @@ Campanha de evidência: Double Coverage × David Benavidez, episódio `benavidez
 | 3 | Q1 regra `split` | A regra "todo clipe sai em `split`" **sai do projeto** | §12 Docs a ajustar; F9 |
 | 3 | Q2 B-roll | `simple-plus` **continua exigindo B-roll**. Entra um **plano de B-roll por clipe**: um a cada ~5 s, pontos decididos pelo swarm, gravado em `.md` na pasta do clipe | RF12-RF15, §7.6, F6-F7 |
 | 3 | Q3 formato | Sem resposta: **padrão assumido, revisável** = um `moments.md` por campanha, todos os episódios, sem teto | RF8, §7.3 |
-| 3 | Q4 comandos | **Não apagar** `swarm post`, `visual-plan`, `interludes`, `visual` e `make --recipes`. Pode enxugar por dentro sem mudar o contrato; consertar só o que quebrar. O resto do swarm pode ser cortado à vontade | §7.1, O6, F8 |
+| 3 | Q4 comandos (rev. 5: **`interludes` removido por decisão do usuário em 2026-12-10**, com as capacidades `interlude_plan`/`interlude_design`/`interlude_critic`, os 3 prompts e o agente `interlude_designer`; `make --recipes` ficou só com `standard`) | **Não apagar** `swarm post`, `visual-plan`, `visual` e `make --recipes`. Pode enxugar por dentro sem mudar o contrato; consertar só o que quebrar. O resto do swarm pode ser cortado à vontade | §7.1, O6, F8 |
 | 3 | Q5 episódios | Sem resposta: **padrão assumido, revisável** = `--episode all` explícito, nunca padrão | §7.2 |
 | 3 | Q6 provedor | **NVIDIA direto** | §12 Docs a ajustar; P11 resolvido |
 | 3 | Q7 medição | **Autorizado** 1 run `--new --fresh` no david-benavidez, ~8 requisições, depois da implementação | F10, G10 |
@@ -43,7 +43,7 @@ O usuário quer que o swarm leia o episódio, ache **todos** os momentos com pot
 | Grafo padrão | `episode_map → candidate_pool → critic [PORTÃO] → moments`; pós-portão `fit → compliance_check → creator → rules_reviewer`; opcionais `moment_finder`, `visual_check`, `interludes` | [V] `swarm.json:33-156` |
 | Tamanho | 7 361 linhas em `agents/swarm/` (27 módulos), 415 em `core/llm_client.py`, 485 em `routing.json` | [V] contagem |
 | Comandos | `swarm run/status/approve/visual/replay/metrics/migrate-paths/benchmark/visual-plan/interludes/make/post/doctor` + 13 apelidos `swarm-*` deprecados | [V] `swarm/cli.py:633-790` |
-| Dependências dos comandos mantidos | `swarm post` usa `agentes/creator.py` (limpeza de pacote, capacidade `creator`) e `agentes/seo.py`; `make` usa `visual_check`; `visual-plan` usa `visual_planner.py`; `interludes` usa `interlude_designer.py` | [V] `postpack.py:19-20,117`; `make.py:235` |
+| Dependências dos comandos mantidos | `swarm post` usa `agentes/creator.py` (limpeza de pacote, capacidade `creator`) e `agentes/seo.py`; `make` usa `visual_check`; `visual-plan` usa `visual_planner.py`; (`interludes`/`interlude_designer.py` removidos na rev. 5) | [V] `postpack.py:19-20,117`; `make.py:235` |
 | Saída | `.clippia/runs/<run>/moments.json` + `critic.gate.md`; nada em `documentos/` (hoje só `fontes.yaml`, `REGRAS.md`, `tracking.md`) | [V] `ls documentos/` |
 | `simple-plus` | `recipes/podcasts/simple/plus/recipe.json`, apelido em `core/naming.py:20`; `broll.enabled: true`, face tracking, marcada LAB | [V] |
 | B-roll hoje | `clip.json` `broll[]` = `{file, start, end, src_start}` (+ `termo`, `t_palavra` opcionais); pré-voo trava com `BROLL_CADA_S = 15` e `BROLL_MAX_S = 2`; slots por `broll_slots.plan` (`spacing_s 4`, `density_cap_s 7`, `gap_max_s 15`); efeito `video.broll.fullscreen@1` com `max_per_min 8`, `min_gap_s 4` | [V] `preflight.py:443-502`; `broll_slots.py:16`; `helpers.py:82-89`; `render.py:606-629`; `effects/lib/video/broll/fullscreen/effect.json:42` |
@@ -104,14 +104,14 @@ O usuário quer que o swarm leia o episódio, ache **todos** os momentos com pot
 | O3 | Muitos momentos | ≥ 1 por minuto de fala útil (≥ 20 no Benavidez); ≥ 85 % dos capítulos com fala cobertos |
 | O4 | Rápido | ≤ 10 min de parede por episódio de 25 min, da transcrição ao `moments.md` (G10) |
 | O5 | Poucas chamadas | ≤ 8 chamadas lógicas por episódio de 25 min no `swarm run` |
-| O6 | Menos código, contratos dos comandos mantidos intactos | `agents/swarm/` ≤ 5 800 linhas (hoje 7 361); 0 capacidade órfã; `swarm post`, `visual-plan`, `interludes`, `visual`, `make --recipes` com a mesma CLI e a mesma saída |
+| O6 | Menos código, contratos dos comandos mantidos intactos | `agents/swarm/` ≤ 5 800 linhas (hoje 7 361); 0 capacidade órfã; `swarm post`, `visual-plan`, `visual`, `make --recipes` com a mesma CLI e a mesma saída |
 | O7 | Render só em `simple-plus` | `swarm make --ids` só aceita `podcasts/simple/plus` |
 | O8 | Todo clipe do swarm tem plano de B-roll | `_fontes/<v>/broll.md` com ≥ ⌈(dur − gancho)/5⌉ pontos; pré-voo trava sem material |
 
 ## 3. Não-objetivos
 
 - **Não vetar, votar nem aprovar** na seleção. O usuário lê o `moments.md` e escolhe.
-- **Não gerar** texto de postagem, cards, interlúdios nem plano visual **no `swarm run`**. Os comandos que já fazem isso (`post`, `visual-plan`, `interludes`, `make --recipes`) continuam, sob demanda.
+- **Não gerar** texto de postagem, cards, interlúdios nem plano visual **no `swarm run`**. Os comandos que já fazem isso (`post`, `visual-plan`, `make --recipes`; `interludes` saiu na rev. 5) continuam, sob demanda.
 - **Não baixar B-roll automaticamente.** O swarm decide onde e o que mostrar e sugere a busca; o download continua por `download-asset` com URL e sidecar revisado (regra "sem IA", fonte conferida).
 - **Não reescrever do zero.** `fit`, `pregate` (consertos), `hook`, `retention`, cache L1, replay, `run.json`, `broll_slots` e a trava de B-roll ficam.
 - **Não aumentar votantes nem trocar de modelo.**
@@ -197,8 +197,8 @@ swarm make --ids m003:     clip.json simple/plus ─► broll.md (código + 1 ch
 | `fit`, `compliance_check`, `rules_reviewer` como fases | saem do grafo; `fit` e `code_risks` viram funções |
 | `creator` como fase | sai do grafo; o módulo fica **só** com o que `swarm post` e `make --recipes` usam (Q4) |
 | `swarm benchmark`, apelidos `swarm-*`, `migrate-paths` | saem (`metrics` absorve o benchmark; apelidos após 1 ciclo com aviso) |
-| **`swarm post`, `visual-plan`, `interludes`, `visual`, `make --recipes`** | **ficam** com a mesma CLI e saída (Q4); enxugar por dentro só se o teste de contrato provar a mesma saída |
-| `routing.json` | ficam só as capacidades usadas: `episode_map`, `moments_window` (lacunas), `critic_cold_viewer` (nota), `broll_plan` (novo, 1 chamada por clipe), `creator` (post), `visual_plan`, `interlude_plan/design/critic`, `vision_check`, `ping`/`smoke` |
+| **`swarm post`, `visual-plan`, `visual`, `make --recipes`** (`interludes` removido na rev. 5) | **ficam** com a mesma CLI e saída (Q4); enxugar por dentro só se o teste de contrato provar a mesma saída |
+| `routing.json` | ficam só as capacidades usadas: `episode_map`, `moments_window` (lacunas), `critic_cold_viewer` (nota), `broll_plan` (novo, 1 chamada por clipe), `creator` (post), `visual_plan`, `vision_check`, `ping`/`smoke` |
 
 ### 7.2 Episódios (padrão assumido, revisável — Q5)
 `--episode X` roda um episódio (regra dura com 2+ lives). `--episode all` (explícito, nunca padrão) roda todos os ids de `documentos/fontes.yaml` em sequência; episódio que falha vai para o cabeçalho do `moments.md` com o motivo e os outros seguem.
@@ -322,7 +322,7 @@ Regras do formato: `início`/`fim` em segundos do clipe final (2 casas); `status
 | D8 | Saída única em `documentos/moments.md` (**usuário**) | Arquivos em `.clippia/` | Um lugar para ler |
 | D9 | B-roll mantém a trava; plano por clipe em `.md` na versão (**usuário**, Q2) | Variante sem trava; plano no `clip.json` | O usuário quer o B-roll e quer ler/preencher o plano |
 | D10 | Pontos de B-roll: tempo pelo código, conteúdo pela IA | IA decide os tempos | Segundos são sempre do código (princípio do projeto) |
-| D11 | Manter `post`, `visual-plan`, `interludes`, `visual`, `make --recipes` (**usuário**, Q4) | Apagar | Decisão do usuário |
+| D11 | Manter `post`, `visual-plan`, `visual`, `make --recipes` (**usuário**, Q4; rev. 5: `interludes` apagado, 2026-12-10) | Apagar | Decisão do usuário |
 | D12 | Provedor NVIDIA direto (**usuário**, Q6) | OpenRouter `:free` como padrão | Decisão do usuário; doc muda |
 | D13 | Um `moments.md` por campanha, sem teto; `--episode all` explícito | Um por episódio; padrão "todos" | **Padrão assumido, revisável** (Q3/Q5 sem resposta) |
 

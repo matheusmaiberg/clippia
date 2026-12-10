@@ -77,7 +77,6 @@ This is the local clippia repository at `C:\Users\mathe\Videos\clipping`, a Pyth
 #### `app/prompts/` - Centralized Prompts
 - `moment_finder_v3.md`, `moment_finder_v2.md`, `moment_finder_v1.md`
 - `moments_v1.md`
-- `interlude_designer_v1.md`, `interlude_critic_v1.md`
 - `creator_v3.md`, `creator_v2.md`, `creator_v1.md`
 - `critic_v3.md`, `critic_v2.md`, `critic_v1.md`
 - `arbiter_v3.md`, `arbiter_v2.md`, `arbiter_v1.md`

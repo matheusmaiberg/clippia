@@ -3,7 +3,7 @@ Extrai N miniaturas (ffmpeg, JPEG pequeno, ~540 px de largura) em instantes unif
 entrada `image` (capacidade `vision_check`: o roteador exige `input_modalities: [image]`). Uma requisição por clipe; cache por sha1 dos quadros.
 Pergunta: marca d'água do podcast visível? texto legível e em inglês? algo cobrindo rosto ou marca d'água? logo de terceiros? A saída é validada por código
 (todos os quadros, booleanos). A conferência visual NÃO substitui o pré-voo nem o olho do usuário: só acrescenta um achado.
-Comando avulso: `swarm visual`; também chamado por `swarm make --visual` e por `swarm interludes --render`.
+Comando avulso: `swarm visual`; também chamado por `swarm make --visual`.
 """
 from __future__ import annotations
 

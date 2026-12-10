@@ -173,62 +173,6 @@
    "ensemble": 1,
    "diverse_vendors": true,
    "nota": "Plano visual do nivel avancado (visual_planner): saida longa (JSON ~6-12k tokens); ultra-550b primeiro (raciocinio), depois super-vl, lightning e os demais free; o codigo valida e devolve erros (ate 3 voltas por modelo) antes de trocar de modelo."
-  },
-  "interlude_plan": {
-   "req": {
-    "min_ctx": 32000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "google/gemma-4-31b-it:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "particle-ai/particle-1:free"
-   ],
-   "temperature": 0.7,
-   "max_tokens": 16000,
-   "ensemble": 1,
-   "diverse_vendors": true,
-   "nota": "Planejador de interludios (interlude_designer fase A): 3 candidatos com modelos diferentes; escolha por nota de codigo."
-  },
-  "interlude_design": {
-   "req": {
-    "min_ctx": 32000
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "google/gemma-4-31b-it:free",
-    "baidu/ernie-5.5-flash-preview:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "particle-ai/particle-1:free"
-   ],
-   "temperature": 0.6,
-   "max_tokens": 16000,
-   "ensemble": 1,
-   "diverse_vendors": true,
-   "nota": "Designer de templates interlude-template/1 (best-of-3: 3 modelos de vendors diferentes escrevem o mesmo tipo; reparo guiado por erros do codigo + critica visual)."
-  },
-  "interlude_critic": {
-   "req": {
-    "min_ctx": 16000,
-    "input_modalities": [
-     "image"
-    ]
-   },
-   "models": [
-    "nvidia/nemotron-3.5-super-vl:free",
-    "google/gemma-4-31b-it:free",
-    "google/gemma-4-26b-a4b-it:free"
-   ],
-   "temperature": 0.0,
-   "max_tokens": 4000,
-   "ensemble": 1,
-   "flag": "--allow-vision",
-   "nota": "Critico visual de stills dos templates (JPEG, nunca video). O agente poe primeiro um modelo diferente do designer do template. Ordem como vision_check (gemma-4-31b deu 429 numa amostra)."
   }
  }
 }

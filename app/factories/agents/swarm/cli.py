@@ -1,7 +1,7 @@
-"""Comandos da factory swarm: `clippia swarm <run|status|approve|visual|replay|metrics|visual-plan|interludes|make|post|doctor>` (NVIDIA direto; OpenRouter só `:free`).
+"""Comandos da factory swarm: `clippia swarm <run|status|approve|visual|replay|metrics|visual-plan|make|post|doctor>` (NVIDIA direto; OpenRouter só `:free`).
   swarm run [--provider nvidia|openrouter] [--until FASE] [--new] [--episode E|all]   # pool -> nota -> moments.json + documentos/moments.md (sem portão)
-  swarm make --ids m101,m203 [--episode E] [--render]   # simple-plus: clip.json + _fontes/<v>/broll.md (1 req/clipe); --clips C24 (existentes) | --recipes standard,standard-interludes (massa)
-  swarm post | visual | visual-plan | interludes: contrato congelado em tests/test_swarm_contrato_comandos.py; `swarm approve` é DEPRECADO (use `swarm make --ids`)
+  swarm make --ids m101,m203 [--episode E] [--render]   # simple-plus: clip.json + _fontes/<v>/broll.md (1 req/clipe); --clips C24 (existentes) | --recipes standard (massa)
+  swarm post | visual | visual-plan: contrato congelado em tests/test_swarm_contrato_comandos.py; `swarm approve` é DEPRECADO (use `swarm make --ids`)
 Saída final: <campanha>/runs/<data>_swarm/moments.json (moments/1), consumível por `clip --run <data>_swarm --moment m001`.
 """
 from __future__ import annotations
@@ -365,47 +365,13 @@ def cmd_visual_plan(a) -> None:
     print(f"escolhido: {r['chosen']['model']} | {st['n_itens']} itens, {len(st['elementos'])} elementos, buraco máx. {st['max_gap_s']} s, {r['erros']} erro(s) | requisições: {r['requests']}\n-> {r['spec']}\n-> {r['md']}")
 
 
-def cmd_interludes(a) -> None:
-    from core.atomicio import read_json, write_json
-    from . import make, runner
-    from .agentes import interlude_designer as ID
-    c = Campaign.find(a.campaign)
-    
-    # Early validation
-    exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit)
-    if exit_code is not None:
-        raise SystemExit(exit_code)
-    
-    run = runner.find_run(c, a.run)
-    client, catalog, key = _make_client(c, a)
-    ctx = make.make_ctx(c, client, catalog, run, _episodio_efetivo(c, a))
-    print(f"swarm-interludes {a.clip} | run {run.name} | provedor: {(getattr(a, 'provider', '') or 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
-    try:
-        doc = ID.run_clip(ctx, a.clip, candidates=a.candidates, new_types=a.new_types, run_dir=run, log=lambda *x: print(*x, flush=True))
-        if a.render and doc["montagem"]["ok"]:
-            print("pré-voo sem ERRO: renderizando (local, sem tokens) ...", flush=True)
-            doc["render"] = ID.post_render(ctx, a.clip, run, a.version, log=lambda *x: print(*x, flush=True))
-            doc["requisicoes_total"] = client.budget.session
-            write_json(run / "interludes_swarm.json", doc, indent=1)
-    except SystemExit:
-        raise
-    except Exception as e:
-        exit_code = _fail(e, key)
-        raise SystemExit(exit_code)
-    m = doc["montagem"]
-    print(f"requisições: {doc['requisicoes_total']} | por fase {doc['requisicoes_por_fase']} | tipos aceitos {[n for n, t in doc['tipos_novos'].items() if t['aceito']]} | recusados {[n for n, t in doc['tipos_novos'].items() if not t['aceito']]} | "
-          f"pré-voo ok: {m['ok']}", flush=True)
-    print(f"-> {m['spec']}")
-    print(f"-> {run / 'interludes_swarm.json'}")
-    if doc.get("render"):
-        print("render:", doc["render"]["render"].get("mp4") or doc["render"]["render"].get("falha"))
-
-
 def cmd_make_mass(a) -> None:
-    """swarm-make --recipes standard,standard-interludes: por clipe, standard + interlúdios (catálogo) + post.md + score + sheet; resumo em runs/<data>_make/RESULTADO.md."""
+    """swarm-make --recipes standard: por clipe, standard + post.md + score + sheet; resumo em runs/<data>_make/RESULTADO.md."""
     from datetime import datetime
     from core.llm_client import mask
     from . import make, runner
+    if [x.strip() for x in a.recipes.split(",") if x.strip() and x.strip() != "standard"]:
+        raise SystemExit("swarm make --recipes: só `standard` (o plano de interlúdios do swarm foi removido; `standard-interludes` segue como receita de render, sem plano por IA)")
     c = Campaign.find(a.campaign)
     
     # Early validation
@@ -660,7 +626,7 @@ def register(sub) -> None:
         parser.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml); `all` em `swarm run` (roda todos) e em `swarm make --ids` (procura o id em todos; repetido = `ep:m003`); sempre explícito")
         parser.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
     
-    swarm_parser = sub.add_parser("swarm", help="swarm de IA (NVIDIA direto; OpenRouter só :free): pool -> nota -> moments.md, make --ids, post, visual-plan, interludes, visual, doctor")
+    swarm_parser = sub.add_parser("swarm", help="swarm de IA (NVIDIA direto; OpenRouter só :free): pool -> nota -> moments.md, make --ids, post, visual-plan, visual, doctor")
     # Parser pai: flags OPCIONAIS (required=False) para não bloquear quando subcommand vem antes
     _add_global_args(swarm_parser, required_campaign=False)
     
@@ -716,16 +682,6 @@ def register(sub) -> None:
     sp_visual_plan.add_argument("--session-limit", type=int, default=300)
     sp_visual_plan.set_defaults(fn=cmd_visual_plan)
     
-    # swarm interludes
-    sp_interludes = swarm_sub.add_parser("interludes", help="interlúdios de motion de um clipe com TIPOS NOVOS de animação criados por modelos free (planejador + designer best-of-3 + crítica de visão) -> clip-i-swarm.json + runs/<run>/interludes_swarm.json")
-    _add_global_args(sp_interludes, required_campaign=True, add_session_limit=False)
-    sp_interludes.add_argument("--clip", required=True)
-    sp_interludes.add_argument("--candidates", type=int, default=3, help="planos candidatos (modelos diferentes)")
-    sp_interludes.add_argument("--new-types", type=int, default=0, help="tipos novos de animação a pedir/criar")
-    sp_interludes.add_argument("--render", action="store_true", help="se o pré-voo passar sem ERRO, renderiza cuts/C##/standard-interludes-<version>.mp4 + clip-score + miniaturas/visão")
-    sp_interludes.add_argument("--version", default="c")
-    sp_interludes.add_argument("--session-limit", type=int, default=300)
-    sp_interludes.set_defaults(fn=cmd_interludes)
     
     # swarm make
     sp_make = swarm_sub.add_parser("make", help="por clipe: fit -> creator -> visual_planner -> pré-voo -> (--render) render -> clip-score -> (--visual) visão; resumo em runs/<run>/RESULTADO.md")
@@ -738,7 +694,7 @@ def register(sub) -> None:
     sp_make.add_argument("--version", default="", help="letra da versão do MP4 (padrão: a com --ids; s com --clips)")
     sp_make.add_argument("--candidates", type=int, default=1)
     sp_make.add_argument("--session-limit", type=int, default=300)
-    sp_make.add_argument("--recipes", default="", help="rodada em massa (use com --clips e --render): standard,standard-interludes -> MP4s novos + post.md + sheet")
+    sp_make.add_argument("--recipes", default="", help="rodada em massa (use com --clips e --render): standard -> MP4s novos + post.md + sheet")
     sp_make.add_argument("--post", action="store_true", default=True, help="gera post.md se não existir")
     sp_make.set_defaults(fn=cmd_make)
     

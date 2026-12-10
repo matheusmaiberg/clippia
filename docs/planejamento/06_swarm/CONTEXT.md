@@ -6,14 +6,14 @@ Fonte de verdade: `app/ARCHITECTURE.md` (seções "IA - passo 1" e "Swarm v4"; l
 ## Inputs
 - `<campanha>/transcricao/<episodio>.json` (units) e `yt_meta.json` (capítulos do YouTube); `documentos/fontes.yaml` (episódios) e `REGRAS.md` (só a nota lê).
 - `app/factories/agents/models/routing.json` — capacidade -> modelos (NVIDIA direto por padrão; OpenRouter só `:free`).
-- `docs/planejamento/05_interludios/catalogo.md` + `tipos/*.md` — catálogo dos interlúdios (usado por `swarm interludes`).
+- `docs/planejamento/05_interludios/catalogo.md` + `tipos/*.md` — catálogo dos interlúdios (a motion/receita `standard-interludes` o usa; o comando `swarm interludes` foi removido em 2026-12-10).
 
 ## Como rodar (comandos sempre `clippia <comando> --compact`)
 1. `clippia swarm run --campaign <c> --episode <e|all> [--new [--fresh]]` → grafo `episode_map → pool → nota → moments`; escreve `runs/<data>_swarm/` e `<campanha>/documentos/moments.md`. Falha total = exit ≠ 0; falha parcial vira anotação.
 2. O usuário lê `documentos/moments.md` (todos os momentos, nota desc, riscos só anotados) e escolhe os ids.
 3. `clippia swarm make --campaign <c> --ids m003,m007 [--episode <e|all>]` → `clip.json` em `podcasts/simple/plus` + `cortes/<NNN Título>/_fontes/<v>/broll.md` (1 chamada por clipe). Sem material o render não roda (`broll_pendente`/`broll_lacuna`); `--ignore-broll` só por decisão do usuário.
 4. Pré-voo (`/clip-preflight`, `clippia render --preflight-only`) → render só com OK do usuário → `clip-score`.
-5. Comandos por clipe mantidos: `swarm post` (SEO), `swarm visual-plan`, `swarm interludes`, `swarm visual`, `swarm make --recipes`.
+5. Comandos por clipe mantidos: `swarm post` (SEO), `swarm visual-plan`, `swarm visual`, `swarm make --recipes`.
 6. Sem rede: `clippia swarm replay` (fixtures congeladas do Benavidez), `clippia swarm metrics`, `clippia swarm doctor`, `clippia llm-budget`.
 - Artefatos: `.clippia/runs/<data>_swarm/<fase>.json` (`swarm_phase/2`, retomável por `input_sha1`), `moments.json` (`moments/1`) → `clippia clip --run <data>_swarm --moment m001`.
 - Rascunho da IA ainda exige `/clip-preflight` e OK do usuário antes de renderizar. Custo = requisições (`--session-limit`), não US$.

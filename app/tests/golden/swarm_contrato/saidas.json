@@ -1,9 +1,5 @@
 {
  "assinaturas": {
-  "ID.OUT_NAME": "clip-i-swarm",
-  "ID.RECIPE": "podcasts/interlude",
-  "ID.post_render": "(ctx: 'Ctx', clip_id: 'str', run_dir: 'Path', version: 'str' = 'c', log=<built-in function print>, out_name: 'str' = 'clip-i-swarm') -> 'dict'",
-  "ID.run_clip": "(ctx: 'Ctx', clip_id: 'str', *, candidates: 'int' = 3, new_types: 'int' = 3, run_dir: 'Path | None' = None, log=<built-in function print>, draft_path: 'Path | None' = None, out_name: 'str' = 'clip-i-swarm') -> 'dict'",
   "make.ADV": "podcasts/split/papel",
   "make.mass_one": "(c: 'Campaign', ctx, client, catalog, cid: 'str', a, run: 'Path', log=<built-in function print>) -> 'dict'",
   "make.write_mass_result": "(run: 'Path', results: 'list[dict]') -> 'Path'",
@@ -19,7 +15,7 @@
   ],
   "cabecalhos": [
    "# RESULTADO da rodada em massa (20261201_make)",
-   "| clipe | spec | standard | interlúdios | n | tipos | dur s | LUFS | buraco visual s | req |",
+   "| clipe | spec | standard | dur s | LUFS | buraco visual s | req |",
    "## C01: ok"
   ],
   "clip": [

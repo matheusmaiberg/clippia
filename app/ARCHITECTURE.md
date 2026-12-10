@@ -43,7 +43,7 @@ Primeira rodada (2026-11-30): descoberta de momentos **só por texto**, sem edi�
 | `audit` | clip-audit | `audit/cli.py` + `audit/audit.py` (agrega pré-voo/score/spec em `errors/1`) |
 | `transcribe` / `cutout` / `inspecao` | transcribe / cutout / words | `<nome>/cli.py` |
 | `agents/models` | llm-models-refresh, llm-ping, prompts-check, llm-budget, llm-task-smoke | `factories/agents/models/` (grupo `agents`: subpasta = factory, módulo `factories.agents.<nome>`) |
-| `agents/swarm` | swarm (run, status, approve, make, post, visual, visual-plan, interludes, replay, metrics, doctor) | `factories/agents/swarm/` (runner de fases, `swarm.json`, agentes em `agentes/`) |
+| `agents/swarm` | swarm (run, status, approve, make, post, visual, visual-plan, replay, metrics, doctor) | `factories/agents/swarm/` (runner de fases, `swarm.json`, agentes em `agentes/`) |
 | núcleo (`cli/main.py`) | test | sem factory |
 
 ## IA - passo 1: provedor, cliente e cache (provedor padrão NVIDIA direto; 2026-12-10)
@@ -56,7 +56,7 @@ Primeira rodada (2026-11-30): descoberta de momentos **só por texto**, sem edi�
   (`budget.json` atômico: 1000/dia, sessão 150 por padrão `--session-limit`, 20 req/min; cada tentativa de rede conta) -> POST. O cache grava `latency_s`, `origin_run` e `origin_ts` (`LLMResult.cache_origin`/`cache_latency_s`).
 - **Chave:** `NVIDIA_API_KEY`/`OPENROUTER_API_KEY` do ambiente ou do `.env` (lido só pelo código, uma variável); nunca em log/erro/cache. Só texto sai da máquina.
 - **Roteador:** `pick(capability, catalog, exclude)` puro; pula modelo que sumiu/ficou pago/gera mídia/sem `tools`; Nemotron (NVIDIA) primeiro. `routing.json` só tem capacidades com leitor no código (`test_routing_orfas.py`):
-  `episode_map`, `moments_window` (lacunas), `critic_cold_viewer` (nota), `broll_plan`, `creator` (post), `visual_plan`, `vision_check`, `interlude_plan/design/critic`, `smoke`, `ping`.
+  `episode_map`, `moments_window` (lacunas), `critic_cold_viewer` (nota), `broll_plan`, `creator` (post), `visual_plan`, `vision_check`, `smoke`, `ping`.
 - **Prompts:** `prompt_store.load(id)` (frontmatter id/version/task/inputs/output_schema; a maior versão vale; `moments_v1.md` sem frontmatter, metadados em `app/prompts/index.json`); versões antigas sem leitor ficam em `app/prompts/_archive/`; `prompts-check` valida.
 - **REGRAS.md da campanha** é injetado só na capacidade da nota (`common.REGRAS_CAPACIDADES`); as demais chamadas não o recebem.
 
@@ -79,7 +79,7 @@ O swarm só dá **nota**: nada de veto, votação, portão ou aprovação elimin
 - **B-roll de `simple-plus`** (`factories/edit/broll_plan.py` + `broll_slots.py`): um B-roll a cada ~5 s **de fala** (do fim de um ao início do próximo), cada um <= 2 s, nunca no gancho, nas emendas nem no último 1 s; o arquivo da biblioteca (`asset:<sha12>`) pode servir a vários clipes, com `src_start` distinto.
   Formato do `broll.md`: cabeçalho livre + UMA tabela de 9 colunas (`n, início, fim, palavra, o que mostrar, busca, arquivo, src_start, status`; `status` = pendente | ok | sem_material). Linha ilegível = ERRO `broll_plano_invalido` com o número da linha.
 - **Comandos por clipe mantidos (contrato congelado em `tests/test_swarm_contrato_comandos.py`):** `swarm post` (`postpack.py` + `agentes/seo.py`; pacote de postagem, 1 requisição `creator` em modo só postagem, escreve `post.md`/`<clip>.post.json`),
-  `swarm visual-plan` (`visual_planner.py`; plano `visual_plan/1` do nível avançado -> `<clip>-adv-swarm.json` + `.md`), `swarm interludes` (`interlude_designer.py`; tipos novos `interlude-template/1` -> `clip-i-swarm.json`),
+  `swarm visual-plan` (`visual_planner.py`; plano `visual_plan/1` do nível avançado -> `<clip>-adv-swarm.json` + `.md`), (`swarm interludes` e as capacidades `interlude_plan/design/critic` foram removidos em 2026-12-10, rev. 5 do PRD swarm-simplificacao),
   `swarm visual` (`visual_check.py`; ~10 quadros JPEG a um modelo com visão) e `swarm make --recipes` (massa: receitas + interlúdios + `post.md` + score + sheet; `RESULTADO.md`/`resultado.json`).
   `agentes/creator.py` ficou só com os validadores de título/tags/cta/cartões/gancho usados por esses comandos.
 - **Replay e métricas (0 requisição):** `swarm replay` roda `pool` + `nota` sobre `tests/golden/swarm_benavidez/` (respostas congeladas); `swarm metrics` calcula cobertura, diversidade e funil (`pool`, `nota`) de um run.
@@ -491,7 +491,7 @@ Animações de ~2 s (imagem por cima da fala CONTÍNUA; o áudio nunca para) ent
 
 
 ### Tipos de interlúdio declarativos gerados por IA: contrato `interlude-template/1` (2026-12-01)
-`motion/catalog_ai/<tipo>.json` é DADO (name, version, dur_s, area full|overlay, bg, params text|int|enum|color, html/css/js com `{{param}}`/`{{ID}}`/`{{T0}}`/`{{DUR}}`/`{{C_*}}`, cues de som, textos_de_tela, fixture `proof`); `interludes.py` soma ao CATALOG sem executar código de modelo. `ai_templates.lint/probe_js` validam (tokens proibidos, tags, fontes, zonas da marca d'água e da legenda, sonda node:vm do JS) e `ai_proof.prove` renderiza stills + `hyperframes check` (`interlude-proof --file`). O agente `swarm/agentes/interlude_designer.py` (comando `swarm-interludes`) planeja, pede tipos novos, faz best-of-2 + crítica visual e monta `clip-i-swarm.json`; ver `docs/planejamento/05_interludios/interludios-swarm-C24.md`.
+`motion/catalog_ai/<tipo>.json` é DADO (name, version, dur_s, area full|overlay, bg, params text|int|enum|color, html/css/js com `{{param}}`/`{{ID}}`/`{{T0}}`/`{{DUR}}`/`{{C_*}}`, cues de som, textos_de_tela, fixture `proof`); `interludes.py` soma ao CATALOG sem executar código de modelo. `ai_templates.lint/probe_js` validam (tokens proibidos, tags, fontes, zonas da marca d'água e da legenda, sonda node:vm do JS) e `ai_proof.prove` renderiza stills + `hyperframes check` (`interlude-proof --file`). O agente `swarm/agentes/interlude_designer.py` foi REMOVIDO (2026-12-10): o contrato `interlude-template/1` e `catalog_ai/` continuam como dado/lint, sem agente de IA que os gere; histórico em `docs/planejamento/05_interludios/interludios-swarm-C24.md`.
 
 ## Fases narrativas (`phases`)
 `core/phases.py`: `hook -> setup -> tension -> [twist] -> payoff` (`twist` opcional, no máximo 1, entre tension e payoff). `ROLES` de `contracts.py` vem daqui.

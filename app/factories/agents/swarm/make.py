@@ -1,5 +1,5 @@
 """Orquestração por clipe do swarm: `swarm make --ids` (simple-plus + `broll.md`), `--clips` (clipes existentes: visual_planner -> pré-voo -> render -> score -> visão), `--recipes` (massa) e `swarm visual-plan`.
-Chama os agentes (visual_planner, visual_check, interlude_designer, postpack) e os comandos do app (`render`, `clip-score`) por subprocesso; nenhuma lógica nova de corte/edição. Falha de um passo ou de um clipe NUNCA derruba os outros.
+Chama os agentes (visual_planner, visual_check, postpack) e os comandos do app (`render`, `clip-score`) por subprocesso; nenhuma lógica nova de corte/edição. Falha de um passo ou de um clipe NUNCA derruba os outros.
 Retomável: estado por clipe em runs/<run>/make/<C##>.json (preso ao sha1 do clip.json + receita + flags); LLM repetido sai do cache; MP4 já renderizado para a mesma entrada é reaproveitado.
 Não há portão (swarm v4). `--ids m003,m007` monta por código o clip.json `podcasts/simple/plus` + `_fontes/<v>/broll.md` (1 chamada de LLM por clipe). Resultado: runs/<run>/RESULTADO.md + resultado.json.
 """
@@ -544,12 +544,8 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
     return out
 
 
-# ---------------------------------------------------------------- rodada em massa: standard + standard-interludes + post por clipe
-MASS_RECIPES = {"standard": "podcasts/interlude/plain", "standard-interludes": "podcasts/interlude"}
-MASS_INTERLUDES = (3, 4)                      # interlúdios por clipe exigidos pelo código (lower_cards à parte)
-MASS_PEDIDO = ("Total: EXATAMENTE 3 a 4 INTERLÚDIOS (obrigatório; lower_cards são à parte). NÃO peça tipos novos (`novos_tipos`: []): use SÓ o catálogo acima, incluindo "
-               "stat-counter (idade/valor), quote-torn (citação literal), photo-collage (foto em meio-tom), headline-stack (lista de frases) e timeline-ruler (régua de tempo) onde fizerem sentido. "
-               "Texto de tela em inglês, só fala literal/fatos do roteiro.")
+# ---------------------------------------------------------------- rodada em massa: standard + post por clipe
+MASS_RECIPES = {"standard": "podcasts/interlude/plain"}
 
 
 def pick_spec(c: Campaign, cid: str) -> Path:
@@ -593,9 +589,8 @@ def _wait_render(cid: str, log) -> None:
 
 
 def mass_one(c: Campaign, ctx, client, catalog, cid: str, a, run: Path, log=print) -> dict:
-    """standard (nova versão) -> interlúdios (plano swarm só com catálogo) -> standard-interludes (nova versão) -> post.md (uma vez) -> clip-score + sheet. Retomável: estado em run/mass/<cid>.json."""
+    """standard (nova versão) -> post.md (uma vez) -> clip-score + sheet. Retomável: estado em run/mass/<cid>.json."""
     import shutil
-    from .agentes import interlude_designer as ID
     from . import postpack
     mdir = run / "mass"
     mdir.mkdir(exist_ok=True)
@@ -603,7 +598,7 @@ def mass_one(c: Campaign, ctx, client, catalog, cid: str, a, run: Path, log=prin
     st = read_json(stf) if stf.exists() else {}
     r0, prev = client.budget.session, st.get("requisicoes", 0)
     spec = pick_spec(c, cid)
-    res = {"clip": cid, "label": cid, "spec": spec.name, "recipe": a.recipes, "status": "?", "motivos": [], "saidas": {k: st.get("saidas", {}).get(k, {}) for k in ("standard", "standard-interludes")}}
+    res = {"clip": cid, "label": cid, "spec": spec.name, "recipe": a.recipes, "status": "?", "motivos": [], "saidas": {k: st.get("saidas", {}).get(k, {}) for k in ("standard",)}}
     sd = res["saidas"]
 
     def save():
@@ -636,52 +631,6 @@ def mass_one(c: Campaign, ctx, client, catalog, cid: str, a, run: Path, log=prin
                 else:
                     res["motivos"].append(f"standard: render falhou: {rd['falha'][-250:]}")
             save()
-    # ---- 2) interlúdios
-    if "standard-interludes" in want:
-        o = sd["standard-interludes"]
-        if o.get("mp4") and Path(o["mp4"]).exists():
-            log(f"  [{cid}] standard-interludes já feito: {Path(o['mp4']).name}")
-        else:
-            v = o.get("versao") or next_letter(c, cid, "standard-interludes")
-            o["versao"] = v
-            name = f"clip-i-{v}"
-            try:
-                if sd["standard"].get("erros"):               # mesmo roteiro/vídeo-base: os ERROS do pré-voo valem para os interlúdios (poupa requisições)
-                    o["status"] = "reprovado_no_preflight"
-                    o["erros"] = sd["standard"]["erros"]
-                    res["motivos"].append("interlúdios: não planejados (mesmo roteiro reprovado no pré-voo do standard)")
-                elif not o.get("plano_ok"):
-                    ID.PEDIDO_EXTRA, ID.MAX_INTERLUDES = MASS_PEDIDO, MASS_INTERLUDES
-                    doc = ID.run_clip(ctx, cid, candidates=a.candidates, new_types=0, run_dir=run, log=log, draft_path=spec, out_name=name)
-                    shutil.copyfile(run / "interludes_swarm.json", mdir / f"{cid}_interludes.json")
-                    m = doc["montagem"]
-                    itens = m["itens"]
-                    o.update(spec=m["spec"], plano_ok=bool(m["ok"]), tipos=[i["tipo"].split("@")[0] for i in itens], n_interludios=len(itens), cards=len(m.get("cards") or []),
-                             erros=(m["preflight"] or {}).get("erros", []), avisos=(m["preflight"] or {}).get("avisos", []), removidos=m.get("removidos", []), requisicoes_plano=doc["requisicoes_total"])
-                if o.get("status") == "reprovado_no_preflight" and not o.get("plano_ok") and sd["standard"].get("erros"):
-                    pass
-                elif not o.get("plano_ok"):
-                    o["status"] = "reprovado_no_preflight"
-                    res["motivos"] += [f"interlúdios: {e}" for e in (o.get("erros") or ["plano não passou na validação"])[:4]]
-                elif not MASS_INTERLUDES[0] <= o["n_interludios"] <= MASS_INTERLUDES[1]:
-                    o["status"] = "fora_da_faixa"
-                    res["motivos"].append(f"interlúdios: {o['n_interludios']} interlúdio(s) (exijo {MASS_INTERLUDES[0]}-{MASS_INTERLUDES[1]})")
-                else:
-                    _wait_render(cid, log)
-                    rd = render(c, Path(o["spec"]), MASS_RECIPES["standard-interludes"], v, cid)
-                    o["status"] = "renderizado" if rd["ok"] else "falhou_no_render"
-                    if rd["ok"]:
-                        o["mp4"], o["wall_s"] = rd["mp4"], rd["wall_s"]
-                        o["score"] = score(c, cid, rd["rn"])
-                    else:
-                        res["motivos"].append(f"interlúdios: render falhou: {rd['falha'][-250:]}")
-            except SystemExit as e:
-                o["status"] = "falhou"
-                res["motivos"].append(f"interlúdios: SystemExit {str(e)[:250]}")
-            except Exception as e:
-                o["status"] = "falhou"
-                res["motivos"].append(f"interlúdios: {type(e).__name__}: {str(e)[:250]}")
-            save()
     # ---- 3) post.md (uma vez por clipe)
     from core.cliplayout import clip_dir, artifact, parse_clip_ref
     try:
@@ -695,15 +644,13 @@ def mass_one(c: Campaign, ctx, client, catalog, cid: str, a, run: Path, log=prin
             res["post"] = {"md": str(pm), "ja_existia": True}
         elif a.post and any(x.get("mp4") for x in sd.values()):
             try:
-                io = sd["standard-interludes"]
-                sname = Path(io["spec"]).stem if io.get("mp4") and io.get("spec") else spec.stem
-                pk = postpack.run(c, cid, sname, False, client, catalog, run, "episodio", log)
+                pk = postpack.run(c, cid, spec.stem, False, client, catalog, run, "episodio", log)
                 res["post"] = {"md": pk["md"], "requisicoes": pk["requisicoes_nesta_execucao"]}
             except BaseException as e:
                 res["post"] = {"falhou": f"{type(e).__name__}: {str(e)[:250]}"}
                 res["motivos"].append(f"post: {res['post']['falhou']}")
     # ---- 4) sheet 5x2
-    mp4 = sd["standard-interludes"].get("mp4") or sd["standard"].get("mp4")
+    mp4 = sd["standard"].get("mp4")
     if mp4 and Path(mp4).exists():
         sh = run / "sheets" / f"{cid}.jpg"
         res["sheet"] = str(sh) if contact_sheet(Path(mp4), sh) else None
@@ -721,12 +668,12 @@ def write_mass_result(run: Path, results: list[dict]) -> Path:
         doc["clips"][r["clip"]] = {**r, "atualizado": datetime.now().isoformat(timespec="seconds")}
     write_json(f, doc, indent=1)
     L = [f"# RESULTADO da rodada em massa ({run.name})", "", f"atualizado em {datetime.now().isoformat(timespec='seconds')}. Nada aqui foi assistido por humano: assista (sheets em `{run / 'sheets'}`) antes de postar.", "",
-         "| clipe | spec | standard | interlúdios | n | tipos | dur s | LUFS | buraco visual s | req |", "|---|---|---|---|---|---|---|---|---|---|"]
+         "| clipe | spec | standard | dur s | LUFS | buraco visual s | req |", "|---|---|---|---|---|---|---|"]
     nm = lambda x: (Path(x["mp4"]).name if x.get("mp4") else f"- ({x.get('status', 'não feito')})")      # noqa: E731
     for cid, r in sorted(doc["clips"].items()):
-        s, i = r.get("saidas", {}).get("standard", {}), r.get("saidas", {}).get("standard-interludes", {})
-        sc = (i.get("score") or s.get("score") or {})
-        L.append(f"| {cid} | {r.get('spec', '-')} | {nm(s)} | {nm(i)} | {i.get('n_interludios', '-')} | {', '.join(i.get('tipos', [])) or '-'} | {sc.get('dur_s', '-')} | {sc.get('lufs', '-')} | {sc.get('gap_visual_max_s', '-')} | {r.get('requisicoes', '-')} |")
+        s = r.get("saidas", {}).get("standard", {})
+        sc = s.get("score") or {}
+        L.append(f"| {cid} | {r.get('spec', '-')} | {nm(s)} | {sc.get('dur_s', '-')} | {sc.get('lufs', '-')} | {sc.get('gap_visual_max_s', '-')} | {r.get('requisicoes', '-')} |")
     tot = sum(r.get("requisicoes", 0) for r in doc["clips"].values())
     L += ["", f"Requisições (soma dos clipes desta rodada): {tot}", ""]
     for cid, r in sorted(doc["clips"].items()):
@@ -739,8 +686,6 @@ def write_mass_result(run: Path, results: list[dict]) -> Path:
             sc = x.get("score") or {}
             if sc.get("ok"):
                 L.append(f"    - clip-score: {sc['dur_s']} s, {sc['wpm']} wpm, {sc['lufs']} LUFS, buraco visual máx. {sc['gap_visual_max_s']} s | fora da meta: {sc['fora_da_meta'] or 'nada'}")
-            if x.get("tipos"):
-                L.append(f"    - interlúdios ({x['n_interludios']}): {', '.join(x['tipos'])} + {x.get('cards', 0)} lower-card(s) | requisições do plano {x.get('requisicoes_plano', '-')}")
         for m in r.get("motivos", []):
             L.append(f"- motivo: {m}")
         if r.get("post"):

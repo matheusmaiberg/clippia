@@ -6,6 +6,8 @@ source: docs/planejamento/05_interludios/interludios-swarm-C24.md
 ---
 # Interlúdios do C24 criados pelo swarm (tipos novos de animação, 2026-12-01)
 
+> HISTÓRICO: o comando `swarm interludes`, o agente `interlude_designer` e as capacidades `interlude_plan/design/critic` foram REMOVIDOS em 2026-12-10 (PRD swarm-simplificacao rev. 5). Este registro descreve o que existiu.
+
 Comando: `py -3.12 -I -X utf8 app/run.py swarm-interludes --campaign shannon-briggs --clip C24 --candidates 2 --new-types 3 [--render]`. Registro completo por chamada: `Campanhas/podcast/double-coverage/campanhas/shannon-briggs/runs/20261130-234201_swarm/interludes_swarm.json`. Status: LAB (regra 11 da Reach; ninguém assistiu ao clipe).
 
 ## Arquitetura entregue

@@ -19,7 +19,6 @@ Frontmatter simples no topo (`---` / `id`, `version`, `task`, `inputs` separados
 | `broll_plan_v1` | `broll_plan` | `swarm make --ids` | o que mostrar e o que buscar em cada ponto de B-roll (os tempos vêm do código); 1 chamada por clipe |
 | `creator_v3` | `creator` | `swarm post` | pacote de postagem: 3 títulos, `caption_short`, `youtube_description`, `keywords`, `hashtags`, `cta_question`; modo só postagem; validado por `agentes/seo.py` |
 | `visual_planner_v1` | `visual_plan` | `swarm visual-plan` | plano `visual_plan/1` da receita `advanced-papel`; vocabulário do motor e exemplos entram pela mensagem do usuário |
-| `interlude_planner_v1`, `interlude_designer_v1`, `interlude_critic_v1` | `interlude_plan`, `interlude_design`, `interlude_critic` | `swarm interludes` | planejador, designer (template `interlude-template/1`) e crítica de visão dos interlúdios com tipos novos |
 | `visual_check_v1` | `vision_check` | `swarm visual`, `swarm make --visual` | ~10 quadros JPEG de um clipe renderizado a um modelo com visão |
 | `fx_selector_v1` | (cliente direto) | `clippia swarm-fx` (camada de intenção de efeitos) | escolhe efeitos por clipe |
 | `dur_rule_v2` | (trecho compartilhado) | `prompt_store` | regra de duração única (`{DUR_RULE}`) |

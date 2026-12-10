@@ -27,6 +27,6 @@ options:
   --version VERSION     letra da versão do MP4 (padrão: a com --ids; s com --clips)
   --candidates CANDIDATES
   --session-limit SESSION_LIMIT
-  --recipes RECIPES     rodada em massa (use com --clips e --render): standard,standard-interludes -> MP4s
-                        novos + post.md + sheet
+  --recipes RECIPES     rodada em massa (use com --clips e --render): standard -> MP4s novos + post.md +
+                        sheet
   --post                gera post.md se não existir

@@ -5,7 +5,7 @@
 - `docs/planejamento/05_interludios/tipos/*.md` — 5 arquivos, um por tipo (formato estável: contrato + params + exemplo + pré-voo)
 - `app/factories/motion/catalog/` — código do catálogo (motion/elements.py, catalog/_papel.py)
 - `app/factories/edit/recipes/podcasts/standard-interludes/recipe.json` — receita que consome interlúdios
-- `cortes/C##/_fontes/clip-*.json` — spec do clipe (para `interlude_planner_v1.md` gerar itens `interludes/1`)
+- `cortes/C##/_fontes/clip-*.json` — spec do clipe
 
 ## Processo
 1. **Catálogo como shelf index**: `catalogo.md` lista 5 tipos com links relativos para `tipos/*.md`
@@ -18,8 +18,8 @@
    - `recipe.json` referencia tipo via `interludes` array
    - `interludes.prepare_assets` assa sprite (`motion/sprite.py`)
    - `render.make_interludes` recebe vídeo origem; `cache_key` inclui bytes do sprite e fontes
-4. **Planejador do swarm**: `interlude_designer.catalog_doc` gera documentação do catálogo a partir do `META` (`descricao`, `dur_s`, `params_doc`). Tipo novo aparece sozinho.
-5. **Prompt do swarm**: `interlude_planner_v1.md` só aponta para catálogo gerado (não hardcodeia tipos)
+4. **Planejador do swarm**: REMOVIDO em 2026-12-10 (`interlude_designer` e as capacidades `interlude_plan/design/critic`).
+5. **Prompts do swarm**: `interlude_*_v1.md` removidos junto.
 6. **Pré-voo por tipo** (códigos que o código confere):
    - Texto tela: A-Z/0-9/pontuação (`rotulo_nao_ingles`), sem marca/IA/japonês (`compliance.text_findings`), limites tamanho (`texto_longo`), faixas (`interludio_param`)
    - `quote-torn`: sem `quote_say` → `quote_sem_fala`; `quote_say` fora da fala ou diferente de `quote` → `quote_nao_literal`
