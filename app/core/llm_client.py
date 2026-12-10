@@ -264,9 +264,25 @@ class LLMClient:
         raise LLMHTTPError(0, last)
 
     # --- API ------------------------------------------------------------------------------------------------------------
-    def complete(self, *, model: str, prompt_id: str, prompt_sha1: str, system: str, user: str, params: dict | None = None,
-                 expect_json: bool = True, validate: Callable[[object], str | None] | None = None, use_cache: bool = True,
-                 images: list[bytes] | None = None) -> LLMResult:
+    def complete(self, *, tentativa: int = 1, **kw) -> LLMResult:
+        """Uma chamada (cache ou rede) com UM evento `llm_call` no logger central (também nas threads: ver `core.log.submit`): modelo, prompt, tokens separados,
+        latência, cache, nº da tentativa na cadeia de modelos e, na falha, erro/timeout. `tentativa` = posição do modelo na cadeia (1 = primeiro)."""
+        t0 = time.perf_counter()
+        model, prompt_id = kw.get("model", ""), kw.get("prompt_id", "")
+        try:
+            res = self._complete(**kw)
+        except BaseException as e:
+            msg = mask(f"{type(e).__name__}: {e}", self._key)
+            clog.llm_call(model=model, prompt_id=prompt_id, latency_s=time.perf_counter() - t0, tentativa=tentativa, erro=msg,
+                          timeout=isinstance(e, TimeoutError) or "timed out" in msg.lower() or "timeout" in msg.lower())
+            raise
+        clog.llm_call(model=res.model or model, prompt_id=prompt_id, latency_s=time.perf_counter() - t0, cache_hit=res.cached, tentativa=tentativa,
+                      usage=res.usage, requisicoes=res.requests_rede)
+        return res
+
+    def _complete(self, *, model: str, prompt_id: str, prompt_sha1: str, system: str, user: str, params: dict | None = None,
+                  expect_json: bool = True, validate: Callable[[object], str | None] | None = None, use_cache: bool = True,
+                  images: list[bytes] | None = None) -> LLMResult:
         entry = self.require_free(model)                                     # 1. antes de qualquer rede
         params = dict(params or {})
         k = llm_cache.key(model, prompt_id, prompt_sha1, system + "\n\n" + user, {"expect_json": expect_json, **params})
@@ -359,9 +375,9 @@ class LLMClient:
         Não troca de modelo para erro que vale para todos (chave inválida 401/403, orçamento estourado). Sem segunda passada: falhou na cadeia = erro.
         -> (resultado, trilha [{model, ok, erro, fallback}])."""
         trail: list[dict] = []
-        for m in models[:MAX_CHAIN]:
+        for tentativa, m in enumerate(models[:MAX_CHAIN], 1):
             try:
-                res = self.complete(model=m, **kw)
+                res = self.complete(model=m, tentativa=tentativa, **kw)
                 trail.append({"model": m, "ok": True, "cache": res.cached, "requisicoes": res.requests_rede, "fallback": False,
                               "cache_origin": res.cache_origin, "cache_latency_s": res.cache_latency_s})
                 return res, trail

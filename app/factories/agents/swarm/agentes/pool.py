@@ -469,7 +469,7 @@ def run(ctx: Ctx) -> dict:
     novos: list[dict] = []
     if pedidos:
         with ThreadPoolExecutor(max_workers=dimensionamento.of(ctx.params)["concorrencia"]) as ex:
-            futs = [ex.submit(_ask_gap, ctx, g, a, b, texto, mp, stories, words, names) for g, a, b, texto in pedidos]
+            futs = [clog.submit(ex, _ask_gap, ctx, g, a, b, texto, mp, stories, words, names) for g, a, b, texto in pedidos]
             respostas = [f.result() for f in futs]
         for (g, a, b, _t), (moments, erro) in zip(pedidos, respostas):
             if erro:

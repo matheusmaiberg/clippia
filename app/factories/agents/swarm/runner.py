@@ -374,7 +374,8 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
             ctx = Ctx(c, idx, ures.key, episode, client, catalog, routing, dict(params),
                       inputs={k: v["data"] for k, v in ups.items()}, run_dir=run)
             s0, t0 = client.budget.session, time.perf_counter()
-            data = mod.run(ctx)
+            with clog.fase(pid):
+                data = mod.run(ctx)
             spent = client.budget.session - s0
             phase_duration = time.perf_counter() - t0
             ex = exec_summary(ctx.calls, spent, phase_duration)

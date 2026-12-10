@@ -289,7 +289,7 @@ def run(ctx: Ctx) -> dict:
     wins = plan_windows(_chapters_seconds(idx, d["chapters"]), idx.units[-1].end, dim) or hint
     _check_budget(ctx, len(wins), f"{len(wins)} janelas de fichas")
     with ThreadPoolExecutor(max_workers=dim["concorrencia"]) as ex:
-        futs = [ex.submit(_ask_window, ctx, mapa, k, len(wins), w, t_min, excl) for k, w in enumerate(wins)]
+        futs = [clog.submit(ex, _ask_window, ctx, mapa, k, len(wins), w, t_min, excl) for k, w in enumerate(wins)]
         respostas = [f.result() for f in futs]
     raw_pairs: list[tuple[int, dict]] = []
     fichas_sem_ia: list[dict] = []

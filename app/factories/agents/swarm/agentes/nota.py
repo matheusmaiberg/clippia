@@ -153,7 +153,7 @@ def run(ctx: Ctx) -> dict:
         return {x["id"]: x for x in res.data["reviews"] if isinstance(x, dict) and x.get("id") in ids}, res.model, None
 
     with ThreadPoolExecutor(max_workers=dim["concorrencia"]) as ex:
-        resp = [f.result() for f in [ex.submit(lote, bi) for bi in range(len(batches))]]
+        resp = [f.result() for f in [clog.submit(ex, lote, bi) for bi in range(len(batches))]]
     reviews: dict[str, dict] = {}
     modelos: list[str] = []
     falhas: list[dict] = []
