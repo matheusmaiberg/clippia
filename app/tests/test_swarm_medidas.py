@@ -124,7 +124,7 @@ GOLDEN_LOOP = {
     "m782": "1s→57s misterio · SPOILER · vão longo · aninhado", "m174": "1s→21s pergunta · aninhado",
     "m783": "0s→6s pergunta · SPOILER · vão curto · final aberto", "m370": "17s→49s pergunta · SPOILER · abre tarde · aninhado",
     "m809": "10s→19s pergunta · SPOILER · abre tarde", "m426": "34s→41s conflito · abre tarde · vão curto",
-    "m389": "17s→29s numero · SPOILER · abre tarde", "m030": "8s→29s pergunta · abre tarde · aninhado",
+    "m800": "7s→19s numero · SPOILER · abre tarde", "m030": "8s→29s pergunta · abre tarde · aninhado",
     "m413": "6s→28s pergunta · abre tarde", "m660": "9s→33s pergunta · abre tarde · aninhado", "m701": "0s→? pergunta · sem fecho",
     "m129": "5s→32s pergunta · aninhado", "m522": "10s→18s conflito · abre tarde · vão curto", "m997": "0s→35s pergunta · aninhado",
     "m667": "0s→? pergunta · sem fecho", "m064": "12s→? pergunta · abre tarde · sem fecho", "m699": "12s→? promessa · abre tarde · sem fecho",
