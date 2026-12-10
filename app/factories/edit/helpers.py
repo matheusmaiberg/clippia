@@ -50,6 +50,22 @@ def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md:
     return {**spec, "broll": plano["items"]}, plano["achados"]
 
 
+def _ids_referentes(refs: list[str], registro: dict[str, dict], policy=None) -> list[str] | None:
+    """Nomes da ficha do momento (`spec.referents[].refers_to`) -> ids de pessoa do registro (o próprio id vale; `convidado` se for o nome do convidado).
+    Sem `referents` (ou nenhum reconhecido) devolve None: o pré-voo roda como antes."""
+    from factories.edit import people
+    from factories.edit.scorecard import guest_names
+    gnames, out = guest_names(policy), set()
+    for r in refs:
+        toks = set(people.tok(r))
+        for pid, p in registro.items():
+            if r == pid or any(toks and (toks <= set(people.tok(n)) or set(people.tok(n)) <= toks) for n in p["nomes"] if people.tok(n)):
+                out.add(pid)
+        if any(g in " ".join(people.tok(r)) for g in gnames):
+            out.add("convidado")
+    return sorted(out) or None
+
+
 def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir: Path, a, *, policy=None, broll_md: Path | None = None) -> None:
     """Pré-voo: roteiro como espectador frio + achados determinísticos. ERRO bloqueia, a menos que --ignore-preflight.
     `broll_md`: plano de B-roll da versão (`_fontes/<v>/broll.md`), lido em memória quando o clip.json não traz `broll`."""
@@ -82,7 +98,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     convidado = gatilhos.pessoas[0]["nome"] if (gatilhos and gatilhos.pessoas) else ""
     reg_efetiva, _ = people.registro_efetivo(c)             # a MESMA fonte que o render usa para fotos/pops
 
-    fs = preflight.findings(script, (early if cs else screen_txt)[:4], reg_efetiva, policy=policy)
+    fs = preflight.findings(script, (early if cs else screen_txt)[:4], reg_efetiva, policy=policy, moment_referents=_ids_referentes(refs, reg_efetiva, policy))
     fs += [{"nivel": "AVISO", "codigo": "card_duracao", "t": 0.0, "msg": w} for w in cw]
     from . import validar
     fs += [{"nivel": f["nivel"], "codigo": f["codigo"], "t": 0.0, "msg": f["msg"]}

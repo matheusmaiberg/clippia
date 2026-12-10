@@ -377,6 +377,26 @@ def _estado_ids(run: Path, ep: str, mid: str) -> Path:
     return d / f"{ep}__{mid}.json"
 
 
+def referentes_do_momento(c: Campaign, ep: str, run: Path, spec: dict) -> list[dict]:
+    """`referents` das fichas do `episode_map` que cruzam o corte: [{pronoun, refers_to}] (nomes; o pré-voo os mapeia para ids de pessoa). Sem mapa/ficha: []."""
+    emap = load_episode_map(c, run)
+    if not emap or not emap.get("stories"):
+        return []
+    from core.units_index import units_for
+    _, idx = units_for(c, ep)
+    segs = [tuple(s) for s in spec.get("segments_origem") or spec["segments"]]
+    out: list[dict] = []
+    for s in emap["stories"]:
+        a, b = idx.units[idx.pos[s["u_start"]]].start, idx.units[idx.pos[s["u_end"]]].end
+        if not any(a < y and x < b for x, y in segs):
+            continue
+        for r in s.get("referents") or []:
+            ref = {"pronoun": r.get("pronoun", ""), "refers_to": r.get("refers_to", "")}
+            if ref["refers_to"] not in ("", "?") and ref not in out:
+                out.append(ref)
+    return out
+
+
 def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflight_fn=None, render_fn=None, score_fn=None, spec_fn=None, indice=None, log=print) -> list[dict]:
     """`swarm make --ids`: por momento, clip.json `simple-plus` por código + `broll.md` + pré-voo (+ render e clip-score só sem ERRO). Um clipe nunca derruba os outros.
     `ctx_for(ep, run)` devolve o Ctx do episódio (só é chamado quando o plano precisa da IA). Injetáveis (testes sem subprocesso/rede): `preflight_fn(c, spec, recipe)`, `render_fn(c, spec, recipe, versao, cid)`, `score_fn(c, cid, rn)`, `spec_fn(c, ns, momento)`, `indice` (biblioteca)."""
@@ -415,6 +435,8 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
                 words = RS.load_words(c, spec.get("episode", ep))
             else:
                 spec, recipe, words, warns = spec_fn(c, ns, momento=m)
+                if refs := referentes_do_momento(c, ep, run, spec):
+                    spec["referents"] = refs                       # ficha do episode_map: o pré-voo desambigua pronomes por ela
                 spec_p.parent.mkdir(parents=True, exist_ok=True)
                 write_json(spec_p, spec, indent=1)
                 res["motivos"] += [f"aviso: {w}" for w in warns[:4]]

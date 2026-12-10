@@ -381,7 +381,13 @@
   "snap_report": {},
   "people_warnings": {},
   "split_auto_warnings": {},
-  "tracking": {}
+  "tracking": {},
+  "referents": {
+   "type": "array",
+   "items": {
+    "type": "object"
+   }
+  }
  },
  "required": [
   "schema",
