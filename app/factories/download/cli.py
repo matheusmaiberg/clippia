@@ -15,8 +15,7 @@ def cmd_download_asset(a) -> None:
     from core.paths import Campaign
     from .asset import download_asset
     r = download_asset(Campaign.find(a.campaign), a.clip, a.url, a.start, a.dur, a.note)
-    print(f"asset baixado: {r['arquivo']} ({r['dur_s']} s)
-  referência no clip.json (broll[].file): {r['asset_id']}")
+    print(f"asset baixado: {r['arquivo']} ({r['dur_s']} s)\n  referência no clip.json (broll[].file): {r['asset_id']}")
     print(f"  folha de quadros: {r['sheet']}\n  sidecar: {r['sidecar']}")
     print("  PRÓXIMO PASSO (IA): ler a folha de quadros e preencher no sidecar visual.logos (lista; [] se não há logo), visual.tags, visual.acao, "
           "defaults.ia_gerado (false/true) e visual.lido_por; depois usar no clip.json em `broll` com file = \"asset:<sha12>\" (os 12 primeiros chars do sha1 do manifesto assets/<ep>/_manifest/manifesto.json; caminho absoluto também vale), src_start, start, end <= 2 s.")
