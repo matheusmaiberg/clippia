@@ -17,7 +17,8 @@ Marcas: **[muda comportamento]** altera saída/validação existente. Nenhuma fa
 | 6 | F5 referentes ao pré-voo | F4 | F6 |
 | 7 | F6 teste ponta a ponta do `make` + B-roll | F4 | F5 |
 | 8 | F7 guarda de orçamento por fase | F1 | — |
-| 9 | F8 docs | tudo | — |
+| 9 | F9 orquestrador `workflow` | F4, F6 | F7 |
+| 10 | F8 docs | tudo | — |
 
 Ordem: primeiro o que reduz risco hoje (F1 colisão, F2 aviso falso), sem tocar fronteiras; F4 só depois de F3 porque `montar.py` e `make.py` compartilham a resolução de momento. Refatoração grande (dividir `make.py`, `context`) fica **fora**.
 
@@ -76,6 +77,13 @@ Arquivos: `app/tests/test_swarm_orcamento.py`.
 Rollback: remover o teste.
 Gate: G7.
 
+## F9 — Orquestrador `clippia workflow` · M · Sonnet · [muda comportamento: `--help`]
+Entregáveis: `app/factories/workflow/{factory.json,cli.py,fases.json}` conforme PRD §5.7; `workflow status|run|phase|make`; ocultar da ajuda (SUPPRESS) todos os comandos que o `workflow` cobre, mantendo-os registrados; `fases.json` cobre as fases 1-12 do mapa (§1.1) e marca como `manual` as de decisão humana.
+Arquivos: `app/factories/workflow/*` (novos), `app/cli/main.py` (só a lista de visíveis), `app/tests/test_workflow.py`, `app/tests/test_cli_registry.py` se precisar.
+Testes: com subprocesso falso (injetável): `status` numa campanha fixture lista pronto/falta/manual e o próximo comando; `run --until moments` chama as fases na ordem e para na manual; fase com falha para o laço; nenhum import de outra factory (guarda de arquitetura); `--help` não lista os ocultos mas `clippia swarm --help`/`clippia clip --help` ainda funcionam; `test_swarm_contrato_comandos.py` verde.
+Rollback: `git revert` (comandos antigos nunca saíram).
+Gate: G9.
+
 ## F8 — Docs · P · Sonnet
 Entregáveis: `app/ARCHITECTURE.md` (seção Princípios: regra de nome P2 e porta `api.py`), regerar `architecture.indice.md` (`python -I docs/planejamento/_tools/indice_check.py`), uma tabela "fontes de config" (A6) no `ARCHITECTURE.md`.
 Gate: G8.
@@ -94,6 +102,7 @@ Gate: G8.
 | F5 | P | Sonnet | não | sim | G5 |
 | F6 | M | Sonnet | não | não | G6 |
 | F7 | P | Sonnet | não | não | G7 |
+| F9 | M | Sonnet | não | sim (`--help`) | G9 |
 | F8 | P | Sonnet | não | não | G8 |
 
-Fora do plano, de propósito: dividir `make.py`; gerador de `cameras.json`; unificar config ou formatos de B-roll; factory `context`; correção automática de texto de tela; qualquer migração de runs antigos.
+Fora do plano, de propósito: dividir `make.py`; gerador de `cameras.json` (decisão Q5: integrar ao `montar_spec`); apagar comandos antigos (Q6: só esconder); render/postagem automáticos; unificar config ou formatos de B-roll; factory `context`; correção automática de texto de tela; qualquer migração de runs antigos.

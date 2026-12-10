@@ -82,6 +82,19 @@ Cada gate é objetivo. Uma fase só fecha com todos os itens em PASSA. Comandos:
 | G7.1 | Toda fase com `capability` conta | teste com `session-limit` 1 | `BudgetExceeded`, não resultado vazio |
 | G7.2 | Contador de falha de rede | teste | falha de rede não consome (comportamento atual preservado) |
 
+## G9 — orquestrador
+
+| ID | Critério | Como medir | Passa se |
+|---|---|---|---|
+| G9.1 | Status honesto | `workflow status` em campanha fixture | lista cada fase como pronta/falta/manual e imprime o próximo comando exato |
+| G9.2 | Para onde deve | `workflow run` | chama as fases não manuais em ordem e para na primeira `manual` ou falha, com o comando que falta |
+| G9.3 | Nunca contorna o humano | teste | `clip-review`, `gatilhos-approve` e render sem `--render` **nunca** são executados pelo `workflow` |
+| G9.4 | Sem acoplamento | `test_arquitetura` | `factories/workflow` não importa outra factory (só chama `clippia` por subprocesso) |
+| G9.5 | Ajuda enxuta | `clippia --help` | não lista os comandos cobertos; `clippia <comando-antigo> --help` ainda funciona |
+| G9.6 | Contrato congelado | `test_swarm_contrato_comandos.py` | passa |
+| G9.7 | Tamanho | `wc -l` de `cli.py` | ≤ 150 linhas; sem classes novas |
+| G9.8 | Sem escrita nova de caminho | revisão | nenhum caminho fora de `settings/*.yaml`; nenhuma flag de caminho |
+
 ## G8 — docs
 
 | ID | Critério | Como medir | Passa se |

@@ -90,6 +90,8 @@ Cada fase "possui" um nome de arquivo ou uma regra por convenção, e **nada fal
 5. **Câmera:** sem `cameras.json` e sem `webcam_roi`, `montar_spec` não depende do arquivo (janela = rosto detectado ou `default_cx`; nomes do roteiro = pessoas do `episode_map` quando o momento as tem). `camera.plan` só avisa se a receita não tem `tracking.enabled` nem `webcam_roi`; o `preflight.md` ganha seção final `Não verificado:` com cada checagem pulada e o motivo (`logo`, `narrador`, `janelas de câmera`).
 6. **Referentes:** `make` grava `referents` (ids de pessoa da ficha, do `episode_map`) no clip.json; `helpers.findings` passa `moment_referents`. O ERRO continua bloqueando; muda só a precisão.
 
+7. **Orquestrador `clippia workflow` (decisão Q6).** Factory `factories/workflow/` com `factory.json`, `cli.py` (~120 linhas [E]) e `fases.json` (**dado**, não código): por fase, `comando` (argv do `clippia` existente), `precisa` (artefatos), `gera` (artefatos), `manual` (bool + motivo). Subcomandos: `workflow status` (o que está pronto, o que falta, o que espera o usuário, próximo comando exato), `workflow run [--until FASE]` (executa em ordem as fases não prontas e não manuais, parando na primeira manual ou falha), `workflow phase <nome>` (roda uma fase), `workflow make --ids ...` (chama `swarm make`). Regras: (a) chama os comandos **por subprocesso `clippia <cmd>`**, nunca importa outra factory (P3); (b) "pronta" = artefato existe e é mais novo que a entrada, decidido pelo `status` já existente quando possível; (c) fases `manual` (`clip-review`, `gatilhos-approve`, escolha de ids, OK de rascunho de IA, postagem) só imprimem o comando; (d) nenhum caminho novo, nenhuma flag de caminho; (e) os comandos antigos continuam registrados e funcionando; somem do `--help` via `help=argparse.SUPPRESS` (`cli/main.py` já usa isso no nível superior); (f) `--episode` obrigatório com 2+ lives (regra existente); (g) log único do `workflow` com o comando executado e o resultado. Não é motor de fases genérico: é uma tabela e um laço.
+
 ## 6. Remover ou fundir ([E])
 
 | Item | Linhas |
@@ -100,9 +102,10 @@ Cada fase "possui" um nome de arquivo ou uma regra por convenção, e **nada fal
 | 14 imports internos → 1 `api.py` | −14, +35 |
 | aviso falso de câmera | −1, +6 |
 | `moment_referents` conectado | +6 |
-| **Saldo** | **≈ +20 linhas de código; ≈ +120 de teste** |
+| `factories/workflow/` (cli + `fases.json`) e ocultar comandos antigos | +130 (cli ~120, ocultar ~10) |
+| **Saldo** | **≈ +150 linhas de código; ≈ +200 de teste** |
 
-Franqueza: este PRD **não** reduz código (O6 não fecha); reduz risco. Se O6 for exigência dura, corte F5 e F6 e o saldo fica ≈ −10.
+Franqueza: este PRD **não** reduz código (O6 não fecha); reduz risco. O orquestrador (F9) é a maior parcela; o ganho dele é menos comandos na ajuda e um único ponto de entrada.
 
 ## 7. Compatibilidade
 
@@ -128,6 +131,7 @@ Franqueza: este PRD **não** reduz código (O6 não fecha); reduz risco. Se O6 f
 | Q2 | `pronome_sem_referente` e o swarm | **Só passar os referentes** ao pré-voo; o ERRO continua; nada reescreve texto. |
 | Q3 | `make.py` continua fundido? | Sim (padrão assumido: não dividir agora). |
 | Q4 | Escopo | **Tudo, F0-F8.** O saldo de código não fecha em zero (§6); aceito. |
+| Q6 | Orquestrador `clippia workflow` | **Sim.** Comandos antigos **escondidos da ajuda, não apagados**. Vai sozinho até `documentos/moments.md`; daí em diante só com `workflow make --ids` (montar + B-roll + pré-voo; render só com `--render`). Passos humanos (`clip-review`, `gatilhos-approve`, OK de rascunho de IA, escolha de ids, postagem): o `workflow` **para e avisa** o comando que falta, nunca contorna. Ver §5.7 e F9. |
 | Q5 | Gerador de `cameras.json` | **Sem comando novo.** Integrar no fluxo existente: na geração do clipe (`montar_spec`, onde a detecção de rosto já roda), a janela de câmera sai do rosto/`default_cx` e vai para `clip.json.cameras[]`; nomes de falantes do roteiro vêm do `episode_map` quando não há `cameras.json`. O arquivo fica opcional (só logos/anúncios). Sem IA. Ver F2. |
 
 ## 10. Não verificado
