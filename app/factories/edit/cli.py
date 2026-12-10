@@ -19,7 +19,7 @@ from factories import stages  # noqa: F401  (registra o estágio units, usado po
 from factories.edit import migrate as MG
 from . import review as RV
 from .montar import montar_spec
-from .helpers import _preflight, _score_clip
+from .helpers import _preflight, _score_clip, achar_recipe
 
 
 def _validar_id(valor: str) -> str:
@@ -171,12 +171,14 @@ def cmd_clip_score(a) -> None:
     mp = PROJECT_ROOT / "docs" / "planejamento" / "03_estilo" / "metas.json"
     metas = {**read_json(mp), "_path": str(mp)}
     targets = []
+    from core.cliplayout import parse_clip_ref
+    alvo = parse_clip_ref(c.root, a.clip).folder if a.clip and not a.all else None          # aceita C20, 20, "020 m554"
     for cr in scan_clips(c.root):
-        if a.clip and cr.folder.name != a.clip and not a.all:
+        if alvo is not None and cr.folder != alvo:
             continue
         d = cr.folder
         for f in sorted(d.glob("*.mp4")):
-            if (d / metadados / f"{f.stem}.recipe.json").exists() and (not a.recipe or f.stem == a.recipe):
+            if achar_recipe(d / metadados, f.stem).exists() and (not a.recipe or f.stem == a.recipe):
                 targets.append((d, f.stem))
     if not targets:
         raise SystemExit("nenhum clipe encontrado (use --clip C## [--recipe split-video-a] ou --all)")

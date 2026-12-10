@@ -199,14 +199,24 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
                          + ("; a trava de B-roll só cai com --ignore-broll (decisão do usuário)" if trava else ""))
 
 
+def achar_recipe(fonts: Path, rn: str) -> Path:
+    """`<rn>.recipe.json` no layout legado (`_fontes/`) ou no novo (`_fontes/<v>/`, onde o `rn` do mp4 `simple-plus-a-a` vira `simple-plus-a`)."""
+    ver = rn.rsplit("-", 1)[-1] if re.search(r"-[a-z]$", rn) else ""
+    cands = [fonts / f"{rn}.recipe.json"]
+    if ver:
+        cands += [fonts / ver / f"{rn}.recipe.json"] + ([fonts / ver / f"{rn[:-len(ver) - 1]}.recipe.json"] if rn.endswith(f"-{ver}-{ver}") else [])
+    return next((x for x in cands if x.exists()), cands[0])
+
+
 def _score_clip(c: Campaign, clip_dir: Path, rn: str, metas: dict) -> dict:
     """Mede um clipe pronto (rn = nome do arquivo sem .mp4, ex.: split-video-a) e grava <metadados>/<rn>.score.json."""
     from factories.edit import people, render as RD, resolve as RS, scorecard
     from factories.edit.timeline import Timeline
     fonts = clip_dir / settings().naming.clipes["metadados"]
     ver = rn.rsplit("-", 1)[-1] if re.search(r"-[a-z]$", rn) else ""
-    spec_p = fonts / f"{rn}.clip.json" if (fonts / f"{rn}.clip.json").exists() else fonts / (f"clip-{ver}.json" if ver and (fonts / f"clip-{ver}.json").exists() else "clip.json")
-    spec, recipe = read_json(spec_p), read_json(fonts / f"{rn}.recipe.json")
+    cands = [fonts / f"{rn}.clip.json"] + ([fonts / ver / "clip.json", fonts / f"clip-{ver}.json"] if ver else []) + [fonts / "clip.json"]
+    spec_p = next((x for x in cands if x.exists()), cands[-1])
+    spec, recipe = read_json(spec_p), read_json(achar_recipe(fonts, rn))
     words = RS.load_words(c, spec.get("episode", "episodio"))
     tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
     ws = scorecard.played_words(words, tl)
@@ -223,6 +233,10 @@ def _score_clip(c: Campaign, clip_dir: Path, rn: str, metas: dict) -> dict:
         extra += [(x["start"], "foto") for x in RD.resolve_photos(spec, recipe, words, tl, c)[0]]
     if (fonts / f"{rn}.interludes.json").exists():                    # interlúdios de motion contam como evento visual (entrada de cada janela)
         extra += [(w["t0"], "interludio") for w in read_json(fonts / f"{rn}.interludes.json").get("janelas", [])]
+    if recipe.get("broll", {}).get("enabled"):                         # B-roll é evento visual; o plano mora em `_fontes/<v>/broll.md` (clip.json não traz `broll`)
+        md = fonts / ver / "broll.md" if ver else None
+        brs = RD.resolve_extras(spec, recipe, tl, c, clip_dir, md if md is not None and md.is_file() else None)[0]
+        extra += [(b["start"], "broll") for b in brs]
     if recipe.get("hook", {}).get("enabled") and spec.get("hook"):
         extra.append((recipe["hook"]["start_s"], "texto_tela"))
     ev = scorecard.visual_events(spec, tl, extra)
