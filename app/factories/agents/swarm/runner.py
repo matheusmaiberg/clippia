@@ -152,8 +152,11 @@ def find_run(c: Campaign, name: str | None = None, new: bool = False) -> Path:
     return existing
 
 
+ARQUIVO_FASE = {"moments": "moments_fase.json"}      # `moments.json` é o doc moments/1 (`_files` do agente moments_md, lido por clip/make): o wrapper da fase NÃO pode ocupar o mesmo caminho
+
+
 def _out(run: Path, pid: str) -> Path:
-    return run / f"{pid}.json"
+    return run / ARQUIVO_FASE.get(pid, f"{pid}.json")
 
 
 def read_phase(run: Path, pid: str) -> dict | None:
