@@ -118,6 +118,13 @@ def preflight(c: Campaign, spec: Path, recipe: str) -> dict:
             "falha": (p.stderr or p.stdout or "")[-500:] if p.returncode not in (0,) else ""}
 
 
+def achar_mp4(clip_folder: Path, cid: str, version: str, rn: str) -> Path:
+    """O render grava `<rn>-<versão>.mp4` (o `rn` já traz a versão: `simple-plus-a-a.mp4`); aceita também `<rn>.mp4`."""
+    from core.cliplayout import artifact
+    dobrado = artifact(clip_folder, cid, version, f"{rn}-{version}.mp4") if version else None
+    return dobrado if dobrado is not None and dobrado.exists() else artifact(clip_folder, cid, version, f"{rn}.mp4")
+
+
 def render(c: Campaign, spec: Path, recipe: str, version: str, cid: str) -> dict:
     t0 = time.perf_counter()
     p = app_cmd("render", "--campaign", c.name, "--spec", str(spec), "--recipe", recipe, "--version", version, timeout=5400)
@@ -129,9 +136,10 @@ def render(c: Campaign, spec: Path, recipe: str, version: str, cid: str) -> dict
         return {"ok": False, "falha": str(e)}
     clip_folder = clip_dir(c, cr.folder.name)
     rn = output_stem(recipe, version)
-    mp4 = artifact(clip_folder, cid, version, f"{rn}.mp4")
+    mp4 = achar_mp4(clip_folder, cid, version, rn)
     ok = p.returncode == 0 and mp4.exists()
-    return {"ok": ok, "rn": rn, "mp4": str(mp4) if ok else None, "md": str(artifact(clip_folder, cid, version, f"{rn}.md")) if ok and artifact(clip_folder, cid, version, f"{rn}.md").exists() else None,
+    md = mp4.with_suffix(".md")
+    return {"ok": ok, "rn": rn, "mp4": str(mp4) if ok else None, "md": str(md) if ok and md.exists() else None,
             "wall_s": round(time.perf_counter() - t0, 1), "falha": "" if ok else ((p.stderr or "") + (p.stdout or ""))[-600:]}
 
 

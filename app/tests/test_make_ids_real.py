@@ -122,3 +122,15 @@ class MakeIdsReal(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AcharMp4(unittest.TestCase):
+    def test_prefere_o_nome_dobrado_que_o_render_grava(self):
+        import tempfile
+        from pathlib import Path
+        from factories.agents.swarm import make
+        with tempfile.TemporaryDirectory() as d:
+            pasta = Path(d) / "020 m554"
+            pasta.mkdir()
+            (pasta / "simple-plus-a-a.mp4").write_bytes(b"x")
+            self.assertEqual(make.achar_mp4(pasta, "C20", "a", "simple-plus-a").name, "simple-plus-a-a.mp4")
