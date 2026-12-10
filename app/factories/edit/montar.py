@@ -26,18 +26,8 @@ def montar_spec(c, a, momento: dict | None = None):
         elif a.units:
             ranges = [r.split("-") for r in a.units.split(",")]          # "uA-uB,uC-uD": jump cut entre intervalos
         else:
-            if a.run:
-                m = next((m for m in read_json(c.runs / a.run / "moments.json")["moments"] if m["id"] == a.moment), None)
-                if m is None:
-                    raise SystemExit(f"momento {a.moment} não existe em {a.run}")
-            else:
-                # R9: id estável permite resolver o momento sem passar --run (run mais recente que o tem)
-                for rp in sorted(c.runs.glob("*/moments.json"), reverse=True):
-                    m = next((x for x in read_json(rp)["moments"] if x.get("id") == a.moment), None)
-                    if m is not None:
-                        break
-                if m is None:
-                    raise SystemExit(f"momento {a.moment} não existe em nenhum run; informe --run <nome>")
+            from core.moments_doc import resolver
+            _, m = resolver(c, a.moment, a.run)
             ranges = [[m["u_start"], m["u_end"]]]
         if m and m.get("parts"):          # momento MONTADO: partes na ordem de reprodução (cold open etc.)
             segs = RS.segments_from_parts(idx, words, m["parts"], recipe["cut_rules"])

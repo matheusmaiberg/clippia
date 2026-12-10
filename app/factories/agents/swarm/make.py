@@ -333,6 +333,7 @@ def localizar_momentos(c: Campaign, ids: list[str], episode: str = "", run: str 
     `--episode X` restringe a X (resolve ids repetidos entre episódios); `--episode all` olha todos e exige `ep:m003` se o id repetir;
     `ep:m003` fixa o episódio no próprio id. Id ausente ou ambíguo = erro (nada é escolhido em silêncio)."""
     from core.cliargs import DEFAULT_EPISODE
+    from core.moments_doc import ultimo_run_por_episodio
     from . import runner
     if run:
         runner.validate_run(run)
@@ -341,7 +342,7 @@ def localizar_momentos(c: Campaign, ids: list[str], episode: str = "", run: str 
             raise SystemExit(f"run {run!r} sem moments.json: rode `clippia swarm run` antes")
         runs = {str(read_json(d / "run.json").get("episode") or "") if (d / "run.json").is_file() else "": d}
     else:
-        runs = runner.latest_run_por_episodio(c)
+        runs = ultimo_run_por_episodio(c)
     ep_arg = (episode or "").strip()
     if ep_arg and ep_arg != "all":
         ep_ok = c.episode_id(ep_arg)

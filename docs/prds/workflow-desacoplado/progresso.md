@@ -27,3 +27,8 @@ Gates: G1.1 0 ocorrências de `ARQUIVO_FASE`; G1.2 e2e (`moments.json` = `moment
 
 `camera.plan(..., tracking=)`: sem `cameras.json` e sem `roi`, receita com `tracking.enabled` não avisa (montar passa o flag). `helpers.py`: o nome do falante sem `cameras.json` cai em `policy.falantes[0]`, depois `spec["referents"][0].refers_to`, depois `?`. `preflight.to_markdown(..., nao_verificado=)` imprime `## Não verificado:` (logo, narrador, janelas de câmera) só quando não há `cameras.json`. `montar` não grava `referents` no clip.json (campo desconhecido gera AVISO de schema; entra na F5).
 Gates: G2.1 `test_g21`; G2.2 `test_g22` (3 linhas); G2.3 `test_g23` (aviso mantido); G2.4 `test_g24` + testes de `camera_findings` com arquivo inalterados. `clippia test`: 1063 OK.
+
+## F3 — resolução única de momento (2026-12-10)
+
+`core/moments_doc.py::resolver(c, id, run=None) -> (run, momento)` (run indicado, senão o mais recente que contém o id; mensagens idênticas às antigas). `montar.py` usa `resolver`. `latest_run_por_episodio` saiu de `runner.py` e virou `core.moments_doc.ultimo_run_por_episodio` (usado por `make.localizar_momentos` e `moments_md.regerar`; a lógica por episódio/`ep:id` do make continua no make). O 3º uso do plano (runner:117-130) era essa função, não uma busca por id.
+Gates: G3.1 `glob("*/moments.json")` só em `moments_doc.py` e `moments/cli.py`; G3.2 `test_moments_doc` + `Localizar` (mensagens do make) passam; G3.3 `test_arquitetura` passa. `clippia test`: 1069 OK. `graphify update .` exit 0.

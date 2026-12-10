@@ -114,21 +114,6 @@ def latest_run(c: Campaign) -> Path | None:
     return ex[-1] if ex else None
 
 
-def latest_run_por_episodio(c: Campaign) -> dict[str, Path]:
-    """Último run COM `moments.json` de cada episódio (lê `run.json`); runs sem episódio gravado são ignorados."""
-    out: dict[str, Path] = {}
-    for d in sorted(c.runs.glob("*_swarm")) if c.runs.exists() else []:
-        if not (d / "moments.json").is_file() or not (d / "run.json").is_file():
-            continue
-        try:
-            ep = str(read_json(d / "run.json").get("episode") or "")
-        except Exception:
-            continue
-        if ep:
-            out[ep] = d                                     # ordem crescente: o último vence
-    return out
-
-
 def find_run(c: Campaign, name: str | None = None, new: bool = False) -> Path:
     if name:
         validate_run(name)

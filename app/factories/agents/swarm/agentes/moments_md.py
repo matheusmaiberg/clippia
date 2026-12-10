@@ -120,11 +120,11 @@ def _carregar_run(run: Path) -> dict:
 
 def regerar(c, atual: tuple[str, Path, dict] | None = None, falhas: dict[str, str] | None = None) -> Path:
     """Regera o moments.md inteiro: último run de cada episódio (o `atual`, ainda em memória, se dado) + falhas no cabeçalho."""
-    from factories.agents.swarm import runner
+    from core.moments_doc import ultimo_run_por_episodio
     p = caminho(c)
     if p.exists() and not _do_swarm(p):
         raise SystemExit(f"ERRO: {p} existe e não tem o cabeçalho 'Gerado: ... swarm'; não vou sobrescrever. Renomeie ou mova esse arquivo.")
-    runs = runner.latest_run_por_episodio(c)
+    runs = ultimo_run_por_episodio(c)
     docs: dict[str, dict] = {ep: _carregar_run(d) for ep, d in runs.items() if not (atual and ep == atual[0])}
     nomes = {ep: d.name for ep, d in runs.items()}
     if atual:
