@@ -40,23 +40,10 @@
     "with_stories": true
    }
   },
-   {
-    "id": "moment_finder",
-    "agent": "moment_finder",
-    "capability": "moments_discover",
-    "inputs": [
-     "episode_map"
-    ],
-    "params": {
-     "voters": 3,
-     "per_voter_top": 12
-    },
-    "optional": true
-   },
   {
    "id": "pool",
    "agent": "pool",
-   "capability": null,
+   "capability": "moments_window",
    "inputs": [
     "episode_map"
    ]

@@ -1,0 +1,131 @@
+"""Testes da F3 (swarm-simplificacao): lacunas por capítulo (1 chamada cada); falha vira anotação; nada é removido."""
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(APP))
+
+from core.llm_client import LLMResult  # noqa: E402
+from factories.agents.swarm.agentes import pool  # noqa: E402
+from tests.test_swarm_pool import MODELO, _rodar, _SemRede  # noqa: E402
+
+RE_CAP = re.compile(r"^## Capítulo (\d+) «.*?» \((\d+)–(\d+)s\)", re.M)
+RE_UNIT = re.compile(r"^\[(u\d+) \| (\d+)\]", re.M)
+
+
+class TransporteLacuna:
+    """Devolve 1 momento válido por capítulo pedido (monta partes hook/payoff com as unidades do texto do prompt)."""
+    only_free = True
+    budget = None
+
+    def __init__(self, idx, falha_em=(), vazio_em=()):
+        self.idx, self.n, self.users = idx, 0, []
+        self.falha_em, self.vazio_em = set(falha_em), set(vazio_em)
+
+    def complete_chain(self, models, **kw):
+        self.n += 1
+        user = kw["user"]
+        self.users.append(user)
+        cap, a, b = RE_CAP.search(user).groups()
+        if int(cap) in self.falha_em:
+            raise RuntimeError("modelo caiu")
+        if int(cap) in self.vazio_em:
+            return LLMResult("{}", {"moments": [{"parts": [{"role": "hook", "u_start": "u9999", "u_end": "u9999"}, {"role": "payoff", "u_start": "u9998", "u_end": "u9999"}]}]}, models[0], "fake"), []
+        uids = [u for u, t in RE_UNIT.findall(user)]
+        us = [self.idx.units[self.idx.pos[u]] for u in uids]
+        h = next(u for u in us if u.dur <= 3.0)
+        fim = us[0]
+        for u in us:
+            if u.end - us[0].start <= 55:
+                fim = u
+        mom = {"parts": [{"role": "hook", "u_start": h.uid, "u_end": h.uid}, {"role": "payoff", "u_start": us[0].uid, "u_end": fim.uid}],
+               "hook_uid": h.uid, "title": "t", "reason": "r", "category": "historia", "overlay": []}
+        return LLMResult("{}", {"moments": [mom]}, models[0], "fake"), []
+
+
+def _idx():
+    from factories.agents.swarm import replay
+    from core.contracts import UnitIndex
+    return UnitIndex.from_doc(replay.load()["units"])
+
+
+class LacunasTests(unittest.TestCase):
+    def test_lacuna_uma_chamada_por_capitulo(self):
+        t = TransporteLacuna(_idx())
+        doc, _, _ = _rodar(client=t)
+        self.assertEqual(len(doc["lacunas"]), 2)
+        self.assertEqual(t.n, len(doc["lacunas"]))
+        self.assertEqual(doc["metrics"]["requisicoes"], t.n)
+
+    def test_cobertura_com_lacunas(self):                   # G3.5
+        t = TransporteLacuna(_idx())
+        doc, _, _ = _rodar(client=t)
+        self.assertGreaterEqual(doc["metrics"]["capitulos_cobertos"], 17)
+        self.assertEqual(doc["metrics"]["removidos"], 0)
+        origens = {c["origem"] for c in doc["candidates"]}
+        self.assertIn("lacuna_llm", origens)
+        self.assertEqual(doc["lacunas_sem_ia"], [])
+
+    def test_lacuna_falha_vira_anotacao(self):
+        t = TransporteLacuna(_idx(), falha_em=(6, 12))
+        doc, _, _ = _rodar(client=t)
+        self.assertEqual(sorted(x["ch_id"] for x in doc["lacunas_sem_ia"]), ["c06", "c12"])
+        self.assertTrue(all(x["motivo"] and x["faixa"] for x in doc["lacunas_sem_ia"]))
+        self.assertEqual(doc["status"], "parcial")
+        self.assertEqual(doc["metrics"]["janelas_falhas"], 2)
+        sem_lacuna = {c["id"] for c in doc["candidates"] if c["origem"] != "lacuna_llm"}
+        self.assertEqual(len(sem_lacuna), len(doc["candidates"]))          # momentos do código intactos
+        self.assertGreaterEqual(len(doc["candidates"]), 20)
+        self.assertEqual(doc["metrics"]["removidos"], 0)
+
+    def test_resposta_invalida_vira_anotacao(self):
+        t = TransporteLacuna(_idx(), vazio_em=(12,))
+        doc, _, _ = _rodar(client=t)
+        self.assertIn("c12", [x["ch_id"] for x in doc["lacunas_sem_ia"]])
+
+    def test_sem_lacuna_zero_requisicao(self):               # G3.3 / G2.5: um capítulo só cobre tudo
+        t = _SemRede()
+        doc, _, idx = _rodar(client=t, params={"_chapters": [{"title": "tudo", "start": 0.0, "end": 1484.0}]})
+        self.assertEqual(doc["lacunas"], [])
+        self.assertEqual(t.n, 0)
+        self.assertEqual(doc["metrics"]["requisicoes"], 0)
+
+    def test_plano_de_requisicoes_lacunas(self):
+        class Orc:
+            def restantes(self):
+                return 1
+        t = TransporteLacuna(_idx())
+        t.budget = Orc()
+        with self.assertRaises(SystemExit) as cm:
+            _rodar(client=t)
+        self.assertIn("previstas 2", str(cm.exception))
+        self.assertEqual(t.n, 0)                            # parou antes da rede
+
+    def test_capitulo_grande_vai_em_duas_metades(self):
+        idx = _idx()
+        ch = {"start": 0.0, "end": float(idx.units[-1].end)}
+        antes = pool.MAX_INPUT_TOKENS
+        try:
+            pool.MAX_INPUT_TOKENS = 500
+            partes = pool.gap_chunks(idx, ch, 0.0)
+        finally:
+            pool.MAX_INPUT_TOKENS = antes
+        self.assertEqual(len(partes), 2)
+        self.assertEqual(len(pool.gap_chunks(idx, ch, 0.0)), 2)  # episódio inteiro passa de 4 000 tokens
+
+    def test_codigo_antigo_fora(self):
+        base = APP / "factories" / "agents" / "swarm" / "agentes"
+        self.assertFalse((base / "moment_finder.py").exists())
+        self.assertFalse((base / "candidate_pool.py").exists())
+        import json
+        g = json.loads((APP / "factories" / "agents" / "swarm" / "swarm.json").read_text(encoding="utf-8"))
+        ids = {p["id"] for p in g["phases"]}
+        self.assertFalse({"moment_finder", "candidate_pool"} & ids)
+
+
+if __name__ == "__main__":
+    unittest.main()

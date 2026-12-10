@@ -1,0 +1,29 @@
+{
+ "prompt_id": "moment_finder_v4",
+ "model": "nvidia/nemotron-3.5-super-vl:free",
+ "match": "## Capítulo 12 «",
+ "text": "{\"moments\": [{\"parts\": [{\"role\": \"hook\", \"u_start\": \"u0206\", \"u_end\": \"u0206\"}, {\"role\": \"payoff\", \"u_start\": \"u0205\", \"u_end\": \"u0211\"}], \"hook_uid\": \"u0206\", \"title\": \"t\", \"reason\": \"r\", \"category\": \"historia\", \"overlay\": []}]}",
+ "data": {
+  "moments": [
+   {
+    "parts": [
+     {
+      "role": "hook",
+      "u_start": "u0206",
+      "u_end": "u0206"
+     },
+     {
+      "role": "payoff",
+      "u_start": "u0205",
+      "u_end": "u0211"
+     }
+    ],
+    "hook_uid": "u0206",
+    "title": "t",
+    "reason": "r",
+    "category": "historia",
+    "overlay": []
+   }
+  ]
+ }
+}

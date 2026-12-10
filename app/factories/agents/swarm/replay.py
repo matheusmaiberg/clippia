@@ -4,12 +4,10 @@ Respostas cruas do LLM congeladas em `app/tests/golden/swarm_benavidez/` + unida
 episódio e palavras do MESMO episódio. O cliente de replay serve SÓ fixture: qualquer chamada
 sem fixture levanta `ReplayMiss` — a rede nunca é tocada, o orçamento nem é lido.
 
-O que roda é o CÓDIGO de verdade (`moment_finder.prepare/ingest/pregate/cluster` e a parte de
-código do `critic`), então mudança de comportamento aparece no funil. Serve para medir sem
-gastar requisição e é a base do `test_replay_funnel_golden`.
-
-Números travados (03/12/2026, EVIDENCIAS §E4): 3+3+9 = 15 votos válidos (ultra 3, lightning 3,
-super-vl 9).
+O que roda é o CÓDIGO de verdade (`pool`: fichas, heurístico, fusão, pré-portão, lacunas), então
+mudança de comportamento aparece no funil. Serve para medir sem gastar requisição e é a base do
+`test_replay_funnel_golden`. As fixtures de LLM são só as das LACUNAS (1 por capítulo sem momento;
+campo `match` casa o capítulo no texto do prompt, porque as chamadas rodam em paralelo).
 """
 from __future__ import annotations
 
@@ -27,7 +25,7 @@ from core.paths import Campaign
 
 from factories.agents.models import router
 
-from .agentes import critic, candidate_pool, moment_finder
+from .agentes import pool
 from .agentes.common import Ctx
 
 GOLDEN_DIR = Path(__file__).resolve().parents[3] / "tests" / "golden" / "swarm_benavidez"
@@ -68,7 +66,7 @@ class ReplayClient:
                 q = self.fixtures.get((base, m))
                 if not q:
                     continue
-                fx = _pick(q, want)                       # lote pedido decide a fixture: os lotes do crítico rodam em paralelo
+                fx = _pick(q, want, kw.get("user") or "")  # lote/capítulo pedido decide a fixture: as chamadas rodam em paralelo
                 res = LLMResult(fx["text"], fx.get("data"), m, "replay", fx.get("usage") or {}, True, 0, 1, 0.0)
                 self.calls.append({"prompt": base, "model": m})
                 return res, [{"model": m, "ok": True, "cache": True, "requisicoes": 0, "fallback": False}]
@@ -103,9 +101,12 @@ def _fixture_ids(fx: dict) -> set[str]:
     return out
 
 
-def _pick(q: list[dict], want: set[str]) -> dict:
-    """Serve a fixture cujo lote casa com as ids pedidas (os lotes do crítico rodam em paralelo);
-    sem ids no prompt, mantém a ordem do arquivo."""
+def _pick(q: list[dict], want: set[str], user: str = "") -> dict:
+    """Serve a fixture cujo `match` aparece no prompt (capítulo da lacuna) ou cujo lote casa com as ids pedidas;
+    sem nenhum dos dois, mantém a ordem do arquivo."""
+    for i, fx in enumerate(q):
+        if fx.get("match") and fx["match"] in user:
+            return q.pop(i)
     if want:
         for i, fx in enumerate(q):
             if _fixture_ids(fx) & want:
@@ -154,7 +155,7 @@ def _params(graph: dict, phase_id: str, c: Campaign) -> dict:
 
 
 def run(fixture_dir: Path = GOLDEN_DIR) -> dict:
-    """Executa o funil congelado (candidate_pool + critic, ou moment_finder legado) e devolve o resumo por fase."""
+    """Executa o `pool` congelado (código + lacunas servidas por fixture) e devolve o resumo."""
     from . import runner
     fx = load(fixture_dir)
     with tempfile.TemporaryDirectory(prefix="swarm-replay-") as td:
@@ -164,51 +165,21 @@ def run(fixture_dir: Path = GOLDEN_DIR) -> dict:
         client = ReplayClient(fx["llm"], catalog)
         idx = UnitIndex.from_doc(fx["units"])
         graph = runner.load_graph()
-        phase_ids = [p["id"] for p in graph["phases"]]
-        finder_id = "moment_finder" if "moment_finder" in phase_ids else ("candidate_pool" if "candidate_pool" in phase_ids else None)
-        if finder_id is None:
-            raise SystemExit("replay: grafo sem candidate_pool nem moment_finder")
-        ctx = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, finder_id, c),
-                  inputs={"episode_map": fx["episode_map"]})
-        if finder_id == "candidate_pool":
-            fin = candidate_pool.run(ctx)
-            # clusters com votes/voters por membro -> plana para o formato do replay
-            clusters = fin.get("candidates") or []
-            voters_flat = []
-            for cl in clusters:
-                for v in cl.get("voters") or []:
-                    voters_flat.append({"voter": cl["id"], "model": v, "recebidos": 1, "validos": 1, "descartes": {}})
-            fin_for_report = {"voters": voters_flat,
-                              "metrics": {"votos_validos": len(clusters), "votos_por_modelo": {}},
-                              "clusters": clusters}
-            ctx2 = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "critic", c),
-                       inputs={"episode_map": fx["episode_map"], "candidate_pool": fin_for_report})
-        else:
-            fin = moment_finder.run(ctx)
-            ctx2 = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "critic", c),
-                       inputs={"episode_map": fx["episode_map"], "moment_finder": fin})
-        crit = critic.run(ctx2)
-    if finder_id == "candidate_pool":
-        fin = fin_for_report
-    por_modelo = {v["model"]: v["validos"] for v in fin["voters"] if v.get("model")}
-    verdicts = {k: sum(1 for x in crit["candidates"] if x["verdict"] == k) for k in ("aprovado", "ajustar", "rejeitado")}
-    return {"schema": SCHEMA, "units": len(idx.units), "requests": 0,
-            "voters": [{"voter": v["voter"], "model": v.get("model"), "recebidos": v.get("recebidos"), "validos": v["validos"],
-                        "descartes": v.get("descartes") or {}} for v in fin["voters"]],
-            "votos_validos": fin["metrics"]["votos_validos"], "votos_por_modelo": por_modelo,
-            "clusters": len(fin["clusters"]), "clusters_ids": [x["id"] for x in fin["clusters"]],
-            "pregate": fin["pregate"]["stats"], "critic": {"candidates": len(crit["candidates"]), **verdicts}}
+        ctx = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "pool", c), inputs={"episode_map": fx["episode_map"]})
+        fin = pool.run(ctx)
+    m = fin["metrics"]
+    return {"schema": SCHEMA, "units": len(idx.units), "requests": 0, "chamadas_fixture": len(client.calls),
+            "pool": {k: m[k] for k in ("gerados", "listados", "fundidos", "removidos", "por_origem", "capitulos_total", "capitulos_cobertos", "lacunas", "janelas_falhas")},
+            "ids": [x["id"] for x in fin["candidates"]], "lacunas": [g["ch_id"] for g in fin["lacunas"]],
+            "lacunas_sem_ia": fin["lacunas_sem_ia"]}
 
 
 def report_md(doc: dict) -> str:
     """Resumo legível do funil congelado (o que o `clippia swarm replay` imprime e grava)."""
+    p = doc["pool"]
     L = ["# Replay offline do swarm (Benavidez)", "",
-         f"- unidades: {doc['units']} | requisições de rede: {doc['requests']} (fixtures congeladas)", "",
-         "| votante | modelo | recebidos | válidos | descartes |", "|---|---|---|---|---|"]
-    for v in doc["voters"]:
-        desc = ", ".join(f"{k}={n}" for k, n in (v["descartes"] or {}).items()) or "-"
-        L.append(f"| {v['voter'] + 1} | {v['model'] or '-'} | {v.get('recebidos', '-')} | {v['validos']} | {desc} |")
-    L += ["", f"- **votos válidos: {doc['votos_validos']}** ({', '.join(f'{k.split(chr(47))[-1]} {n}' for k, n in doc['votos_por_modelo'].items())})",
-          f"- clusters no finder: {doc['clusters']} | critic: {doc['critic']['candidates']} candidatos "
-          f"({doc['critic']['aprovado']} aprovado, {doc['critic']['ajustar']} ajustar, {doc['critic']['rejeitado']} rejeitado)"]
+         f"- unidades: {doc['units']} | requisições de rede: {doc['requests']} (fixtures congeladas; {doc['chamadas_fixture']} servidas de fixture)", "",
+         f"- **momentos listados: {p['listados']}** de {p['gerados']} gerados ({p['fundidos']} fundidos em variantes, {p['removidos']} removidos)",
+         f"- por origem: {', '.join(f'{k} {n}' for k, n in sorted(p['por_origem'].items())) or '-'}",
+         f"- capítulos cobertos: {p['capitulos_cobertos']}/{p['capitulos_total']} | lacunas: {p['lacunas']} ({', '.join(doc['lacunas']) or '-'}) | sem resposta: {p['janelas_falhas']}"]
     return "\n".join(L) + "\n"

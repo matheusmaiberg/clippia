@@ -221,7 +221,7 @@ class Gate:
         return self.rebuild(m, parts, hook_uid=new_uid)
 
     def alts(self, m: dict) -> list[str]:
-        from .moment_finder import story_alts
+        from .pool import story_alts
         return [u for u in story_alts(self.idx, self.stories, m) if u != m.get("hook_uid")]
 
     # ------------------------------------------------------------- consertos

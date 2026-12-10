@@ -30,29 +30,26 @@ class ReplayGoldenTests(unittest.TestCase):
         self.assertEqual(d["schema"], replay.SCHEMA)
         self.assertEqual(d["requests"], 0)
         self.assertEqual(d["units"], 399)
-        # EVIDENCIAS §E4 (03/12/2026): 3 + 3 + 9 = 15 votos válidos
-        self.assertEqual(d["votos_validos"], 15)
-        self.assertEqual(d["votos_por_modelo"], {
-            "nvidia/nemotron-3.5-super-vl:free": 9,
-            "nvidia/nemotron-3-ultra-550b-a55b:free": 3,
-            "nvidia/nemotron-3.5-lightning:free": 3,
-        })
-        self.assertEqual([v["validos"] for v in d["voters"]], [9, 3, 3])
-        self.assertEqual(d["clusters"], 18)
-        self.assertEqual(d["clusters_ids"], [f"k{i:03d}" for i in range(1, 19)])
-        # E0: 18 candidatos, 2 aprovados, 16 ajustar, 0 rejeitado
-        self.assertEqual(d["critic"], {"candidates": 18, "aprovado": 2, "ajustar": 16, "rejeitado": 0})
+        p = d["pool"]
+        # F2/F3: pool por código (15 fichas + 7 do heurístico) + 1 chamada de fixture por lacuna (c06, c12)
+        self.assertEqual(p["por_origem"], {"ficha": 15, "heuristico": 7, "lacuna_llm": 1})
+        self.assertEqual((p["gerados"], p["listados"], p["fundidos"], p["removidos"]), (41, 23, 18, 0))
+        self.assertEqual(d["lacunas"], ["c06", "c12"])
+        self.assertEqual(d["chamadas_fixture"], 2)
+        self.assertEqual(d["lacunas_sem_ia"], [])
+        self.assertGreaterEqual(p["capitulos_cobertos"], 17)
+        self.assertEqual(len(d["ids"]), len(set(d["ids"])))
 
     def test_replay_miss_e_erro_alto_nunca_rede(self):
         from core.llm_client import LLMResult  # noqa: F401
         client = replay.ReplayClient({}, {})
         with self.assertRaises(replay.ReplayMiss):
-            client.complete_chain(["modelo/x:free"], prompt_id="moment_finder_v3")
+            client.complete_chain(["modelo/x:free"], prompt_id="moment_finder_v4")
 
     def test_report_mostra_os_numeros(self):
         md = replay.report_md(self.doc)
-        self.assertIn("votos válidos: 15", md)
-        self.assertIn("18 candidatos", md)
+        self.assertIn("momentos listados: 23", md)
+        self.assertIn("lacunas: 2", md)
 
 
 if __name__ == "__main__":

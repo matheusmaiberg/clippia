@@ -29,18 +29,22 @@ class _SemRede:
         raise AssertionError("o pool não pode chamar LLM")
 
 
-def _rodar(run_dir=None, mutate=None):
+MODELO = "nvidia/nemotron-3.5-super-vl:free"
+
+
+def _rodar(run_dir=None, mutate=None, client=None, params=None):
     fx = replay.load()
     with tempfile.TemporaryDirectory(prefix="pool-test-") as td:
         c = replay._campaign(Path(td), fx)
         idx = UnitIndex.from_doc(fx["units"])
         graph = runner.load_graph()
-        params = replay._params(graph, "pool", c)
+        params = {**replay._params(graph, "pool", c), **(params or {})}
         mp = fx["episode_map"]
         if mutate:
             mutate(mp)
-        client = _SemRede()
-        ctx = Ctx(c, idx, "replay", replay.EPISODE, client, {}, router.load_routing(), params, inputs={"episode_map": mp}, run_dir=run_dir)
+        client = client or _SemRede()
+        catalog = replay._catalog({"llm": {("x", MODELO): 1}})
+        ctx = Ctx(c, idx, "replay", replay.EPISODE, client, catalog, router.load_routing(), params, inputs={"episode_map": mp}, run_dir=run_dir)
         return pool.run(ctx), client, idx
 
 
@@ -98,8 +102,10 @@ class PoolTests(unittest.TestCase):
             self.assertEqual([c["id"] for c in d1["candidates"]], [c["id"] for c in d2["candidates"]])
 
     def test_pool_zero_requisicao(self):
-        self.assertEqual(self.client.n, 0)
-        self.assertEqual(self.doc["metrics"]["requisicoes"], 0)
+        # sem lacuna (um capítulo único cobre o episódio) o pool não toca em modelo; as lacunas são da F3 (test_swarm_lacunas)
+        doc, client, _ = _rodar(params={"_chapters": [{"title": "tudo", "start": 0.0, "end": 1484.0}]})
+        self.assertEqual(client.n, 0)
+        self.assertEqual(doc["metrics"]["requisicoes"], 0)
 
     def test_pool_cobertura_de_capitulos(self):
         m = self.doc["metrics"]

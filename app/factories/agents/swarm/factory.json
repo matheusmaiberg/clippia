@@ -2,10 +2,10 @@
   "schema": "factory/1",
   "nome": "swarm",
   "camada": "infra",
-  "descricao": "Orquestrador do swarm de IA (OpenRouter, só free): executa o grafo de fases de swarm.json (retomável, portões humanos) e a camada de análise: episode_map, moment_finder (votação entre 3 modelos), critic (debate em 2 rodadas); depois do portão: fit (ajuste determinístico de duração), compliance_check (validações de compliance determinísticas), creator (pacote de postagem + rascunho clip.json), rules_reviewer (revisão de regras que só agrava), visual_check (visão, opcional); swarm-benchmark mede contra prata/rótulos. CLI unificada: `clippia swarm <subcomando>` (REQ-CLI-01).",
+  "descricao": "Orquestrador do swarm de IA (OpenRouter, só free): executa o grafo de fases de swarm.json (retomável, portões humanos) e a camada de análise: episode_map, pool (momentos por código + 1 chamada por capítulo sem momento), critic (debate em 2 rodadas); depois do portão: fit (ajuste determinístico de duração), compliance_check (validações de compliance determinísticas), creator (pacote de postagem + rascunho clip.json), rules_reviewer (revisão de regras que só agrava), visual_check (visão, opcional); swarm-benchmark mede contra prata/rótulos. CLI unificada: `clippia swarm <subcomando>` (REQ-CLI-01).",
   "entradas": [
     "<campanha>/transcricao/<episodio>.json (units do estágio units)",
-    "app/prompts/{episode_map,moment_finder,critic,arbiter}_v1.md",
+    "app/prompts/{episode_map,moment_finder,critic,arbiter}_v*.md",
     "app/factories/agents/models/routing.json",
     "app/prompts/{creator,rules_reviewer,visual_check,visual_planner,interlude_planner,interlude_designer,interlude_critic}_v1.md"
   ],

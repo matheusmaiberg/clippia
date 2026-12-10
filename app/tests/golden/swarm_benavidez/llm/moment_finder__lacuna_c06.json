@@ -1,0 +1,29 @@
+{
+ "prompt_id": "moment_finder_v4",
+ "model": "nvidia/nemotron-3.5-super-vl:free",
+ "match": "## Capítulo 6 «",
+ "text": "{\"moments\": [{\"parts\": [{\"role\": \"hook\", \"u_start\": \"u0124\", \"u_end\": \"u0124\"}, {\"role\": \"payoff\", \"u_start\": \"u0124\", \"u_end\": \"u0128\"}], \"hook_uid\": \"u0124\", \"title\": \"t\", \"reason\": \"r\", \"category\": \"historia\", \"overlay\": []}]}",
+ "data": {
+  "moments": [
+   {
+    "parts": [
+     {
+      "role": "hook",
+      "u_start": "u0124",
+      "u_end": "u0124"
+     },
+     {
+      "role": "payoff",
+      "u_start": "u0124",
+      "u_end": "u0128"
+     }
+    ],
+    "hook_uid": "u0124",
+    "title": "t",
+    "reason": "r",
+    "category": "historia",
+    "overlay": []
+   }
+  ]
+ }
+}

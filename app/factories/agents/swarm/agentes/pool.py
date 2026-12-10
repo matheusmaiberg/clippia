@@ -9,6 +9,10 @@ NUNCA remove: falha objetiva (duração fora de 25-60 s, ID/faixa inválida, pr�
 momento continua na lista. `listados + fundidos == gerados`; `removidos == 0`.
 IDs `m###` estáveis (sha1 das unidades tocadas), persistidos em `runs/<run>/moment_ids.json`.
 
+LACUNAS (F3): capítulo (`core.chapters.load`) com fala >= 20 s e SEM momento depois da fusão -> 1 chamada `moments_window`/`moment_finder` com o texto do
+capítulo inteiro (<= 4 000 tokens; acima disso, 2 metades), 4 em paralelo. Falha de modelo/validação -> `lacunas_sem_ia[]` (capítulo, faixa, motivo); nada é removido.
+Sem lacuna = 0 requisição. O plano (nº de pedidos) é conferido contra o orçamento ANTES da 1ª chamada.
+
 Saída `pool/1`: candidates[] (id, origem ficha|heuristico|lacuna_llm, ch_id, ch_title, moment, retention, pregate, code_risks, variantes[]), lacunas[], lacunas_sem_ia[], metrics.
 """
 from __future__ import annotations
@@ -21,15 +25,21 @@ from datetime import datetime
 from core import atomicio
 from core.contracts import DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, make_moment, validate_moment
 
-from factories.moments import heuristic
+from concurrent.futures import ThreadPoolExecutor
 
-from . import critic, evidence, fit, hook, pregate, retention
+from core.llm_budget import BudgetExceeded
+
+from factories.moments import heuristic, llm as mllm
+
+from . import critic, episode_map, evidence, fit, hook, pregate, retention
 from .common import Ctx, played
 
 VERSION = "1"
 SCHEMA = "pool/1"
 PROMPTS: list[str] = []
 
+MIN_FALA_LACUNA_S = 20.0   # capítulo com menos fala que isso não vira lacuna
+MAX_INPUT_TOKENS = 4000    # teto de entrada por chamada (~4 caracteres por token); acima disso o capítulo vai em 2 metades
 OVERLAP_MIN = 0.5      # fração das unidades tocadas (do menor) em comum para dois momentos serem o mesmo
 
 
@@ -187,7 +197,154 @@ def _speech_minutes(idx, t_min: float) -> float:
     return sum(u.end - u.start for u in idx.units if u.start >= t_min) / 60.0
 
 
+# ------------------------------------------------------------------------------------------------ lacunas
+def _units_text(idx, a: float, b: float, t_min: float) -> str:
+    i, j = idx.first_starting_at_or_after(a), idx.last_ending_at_or_before(b)
+    lines: list[str] = []
+    for k in range(i, j + 1):
+        u = idx.units[k]
+        if u.start < t_min - 1e-6:
+            continue
+        mk = [n for n, v in heuristic.unit_features(u.text).items() if v]
+        lines.append(f"[{u.uid} | {u.start:.0f}]{'[' + '|'.join(mk) + ']' if mk else ''} {u.text}")
+    return "\n".join(lines)
+
+
+def _tokens(text: str) -> int:
+    return max(1, len(text) // 4)
+
+
+def gap_chunks(idx, ch: dict, t_min: float) -> list[tuple[float, float, str]]:
+    """Capítulo -> 1 pedaço (texto inteiro) ou 2 metades se passar do teto de tokens. Pedaço sem texto some."""
+    a, b = float(ch["start"]), float(ch["end"])
+    txt = _units_text(idx, a, b, t_min)
+    if not txt.strip():
+        return []
+    if _tokens(txt) <= MAX_INPUT_TOKENS:
+        return [(a, b, txt)]
+    meio = (a + b) / 2
+    out = []
+    for x, y in ((a, meio), (meio, b)):
+        t = _units_text(idx, x, y, t_min)
+        if t.strip():
+            out.append((x, y, t))
+    return out
+
+
+def find_gaps(ctx: Ctx, chs: list[dict], cands: list[dict]) -> list[dict]:
+    """Capítulos com fala >= 20 s e nenhum momento listado."""
+    t_min = float(ctx.params.get("t_min", 0.0))
+    cobertos = {c["ch_id"] for c in cands if c.get("ch_id")}
+    out = []
+    for k, ch in enumerate(chs):
+        cid = f"c{k + 1:02d}"
+        if cid in cobertos:
+            continue
+        fala = sum(u.end - u.start for u in ctx.idx.units if ch["start"] <= u.start < ch["end"] and u.start >= t_min)
+        if fala >= MIN_FALA_LACUNA_S:
+            out.append({"ch_idx": k, "ch_id": cid, "title": ch.get("title"), "start": ch["start"], "end": ch["end"], "fala_s": round(fala, 1)})
+    return out
+
+
+def _check(d) -> str | None:
+    if not isinstance(d, dict) or not isinstance(d.get("moments"), list) or not d["moments"]:
+        return "campo 'moments' (lista não vazia) ausente"
+    return None
+
+
+def _prepare_raws(ctx: Ctx, raws: list, stories: list[dict], words, names: list[str]) -> list[dict]:
+    """Gancho por ID + ajuste de duração (código) nos momentos crus do modelo, antes da validação."""
+    idx, out = ctx.idx, []
+    for r in raws:
+        if not isinstance(r, dict):
+            out.append(r)
+            continue
+        if not r.get("hook"):
+            hu = r.get("hook_uid")
+            if isinstance(hu, str) and hu in idx.pos:
+                r["hook"] = idx.units[idx.pos[hu]].text.strip()
+        fixed, _info = hook.fit_hook(idx, r, story_alts(idx, stories, r) if r.get("parts") else [])
+        if fixed is None:
+            out.append(r)                                    # o ingest anota o motivo; nada some aqui
+            continue
+        fixed = dict(fixed)
+        if words is not None and ctx.params.get("fit_enabled", True) and fixed.get("parts"):
+            fm, finfo = fit.fit_parts(idx, fixed, words, ctx.params.get("fit"), ctx.params.get("retention"), names, ctx.params.get("t_min", 0.0))
+            if fm is not None and finfo.get("estado") == "ajustado":
+                fixed = dict(fm)
+        out.append(fixed)
+    return out
+
+
+def _ask_gap(ctx: Ctx, gap: dict, a: float, b: float, texto: str, mp: dict, stories: list[dict], words, names: list[str]) -> tuple[list[dict], str | None]:
+    """1 chamada por pedaço. -> (momentos válidos, erro). BudgetExceeded sobe; qualquer outra falha vira anotação."""
+    t_min = float(ctx.params.get("t_min", 0.0))
+    brief = episode_map.brief({"chapters": [{"u_start": "", "u_end": "", "title": gap["title"] or "", "tone": "", "summary": ""}],
+                               "people": mp.get("people") or [], "brands": mp.get("brands") or [], "tone": mp.get("tone") or "", "candidates": []})
+    user = f"# Mapa do episodio (contexto)\n{brief}\n## Capítulo {gap['ch_idx'] + 1} «{gap['title']}» ({a:.0f}–{b:.0f}s)\n{texto}\n"
+    try:
+        res = ctx.ask("moments_window", "moment_finder", user, _check, T_MIN=f"{t_min:g}", CH_IDX=gap["ch_idx"] + 1,
+                      CAP_START=f"{gap['start']:.0f}", CAP_END=f"{gap['end']:.0f}", WINDOW_START=f"{a:.0f}", WINDOW_END=f"{b:.0f}",
+                      task=f"lacuna {gap['ch_id']} [{a:.0f}-{b:.0f}]")
+        raws = _prepare_raws(ctx, res.data.get("moments", []), stories, words, names)
+        moments, stats = mllm.ingest(ctx.idx, raws, t_min=t_min, min_dur=DUR_MIN, max_dur=DUR_MAX, top=5, hook_max=HOOK_MAX_S + HOOK_TOL_S)
+        dentro = []
+        for m in moments:                                    # só o que cabe no pedaço pedido
+            i, j = ctx.idx.span(m["u_start"], m["u_end"])
+            if ctx.idx.units[i].start >= a - 1e-6 and ctx.idx.units[j].end <= b + 1e-6:
+                dentro.append(m)
+        if not dentro:
+            return [], f"nenhum momento válido na resposta ({'; '.join(stats.get('erros') or [])[:200] or 'fora da faixa'})"
+        return dentro, None
+    except BudgetExceeded:
+        raise
+    except Exception as e:
+        return [], f"{type(e).__name__}: {str(e)[:260]}"
+
+
+def _check_budget(ctx: Ctx, n: int) -> None:
+    budget = getattr(getattr(ctx, "client", None), "budget", None)
+    if budget is None or not n or not hasattr(budget, "restantes"):
+        return
+    restam = budget.restantes()
+    if n > restam:
+        raise SystemExit(f"orçamento insuficiente para as lacunas do pool: previstas {n} requisições, restam {restam}; use --session-limit")
+
+
 # ------------------------------------------------------------------------------------------------ run
+def _item(ctx: Ctx, gate, origem: str, m: dict, words, rcfg: dict, hm, hmax: float) -> dict:
+    """Momento -> item do pool: pré-portão (conserta), retenção e riscos de código. Nunca descarta."""
+    idx = ctx.idx
+    extra: list[dict] = []
+    try:
+        m2, pinfo = gate.process(m, words)
+    except Exception as e:                                           # o pré-portão não derruba o pool: vira risco
+        m2, pinfo = None, {"estado": "descartado", "motivo": "erro_pregate", "detalhe": str(e)[:200], "acoes": [], "anotacoes": []}
+    if m2 is None:
+        extra.append({"code": "nao_renderizavel", "detail": f"pré-portão: {pinfo.get('motivo')}: {pinfo.get('detalhe', '')}"[:300], "source": "codigo"})
+        m2 = m
+    try:
+        ret = retention.retention(idx, m2, words, rcfg)
+    except (KeyError, ValueError, TypeError, IndexError):
+        ret = {"score": 0.0, "components": {}}
+    have: set[tuple] = set()
+    risks: list[dict] = []
+    for r in critic.code_risks(m2, idx) + critic.pregate_risks({"moment": m2, "pregate": pinfo}) + objective_risks(ctx, m2) + extra:
+        key = (r["code"], r["detail"][:60])
+        if key not in have:
+            have.add(key)
+            risks.append(r)
+    dur = m2.get("dur") or round(m2["end"] - m2["start"], 1)
+    return {"origem": origem, "moment": m2, "pregate": pinfo, "retention": ret, "code_risks": risks, "dur": dur,
+            "heat": round(evidence.heat_of(hm, m2["start"], m2["end"]) / hmax, 3) if hm else None,
+            "variantes": [], "_set": _played_set(idx, m2)}
+
+
+def _label(chs: list[dict], items: list[dict]) -> None:
+    for it in items:
+        it["ch_id"], it["ch_title"] = _chapter_for(chs, it["moment"])
+
+
 def run(ctx: Ctx) -> dict:
     from core import log as clog
     clog.step("iniciando pool")
@@ -213,34 +370,35 @@ def run(ctx: Ctx) -> dict:
     for m in heuristic.find_moments(idx, min_dur=DUR_MIN, max_dur=DUR_MAX, t_min=t_min, exclude=evidence.exclude_ranges(ctx.c), top=k_heur):
         brutos.append(("heuristico", m))
 
-    items: list[dict] = []
-    for origem, m in brutos:
-        extra: list[dict] = []
-        try:
-            m2, pinfo = gate.process(m, words)
-        except Exception as e:                                       # o pré-portão não derruba o pool: vira risco
-            m2, pinfo = None, {"estado": "descartado", "motivo": "erro_pregate", "detalhe": str(e)[:200], "acoes": [], "anotacoes": []}
-        if m2 is None:
-            extra.append({"code": "nao_renderizavel", "detail": f"pré-portão: {pinfo.get('motivo')}: {pinfo.get('detalhe', '')}"[:300], "source": "codigo"})
-            m2 = m
-        try:
-            ret = retention.retention(idx, m2, words, rcfg)
-        except (KeyError, ValueError, TypeError, IndexError):
-            ret = {"score": 0.0, "components": {}}
-        c0 = {"moment": m2, "pregate": pinfo}
-        have: set[str] = set()
-        risks: list[dict] = []
-        for r in critic.code_risks(m2, idx) + critic.pregate_risks(c0) + objective_risks(ctx, m2) + extra:
-            key = (r["code"], r["detail"][:60])
-            if key not in have:
-                have.add(key)
-                risks.append(r)
-        dur = m2.get("dur") or round(m2["end"] - m2["start"], 1)
-        items.append({"origem": origem, "moment": m2, "pregate": pinfo, "retention": ret, "code_risks": risks, "dur": dur,
-                      "heat": round(evidence.heat_of(hm, m2["start"], m2["end"]) / hmax, 3) if hm else None,
-                      "variantes": [], "_set": _played_set(idx, m2)})
+    items = [_item(ctx, gate, origem, m, words, rcfg, hm, hmax) for origem, m in brutos]
     gerados = len(items)
+    chs = chapters_of(ctx)
+    _label(chs, items)
     kept, fundidos = fuse(idx, items)
+
+    # ---- lacunas: capítulo com fala e sem momento -> 1 chamada por capítulo (2 metades se passar de 4 000 tokens)
+    lacunas = find_gaps(ctx, chs, kept)
+    pedidos: list[tuple[dict, float, float, str]] = []
+    for g in lacunas:
+        for a, b, texto in gap_chunks(idx, chs[g["ch_idx"]], t_min):
+            pedidos.append((g, a, b, texto))
+    _check_budget(ctx, len(pedidos))
+    sem_ia: list[dict] = []
+    novos: list[dict] = []
+    if pedidos:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = [ex.submit(_ask_gap, ctx, g, a, b, texto, mp, stories, words, names) for g, a, b, texto in pedidos]
+            respostas = [f.result() for f in futs]
+        for (g, a, b, _t), (moments, erro) in zip(pedidos, respostas):
+            if erro:
+                sem_ia.append({"ch_id": g["ch_id"], "capitulo": g["title"], "faixa": [round(a, 1), round(b, 1)], "motivo": erro})
+                continue
+            novos += [_item(ctx, gate, "lacuna_llm", m, words, rcfg, hm, hmax) for m in moments]
+        gerados += len(novos)
+        _label(chs, novos)
+        kept, f2 = fuse(idx, kept + novos)
+        fundidos += f2
+    lacunas_sem_ia = [x for x in sem_ia if not any(it.get("ch_id") == x["ch_id"] for it in kept)]    # metade que falhou com a outra respondendo não deixa o capítulo aberto
 
     prev = {}
     mids = (ctx.run_dir / "moment_ids.json") if getattr(ctx, "run_dir", None) else None
@@ -253,17 +411,15 @@ def run(ctx: Ctx) -> dict:
     if mids is not None:
         atomicio.write_json(mids, mapa)
 
-    chs = chapters_of(ctx)
     kept.sort(key=lambda it: (-it["retention"]["score"], it["id"]))
     cands: list[dict] = []
     for rank, it in enumerate(kept, 1):
         m = it["moment"]
         m["id"], m["rank"] = it["id"], rank
         m["score"] = it["retention"]["score"]
-        ch_id, ch_title = _chapter_for(chs, m)
         i, j = idx.span(m["u_start"], m["u_end"])
         in_map = any(not (j < idx.pos[x["u_start"]] or i > idx.pos[x["u_end"]]) for x in mp.get("candidates") or [])
-        cands.append({"id": it["id"], "rank": rank, "origem": it["origem"], "ch_id": ch_id, "ch_title": ch_title, "moment": m,
+        cands.append({"id": it["id"], "rank": rank, "origem": it["origem"], "ch_id": it.get("ch_id"), "ch_title": it.get("ch_title"), "moment": m,
                       "dur": it["dur"], "retention": it["retention"], "heat": it["heat"], "pregate": it["pregate"],
                       "code_risks": it["code_risks"], "variantes": it["variantes"], "score": m["score"],
                       "votes": 1, "voters": ["pool"], "in_map": in_map, "heuristic": None})
@@ -271,11 +427,15 @@ def run(ctx: Ctx) -> dict:
     por_origem: dict[str, int] = {}
     for c in cands:
         por_origem[c["origem"]] = por_origem.get(c["origem"], 0) + 1
+    status = "parcial" if lacunas_sem_ia else "ok"
+    if lacunas_sem_ia:
+        clog.warn(f"pool parcial: {len(lacunas_sem_ia)} lacunas sem resposta do modelo (anotadas em lacunas_sem_ia)", janelas_falhas=len(lacunas_sem_ia))
     dt = time.perf_counter() - t0
-    clog.step(f"pool concluído: {len(cands)} momentos ({n_fichas} fichas), {fundidos} fundidos")
-    clog.metric("phase_duration_s", round(dt, 3), phase="pool", listados=len(cands), fundidos=fundidos)
+    clog.step(f"pool concluído: {len(cands)} momentos ({n_fichas} fichas, {len(lacunas)} lacunas), {fundidos} fundidos")
+    clog.metric("phase_duration_s", round(dt, 3), phase="pool", listados=len(cands), fundidos=fundidos, lacunas=len(lacunas))
     return {"schema": SCHEMA, "version": VERSION, "created": datetime.now().isoformat(timespec="seconds"),
-            "candidates": cands, "lacunas": [], "lacunas_sem_ia": [], "status": "ok",
+            "candidates": cands, "lacunas": lacunas, "lacunas_sem_ia": lacunas_sem_ia, "status": status,
             "capitulos": [{"id": f"c{k + 1:02d}", "title": ch.get("title"), "start": ch["start"], "end": ch["end"]} for k, ch in enumerate(chs)],
             "metrics": {"gerados": gerados, "listados": len(cands), "por_origem": por_origem, "fundidos": fundidos, "removidos": gerados - fundidos - len(cands),
-                        "capitulos_total": len(chs), "capitulos_cobertos": len(cobertos), "requisicoes": 0, "wall_s": round(dt, 3)}}
+                        "capitulos_total": len(chs), "capitulos_cobertos": len(cobertos), "lacunas": len(lacunas),
+                        "janelas_falhas": len(lacunas_sem_ia), "requisicoes": len(pedidos), "wall_s": round(dt, 3)}}
