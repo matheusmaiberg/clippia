@@ -89,7 +89,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     if recipe.get("broll", {}).get("enabled") and spec.get("broll"):
         from .render import output_root, resolve_broll_file
         clip_dir = output_root(out_dir)
-        fs += preflight.broll_source_findings(spec, lambda n: resolve_broll_file(n, c, clip_dir))
+        fs += preflight.broll_source_findings(spec, lambda n: resolve_broll_file(n, c, clip_dir, spec.get("episode", "")))
     ep = c.episode_id(spec.get("episode", ""))
     wav = c.audio(ep)
     if wav.exists():

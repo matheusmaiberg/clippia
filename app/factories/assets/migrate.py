@@ -144,10 +144,14 @@ def _collect_asset_files(assets_dir: Path) -> list[Path]:
 
 
 def _find_sidecar_files(asset_file: Path) -> tuple[Path | None, Path | None]:
-    """Encontra .meta.json e .frames.jpg ao lado do asset."""
-    meta = asset_file.with_name(asset_file.name + ".meta.json")
-    frames = asset_file.with_name(asset_file.stem + ".frames.jpg")
-    return (meta if meta.exists() else None, frames if frames.exists() else None)
+    """Encontra `<arquivo>.meta.json` e `<arquivo>.frames.jpg` ao lado do asset ou em `<pasta>/_manifest/` (legado real)."""
+    def achar(sufixo: str) -> Path | None:
+        for d in (asset_file.parent, asset_file.parent / "_manifest"):
+            cand = d / (asset_file.name + sufixo)
+            if cand.exists():
+                return cand
+        return None
+    return achar(".meta.json"), achar(".frames.jpg")
 
 
 def _extract_clip_episode(clip_folder: Path) -> str | None:
@@ -179,8 +183,8 @@ def _extract_clip_ref(clip_folder: Path, campaign_root: Path) -> str:
 
 def _extract_asset_metadata(asset_file: Path, clip_ref: str) -> dict:
     """Extrai metadados do asset (slug, start_s) do .meta.json se existir."""
-    meta_path = asset_file.with_name(asset_file.name + ".meta.json")
-    if meta_path.exists():
+    meta_path = _find_sidecar_files(asset_file)[0]
+    if meta_path:
         try:
             meta = read_json(meta_path)
             # O meta.json pode ter informações de timestamp
@@ -424,7 +428,7 @@ def apply_migration(
                 shutil.copy2(original.legacy_meta_path, new_meta)
             
             if original.legacy_frames_path and original.legacy_frames_path.exists():
-                new_frames = manifest_dir / (original.new_path.stem + ".frames.jpg")
+                new_frames = manifest_dir / (original.new_path.name + ".frames.jpg")
                 shutil.copy2(original.legacy_frames_path, new_frames)
             
             # Atualizar manifesto do episódio
@@ -493,7 +497,7 @@ def apply_migration(
                     shutil.copy2(dup.legacy_meta_path, new_meta)
                 
                 if dup.legacy_frames_path and dup.legacy_frames_path.exists():
-                    new_frames = dup_dst.with_name(dup_dst.stem + ".frames.jpg")
+                    new_frames = dup_dst.with_name(dup_dst.name + ".frames.jpg")
                     shutil.copy2(dup.legacy_frames_path, new_frames)
                 
                 _append_journal(campaign, {
@@ -596,11 +600,11 @@ def rollback_migration(campaign: CoreCampaign, confirm: bool = False) -> dict:
                     shutil.move(str(dst), str(src))
                     # Mover sidecars de volta
                     meta_dst = dst.with_name(dst.name + ".meta.json")
-                    frames_dst = dst.with_name(dst.stem + ".frames.jpg")
+                    frames_dst = dst.with_name(dst.name + ".frames.jpg")
                     if meta_dst.exists():
                         shutil.move(str(meta_dst), str(src.with_name(src.name + ".meta.json")))
                     if frames_dst.exists():
-                        shutil.move(str(frames_dst), str(src.with_name(src.stem + ".frames.jpg")))
+                        shutil.move(str(frames_dst), str(src.with_name(src.name + ".frames.jpg")))
                     rolled_back += 1
             
             elif action == "move_duplicate":
@@ -610,11 +614,11 @@ def rollback_migration(campaign: CoreCampaign, confirm: bool = False) -> dict:
                     shutil.move(str(dst), str(src))
                     # Sidecars
                     meta_dst = dst.with_name(dst.name + ".meta.json")
-                    frames_dst = dst.with_name(dst.stem + ".frames.jpg")
+                    frames_dst = dst.with_name(dst.name + ".frames.jpg")
                     if meta_dst.exists():
                         shutil.move(str(meta_dst), str(src.with_name(src.name + ".meta.json")))
                     if frames_dst.exists():
-                        shutil.move(str(frames_dst), str(src.with_name(src.stem + ".frames.jpg")))
+                        shutil.move(str(frames_dst), str(src.with_name(src.name + ".frames.jpg")))
                     rolled_back += 1
         
         except Exception as e:

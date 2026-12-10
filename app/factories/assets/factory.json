@@ -18,6 +18,7 @@
     "assets-check",
     "assets-find",
     "assets-fetch",
-    "assets-index"
+    "assets-index",
+    "assets-migrate"
   ]
 }

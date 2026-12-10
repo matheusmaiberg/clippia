@@ -95,6 +95,32 @@ class BrollFonte(unittest.TestCase):
         Path(str(self.f) + ".meta.json").write_text(json.dumps({"visual": {"lido_por": "ia"}, "defaults": {"ia_gerado": True}}), encoding="utf-8")
         self.assertEqual(self.codes(), [("ERRO", "broll_ia")])
 
+    def test_layout_novo_sidecar_em_assets_ep_manifest(self):
+        """download-asset grava em assets/<ep>/_manifest/ e o vídeo em assets/<ep>/broll/."""
+        ep = self.d / "ep1"
+        (ep / "broll").mkdir(parents=True)
+        (ep / "_manifest").mkdir()
+        v = ep / "broll" / "x.mp4"
+        v.write_bytes(b"v")
+        (ep / "_manifest" / "x.mp4.meta.json").write_text(json.dumps({"visual": {"lido_por": "ia"}, "defaults": {"ia_gerado": False}}), encoding="utf-8")
+        got = [(x["nivel"], x["codigo"]) for x in preflight.broll_source_findings({"broll": [{"file": "x.mp4", "start": 3}]}, lambda n: ep / "broll" / n)]
+        self.assertEqual(got, [])
+        self.assertEqual(preflight.broll_sidecar(v), ep / "_manifest" / "x.mp4.meta.json")
+
+    def test_layout_novo_sem_sidecar_continua_aviso(self):
+        ep = self.d / "ep1"
+        (ep / "broll").mkdir(parents=True)
+        (ep / "broll" / "x.mp4").write_bytes(b"v")
+        got = [(x["nivel"], x["codigo"]) for x in preflight.broll_source_findings({"broll": [{"file": "x.mp4", "start": 3}]}, lambda n: ep / "broll" / n)]
+        self.assertEqual(got, [("AVISO", "broll_sem_manifesto")])
+
+    def test_asset_nao_resolvido_vira_erro_broll_ausente(self):
+        def res(n):
+            raise SystemExit("asset 'x' não encontrado")
+        got = preflight.broll_source_findings({"broll": [{"file": "asset:x", "start": 3}]}, res)
+        self.assertEqual([(x["nivel"], x["codigo"]) for x in got], [("ERRO", "broll_ausente")])
+        self.assertIn("não encontrado", got[0]["msg"])
+
     def test_nao_revisado_e_aviso(self):
         self.sidecar(visual={"lido_por": ""}, defaults={"ia_gerado": None})
         self.assertEqual(self.codes(), [("AVISO", "broll_nao_revisado")])

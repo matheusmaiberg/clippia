@@ -503,11 +503,16 @@ def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str =
 
 
 def broll_sidecar(f: Path) -> Path:
-    """Sidecar do B-roll: `assets/_manifest/<arquivo>.meta.json` (padrão); aceita o formato antigo ao lado do vídeo."""
+    """Sidecar do B-roll: `assets/<ep>/_manifest/<arquivo>.meta.json` quando o vídeo está em `assets/<ep>/broll/` (layout do `download-asset`);
+    `<pasta do vídeo>/_manifest/<arquivo>.meta.json` (padrão antigo); aceita o formato mais antigo ao lado do vídeo."""
     from core.settings import load as settings
-    novo = f.parent / settings().naming.clipes["manifesto"] / f"{f.name}.meta.json"
-    antigo = Path(str(f) + ".meta.json")
-    return antigo if not novo.exists() and antigo.exists() else novo
+    pasta = settings().naming.clipes["manifesto"]
+    novo = f.parent / pasta / f"{f.name}.meta.json"
+    cands = [novo]
+    if f.parent.name == "broll":
+        cands.insert(0, f.parent.parent / pasta / f"{f.name}.meta.json")
+    cands.append(Path(str(f) + ".meta.json"))
+    return next((x for x in cands if x.exists()), novo)
 
 
 def broll_source_findings(spec: dict, resolve) -> list[dict]:
@@ -517,8 +522,12 @@ def broll_source_findings(spec: dict, resolve) -> list[dict]:
     import json
     out: list[dict] = []
     for b in spec.get("broll") or []:
-        f = resolve(b["file"])
         t = float(b.get("start", 0))
+        try:
+            f = resolve(b["file"])
+        except SystemExit as e:                                   # `asset:<sha12>` ausente/ambíguo: vira achado, não aborta o pré-voo
+            out.append({"nivel": "ERRO", "codigo": "broll_ausente", "t": t, "msg": f"B-roll {b['file']}: {e}"})
+            continue
         if not f.exists():
             out.append({"nivel": "ERRO", "codigo": "broll_ausente", "t": t, "msg": f"arquivo de B-roll não existe: {f}"})
             continue

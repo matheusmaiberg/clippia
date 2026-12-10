@@ -94,6 +94,16 @@ class Asset(unittest.TestCase):
         self.assertEqual(asset.validar_clip("1"), "1")
         self.assertEqual(asset.validar_clip("001"), "001")
 
+    def test_download_asset_clip_inexistente_nao_cria_pasta(self):
+        """B6: --clip que não existe = SystemExit claro, sem criar pasta vazia em cortes/."""
+        c = FakeCampaign(Path(tempfile.mkdtemp()))
+        antes = sorted(p.name for p in c.cortes.iterdir())
+        for ref in ("7", "007 Fantasma"):
+            with self.assertRaises(SystemExit) as cm:
+                asset.download_asset(c, ref, "https://y/abc123", 20, 4, "x", dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner([]))
+            self.assertIn("não existe", str(cm.exception))
+        self.assertEqual(sorted(p.name for p in c.cortes.iterdir()), antes)
+
     def test_download_asset_per_episode_structure(self):
         """download-asset grava em assets/<ep>/broll/ + _manifest/ + atualiza manifesto do episódio."""
         c = FakeCampaign(Path(tempfile.mkdtemp()))
