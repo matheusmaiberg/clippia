@@ -79,8 +79,8 @@ Cada gate é objetivo. Uma fase só fecha com todos os itens em PASSA. Comandos:
 
 | ID | Critério | Como medir | Passa se |
 |---|---|---|---|
-| G7.1 | Toda fase com `capability` conta | teste com `session-limit` 1 | `BudgetExceeded`, não resultado vazio |
-| G7.2 | Contador de falha de rede | teste | falha de rede não consome (comportamento atual preservado) |
+| G7.1 | Toda fase com `capability` conta e estouro não vira resultado vazio | `test_swarm_orcamento.py` (grafo real, `ReplayContado`) | as 3 fases com `capability` consomem `client.budget`; com limite pequeno o agente pré-checa e o run para com `SystemExit("orçamento insuficiente ...")` ANTES de gastar (ou `BudgetExceeded`, se escapar da pré-checagem); a fase estourada e as seguintes não gravam nada |
+| G7.2 | Contador de falha de rede (comportamento medido) | teste | `LLMClient._post` cobra `budget.charge()` por tentativa ANTES do transporte: falha de rede CONSOME 1; estouro acontece antes da rede |
 
 ## G9 — orquestrador
 

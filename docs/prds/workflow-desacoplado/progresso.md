@@ -61,3 +61,23 @@ G7.2: **divergência do texto do gate.** `LLMClient._post` chama `budget.charge(
 `factories/workflow/{factory.json,cli.py (149 linhas, sem classes),fases.json}`. `workflow status|run [--until]|phase <nome>|make --ids [--render]`, todos com `--campaign/--episode` repassados (2+ lives: `Campaign.episode_id` para). `fases.json` (dado): 15 fases (as 12 do mapa + `gatilhos`, `review`, `post`), `manual`: download (precisa da URL), gatilhos, clip_json/broll/preflight (ids), render, review, post. Pronta = todos os `gera` existem e não são mais velhos que os `precisa` (globs relativos a `Campaign.bruto/transcricao/documentos/runs/cortes`). Subprocesso `clippia <cmd>` via `cli.EXEC` (injetável); `BLOQUEADOS` (`clip-review`, `gatilhos-approve`, `render`) e `--render` sem a flag são recusados no código, mesmo que o JSON mude. Ocultos da `--help` por `OCULTOS` em `cli/main.py` (só somem do índice; seguem registrados): `download-episode, transcribe, units, align, clip, render`.
 Decisões conservadoras: `units` e `review`/`post` têm `gera` vazio (não detectável) = tratadas como não prontas e avisadas; `units` roda de novo (cacheada). `clip-review` e `gatilhos-approve` continuam VISÍVEIS (o usuário os digita). `swarm` continua visível (post/visual/doctor não cobertos).
 Gates: G9.1-G9.8 em `tests/test_workflow.py` (15 testes); `test_cli_registry` ganhou `workflow` na lista conhecida. `clippia test`: 1104 OK. `graphify update .` exit 0.
+
+## Ajustes pós-F9 e F8 (2026-12-10)
+
+**Ajuste A (código):** `workflow/cli.py::_achados` filtra os globs `runs/*_swarm/...` pelo `episode` de `run.json` do run (lido por caminho, sem importar o swarm); run de outro episódio ou sem episódio gravado não conta como pronto. Teste `test_fase_do_swarm_so_conta_o_run_do_proprio_episodio` (2 episódios, só 1 pronto). `cli.py` segue ≤ 150 linhas (G9.7).
+
+**Ajuste B (gates):** G7.1/G7.2 reescritos para o comportamento medido na F7 (pré-checagem -> `SystemExit` antes de gastar; `LLMClient._post` cobra por tentativa, inclusive falha de rede).
+**DECISÃO PENDENTE (usuário):** isto diverge da nota da G10 ("falhas de rede não contam"); decidir se a G10 muda ou se `llm_client.py:215` deve só cobrar após resposta. Código não alterado.
+
+## F8 — docs (2026-12-10)
+
+`app/ARCHITECTURE.md` (Princípios 9-10: P2 nome de artefato e porta `edit/api.py`; seção do orquestrador `clippia workflow`; tabela "Fontes de config" com a nota das 2 `--output`). `architecture.indice.md` regerado (82 KB, 572 linhas; "Leitura por tarefa" reajustada). `prds.resumo.md`: PRD = implementado F0-F9 + mapa de seções.
+Gates: G8.1 `indice_check.py` exit 0; G8.2 `links.py` 60 links, 0 quebrados; G8.3 linha e mapa atualizados.
+
+## Propostas para AGENTS.md/CLAUDE.md (precisam do OK do usuário)
+
+Nenhum dos dois foi editado. Linhas sugeridas:
+1. `AGENTS.md` §0 Entrada, trocar a 1ª linha por: "- Fluxo completo: `clippia workflow status` (próximo passo exato) e `clippia workflow run`; comando avulso: `clippia <comando>` (skill `/clippia`; `--compact`/`--json`), nunca `py -3.12 ... app/run.py`. `workflow` para nas fases manuais e nunca roda `clip-review`, `gatilhos-approve` nem render sem `--render`."
+2. `AGENTS.md` §0, acrescentar: "- `download-episode, transcribe, units, align, clip, render` não aparecem na `--help` (cobertos por `workflow`), mas funcionam: `clippia <comando> --help`."
+3. `AGENTS.md` §1, acrescentar: "- Nome de artefato tem um dono: wrapper de fase = `<id>.phase.json`; documento de domínio = nome do schema. O swarm importa de `edit` só por `factories/edit/api.py`. Fontes de config: tabela em `app/ARCHITECTURE.md`."
+4. `CLAUDE.md` (regra de uso das skills): "- Antes de qualquer comando, invocar `/clippia`; para o fluxo de fases comece por `clippia workflow status`."
