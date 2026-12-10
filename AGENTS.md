@@ -3,13 +3,15 @@
 Português (Brasil), direto, sem suavizar. Carregado em toda sessão: só segurança e ponteiros.
 
 ## 0. Entrada
-- Todo comando é `clippia <comando>` (skill `/clippia`; `--compact`/`--json`), nunca `py -3.12 ... app/run.py`.
+- Fluxo completo: `clippia workflow status` (próximo passo exato) e `clippia workflow run`; comando avulso: `clippia <comando>` (skill `/clippia`; `--compact`/`--json`), nunca `py -3.12 ... app/run.py`. `workflow` para nas fases manuais e nunca roda `clip-review`, `gatilhos-approve` nem render sem `--render`.
+- `download-episode`, `transcribe`, `units`, `align`, `clip`, `render` não aparecem na `--help` (cobertos por `workflow`), mas funcionam: `clippia <comando> --help`.
 - Tarefa -> arquivo: `docs/planejamento/AGENTS.md` (roteador). Arquivo > 40 KB tem `.resumo.md`/índice: leia antes.
 - Com `graphify-out/graph.json`: `graphify query "<pergunta>"` antes de buscar em arquivos.
 - `documentos/REGRAS.md` e `documentos/fontes.yaml` da campanha mandam; campanhas independentes: `shannon-briggs`, `financial-audit`, `puffco`. Comuns: sem vídeo/imagem/voz gerados por IA, sem imagem negativa do convidado, texto de tela em inglês.
 
 ## 1. Onde as coisas moram
 - `app/` é todo o código; nunca código em `bruto/`. Receitas, factories e legado `content/` (somente leitura): `app/ARCHITECTURE.md`.
+- Nome de artefato tem um dono: wrapper de fase = `<id>.phase.json`; documento de domínio = nome do schema (`moments.json`). O swarm importa de `edit` só por `factories/edit/api.py`. Fontes de config: tabela em `app/ARCHITECTURE.md`.
 - Saídas (fonte única `settings/*.yaml`): `C:\Users\mathe\Videos\Cortes\<influenciador>\<campanha>\` com `bruto/`, `cortes/C##/<receita>.mp4`, `transcricao/`, `documentos/`; o resto em `.clippia/`.
 
 ## 2. Regras duras

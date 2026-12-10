@@ -9,13 +9,14 @@ Fonte de verdade: `app/ARCHITECTURE.md` (seções "IA - passo 1" e "Swarm v4"; l
 - `docs/planejamento/05_interludios/catalogo.md` + `tipos/*.md` — catálogo dos interlúdios (a motion/receita `standard-interludes` o usa; o comando `swarm interludes` foi removido em 2026-12-10).
 
 ## Como rodar (comandos sempre `clippia <comando> --compact`)
+0. Atalho: `clippia workflow status --campaign <c>` mostra o próximo passo; `workflow run` faz as fases automáticas até `moments.md` e para. Os passos abaixo são o que ele chama por baixo.
 1. `clippia swarm run --campaign <c> --episode <e|all> [--new [--fresh]]` → grafo `episode_map → pool → nota → moments`; escreve `runs/<data>_swarm/` e `<campanha>/documentos/moments.md`. Falha total = exit ≠ 0; falha parcial vira anotação.
 2. O usuário lê `documentos/moments.md` (todos os momentos, nota desc, riscos só anotados) e escolhe os ids.
 3. `clippia swarm make --campaign <c> --ids m003,m007 [--episode <e|all>]` → `clip.json` em `podcasts/simple/plus` + `cortes/<NNN Título>/_fontes/<v>/broll.md` (1 chamada por clipe). Sem material o render não roda (`broll_pendente`/`broll_lacuna`); `--ignore-broll` só por decisão do usuário.
 4. Pré-voo (`/clip-preflight`, `clippia render --preflight-only`) → render só com OK do usuário → `clip-score`.
 5. Comandos por clipe mantidos: `swarm post` (SEO), `swarm visual-plan`, `swarm visual`, `swarm make --recipes`.
 6. Sem rede: `clippia swarm replay` (fixtures congeladas do Benavidez), `clippia swarm metrics`, `clippia swarm doctor`, `clippia llm-budget`.
-- Artefatos: `.clippia/runs/<data>_swarm/<fase>.json` (`swarm_phase/2`, retomável por `input_sha1`), `moments.json` (`moments/1`) → `clippia clip --run <data>_swarm --moment m001`.
+- Artefatos: `.clippia/runs/<data>_swarm/<fase>.phase.json` (`swarm_phase/2`; runs antigos `<fase>.json`/`<fase>_fase.json` ainda são lidos por `core.atomicio.read_phase`, retomável por `input_sha1`), `moments.json` (`moments/1`) → `clippia clip --run <data>_swarm --moment m001`.
 - Rascunho da IA ainda exige `/clip-preflight` e OK do usuário antes de renderizar. Custo = requisições (`--session-limit`), não US$.
 
 ## Processo (grafo `swarm.json`, 4 fases)

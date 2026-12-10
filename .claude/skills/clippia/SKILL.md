@@ -31,6 +31,7 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 
 | Objetivo | Comando |
 |---|---|
+| **Fluxo inteiro (comece aqui)** | `clippia workflow status --campaign <c> [--episode <e>]` (o que está pronto/falta/espera você e o próximo comando exato) · `workflow run [--until FASE]` (executa as fases automáticas e PARA na manual) · `workflow phase <nome>` · `workflow make --ids m001,m002 [--render]`. Nunca roda `clip-review`, `gatilhos-approve` nem render sem `--render`. Os comandos abaixo `download-episode`, `transcribe`, `units`, `align`, `clip`, `render` estão fora da `--help`, mas funcionam (`clippia <cmd> --help`) |
 | Transcrever o episódio | `clippia transcribe --campaign <c>` |
 | Unidades/"palavras com tempo" | `clippia units --campaign <c>` · `clippia words INI FIM --campaign <c>` |
 | Achar momentos sem LLM | `clippia find --method heuristic --campaign <c> --episode <ep> --top 10` (lê `runs/erros.jsonl`; `--no-feedback` desliga) |
