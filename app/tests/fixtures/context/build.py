@@ -224,6 +224,28 @@ def campanha_duas_lives(root: Path) -> Path:
     )
     _write(root / "bruto" / "raw.mp4", "")
     _write(root / "bruto" / "edited.mp4", "")
+
+    # Dois runs com o MESMO span em episódios diferentes (G2.5): não podem fundir.
+    for nome, ep in (("20260101-000001_swarm", "epa"), ("20260102-000002_swarm", "epb")):
+        run = root / ".clippia" / "runs" / nome
+        _json(run / "run.json", {"schema": "swarm_run/1", "episode": ep, "units_sha1": "u"})
+        _json(
+            run / "critic.json",
+            {
+                "schema": "swarm_phase/1",
+                "phase": "critic",
+                "data_sha1": "d",
+                "data": {
+                    "candidates": [
+                        {
+                            "id": "k001",
+                            "votes": 1,
+                            "moment": {"id": "m001", "start": 100.0, "end": 160.0, "u_start": "u1", "u_end": "u2", "title": f"Momento {ep}"},
+                        }
+                    ]
+                },
+            },
+        )
     return root
 
 
@@ -297,4 +319,104 @@ def campanha_units(root: Path) -> Path:
     _json(run1 / "run.json", {"schema": "swarm_run/1", "episode": "ep1", "units_sha1": antiga})
     run2 = root / ".clippia" / "runs" / "20260102-000002_swarm"
     _json(run2 / "run.json", {"schema": "swarm_run/1", "episode": "ep1", "units_sha1": "sem-cache"})
+    # Mesmos segundos, units diferentes (G2.6): a dedup é em segundos, não em units.
+    for run, mid in ((run1, "k001"), (run2, "k002")):
+        _json(
+            run / "critic.json",
+            {
+                "schema": "swarm_phase/1",
+                "phase": "critic",
+                "data_sha1": "d",
+                "data": {
+                    "candidates": [
+                        {"id": mid, "moment": {"id": "m", "start": 100.0, "end": 160.0, "u_start": "u1", "u_end": "u2"}}
+                    ]
+                },
+            },
+        )
+    return root
+
+
+def campanha_b15(root: Path) -> Path:
+    """B15: 15 clipes, 13 runs nas classes medidas, 49 registros -> 19 momentos.
+
+    13 dos 19 momentos usados (11 com 1 clipe + 2 pares), 6 livres.
+    """
+    root.mkdir(parents=True, exist_ok=True)
+    _write(root / "documentos" / "fontes.yaml", "fontes:\n  ep1:\n    arquivo: raw.mp4\n")
+    _write(root / "bruto" / "raw.mp4", "")
+    transcricao = root / "transcricao" / "ep1.json"
+    _write(transcricao, '{"segments": []}\n')
+    fonte_sha = sha1_file(transcricao)
+    _units(root, fonte_sha)
+
+    spans = [(1000.0 + 120.0 * i, 1000.0 + 120.0 * i + 60.0) for i in range(19)]
+
+    def candidato(mid: str, i: int, votos: int = 1) -> dict:
+        inicio, fim = spans[i]
+        return {
+            "id": mid,
+            "votes": votos,
+            "moment": {
+                "id": f"m{i + 1:03d}",
+                "start": inicio,
+                "end": fim,
+                "u_start": f"u{i:04d}",
+                "u_end": f"u{i + 5:04d}",
+                "title": f"Momento {i + 1:02d}",
+                "hook": f"gancho {i + 1:02d}",
+                "category": "historia",
+            },
+            "retention": {"score": round(0.5 + i / 100, 2)},
+        }
+
+    def run(nome: str) -> Path:
+        p = root / ".clippia" / "runs" / nome
+        _json(p / "run.json", {"schema": "swarm_run/1", "episode": "ep1", "units_sha1": fonte_sha, "params": {}})
+        return p
+
+    def fase(p: Path, nome_arq: str, fase_id: str, itens: list[dict], sha: str) -> None:
+        chave = "clusters" if nome_arq == "moment_finder.json" else "candidates"
+        _json(
+            p / nome_arq,
+            {"schema": "swarm_phase/1", "phase": fase_id, "data_sha1": sha, "data": {chave: itens}},
+        )
+
+    # 2 vazios
+    for nome in ("20261201-000001_swarm", "20261202-000002_swarm"):
+        (root / ".clippia" / "runs" / nome).mkdir(parents=True)
+    # 5 só mapa
+    for i in range(3, 8):
+        p = run(f"202612{i:02d}-0000{i:02d}_swarm")
+        fase(p, "episode_map.json", "episode_map", [], f"d{i}")
+    # 2 sem candidatos
+    for i in (8, 9):
+        p = run(f"202612{i:02d}-0000{i:02d}_swarm")
+        fase(p, "candidate_pool.json", "candidate_pool", [], f"d{i}")
+
+    # 1 no portão: 12 registros (momentos 1..12)
+    p10 = run("20261210-000010_swarm")
+    fase(p10, "critic.json", "critic", [candidato(f"k{i + 1:03d}", i, votos=2) for i in range(12)], "d10")
+    # 1 aprovado: os 19 momentos (ancora dos 7 que ainda não existiam)
+    p11 = run("20261211-000011_swarm")
+    fase(p11, "critic.json", "critic", [candidato(f"a{i + 1:03d}", i, votos=3) for i in range(19)], "d11")
+    _json(
+        p11 / "critic.approved.json",
+        {"schema": "swarm_approval/1", "phase": "critic", "data_sha1": "d11", "ids": None, "at": "2026-12-11T00:00:10"},
+    )
+    # 1 com make: 10 registros duplicados
+    p12 = run("20261212-000012_swarm")
+    fase(p12, "critic.json", "critic", [candidato(f"b{i + 1:03d}", i) for i in range(10)], "d12")
+    _json(p12 / "resultado.json", {"schema": "swarm_make/1", "items": []})
+    # 1 só finder: 8 registros duplicados
+    p13 = run("20261213-000013_swarm")
+    fase(p13, "moment_finder.json", "moment_finder", [candidato(f"c{i + 1:03d}", i) for i in range(8)], "d13")
+
+    # 15 clipes: momentos 1..13 com 1 clipe cada; clipes 14 e 15 repetem os
+    # momentos 4 e 11 (os 2 pares plantados de `momento_em_2_clipes`).
+    indices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 3, 10]
+    for n, indice in enumerate(indices, start=1):
+        inicio, fim = spans[indice]
+        clip = root / "cortes" / f"{n:03d} Clipe-{n:03d}"
+        _json(clip / "_fontes" / "a" / "clip.json", {"schema": "clip/1", "segments": [[inicio, fim]]})
     return root
