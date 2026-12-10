@@ -8,6 +8,8 @@ from pathlib import Path
 
 
 def register(sub: argparse._SubParsersAction) -> None:
+    from .postsend import add_parser as _post_send
+    _post_send(sub)
     p = sub.add_parser("campaign-tracking", help="Tracking de publicações da campanha")
     sub_cmd = p.add_subparsers(dest="tracking_cmd", required=True)
 

@@ -6,5 +6,5 @@
   "entradas": ["tracking.md", "campaign.json", "cortes/C##/"],
   "saidas": ["tracking.md", "campaign.ics", "summary output"],
   "versao": "1",
-  "comandos": ["campaign-tracking"]
+  "comandos": ["campaign-tracking", "post-send"]
 }
