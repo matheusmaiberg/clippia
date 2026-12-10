@@ -288,6 +288,29 @@ def folder_name(number: int, title: str) -> str:
     return f"{number:03d} {t}"
 
 
+def _asset_in_episode(campaign_root: Path, episode: str, sha: str) -> Path | None:
+    """Asset do episódio cujo sha1 (chave do manifesto) começa com `sha`.
+
+    Fonte: manifesto.json -> itens[<sha1>]["arquivo"] dentro de `episode_assets_dir`
+    (o nome do arquivo baixado NÃO leva o sha). Fallback: arquivo em `broll/` com o sha no nome (legado/migrado).
+    Mais de um sha1 distinto com o mesmo prefixo = ambíguo (SystemExit); nenhum = None.
+    """
+    adir = episode_assets_dir(campaign_root, episode)
+    hits: dict[str, Path] = {}
+    for key, item in load_episode_manifest(campaign_root, episode).get("itens", {}).items():
+        arq = (item or {}).get("arquivo")
+        if str(key).lower().startswith(sha) and arq and (adir / arq).is_file():
+            hits[str(key)] = adir / arq
+    if not hits and adir.is_dir():
+        for f in sorted(adir.glob("*")):
+            if f.is_file() and (f.stem.startswith(sha) or sha in f.name):
+                hits[f.name] = f
+    if len(hits) > 1:
+        raise SystemExit(f"asset {sha!r} ambíguo no episódio {episode!r} ({len(hits)} candidatos: "
+                         f"{', '.join(sorted(p.name for p in hits.values()))}); use mais caracteres do sha1")
+    return next(iter(hits.values()), None)
+
+
 def resolve_asset(campaign_root: Path, ref: str, episode: str = "") -> Path:
     """Resolve asset:<sha1[:12]> ou nome simples legado -> caminho real.
     Ordem: episódio atual -> outros episódios da campanha -> biblioteca global (settings/paths.yaml roots.biblioteca).
@@ -296,23 +319,24 @@ def resolve_asset(campaign_root: Path, ref: str, episode: str = "") -> Path:
     cortes_root = campaign_root / s.paths.pastas["cortes"]
     assets_root = campaign_root / s.paths.pastas["assets"]
 
-    # asset:<sha1[:12]>
+    # asset:<sha1[:12]> (ou sha1 completo): pelo manifesto de cada episódio (assets/<ep>/_manifest/manifesto.json)
     if ref.startswith("asset:"):
-        sha = ref[6:].strip()
+        sha = ref[6:].strip().lower()
+        if not sha:
+            raise SystemExit("asset: sem sha1 (use asset:<sha1[:12]>)")
         # 1) Episódio atual
         if episode:
-            ep_assets = assets_root / episode / s.naming.clipes["assets"]
-            for f in ep_assets.glob("*"):
-                if f.is_file() and (f.stem.startswith(sha) or sha in f.name):
-                    return f
+            found = _asset_in_episode(campaign_root, episode, sha)
+            if found:
+                return found
         # 2) Outros episódios da campanha
-        for ep_dir in assets_root.iterdir():
-            if not ep_dir.is_dir() or ep_dir.name == episode:
-                continue
-            ep_assets = ep_dir / s.naming.clipes["assets"]
-            for f in ep_assets.glob("*"):
-                if f.is_file() and (f.stem.startswith(sha) or sha in f.name):
-                    return f
+        if assets_root.is_dir():
+            for ep_dir in sorted(assets_root.iterdir()):
+                if not ep_dir.is_dir() or ep_dir.name == episode:
+                    continue
+                found = _asset_in_episode(campaign_root, ep_dir.name, sha)
+                if found:
+                    return found
         # 3) Biblioteca global
         biblioteca = s.paths.biblioteca
         if biblioteca:
@@ -461,6 +485,14 @@ def find_asset_by_sha1(campaign_root: Path, sha1: str, episode: str = "") -> Pat
     s = _settings()
     assets_root = campaign_root / s.paths.pastas["assets"]
     sha1_short = sha1[:12]  # Nomes de arquivo usam apenas 12 chars
+
+    # 0) Manifesto dos episódios (episódio atual primeiro): o arquivo baixado não leva o sha no nome
+    eps = ([episode] if episode else []) + ([d.name for d in sorted(assets_root.iterdir())
+                                             if d.is_dir() and d.name != episode] if assets_root.is_dir() else [])
+    for ep in eps:
+        found = _asset_in_episode(campaign_root, ep, sha1.lower())
+        if found:
+            return found
 
     # 1) Episódio atual
     if episode:
