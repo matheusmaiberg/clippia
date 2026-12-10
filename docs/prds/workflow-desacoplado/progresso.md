@@ -43,3 +43,15 @@ Escopo da regra: a guarda cobre swarm -> edit (G4.1). A regra global "factory s�
 
 `swarm make` grava `referents` no clip.json (`make.referentes_do_momento`: `[{pronoun, refers_to}]` das fichas do `episode_map` que cruzam o corte; só em spec novo, ficha sem referente não grava o campo). As fichas só trazem NOMES (`refers_to`), então `helpers._ids_referentes` mapeia nome -> id de pessoa do registro efetivo (e `convidado`); sem `referents` ou sem nome reconhecido devolve None e o pré-voo roda como antes. `helpers.findings` passa `moment_referents`. Schema `clip-1` ganhou `referents` (array, opcional): sem AVISO `schema_campo_desconhecido`.
 Gates: G5.1 `test_g51...` (findings com `moment_referents=None` idêntico ao default); G5.2 1 referente -> 0 `referente_ambiguo` (e sem ele continua o ERRO); G5.3 `pronome_sem_referente` continua ERRO. `clippia test`: 1079 OK. Nenhuma reescrita de texto.
+
+## F6 — `make_ids` real ponta a ponta (2026-12-10)
+
+`tests/test_make_ids_real.py` (3 testes): `make_ids` com o `montar_spec` REAL sobre o golden do Benavidez (campanha temporária com `fontes.yaml` + `bruto/raw.mp4` vazio; a receita `simple/plus` tem tracking, então a câmera não toca ffmpeg), IA do plano injetada (`CtxFalso`), pré-voo/render/score injetados. Nenhum código de produção alterado.
+Gates: G6.1 clip.json passa em `validar.validate_clip` (0 ERRO, 0 AVISO) e o pré-voo recebe o spec; G6.2 `broll.md` gerado (todas `pendente`) -> `carregar` (1 achado por linha) -> com 2 linhas `ok` e 1 `sem_material`, `resolve_extras` devolve só os 2 `ok` (arquivos em `<clipe>/assets/`), ignora `pendente`/`sem_material`; G6.3 tudo dentro da pasta temporária e listagem de `Cortes/**/cortes` do projeto real com hash idêntico antes/depois do `clippia test`.
+
+## F7 — guarda de orçamento por fase (2026-12-10)
+
+`tests/test_swarm_orcamento.py` (7 testes): grafo real com `ReplayContado` (replay que chama `Budget.charge()` real por chamada, como `LLMClient._post`).
+G7.1: as 3 fases com `capability` (episode_map, pool, nota) consomem `client.budget` (`requests` > 0; soma = total do run); fases sem capability gastam 0; com limite pequeno (antes da fase e faltando 1) o run para e a fase estourada e as seguintes NÃO gravam nada. **Achado:** os agentes pré-checam (`_check_budget`) e param com `SystemExit("orçamento insuficiente ...; use --session-limit")` ANTES de gastar; varrendo limite 1..12 o `BudgetExceeded` nunca chegou ao topo do grafo (sempre SystemExit). O teste aceita os dois; a guarda "não vira resultado vazio" vale.
+G7.2: **divergência do texto do gate.** `LLMClient._post` chama `budget.charge()` ANTES do transporte, por tentativa, inclusive em falha de rede (docstring: "cada tentativa de rede conta"). O teste fixa o comportamento ATUAL (falha de rede consome 1; estouro é antes da rede). Decidir se o gate deve ser reescrito ou se é bug a corrigir (não corrigido: fora do escopo desta fase).
+`clippia test`: 1089 OK (1079 + 10). `graphify update .` exit 0.
