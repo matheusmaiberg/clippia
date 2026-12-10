@@ -69,12 +69,13 @@ def make_fake_clip_structure(campaign_root: Path, clip_num: int, title: str, epi
         asset_file = target_dir / asset_info["name"]
         touch(asset_file, b"x" * asset_info.get("size", 100))
         
-        # Sidecars se especificados
+        # Sidecars se especificados: padrão real = <name>.meta.json / <name>.frames.jpg; "in_manifest" os põe em <dir>/_manifest/ (legado real)
+        side_dir = asset_file.parent / "_manifest" if asset_info.get("in_manifest") else asset_file.parent
         if asset_info.get("meta"):
-            meta_file = asset_file.with_name(asset_file.name + ".meta.json")
+            meta_file = side_dir / (asset_file.name + ".meta.json")
             touch(meta_file, json.dumps(asset_info["meta"]).encode())
         if asset_info.get("frames"):
-            frames_file = asset_file.with_name(asset_file.stem + ".frames.jpg")
+            frames_file = side_dir / (asset_file.name + ".frames.jpg")
             touch(frames_file, b"fake frames")
         
         created.append(asset_file)
@@ -382,6 +383,39 @@ class AssetsMigrateTests(unittest.TestCase):
         self.assertEqual(meta.get("slug"), "test")
         self.assertEqual(meta.get("start_s"), 5.0)
     
+    def test_find_sidecar_files_ao_lado_e_em_manifest(self):
+        """B4: sidecars ao lado do vídeo (name+.frames.jpg) e em <dir>/_manifest/ (legado real)."""
+        d = self.tmp / "lg"
+        v1, v2 = d / "a.mp4", d / "b.mp4"
+        touch(v1)
+        touch(v2)
+        touch(d / "a.mp4.meta.json")
+        touch(d / "a.mp4.frames.jpg")
+        touch(d / "_manifest" / "b.mp4.meta.json")
+        touch(d / "_manifest" / "b.mp4.frames.jpg")
+        self.assertEqual(assets_migrate._find_sidecar_files(v1), (d / "a.mp4.meta.json", d / "a.mp4.frames.jpg"))
+        self.assertEqual(assets_migrate._find_sidecar_files(v2), (d / "_manifest" / "b.mp4.meta.json", d / "_manifest" / "b.mp4.frames.jpg"))
+        self.assertEqual(assets_migrate._find_sidecar_files(d / "c.mp4"), (None, None))
+
+    def test_apply_migration_sidecars_legados_em_manifest(self):
+        """B4: legado em cortes/assets/_manifest/ e _fontes/_nao-classificados/assets/_manifest/ chega em assets/<ep>/_manifest/ com name+.frames.jpg."""
+        campaign = self._get_campaign()
+        make_fake_clip_structure(
+            self.campaign_root, 1, "Test Clip", "ep1",
+            assets=[
+                {"name": "um.mp4", "size": 1000, "meta": {"slug": "um", "start_s": 1.0}, "frames": True, "in_manifest": True},
+                {"name": "dois.mp4", "size": 2000, "meta": {"slug": "dois", "start_s": 2.0}, "frames": True, "in_manifest": True},
+            ])
+        report = assets_migrate.build_migration_plan(campaign)
+        assets_migrate.apply_migration(campaign, report, confirm_sha1=None)
+        mdir = episode_manifest_dir(self.campaign_root, "ep1")
+        metas = sorted(p.name for p in mdir.glob("*.meta.json") if p.name != "legado.json")
+        frames = sorted(p.name for p in mdir.glob("*.frames.jpg"))
+        self.assertEqual(len(metas), 2)
+        self.assertEqual(len(frames), 2)
+        self.assertEqual([m[:-len(".meta.json")] for m in metas], [f[:-len(".frames.jpg")] for f in frames])   # <arquivo>.frames.jpg
+        self.assertTrue(all(f.endswith(".mp4.frames.jpg") for f in frames), frames)
+
     def test_rollback_migration(self):
         """rollback_migration desfaz a migração."""
         campaign = self._get_campaign()
