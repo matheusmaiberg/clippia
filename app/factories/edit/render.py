@@ -590,8 +590,12 @@ def trim_alpha(src: Path, dst: Path) -> Path:
     return dst
 
 
-def resolve_broll_file(name: str, c: Campaign, clip_dir: Path | None) -> Path:
-    """Nome simples (sem pasta, sem {chave}, sem drive) = `<clipe>/assets/<nome>`; absoluto e `{assets}`/`{identity}` seguem como estão. Sem fallback."""
+def resolve_broll_file(name: str, c: Campaign, clip_dir: Path | None, episode: str = "") -> Path:
+    """`asset:<sha12>` = resolvido pelo manifesto do episódio (`cliplayout.resolve_asset`); nome simples (sem pasta, sem {chave}, sem drive)
+    = `<clipe>/assets/<nome>`; absoluto e `{assets}`/`{identity}` seguem como estão. Sem fallback."""
+    if name.startswith("asset:"):
+        from core.cliplayout import resolve_asset
+        return resolve_asset(c.root, name, episode)
     p = Path(name)
     if clip_dir is not None and p.name == name and "{" not in name:
         return clip_dir / settings().naming.clipes["assets"] / name
@@ -608,7 +612,7 @@ def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | N
             warns.append(f"receita {recipe.get('name')} não liga broll: {len(spec['broll'])} B-roll(s) do clip.json ignorados")
         else:
             for b in spec["broll"]:
-                f = resolve_broll_file(b["file"], c, clip_dir)
+                f = resolve_broll_file(b["file"], c, clip_dir, c.episode_id(spec.get("episode", "")))
                 if not f.exists():
                     raise SystemExit(f"B-roll ausente: {f}")
                 if not (0 <= b["start"] < b["end"] <= tl.final_dur + 1e-6):
