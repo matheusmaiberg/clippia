@@ -5,7 +5,7 @@ Bloco `visual` (preenchido DEPOIS de ler a imagem; uma vez por imagem, então a 
   tags        palavras-chave em inglês (a transcrição é em inglês): knockout, victory, portrait, training, belts, celebration...
   cena        ringue | estudio | retrato | bastidor | treino | social
   enquadramento  rosto | meio-corpo | corpo-inteiro | grupo
-  pessoas     quantas pessoas aparecem
+  pessoas     LISTA de nomes de quem aparece e é identificável (a busca usa o nome; quantidade = len); [] se ninguém identificável
   foco        {x, y} (0..1) centro do assunto principal: usado no recorte 'cover' das telas divididas
   logos       marcas/logos visíveis (lista vazia = nenhum). Alimenta `contem_logo` do manifesto geral
   textos      texto legível na imagem

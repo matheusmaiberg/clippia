@@ -35,7 +35,7 @@ def _termos_do_meta(meta: dict, extra: list[str]) -> dict[str, float]:
     """Termo -> peso: tags/logos/pessoas 2, resto 1."""
     v = meta.get("visual") or {}
     out: dict[str, float] = {}
-    forte = list(v.get("tags") or []) + [x for x in (v.get("logos") or []) if isinstance(x, str)] + [x for x in (v.get("pessoas") or []) if isinstance(x, str)]
+    forte = list(v.get("tags") or []) + [x for x in (v.get("logos") or []) if isinstance(x, str)] + [x for x in (v.get("pessoas") if isinstance(v.get("pessoas"), list) else []) if isinstance(x, str)]
     fraco = [v.get("acao", ""), v.get("cena", ""), v.get("enquadramento", "")] + extra
     for fonte, peso in ((fraco, 1.0), (forte, 2.0)):
         for s in fonte:

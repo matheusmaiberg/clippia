@@ -101,5 +101,12 @@ class Reuso(unittest.TestCase):
         self.assertEqual(antes, sorted((str(p.relative_to(self.root)), p.stat().st_mtime_ns) for p in self.root.rglob("*")))
 
 
+class TermosDoMeta(unittest.TestCase):
+    def test_pessoas_como_numero_nao_quebra_e_nome_conta(self):
+        from factories.edit.broll_reuse import _termos_do_meta
+        self.assertNotIn("golovkin", _termos_do_meta({"visual": {"pessoas": 3, "tags": ["gym"]}}, []))
+        self.assertEqual(_termos_do_meta({"visual": {"pessoas": ["Gennady Golovkin"]}}, [])["golovkin"], 2.0)
+
+
 if __name__ == "__main__":
     unittest.main()
