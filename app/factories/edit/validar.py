@@ -1,9 +1,10 @@
-"""Validação estrutural de `recipe/1` e `clip/1` contra os JSON Schemas em `schemas/` (validador próprio: core/jsonschema_lite.py).
-Campo desconhecido começa como AVISO (transição); tipo, obrigatório e valor inválidos são ERRO. Chamado por render, pré-voo e `clippia validate`."""
+"""Validação estrutural de `recipe/1`, `clip/1` e `post/1` contra os JSON Schemas em `schemas/` (validador próprio: core/jsonschema_lite.py).
+Campo desconhecido começa como AVISO (transição; em `post/1` já é ERRO); tipo, obrigatório e valor inválidos são ERRO. Chamado por render, pré-voo e `clippia validate`."""
 from __future__ import annotations
 
 import copy
 import json
+import math
 from functools import lru_cache
 from pathlib import Path
 
@@ -15,6 +16,10 @@ SCHEMA_DIR = Path(__file__).parent / "schemas"
 @lru_cache(maxsize=None)
 def _schema(name: str) -> dict:
     return json.loads((SCHEMA_DIR / f"{name}.schema.json").read_text(encoding="utf-8"))
+
+
+# `post/1` é lido na importação: `validate_post` fica livre de I/O (G1.4), seja qual for a ordem em que os testes/chamadores rodam.
+_POST_SCHEMA = _schema("post-1")
 
 
 def _without_required(node):
@@ -38,6 +43,16 @@ def validate_clip(spec: dict) -> list[dict]:
     out = JL.validate(spec, _schema("clip-1"), path="$")
     if isinstance(spec.get("overrides"), dict):
         out += JL.validate(spec["overrides"], _without_required(_schema("recipe-1")), path="$.overrides")
+    return out
+
+
+def validate_post(post: dict) -> list[dict]:
+    """`post/1` (contrato de saída da IA e do Postiz): campo desconhecido já é ERRO (D5 do PRD post-json)."""
+    out = JL.validate(post, _POST_SCHEMA, path="$", unknown_level="ERRO")
+    capa = post.get("capa") if isinstance(post, dict) else None
+    t = capa.get("t_s") if isinstance(capa, dict) else None
+    if isinstance(t, float) and not math.isfinite(t):                  # NaN/Infinity passam em `minimum` (toda comparação com NaN é falsa)
+        out.append({"nivel": "ERRO", "codigo": "schema_valor", "caminho": "$.capa.t_s", "msg": f"$.capa.t_s: {t} não é número finito"})
     return out
 
 

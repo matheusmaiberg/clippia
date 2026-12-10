@@ -2,7 +2,7 @@
 validador completo leria; devolve achados no formato do pré-voo: {"nivel", "codigo", "caminho", "msg"}.
 
 Subconjunto: type (str|lista), properties, required, additionalProperties (bool|schema), items, prefixItems, minItems, maxItems, enum, const,
-minimum, maximum, exclusiveMinimum, pattern, $ref local (#/$defs/...). Anotações próprias: `deprecated` (AVISO campo_obsoleto quando a chave existe)
+minimum, maximum, exclusiveMinimum, pattern, minLength, maxLength (em code points, como `len()`), $ref local (#/$defs/...). Anotações próprias: `deprecated` (AVISO campo_obsoleto quando a chave existe)
 e `x-tempo` (origem|pre|final: só documentação do referencial de tempo do campo).
 
 Campo desconhecido (additionalProperties: false) sai no nível `UNKNOWN_KEY_LEVEL`: começa AVISO (transição) e vira ERRO quando o schema estiver
@@ -24,6 +24,23 @@ _TYPES = {
     "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
     "null": lambda v: v is None,
 }
+
+
+def _ecma(pattern: str) -> str:
+    r"""`$` do JSON Schema (ECMA, sem flag m) só casa no fim do texto; o do Python também casa antes de um `\n` final, então 'ab\n' passaria
+    em `^[a-z]+$`. Troca `$` (fora de classe e sem escape) por `\Z`."""
+    out, i, em_classe = [], 0, False
+    while i < len(pattern):
+        c = pattern[i]
+        if c == "\\" and i + 1 < len(pattern):
+            out.append(pattern[i:i + 2]); i += 2; continue
+        if c == "[":
+            em_classe = True
+        elif c == "]":
+            em_classe = False
+        out.append("\\Z" if (c == "$" and not em_classe) else c)
+        i += 1
+    return "".join(out)
 
 
 def _f(nivel: str, codigo: str, caminho: str, msg: str) -> dict:
@@ -58,8 +75,13 @@ def validate(instance: Any, schema: dict, root: dict | None = None, path: str = 
         out.append(_f("ERRO", code, path, f"{path}: esperava {schema['const']!r}, veio {instance!r}"))
     if "enum" in schema and instance not in schema["enum"]:
         out.append(_f("ERRO", "schema_valor", path, f"{path}: {instance!r} fora de {schema['enum']}"))
-    if isinstance(instance, str) and "pattern" in schema and not re.search(schema["pattern"], instance):
+    if isinstance(instance, str) and "pattern" in schema and not re.search(_ecma(schema["pattern"]), instance):
         out.append(_f("ERRO", "schema_valor", path, f"{path}: {instance!r} não casa com {schema['pattern']}"))
+    if isinstance(instance, str):
+        if "minLength" in schema and len(instance) < schema["minLength"]:
+            out.append(_f("ERRO", "schema_valor", path, f"{path}: precisa de ao menos {schema['minLength']} caractere(s), tem {len(instance)}"))
+        if "maxLength" in schema and len(instance) > schema["maxLength"]:
+            out.append(_f("ERRO", "schema_valor", path, f"{path}: no máximo {schema['maxLength']} caractere(s), tem {len(instance)}"))
     if isinstance(instance, (int, float)) and not isinstance(instance, bool):
         if "minimum" in schema and instance < schema["minimum"]:
             out.append(_f("ERRO", "schema_valor", path, f"{path}: {instance} < mínimo {schema['minimum']}"))

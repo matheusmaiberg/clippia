@@ -130,7 +130,7 @@ Por que nível do clipe: o post é um por clipe (já era a regra declarada em `p
 
 ### 7.2 Schema `post/1` (`app/factories/edit/schemas/post-1.schema.json`)
 
-Validado com `jsonschema_lite.validate(..., unknown_level="ERRO")` (parâmetro já existe, `jsonschema_lite.py:45`). `maxLength`/`minLength` entram no `jsonschema_lite` na F1 (hoje não existem). Limites de plataforma são [H] (fonte externa, conferir antes da F1): YouTube título 100, descrição 5000, tags 500 caracteres somados; Instagram 2200 e 30 hashtags; TikTok 2200 (conservador); X 280.
+Validado com `jsonschema_lite.validate(..., unknown_level="ERRO")` (parâmetro já existe, `jsonschema_lite.py:45`). `maxLength`/`minLength` entram no `jsonschema_lite` na F1 (hoje não existem); `pattern` passa a ter a semântica ECMA do `$` (só o fim do texto, não antes de um `\n` final). Campos de UMA linha (`titulo`, `titulos_alt[]`, `plataformas.youtube.titulo`, `creditos[].texto`, `creditos[].licenca`) rejeitam `\r`/`\n`; `campanha` é `^[a-z0-9-]+$` (vai no comentário do cabeçalho do `post.md`). `plataformas.x.texto` não tem `maxLength` no schema: o limite do X é de PESO (§7.7), não de caracteres. Limites de plataforma são [H] (fonte externa, conferir antes da F1): YouTube título 100, descrição 5000, tags 500 caracteres somados; Instagram 2200 e 30 hashtags; TikTok 2200 (conservador); X 280.
 
 ```json
 {
@@ -140,9 +140,9 @@ Validado com `jsonschema_lite.validate(..., unknown_level="ERRO")` (parâmetro j
  "properties": {
   "schema": {"const": "post/1"},
   "clip": {"type": "string", "pattern": "^C\\d+$"},
-  "campanha": {"type": "string", "minLength": 1},
-  "titulo": {"type": "string", "minLength": 1, "maxLength": 100},
-  "titulos_alt": {"type": "array", "maxItems": 5, "items": {"type": "string", "minLength": 1, "maxLength": 100}},
+  "campanha": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+  "titulo": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[^\\r\\n]*$"},
+  "titulos_alt": {"type": "array", "maxItems": 5, "items": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[^\\r\\n]*$"}},
   "legenda_curta": {"type": "string", "minLength": 1, "maxLength": 2200},
   "descricao_yt": {"type": "string", "minLength": 1, "maxLength": 5000},
   "tags_yt": {"type": "array", "maxItems": 30, "items": {"type": "string", "minLength": 1, "maxLength": 100}},
@@ -152,13 +152,13 @@ Validado com `jsonschema_lite.validate(..., unknown_level="ERRO")` (parâmetro j
   "creditos": {"type": "array", "items": {"$ref": "#/$defs/credito"}},
   "plataformas": {"type": "object", "additionalProperties": false, "properties": {
     "youtube": {"type": "object", "additionalProperties": false, "properties": {
-      "titulo": {"type": "string", "minLength": 1, "maxLength": 100},
+      "titulo": {"type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[^\\r\\n]*$"},
       "descricao": {"type": "string", "minLength": 1, "maxLength": 5000},
       "tags": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 100}},
       "visibilidade": {"enum": ["public", "unlisted", "private"]}}},
     "instagram": {"type": "object", "additionalProperties": false, "properties": {"legenda": {"type": "string", "minLength": 1, "maxLength": 2200}}},
     "tiktok": {"type": "object", "additionalProperties": false, "properties": {"legenda": {"type": "string", "minLength": 1, "maxLength": 2200}}},
-    "x": {"type": "object", "additionalProperties": false, "properties": {"texto": {"type": "string", "minLength": 1, "maxLength": 280}}}}},
+    "x": {"type": "object", "additionalProperties": false, "properties": {"texto": {"type": "string", "minLength": 1, "maxLength": 2200}}}}},
   "capa": {"type": "object", "required": ["versao", "t_s"], "additionalProperties": false,
            "properties": {"versao": {"type": "string", "pattern": "^([a-z]|v\\d+)$"}, "t_s": {"type": "number", "minimum": 0}}},
   "checklist": {"type": "array", "items": {"type": "string"}},
@@ -169,18 +169,20 @@ Validado com `jsonschema_lite.validate(..., unknown_level="ERRO")` (parâmetro j
     "run": {"type": "string"},
     "em": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$"},
     "conteudo_sha1": {"type": "string", "pattern": "^[0-9a-f]{40}$"}}},
-  "base": {"type": "object", "required": ["versao", "clip_json", "clip_json_sha1", "texto_sha1"], "additionalProperties": false, "properties": {
+  "base": {"type": "object", "required": ["versao", "clip_json", "clip_json_sha1", "texto_sha1", "campos_sha1", "trechos"], "additionalProperties": false, "properties": {
     "versao": {"type": "string", "pattern": "^([a-z]|v\\d+)?$"},
     "clip_json": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+\\.json$"},
     "clip_json_sha1": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-    "texto_sha1": {"type": "string", "pattern": "^[0-9a-f]{40}$"}}}
+    "texto_sha1": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "campos_sha1": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{12}$"}},
+    "trechos": {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0}}}}}
  },
  "$defs": {
   "credito": {"type": "object", "required": ["texto", "tipo"], "additionalProperties": false, "properties": {
-    "texto": {"type": "string", "minLength": 1, "maxLength": 300},
+    "texto": {"type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^\\r\\n]*$"},
     "tipo": {"enum": ["broll", "foto", "video"]},
     "asset": {"type": "string"},
-    "licenca": {"type": "string"}}}
+    "licenca": {"type": "string", "pattern": "^[^\\r\\n]*$"}}}
  }
 }
 ```
@@ -194,10 +196,12 @@ Significado dos campos que não são óbvios:
 | `checklist` | cópia de `CampaignPolicy.checklist` no momento da escrita (mantém `render_md` puro). `post-check` avisa se divergir da política atual. |
 | `origem.conteudo_sha1` | `sha1_json` dos campos de conteúdo (tudo menos `origem`, `base`). Se o arquivo mudar e o sha não bater, foi edição manual: `post-check` avisa e o próximo `post-build` grava `gerado_por: usuario`. |
 | `base.clip_json_sha1` | sha1 do arquivo clip.json usado (auditoria; é o mesmo campo de `saida.json`). |
-| `base.texto_sha1` | `sha1_json` da **projeção de texto** do clip.json: `title, titles_alt, hook, cta_question, caption_short, description_yt, keywords, hashtags, tags, broll, triggers` + `segments` arredondados a 1 s. É o que decide stale (§7.5). |
+| `base.texto_sha1` | `sha1_json` da **projeção de texto** do clip.json: `title, titles_alt, hook, cta_question, caption_short, description_yt, keywords, hashtags, tags, broll, triggers` (**sem** `segments`). Resumo rápido: igual = nada de texto mudou. |
+| `base.campos_sha1` | `{campo: sha1_json(valor)[:12]}` para cada campo da projeção presente no clip.json. Permite o `post_stale` dizer QUAIS campos mudaram sem guardar o texto nem depender do clip.json original, e sem comparar o post com o clip (o post diverge de propósito: créditos na descrição, título da IA). |
+| `base.trechos` | `[[ini, fim], ...]` de `segments`, arredondados a 0,01 s. O stale compara numericamente (§7.5), não por hash. |
 | `schema` | segue a convenção do repo (`clip/1`, `saida/1`, `errors/1`); por isso não há `versao_schema`. |
 
-### 7.3 Exemplo válido (baseado no C08 real; crédito e `*_sha1` de `texto`/`conteudo` ilustrativos)
+### 7.3 Exemplo válido (baseado no C08 real; crédito, `texto_sha1` e `conteudo_sha1` ilustrativos; `campos_sha1` e `trechos` vêm do clip C08 da fixture)
 
 ```json
 {
@@ -216,7 +220,9 @@ Significado dos campos que não são óbvios:
  "capa": {"versao": "e", "t_s": 1.4},
  "checklist": ["- [ ] Legenda com #DoubleCoverage", "- [ ] Texto de tela em inglês", "- [ ] Sem IA, sem botting, sem imagem negativa"],
  "origem": {"gerado_por": "ia", "modelo": "nvidia/nemotron-3.5-lightning:free", "prompt": "creator_v2", "run": "20261209_make", "em": "2026-12-09T19:45:02", "conteudo_sha1": "5f1c0a9e0d2b7c4e8a1f3b6d9c2e4a7b0c1d2e3f"},
- "base": {"versao": "e", "clip_json": "clip.json", "clip_json_sha1": "d4891de018b9e88d95f4b7d6b105bf325d81de16", "texto_sha1": "9b2e4d6f8a0c1e3a5b7d9f1a3c5e7b9d0f2a4c6e"}
+ "base": {"versao": "e", "clip_json": "clip.json", "clip_json_sha1": "d4891de018b9e88d95f4b7d6b105bf325d81de16", "texto_sha1": "9b2e4d6f8a0c1e3a5b7d9f1a3c5e7b9d0f2a4c6e",
+  "campos_sha1": {"title": "668617b0f5cb", "hook": "50ffd334c081", "cta_question": "5c16d7cf0705", "caption_short": "595ac9233d34", "description_yt": "0f112a1548d9", "keywords": "9da927be3bec", "hashtags": "1b5437b2a2ad"},
+  "trechos": [[1218.63, 1236.53], [1244.51, 1253.35], [1276.75, 1279.58], [1280.55, 1287.07]]}
 }
 ```
 
@@ -261,7 +267,7 @@ Regras: seções vazias não aparecem; contagens usam `len()` do texto efetivo; 
 ### 7.5 Stale
 
 - **Versão vigente** do clipe: `_fontes/<v>/saida.json` com `promovida: true` (gravado pelo `clip-review`, `review.py:356-361`); sem isso, o de maior `promoted_at`; layout legado: `_fontes/clip.json`.
-- `post-check`: projeção do clip.json vigente ≠ `base.texto_sha1` em campo de texto ⇒ **ERRO `post_stale`** com a lista de campos que mudaram; diferença só em `segments` arredondados ⇒ **AVISO `post_stale_trechos`**. Re-render com outra receita e o mesmo texto não acusa.
+- `post-check` (`post.stale(post, spec_vigente)`; não precisa do clip.json original): campo de texto com `sha1_json(valor)[:12]` ≠ `base.campos_sha1` (ou campo que passou a existir/sumiu) ⇒ **ERRO `post_stale`** citando os campos; trechos: contagem diferente de `base.trechos` ou algum extremo movido em mais de 0,25 s ⇒ **AVISO `post_stale_trechos`** (ruído de snap de até 0,25 s não acusa). Re-render com outra receita e o mesmo texto não acusa. Stale compara o clip.json com o que o post guardou de `base`; NUNCA o texto do post com o do clip (o post diverge de propósito).
 - O render, ao achar `post.json` stale, só avisa (`warnings`), não reescreve.
 - Correção: origem `render` → `post-build --refresh`; origem `ia` → `swarm post --regen`; origem `usuario` → editar o JSON e `post-build` (que atualiza `base`).
 
@@ -284,16 +290,19 @@ Formato dos achados do pré-voo (`{"nivel","codigo","caminho","msg"}`).
 | Código | Nível | Regra |
 |---|---|---|
 | `schema_*` | ERRO | `post/1`, campo desconhecido também ERRO |
-| `hashtag_obrigatoria` | ERRO | cada `policy.hashtags_base` presente em `hashtags` **e** como `#tag` em todo texto efetivo postado (YouTube descrição, Instagram, TikTok, X) |
-| `menciona_ia` | ERRO | `compliance.has_ai_term` em qualquer texto (`core/compliance.py:28-30`) |
-| `japones` / `nao_ingles` | ERRO / AVISO | CJK = ERRO; letra fora de ASCII (emoji permitido) = AVISO |
-| `marca_bloqueada` | ERRO | `policy.marcas_bloqueadas` (da campanha) em qualquer texto. A lista global `marcas_bloqueadas.json` é de **tela** e não se aplica (mantém `agentes/seo.py:85`) — ver Q5 |
+| `hashtag_obrigatoria` | ERRO | cada `policy.hashtags_base` presente em `hashtags` (sem distinguir caixa) **e** como `#tag` em todo texto efetivo postado (YouTube descrição, Instagram, TikTok, X). `#tag` = `(?<![\w/#])#tag(?!\w)`, sem caixa: `#DoubleCoverage_2024`, `#DoubleCoverageNow` e `https://x.com/#DoubleCoverage` NÃO contam |
+| `menciona_ia` | ERRO | `compliance.has_ai_term` (NFKC, sem caracteres de largura zero) em qualquer texto, inclusive `hashtags[]` (com `#`) e `creditos[].licenca`: `AI`/`IA`/`A.I.`/`#AIart`/`OpenAI`/`GPT4`/`ChatGPT`/`generated`/`artificial`/`Claude`; `Claude [E.] Shannon` não conta |
+| `japones` / `nao_ingles` | ERRO / AVISO | CJK (kana inclusive meia largura, pontuação CJK como `。`, Ext A, ideogramas, Hangul) = ERRO; letra fora de ASCII (emoji permitido; NFC antes, então acento combinante é visto) = AVISO |
+| `homoglifo` | ERRO | palavra que mistura letra latina com cirílica/grega (`Nіke`) |
+| `caractere_cr` | ERRO | `\r` em qualquer string do JSON (o `post.md` é LF puro) |
+| `yt_caractere_proibido` | ERRO | `<` ou `>` no título ou na descrição efetivos do YouTube |
+| `marca_bloqueada` | ERRO | `policy.marcas_bloqueadas` (da campanha) em qualquer texto, em `hashtags[]` e em `creditos[].licenca`; comparação sem caixa, em forma normalizada (NFKC, sem largura zero, cirílico/grego parecido dobrado para latim), aceita plural (`Nikes`) e começo de hashtag (`#NikeAir`). A lista global `marcas_bloqueadas.json` é de **tela** e não se aplica (mantém `agentes/seo.py:85`) — ver Q5 |
 | `cta` | ERRO | `compliance.cta_errors(cta.pergunta)` (`core/compliance.py:55-66`) |
 | `credito_ausente` | ERRO | cada `creditos[].texto` dentro da descrição efetiva do YouTube |
-| `tags_yt_500` | ERRO | `", ".join(tags efetivas)` > 500 |
-| `x_280` | ERRO | texto efetivo do X > 280 (contagem simples; peso de URL do X é [H]) |
-| `hashtags_ig_30` | ERRO | mais de 30 `#` na legenda do Instagram |
-| `casa_*` | AVISO | limites da casa do swarm (`agentes/seo.py:12-14`: legenda ≤ 150 sem hashtags, descrição 300-2000, 3-5 hashtags) |
+| `tags_yt_500` | ERRO | `", ".join(tags efetivas)` + 2 por tag com espaço (aspas do YouTube) > 500 [H] |
+| `x_280` | ERRO | **peso** do texto efetivo do X > 280 [H]: URL = 23, code point acima de U+10FF = 2 (emoji, CJK, travessão), o resto = 1; números em `post.LIMITES` |
+| `hashtags_ig_30` | ERRO | mais de 30 hashtags na legenda do Instagram (`#` de URL, de `C#` e de `&#39;` não contam) |
+| `casa_*` | AVISO | limites da casa do swarm (`agentes/seo.py:12-14`: legenda ≤ 150 sem hashtags, também para o override do Instagram; descrição 300-2000, 3-5 hashtags) |
 | `checklist_desatualizado` | AVISO | `checklist` ≠ `policy.checklist` |
 | `post_stale` / `post_stale_trechos` | ERRO / AVISO | §7.5 |
 | `post_md_divergente` | ERRO | `post.md` ≠ `render_md(post.json)` |
@@ -334,7 +343,7 @@ clippia post-seo ...  # DEPRECADO: chama post-build, não grava seo.md
 | R1 | Render sobrescreve `post.md` editado à mão | 5 | 3 | 15 | `corpo_sha1` no cabeçalho; sem cabeçalho/divergente = não escreve (RF4) | V: 001 tem `post.original.md`, indício de edição manual |
 | R2 | `next_version` reusa letra de `_fontes/<v>/` | 4 | 3 | 12 | F2 passa a contar diretórios de `_fontes/` | V (leitura) |
 | R3 | Regex de `artifact` (`cliplayout.py:206`) manda `*.md` com hífen para a raiz; mudar desloca algum chamador | 3 | 2 | 6 | F2 lista os chamadores (`make.py:135` é o único com `.md`) e testa | V (grep) |
-| R4 | Stale ruidoso (snap de emendas muda `segments` a cada render) | 3 | 4 | 12 | projeção de texto; trechos arredondados e só AVISO | H |
+| R4 | Stale ruidoso (snap de emendas muda `segments` a cada render) | 3 | 4 | 12 | projeção de texto sem trechos; trechos em `base.trechos` com tolerância de 0,25 s e só AVISO | H |
 | R5 | `clip-review`/`clip-score` dependem de nomes | 3 | 2 | 6 | `clip-score` olha só `.mp4` + `recipe.json` (`cli.py:237-238`); `_promover` perde só o bloco do `.md` | V |
 | R6 | Clipes legados sem base | 2 | 5 | 10 | `sem_base` + `--base` | V |
 | R7 | IA cria campo extra ou markdown | 3 | 3 | 9 | schema com desconhecido = ERRO; reparo 1x | V (param existe) |

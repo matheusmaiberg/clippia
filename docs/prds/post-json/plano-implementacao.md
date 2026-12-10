@@ -41,7 +41,7 @@ Entregáveis:
 - `app/core/compliance.py`: `english_findings(name, txt)` (CJK = ERRO `japones`; letra não ASCII fora de emoji = AVISO `nao_ingles`), reaproveitando `JAPANESE` e a regra de `CAPTION_OK` do swarm (mover a regex para `core`, `agentes/seo.py` passa a importar).
 - `app/factories/edit/post.py` ganha, **sem remover** `make_md` ainda (callers vivos):
   - `LIMITES` (tabela única dos limites §7.2/§7.7),
-  - `TEXTO_KEYS` e `texto_sha1(spec)`, `conteudo_sha1(post)`,
+  - `TEXTO_KEYS`, `texto_sha1(spec)` (sem `segments`), `campos_sha1(spec)` e `trechos(spec)` (`base.campos_sha1`/`base.trechos`), `conteudo_sha1(post)`, `x_peso`, `tags_len`,
   - `seed(spec, policy, *, words, creditos, base, agora, recipe) -> dict` (§7.6; usa `seo.compose` para o que faltar; hashtags sem o filtro de `doublecoverage`),
   - `efetivo(post, plataforma) -> dict`,
   - `render_md(post) -> str` (§7.4) e `cabecalho_ok(md_text) -> bool` (confere `corpo_sha1`),
