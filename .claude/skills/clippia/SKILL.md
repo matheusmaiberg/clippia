@@ -47,8 +47,8 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 | Baixar B-roll de um clipe | `clippia download-asset --campaign <c> --clip C## --url <link> --start <s> --dur <s> --note "o que aparece"` → `<campanha>/assets/<ep>/broll/<arquivo>` (assets são POR EPISÓDIO) + `assets/<ep>/_manifest/<arquivo>.meta.json` + `<arquivo>.frames.jpg` + `manifesto.json`; referencie no `clip.json` (`broll[].file`) como `asset:<sha12>` (12 primeiros chars do sha1 no manifesto; caminho absoluto também vale) (ler a folha, preencher `visual.logos`, `defaults.ia_gerado`, `visual.lido_por`; B-roll: ≤ 2 s na tela, 1 a cada 15 s no mínimo; o pré-voo lista os slots) |
 | Baixar o episódio | `clippia download-episode --campaign <c> --url <link>` → `bruto/` (só por pedido explícito do usuário) |
 | Referências de estilo | `clippia ref-add <url> --slug x` · `ref-analyze x` · `ref-style` |
-| IA (só modelos `:free`) | `clippia llm-ping` · `clippia llm-models-refresh` · `clippia swarm-run --campaign <c>` · `swarm-status` · `swarm-approve critic` |
-| Produção em massa / post | `clippia swarm-make --campaign <c> [--clips C01,C02] [--render]` · `clippia swarm-post --campaign <c> --clip C##` |
+| IA (NVIDIA direto, qualquer modelo) | `clippia llm-ping` · `clippia llm-models-refresh` · `clippia swarm run --campaign <c> [--episode <id> ou all]` · `clippia swarm metrics` (gera `documentos/moments.md`, só nota, sem portão) |
+| Produção em massa / post | `clippia swarm make --campaign <c> --ids m001,m002 [--render]` (receita `simple-plus` + `broll.md`) · `clippia swarm post --campaign <c> --clip C##` |
 
 Campanha `fortnite-creative`: use `--recipe gaming/split-uefn` (webcam em cima, gameplay embaixo, título via HyperFrames,
 sem logo). `--hook "LINHA 1|LINHA 2"` em inglês com EXTRAEMILY/EMIRU e ≤24 caracteres por linha. Legenda desligada por
