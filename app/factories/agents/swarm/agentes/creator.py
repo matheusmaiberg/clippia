@@ -1,4 +1,4 @@
-"""Agente creator (prompt v2, SEO): PACOTE DE POSTAGEM por candidato da lista de trabalho (saída da fase `fit`: aprovado/ajustar do critic).
+"""Agente creator (prompt v2, SEO): PACOTE DE POSTAGEM por candidato da lista de trabalho (saída da fase `fit`: os ids escolhidos da nota).
 UMA requisição para todos os candidatos (capacidade `creator`); o CÓDIGO valida e descarta o que reprovar (nada da IA chega ao clip.json sem passar aqui):
   títulos (<= 100, sem marca/IA/japonês, aspas só com fala LITERAL do clipe), descrição, tags (+ `CampaignPolicy.hashtags_base`), cta_question (compliance.cta_errors),
   texto de gancho (<= 2 linhas de 24, A-Z), split_cards/1 (cards.validate_items + resolve + quote_ok, `say` achado nos trechos tocados) e
@@ -653,11 +653,11 @@ def dossier(ctx: Ctx, cand: dict, stories: list[dict], compliance: dict | None =
     ks = [k for p in m["parts"] for k in part_indices(idx, p)] if m.get("parts") else list(range(*[idx.pos[m["u_start"]], idx.pos[m["u_end"]] + 1]))
     lo, hi = min(ks), max(ks)
     fichas = [episode_map._story_line(s) for s in stories if idx.pos[s["u_start"]] <= hi and idx.pos[s["u_end"]] >= lo]
-    L = [f"## {cand['id']} | veredito do crítico: {cand['verdict']} | duração {m.get('dur', m['end'] - m['start']):.0f}s | categoria {m.get('category', '')}",
+    L = [f"## {cand['id']} | nota do espectador frio: {cand.get('nota')} | duração {m.get('dur', m['end'] - m['start']):.0f}s | categoria {m.get('category', '')}",
          f"hook falado: «{m['hook']}» | título de trabalho do finder: {m.get('title', '-')} | motivo: {m.get('reason', '')}",
          "ficha(s) da história:"] + [f"  {f}" for f in fichas or ["  (sem ficha)"]]
-    L += [f"riscos já apontados pelo crítico: {[(r['code'], r['detail'][:90]) for r in cand.get('risks', [])] or 'nenhum'}",
-          f"ajuste pedido pelo crítico: {cand.get('adjust') or '-'}"]
+    L += [f"riscos já apontados (código e espectador frio): {[(r['code'], r['detail'][:90]) for r in cand.get('risks', [])] or 'nenhum'}",
+          f"motivo da nota: {cand.get('motivo') or '-'}"]
     if compliance:
         erros = compliance.get("erros", [])
         avisos = compliance.get("avisos", [])
@@ -680,7 +680,7 @@ def _validate(ids):
 
 
 def rank_key(c: dict, pk: dict) -> tuple:
-    return (c["verdict"] != "aprovado", -(c.get("retention") or {}).get("score", 0), -c["votes"], len(c.get("code_risks", [])))
+    return (c.get("nota") is None, -(c.get("nota") or 0.0), -(c.get("retention") or {}).get("score", 0), len(c.get("code_risks", [])))
 
 
 def run(ctx: Ctx) -> dict:
@@ -738,7 +738,7 @@ def run(ctx: Ctx) -> dict:
             "avisos": comp.get("avisos", []),
             "tem_erro": comp.get("tem_erro", False),
         }
-        out.append({"id": c["id"], "verdict": c["verdict"], "dur": c["moment"].get("dur"), **pk, "draft": None})
+        out.append({"id": c["id"], "nota": c.get("nota"), "dur": c["moment"].get("dur"), **pk, "draft": None})
         envs[c["id"]] = env
     # rascunhos: os melhores com pacote completo e pré-voo SEM ERRO (tenta o próximo da fila quando um reprova)
     want, taken, drafts = int(ctx.params.get("drafts", 3)), set(), []

@@ -31,7 +31,7 @@ from core.llm_budget import BudgetExceeded
 
 from factories.moments import heuristic, llm as mllm
 
-from . import critic, episode_map, evidence, fit, hook, pregate, retention
+from . import episode_map, nota, evidence, fit, hook, pregate, retention
 from .common import Ctx, played
 
 VERSION = "1"
@@ -329,7 +329,7 @@ def _item(ctx: Ctx, gate, origem: str, m: dict, words, rcfg: dict, hm, hmax: flo
         ret = {"score": 0.0, "components": {}}
     have: set[tuple] = set()
     risks: list[dict] = []
-    for r in critic.code_risks(m2, idx) + critic.pregate_risks({"moment": m2, "pregate": pinfo}) + objective_risks(ctx, m2) + extra:
+    for r in nota.code_risks(m2, idx) + nota.pregate_risks({"moment": m2, "pregate": pinfo}) + objective_risks(ctx, m2) + extra:
         key = (r["code"], r["detail"][:60])
         if key not in have:
             have.add(key)

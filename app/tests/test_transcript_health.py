@@ -136,7 +136,10 @@ class SwarmGateTests(unittest.TestCase):
         _wav(root / "transcricao" / "audio" / "ep.wav", [(20.0, 0.30), (15.0, 0.30), (25.0, 0.0)])
         return Campaign(root=root)
 
-    def test_run_graph_bloqueia_e_override_fica_no_run_json(self):
+    def test_saude_erro_nao_bloqueia(self):
+        """Swarm v4: fala perdida só ANOTA (run.json.health) e AVISA; nada bloqueia o run nem exige flag."""
+        import contextlib
+        import io
         import types
         from factories.agents.swarm import runner
         with tempfile.TemporaryDirectory() as td:
@@ -146,18 +149,14 @@ class SwarmGateTests(unittest.TestCase):
             client = types.SimpleNamespace(cache_ns="", provider="nvidia",
                                            budget=types.SimpleNamespace(session=0))
             graph = {"schema": "swarm/1", "params": {}, "phases": []}
-            with self.assertRaises(SystemExit) as ctx:
-                runner.run_graph(c, "ep", run, graph, client, {}, {})
-            self.assertIn("transcrição reprovada", str(ctx.exception))
-            meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
-            self.assertTrue(meta["health"]["blocked"])
-            self.assertFalse(meta["health"]["override"])
-
-            res = runner.run_graph(c, "ep", run, graph, client, {}, {}, ignore_health=True)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                res = runner.run_graph(c, "ep", run, graph, client, {}, {})
             meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(res["requests"], 0)
-        self.assertTrue(meta["health"]["override"])
+        self.assertEqual(meta["health"]["status"], "erro")
         self.assertFalse(meta["health"]["blocked"])
+        self.assertIn("AVISO", out.getvalue() + err.getvalue())
 
 
 if __name__ == "__main__":

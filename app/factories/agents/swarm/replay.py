@@ -25,7 +25,7 @@ from core.paths import Campaign
 
 from factories.agents.models import router
 
-from .agentes import pool
+from .agentes import nota, pool
 from .agentes.common import Ctx
 
 GOLDEN_DIR = Path(__file__).resolve().parents[3] / "tests" / "golden" / "swarm_benavidez"
@@ -155,7 +155,7 @@ def _params(graph: dict, phase_id: str, c: Campaign) -> dict:
 
 
 def run(fixture_dir: Path = GOLDEN_DIR) -> dict:
-    """Executa o `pool` congelado (código + lacunas servidas por fixture) e devolve o resumo."""
+    """Executa o `pool` (código + lacunas servidas por fixture) e a `nota` (lotes servidos por fixture) congelados e devolve o resumo."""
     from . import runner
     fx = load(fixture_dir)
     with tempfile.TemporaryDirectory(prefix="swarm-replay-") as td:
@@ -167,11 +167,16 @@ def run(fixture_dir: Path = GOLDEN_DIR) -> dict:
         graph = runner.load_graph()
         ctx = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "pool", c), inputs={"episode_map": fx["episode_map"]})
         fin = pool.run(ctx)
+        ctx2 = Ctx(c, idx, "replay", EPISODE, client, catalog, routing, _params(graph, "nota", c),
+                   inputs={"episode_map": fx["episode_map"], "pool": fin})
+        nt = nota.run(ctx2)
     m = fin["metrics"]
     return {"schema": SCHEMA, "units": len(idx.units), "requests": 0, "chamadas_fixture": len(client.calls),
             "pool": {k: m[k] for k in ("gerados", "listados", "fundidos", "removidos", "por_origem", "capitulos_total", "capitulos_cobertos", "lacunas", "janelas_falhas")},
             "ids": [x["id"] for x in fin["candidates"]], "lacunas": [g["ch_id"] for g in fin["lacunas"]],
-            "lacunas_sem_ia": fin["lacunas_sem_ia"]}
+            "lacunas_sem_ia": fin["lacunas_sem_ia"],
+            "nota": {"chamadas": sum(1 for x in client.calls if x["prompt"] == "nota"), "com_nota": nt["metrics"]["com_nota"], "sem_nota_ia": nt["metrics"]["sem_nota_ia"],
+                     "ordem": [(x["id"], x["nota"]) for x in nt["candidates"]]}}
 
 
 def report_md(doc: dict) -> str:
@@ -181,5 +186,7 @@ def report_md(doc: dict) -> str:
          f"- unidades: {doc['units']} | requisições de rede: {doc['requests']} (fixtures congeladas; {doc['chamadas_fixture']} servidas de fixture)", "",
          f"- **momentos listados: {p['listados']}** de {p['gerados']} gerados ({p['fundidos']} fundidos em variantes, {p['removidos']} removidos)",
          f"- por origem: {', '.join(f'{k} {n}' for k, n in sorted(p['por_origem'].items())) or '-'}",
-         f"- capítulos cobertos: {p['capitulos_cobertos']}/{p['capitulos_total']} | lacunas: {p['lacunas']} ({', '.join(doc['lacunas']) or '-'}) | sem resposta: {p['janelas_falhas']}"]
+         f"- capítulos cobertos: {p['capitulos_cobertos']}/{p['capitulos_total']} | lacunas: {p['lacunas']} ({', '.join(doc['lacunas']) or '-'}) | sem resposta: {p['janelas_falhas']}",
+         f"- **nota: {doc['nota']['chamadas']} chamadas** | com nota {doc['nota']['com_nota']} | sem nota {doc['nota']['sem_nota_ia']} | topo: "
+         + ", ".join(f"{i} {n}" for i, n in doc["nota"]["ordem"][:5])]
     return "\n".join(L) + "\n"

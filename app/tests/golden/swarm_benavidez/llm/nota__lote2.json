@@ -1,0 +1,75 @@
+{
+ "prompt_id": "nota_v1",
+ "model": "nvidia/nemotron-3.5-super-vl:free",
+ "match": "## m413 |",
+ "text": "{\"reviews\": [{\"id\": \"m413\", \"nota_viral\": 7.7, \"motivo\": \"fixture do replay\", \"riscos\": []}, {\"id\": \"m660\", \"nota_viral\": 7.7, \"motivo\": \"fixture do replay\", \"riscos\": []}, {\"id\": \"m701\", \"nota_viral\": 8.1, \"motivo\": \"fixture do replay\", \"riscos\": [{\"code\": \"contexto_faltando\", \"detail\": \"fixture: precisa de contexto\"}]}, {\"id\": \"m129\", \"nota_viral\": 7.1, \"motivo\": \"fixture do replay\", \"riscos\": []}, {\"id\": \"m522\", \"nota_viral\": 7.6, \"motivo\": \"fixture do replay\", \"riscos\": []}, {\"id\": \"m997\", \"nota_viral\": 6.2, \"motivo\": \"fixture do replay\", \"riscos\": []}, {\"id\": \"m667\", \"nota_viral\": 6.8, \"motivo\": \"fixture do replay\", \"riscos\": []}, {\"id\": \"m064\", \"nota_viral\": 7.3, \"motivo\": \"fixture do replay\", \"riscos\": []}, {\"id\": \"m699\", \"nota_viral\": 6.2, \"motivo\": \"fixture do replay\", \"riscos\": []}, {\"id\": \"m708\", \"nota_viral\": 6.5, \"motivo\": \"fixture do replay\", \"riscos\": []}]}",
+ "data": {
+  "reviews": [
+   {
+    "id": "m413",
+    "nota_viral": 7.7,
+    "motivo": "fixture do replay",
+    "riscos": []
+   },
+   {
+    "id": "m660",
+    "nota_viral": 7.7,
+    "motivo": "fixture do replay",
+    "riscos": []
+   },
+   {
+    "id": "m701",
+    "nota_viral": 8.1,
+    "motivo": "fixture do replay",
+    "riscos": [
+     {
+      "code": "contexto_faltando",
+      "detail": "fixture: precisa de contexto"
+     }
+    ]
+   },
+   {
+    "id": "m129",
+    "nota_viral": 7.1,
+    "motivo": "fixture do replay",
+    "riscos": []
+   },
+   {
+    "id": "m522",
+    "nota_viral": 7.6,
+    "motivo": "fixture do replay",
+    "riscos": []
+   },
+   {
+    "id": "m997",
+    "nota_viral": 6.2,
+    "motivo": "fixture do replay",
+    "riscos": []
+   },
+   {
+    "id": "m667",
+    "nota_viral": 6.8,
+    "motivo": "fixture do replay",
+    "riscos": []
+   },
+   {
+    "id": "m064",
+    "nota_viral": 7.3,
+    "motivo": "fixture do replay",
+    "riscos": []
+   },
+   {
+    "id": "m699",
+    "nota_viral": 6.2,
+    "motivo": "fixture do replay",
+    "riscos": []
+   },
+   {
+    "id": "m708",
+    "nota_viral": 6.5,
+    "motivo": "fixture do replay",
+    "riscos": []
+   }
+  ]
+ }
+}

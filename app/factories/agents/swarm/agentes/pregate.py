@@ -122,8 +122,8 @@ class Gate:
         elif sp:
             out.append({"code": "patrocinio", "uids": list(dict.fromkeys(sp)), "detail": f"patrocínio em {len(set(sp))} unidade(s)"})
         try:
-            from . import critic
-            for r in critic.preflight_risks(idx, m):
+            from . import nota
+            for r in nota.preflight_risks(idx, m):
                 if r["code"] == "referente_ambiguo":
                     out.append({"code": "referente_ambiguo", "uids": [], "detail": r["detail"]})
                 elif r["code"] == "patrocinio" and not sp:

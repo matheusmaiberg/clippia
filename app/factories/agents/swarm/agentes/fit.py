@@ -247,14 +247,13 @@ def names_from_map(mp: dict | None) -> list[str]:
 
 
 def run(ctx: Ctx) -> dict:
-    """Fase `fit` (após o portão do critic): reajusta a lista de trabalho (aprovado/ajustar, ou os ids aprovados) que ainda estiver fora da janela."""
+    """Fase `fit` (opcional, só com `--with fit`): reajusta a lista de trabalho (os `ids` pedidos, ou todos os momentos da nota) que ainda estiver fora da janela."""
     import time
     from core import log as clog
     clog.step("iniciando fit")
     t0 = time.perf_counter()
     from .common import selected
-    crit = ctx.inputs["critic"]
-    sel, provisional = selected(crit, ctx.approvals.get("critic"))
+    sel, provisional = selected(ctx.inputs["nota"], ctx.params.get("ids"))
     cfg = {**DEFAULTS, **(ctx.params.get("fit") or {})}
     words, names = ctx.words(), names_from_map(ctx.inputs.get("episode_map"))
     out, rep = [], []

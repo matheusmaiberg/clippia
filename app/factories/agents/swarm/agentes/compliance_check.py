@@ -1,7 +1,7 @@
 """Agente compliance_check v1: fase única de validações de compliance (0 requisição, só código) após `fit` e antes de `creator`.
 Elimina validações duplicadas em `pregate`, `critic`, `creator`, `visual_check`.
 
-Roda, para CADA candidato da lista de trabalho (aprovado/ajustar do critic):
+Roda, para CADA candidato da lista de trabalho (os momentos da nota):
   1. preflight.findings no roteiro tocado (script final do clipe) — ERRO/AVISO determinísticos
   2. compliance.text_findings nos campos de tela (overlay, title, hook_text) — ERRO: IA/japonês/marca bloqueada
 
@@ -326,7 +326,7 @@ def run(ctx: Ctx) -> dict:
 
         out.append({
             "id": c["id"],
-            "verdict": c["verdict"],
+            "nota": c.get("nota"),
             "preflight": preflight_results,
             "text_findings": text_findings,
             "erros": erros,

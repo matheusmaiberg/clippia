@@ -30,7 +30,6 @@ class Ctx:
     routing: dict
     params: dict                                   # params globais do swarm.json + os da fase
     inputs: dict = field(default_factory=dict)     # fase anterior -> seu `data`
-    approvals: dict = field(default_factory=dict)  # fase com portão -> conteúdo do <fase>.approved.json
     calls: list = field(default_factory=list)      # [{task, prompt, prompt_sha1, model, trail}]
     models: list = field(default_factory=list)     # modelos que de fato responderam
     run_dir: Path | None = None                    # pasta runs/<data>_swarm (artefatos extras das fases)
@@ -100,9 +99,11 @@ def script_lines(idx: UnitIndex, m: dict, with_time: bool = False, tags: dict | 
     return out
 
 
-def selected(crit: dict, approval: dict | None) -> tuple[list[dict], bool]:
-    """Lista de trabalho do pós-portão: ids aprovados pelo usuário; sem ids = vereditos aprovado/ajustar. Sem aprovação (portão aberto) ou aprovação
-    `provisional` = mesma lista por veredito, marcada como PROVISÓRIA (a fase refaz quando o usuário aprovar). -> (candidatos do critic, provisória?)."""
-    prov = approval is None or bool(approval.get("provisional"))
-    want = None if prov else approval.get("ids")
-    return [c for c in crit["candidates"] if (c["id"] in want if want else c["verdict"] in ("aprovado", "ajustar"))], prov
+def selected(nota: dict, ids: list[str] | tuple | None = None) -> tuple[list[dict], bool]:
+    """Lista de trabalho das fases pós-escolha: os `ids` pedidos (ordem pedida) ou, sem ids, todos os momentos na ordem da nota.
+    Não há portão nem aprovação: o usuário escolhe os ids em documentos/moments.md. -> (candidatos da nota, provisória? sempre False)."""
+    cands = nota["candidates"]
+    if not ids:
+        return list(cands), False
+    por_id = {c["id"]: c for c in cands}
+    return [por_id[i] for i in ids if i in por_id], False

@@ -2,7 +2,7 @@
 Devolve achados nos códigos do pré-voo (referente ambíguo, imagem negativa, marca, patrocínio, pronome sem referente, contexto faltando...) que se SOMAM aos
 achados que o código já mediu (riscos de código do critic + ERROS/AVISOS do pré-voo do rascunho).
 REGRA DURA (no código, não no prompt): o revisor só pode AGRAVAR/ACRESCENTAR. Os achados do código entram primeiro, com fonte `codigo`, e NUNCA saem da lista,
-qualquer que seja a resposta da IA; `bloqueia_render` vem só do código (ERRO de pré-voo/risco de código). Achado da IA nunca vira ERRO sozinho: pede revisão humana.
+qualquer que seja a resposta da IA; `tem_erro_de_codigo` vem só do código (ERRO de pré-voo/risco de código). Achado da IA nunca vira ERRO sozinho: pede revisão humana.
 Saída (rules_review/1): por candidato, achados_codigo, achados_ia, veredito (bloqueado | revisar | limpo) e a prova da regra dura (`regra_dura`).
 """
 from __future__ import annotations
@@ -133,7 +133,7 @@ def run(ctx: Ctx) -> dict:
         final, proof = merge(codes[p["id"]], ia)
         bloq = any(f["source"] == "codigo" and f["nivel"] == "ERRO" for f in final)
         ver = "bloqueado" if bloq else ("revisar" if any(f["source"] == "ia" for f in final) else "limpo")
-        out.append({"id": p["id"], "veredito": ver, "bloqueia_render": bloq, "achados": final, "n_codigo": proof["achados_codigo"], "n_ia": proof["achados_ia_acrescentados"],
+        out.append({"id": p["id"], "veredito": ver, "tem_erro_de_codigo": bloq, "achados": final, "n_codigo": proof["achados_codigo"], "n_ia": proof["achados_ia_acrescentados"],
                     "regra_dura": proof, "nota": str(rv.get("note", ""))[:300]})
     return {"schema": "rules_review/1", "provisional": crt["provisional"], "model": res.model, "reviews": out,
             "regra_dura": {"codigo_preservado_em_todos": all(o["regra_dura"]["codigo_preservado"] for o in out), "achados_ia_total": sum(o["n_ia"] for o in out)}}

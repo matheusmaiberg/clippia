@@ -1,0 +1,192 @@
+"""Agente nota (F4): UMA rodada de nota por espectador frio sobre os momentos do pool, SEM veredito, sem árbitro, sem portão.
+
+O modelo devolve `{id, nota_viral 0-10, motivo <= 140, riscos[]}` por momento (lotes de `nota_batch`=10, 4 em paralelo; `critic_cold_viewer`).
+O código mede (duração, retenção, gancho, riscos de pré-voo/compliance) e ordena: nota desc, nulos no fim, empate por `params.nota.desempate`
+(retenção, heat). Lote que falha -> `nota: null` + `sem_nota_ia` (o momento continua na lista). Riscos de código entram sempre (fonte `codigo`).
+Nada é removido, nada rejeita, nada bloqueia: o usuário escolhe os ids em `documentos/moments.md`.
+Saída `nota/1`. `code_risks`, `preflight_risks` e `pregate_risks` são usados pelo `pool` (riscos calculados uma vez).
+"""
+from __future__ import annotations
+
+from core import compliance
+
+from . import episode_map, evidence
+from .common import RISK_CODES, Ctx, played, script_lines
+
+VERSION = "4"
+PROMPTS = ["nota", "dur_rule"]
+SCHEMA = "nota/1"
+PREFLIGHT_CODES = ("pronome_sem_referente", "referente_ambiguo", "patrocinio")
+
+
+def _risks(raw) -> list[dict]:
+    out = []
+    for r in raw if isinstance(raw, list) else []:
+        if isinstance(r, dict):
+            code = r.get("code") if r.get("code") in RISK_CODES else "outro"
+            out.append({"code": code, "detail": str(r.get("detail", ""))[:300]})
+    return out
+
+
+def preflight_risks(idx, m: dict) -> list[dict]:
+    """Mesmas regras do pré-voo (`edit/preflight.findings`) sobre o roteiro tocado: pronome sem dono, referente ambíguo, patrocínio. Falha = sem achado (nunca inventa)."""
+    try:
+        from factories.edit import people, preflight
+        t, script = 0.0, []
+        for k in played(idx, m):
+            u = idx.units[k]
+            script.append({"t": round(t, 1), "speaker": "?", "text": u.text, "words": []})
+            t += u.dur
+        fs = preflight.findings(script, list(m.get("overlay") or []), people.load_registry())
+        seen, out = set(), []
+        for f in fs:
+            if f["codigo"] in PREFLIGHT_CODES and f["nivel"] == "ERRO" and f["codigo"] not in seen:
+                seen.add(f["codigo"])
+                out.append({"code": f["codigo"], "detail": f["msg"], "source": "codigo"})
+        return out
+    except Exception:
+        return []
+
+
+def code_risks(m: dict, idx=None) -> list[dict]:
+    """Riscos que o código detecta sozinho: IA/japonês/marca escrita na tela (compliance) + pronome/referente/patrocínio no roteiro (pré-voo)."""
+    f = {"overlay": " / ".join(m.get("overlay") or []), "title": m.get("title", "")}
+    out = [{"code": x["codigo"], "detail": x["msg"], "source": "codigo"} for x in compliance.text_findings(f, {"overlay"})]
+    return out + (preflight_risks(idx, m) if idx is not None else [])
+
+
+PREGATE_CODE = {"pronome_sem_dono": "pronome_sem_referente", "abertura_host_cta": "abertura_host_cta", "patrocinio": "patrocinio"}
+
+
+def pregate_risks(c: dict) -> list[dict]:
+    """Anotações que o pré-portão não conseguiu consertar -> riscos (fonte codigo; com a unidade e a correção sugerida). Nunca veto."""
+    out = []
+    for a in (c.get("pregate") or {}).get("anotacoes", []):
+        code = PREGATE_CODE.get(a["code"], a["code"] if a["code"] in RISK_CODES else "outro")
+        out.append({"code": code, "detail": f"{a['detalhe']} | unidade {a.get('uid') or '-'} | correção sugerida: {a.get('correcao_sugerida', '-')}", "source": "codigo"})
+    return out
+
+
+def candidate_text(ctx: Ctx, c: dict) -> str:
+    m, idx = c["moment"], ctx.idx
+    r = c.get("retention") or {}
+    hk = (m.get("flags") or {}).get("gancho") or {}
+    L = [f"## {c['id']} | origem {c.get('origem', '-')} | categoria {m.get('category', '-')}",
+         f"medidas do código (não discuta segundos): duração {m.get('dur', m['end'] - m['start']):.0f}s | gancho {hk.get('hook_s', '?')}s{' (' + hk['aviso'] + ')' if hk.get('aviso') else ''} | "
+         f"retenção {r.get('score', '?')} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
+         f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
+         f"origem do momento: {m.get('reason', '')}"]
+    pg = c.get("pregate") or {}
+    if pg.get("acoes"):
+        L.append("o pré-portão de código JÁ consertou: " + "; ".join(f"{a['achado']}: {a['acao']}" for a in pg["acoes"]))
+    if pg.get("anotacoes"):
+        L.append("anotações do pré-portão (sem conserto automático; são INFORMAÇÃO): " + "; ".join(f"{a['code']}" + (f" em {a['uid']}" if a.get("uid") else "") + f" ({a['detalhe'][:80]})" for a in pg["anotacoes"]))
+    i = idx.pos[m["u_start"]]
+    L.append("contexto ANTERIOR à história (o espectador NÃO ouve):")
+    L += [f"  [{u.uid}] {u.text}" for u in idx.units[max(i - 3, 0):i]]
+    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags(idx, ctx.c, ctx.episode))]
+    return "\n".join(L)
+
+
+def _validate_reviews(d) -> str | None:
+    if not isinstance(d, dict) or not isinstance(d.get("reviews"), list) or not d["reviews"]:
+        return "campo 'reviews' (lista não vazia) ausente"
+    for x in d["reviews"]:
+        if not isinstance(x, dict):
+            return "cada review precisa ser um objeto {id, nota_viral, motivo, riscos}"
+        n = x.get("nota_viral")
+        if isinstance(n, bool) or not isinstance(n, (int, float)) or not (0 <= float(n) <= 10):
+            return f"nota_viral de {x.get('id')!r} precisa ser número de 0 a 10"
+    return None
+
+
+def _chunks(xs: list, n: int) -> list[list]:
+    return [xs[i:i + n] for i in range(0, len(xs), max(n, 1))]
+
+
+def ordenar(cands: list[dict], desempate: list[str] | None = None) -> list[dict]:
+    """nota desc, nulos no fim; empate pelas chaves de `desempate` (retention, heat), desc; depois pelo id (estável)."""
+    desempate = desempate or ["retention", "heat"]
+
+    def val(c: dict, k: str) -> float:
+        if k == "retention":
+            return float((c.get("retention") or {}).get("score") or 0.0)
+        v = c.get(k)
+        return float(v) if isinstance(v, (int, float)) else 0.0
+
+    return sorted(cands, key=lambda c: (c.get("nota") is None, -(c.get("nota") or 0.0), *[-val(c, k) for k in desempate], str(c["id"])))
+
+
+def _check_budget(ctx: Ctx, n: int) -> None:
+    budget = getattr(getattr(ctx, "client", None), "budget", None)
+    if budget is None or not n or not hasattr(budget, "restantes"):
+        return
+    restam = budget.restantes()
+    if n > restam:
+        raise SystemExit(f"orçamento insuficiente para a nota: previstas {n} requisições, restam {restam}; use --session-limit")
+
+
+def run(ctx: Ctx) -> dict:
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from core import log as clog
+    from core.llm_budget import BudgetExceeded
+    clog.step("iniciando nota")
+    t0 = time.perf_counter()
+    fin = ctx.inputs.get("pool")
+    if fin is None:
+        raise SystemExit("nota: fase pool não encontrada nas entradas")
+    cands = list(fin.get("candidates") or [])
+    head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"
+    cr_code = {c["id"]: list(c.get("code_risks") or code_risks(c["moment"], ctx.idx)) for c in cands}
+    batches = _chunks(cands, int(ctx.params.get("nota_batch", ctx.params.get("critic_batch", 10))))
+    _check_budget(ctx, len(batches))
+
+    def lote(bi: int) -> tuple[dict, str | None, str | None]:
+        batch = batches[bi]
+        ids = [c["id"] for c in batch]
+        try:
+            res = ctx.ask("critic_cold_viewer", "nota", head + "\n# Momentos\n\n" + "\n\n".join(candidate_text(ctx, c) for c in batch) + "\n",
+                          _validate_reviews, models=ctx.ranked("critic_cold_viewer"), task=f"nota_lote{bi + 1}")
+        except BudgetExceeded:
+            raise
+        except Exception as e:                                           # lote que falha não remove ninguém: nota null + sem_nota_ia
+            return {}, None, f"{type(e).__name__}: {str(e)[:240]}"
+        return {x["id"]: x for x in res.data["reviews"] if isinstance(x, dict) and x.get("id") in ids}, res.model, None
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        resp = [f.result() for f in [ex.submit(lote, bi) for bi in range(len(batches))]]
+    reviews: dict[str, dict] = {}
+    modelos: list[str] = []
+    falhas: list[dict] = []
+    for bi, (rv, model, erro) in enumerate(resp):
+        reviews.update(rv)
+        if model and model not in modelos:
+            modelos.append(model)
+        if erro:
+            falhas.append({"lote": bi + 1, "ids": [c["id"] for c in batches[bi]], "motivo": erro})
+    out = []
+    for c in cands:
+        rv = reviews.get(c["id"])
+        risks = [dict(r) for r in cr_code[c["id"]]]
+        have = {r["code"] for r in risks}
+        risks += [dict(r, source="modelo") for r in _risks((rv or {}).get("riscos")) if r["code"] not in have]
+        nota = round(float(rv["nota_viral"]), 2) if rv else None
+        item = {k: c[k] for k in ("id", "origem", "ch_id", "ch_title", "moment", "dur", "retention", "heat", "pregate", "variantes", "votes", "voters", "in_map", "heuristic") if k in c}
+        item.update(nota=nota, motivo=str((rv or {}).get("motivo", ""))[:140], risks=risks, code_risks=[r["code"] for r in cr_code[c["id"]]],
+                    sem_nota_ia=rv is None)
+        out.append(item)
+    out = ordenar(out, (ctx.params.get("nota") or {}).get("desempate"))
+    for rank, c in enumerate(out, 1):
+        c["rank"] = rank
+    dt = time.perf_counter() - t0
+    sem = sum(1 for c in out if c["sem_nota_ia"])
+    status = "parcial" if falhas else "ok"
+    if falhas:
+        clog.warn(f"nota parcial: {len(falhas)} lote(s) sem resposta, {sem} momentos sem nota (continuam na lista)", janelas_falhas=len(falhas))
+    clog.step(f"nota concluída: {len(out)} momentos, {len(out) - sem} com nota")
+    clog.metric("phase_duration_s", round(dt, 3), phase="nota", momentos=len(out), sem_nota=sem)
+    return {"schema": SCHEMA, "version": VERSION, "status": status, "model": modelos[0] if modelos else None, "models": modelos,
+            "n_candidatos": len(out), "candidates": out, "lotes_falhos": falhas,
+            "metrics": {"listados": len(out), "com_nota": len(out) - sem, "sem_nota_ia": sem, "lotes": len(batches), "janelas_falhas": len(falhas),
+                        "removidos": len(cands) - len(out), "wall_s": round(dt, 3)}}

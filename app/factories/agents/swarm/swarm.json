@@ -1,11 +1,15 @@
 {
  "schema": "swarm/1",
- "nota": "Grafo de fases do swarm. fase -> agente (modulo em agentes/) -> capacidade do roteador -> entradas (fases anteriores; 'units' e implicita) -> portao humano opcional. Uma fase so roda se as entradas existem e, apos fase com gate=true, so depois de `swarm-approve <fase>`. Fase com `soft_gate: [portao]` roda sem aprovacao em modo PROVISORIO (refaz quando o portao for aprovado); `optional: true` so roda com `swarm-run --with <fase>`. `moments` (assemble) continua exigindo a aprovacao.",
+ "nota": "Grafo de fases do swarm v4 (so nota, sem portao humano). fase -> agente (modulo em agentes/) -> capacidade do roteador -> entradas (fases anteriores; 'units' e implicita). Uma fase so roda se as entradas existem; `optional: true` so roda com `swarm-run --with <fase>` (fit, compliance_check, creator, rules_reviewer, visual_check, interludes rodam so para os ids que o usuario escolheu). O swarm run termina em `moments` (moments.json com todos os momentos em ordem de nota).",
  "params": {
   "t_min": 0.0,
-  "top_candidates": 28,
-  "critic_batch": 10,
-  "min_votes_listed": 1,
+  "nota_batch": 10,
+  "nota": {
+   "desempate": [
+    "retention",
+    "heat"
+   ]
+  },
   "check_speakers": true,
   "speaker_aliases": {},
   "retention": {
@@ -49,21 +53,20 @@
    ]
   },
   {
-   "id": "critic",
-   "agent": "critic",
-   "capability": "swarm_arbiter",
+   "id": "nota",
+   "agent": "nota",
+   "capability": "critic_cold_viewer",
    "inputs": [
     "episode_map",
     "pool"
-   ],
-   "gate": true
+   ]
   },
   {
    "id": "moments",
    "agent": "assemble",
    "capability": null,
    "inputs": [
-    "critic"
+    "nota"
    ]
   },
   {
@@ -72,11 +75,9 @@
    "capability": null,
    "inputs": [
     "episode_map",
-    "critic"
+    "nota"
    ],
-   "soft_gate": [
-    "critic"
-   ]
+   "optional": true
   },
   {
    "id": "compliance_check",
@@ -86,7 +87,8 @@
     "episode_map",
     "fit",
     "pool"
-   ]
+   ],
+   "optional": true
   },
   {
    "id": "creator",
@@ -96,7 +98,8 @@
     "episode_map",
     "fit",
     "compliance_check"
-   ]
+   ],
+   "optional": true
   },
   {
    "id": "rules_reviewer",
@@ -107,7 +110,8 @@
     "fit",
     "compliance_check",
     "creator"
-   ]
+   ],
+   "optional": true
   },
   {
    "id": "visual_check",

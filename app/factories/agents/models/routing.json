@@ -172,24 +172,6 @@
    "exclude_scout_winner": true,
    "reasoning": {"budget": 2048}
   },
-  "swarm_arbiter": {
-   "req": {
-    "min_ctx": 32000
-   },
-   "models": [
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3.5-super-vl:free",
-    "nvidia/nemotron-3.5-lightning:free",
-    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-    "google/gemma-4-31b-it:free",
-    "baidu/ernie-5.5-flash-preview:free"
-   ],
-   "temperature": 0.1,
-   "max_tokens": 8000,
-   "ensemble": 1,
-   "reasoning": {"budget": 4096},
-   "nota": "Árbitro do swarm = o modelo de maior capacidade do roteador (ultra-550b, raciocínio); decide por último e não pode derrubar risco detectado pelo código."
-  },
   "moment_fixer": {
    "req": {
     "min_ctx": 32000

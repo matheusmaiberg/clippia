@@ -1,0 +1,33 @@
+{
+ "prompt_id": "nota_v1",
+ "model": "nvidia/nemotron-3.5-super-vl:free",
+ "match": "## m096 |",
+ "text": "{\"reviews\": [{\"id\": \"m096\", \"nota_viral\": 5.4, \"motivo\": \"fixture do replay\", \"riscos\": []}, {\"id\": \"m795\", \"nota_viral\": 4.4, \"motivo\": \"fixture do replay\", \"riscos\": []}, {\"id\": \"m752\", \"nota_viral\": 4.8, \"motivo\": \"fixture do replay\", \"riscos\": [{\"code\": \"contexto_faltando\", \"detail\": \"fixture: precisa de contexto\"}]}]}",
+ "data": {
+  "reviews": [
+   {
+    "id": "m096",
+    "nota_viral": 5.4,
+    "motivo": "fixture do replay",
+    "riscos": []
+   },
+   {
+    "id": "m795",
+    "nota_viral": 4.4,
+    "motivo": "fixture do replay",
+    "riscos": []
+   },
+   {
+    "id": "m752",
+    "nota_viral": 4.8,
+    "motivo": "fixture do replay",
+    "riscos": [
+     {
+      "code": "contexto_faltando",
+      "detail": "fixture: precisa de contexto"
+     }
+    ]
+   }
+  ]
+ }
+}

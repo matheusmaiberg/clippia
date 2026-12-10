@@ -2,14 +2,14 @@
 
   clippia swarm-run [--provider openrouter|nvidia] [--until FASE] [--new] [--session-limit N]   # roda o grafo
   clippia swarm-status
-  clippia swarm-approve critic [--ids k001,k004]
+  clippia swarm-approve   # DEPRECADO: o portão saiu; escolha ids em documentos/moments.md e rode `swarm make --ids`
   clippia swarm-visual --video <mp4> [--frames 10]     # conferência VISUAL (quadros JPEG, modelo com visão); 1 requisição
   clippia swarm-benchmark                                # mede o swarm contra prata/rótulos (0 requisição) -> benchmark.json + docs
   clippia swarm-visual-plan --campaign C --clip C24 [--candidates 3]   # plano visual do nível avançado (visual_planner) -> <campanha>/cortes/C24/<metadados>/clip-adv-swarm.json + .md
   clippia swarm-interludes --campaign C --clip C24 [--candidates 3] [--new-types 3] [--render]   # interlúdios com tipos NOVOS criados por IA (interlude-template/1) -> clip-i-swarm.json + interludes_swarm.json
-  clippia swarm-make --campaign C [--ids k001,k003 | --clips C24,C25] [--recipe R] [--render] [--visual]   # fit -> creator -> visual_planner -> pré-voo -> render -> score -> visão; resumo em runs/<run>/RESULTADO.md
+  clippia swarm-make --campaign C [--ids m101,m203 | --clips C24,C25] [--recipe R] [--render] [--visual]   # fit -> creator -> visual_planner -> pré-voo -> render -> score -> visão; resumo em runs/<run>/RESULTADO.md
   clippia swarm-doctor --campaign C                    # valida chaves, campanha, episódios, budget, modelos (0 requisição)
-Fases após o portão (fit -> creator -> rules_reviewer) rodam em modo PROVISÓRIO sem aprovação; `swarm-run --with visual_check` inclui a visão (opcional).
+Sem portão humano: `swarm run` termina na nota (pool -> nota -> moments.json). Fases fit -> creator -> rules_reviewer só rodam para os ids escolhidos (`swarm make --ids`); `swarm-run --with visual_check` inclui a visão (opcional).
 Saída final: <campanha>/runs/<data>_swarm/moments.json (moments/1), consumível por `clip --run <data>_swarm --moment m001`.
 """
 from __future__ import annotations
@@ -82,7 +82,7 @@ def _validate_early(c: Campaign, episode: str, session_limit: int) -> int | None
 
 
 def _codigo_saida(res: dict) -> int:
-    """Falha total de uma fase = erro (≠ 0); portão humano e fim normal mantêm o código do runner."""
+    """Falha total de uma fase = erro (≠ 0); fim normal mantém o código do runner."""
     if res.get("falha_total"):
         return EXIT_ERROR
     return int(res.get("exit_code") or 0)
@@ -208,41 +208,16 @@ def cmd_status(a) -> None:
             extra += f" | mixed: {ex.get('net_requests', 0)} req + {ex.get('cache_hits', 0)} cache / {ex.get('wall_s_real', 0):.0f}s"
         elif ex.get("exec"):
             extra += f" | exec: {ex['exec']}" + (f" (cache deduzido: {ex['cache_hits']})" if ex.get("cache_hits") else "")
-        print(f"  {r['id']:14} {r['estado']:14} {('portão: ' + r['portao']) if r.get('portao') else ('portão' if r['gate'] else ''):28}{extra}{' | ' + r['motivo'] if r.get('motivo') else ''}")
-        fases.append({"id": r["id"], "estado": r["estado"], "portao": r.get("portao") or ("portão" if r["gate"] else None),
+        print(f"  {r['id']:14} {r['estado']:14}{extra}{' | ' + r['motivo'] if r.get('motivo') else ''}")
+        fases.append({"id": r["id"], "estado": r["estado"],
                       "requisicoes": r.get("requisicoes"), "exec": ex.get("exec"), "cache_origin": ex.get("origin"),
                       "wall_s_real": ex.get("wall_s_real"), "wall_s_origin": ex.get("wall_s_origin"), "motivo": r.get("motivo")})
     return {"run": run.name, "fases": fases}
 
 
 def cmd_approve(a) -> None:
-    from . import runner
-    c = Campaign.find(a.campaign)
-    
-    # Early validation
-    exit_code = _validate_early(c, c.episode_id(a.episode if hasattr(a, 'episode') else ""), a.session_limit if hasattr(a, 'session_limit') else 150)
-    if exit_code is not None:
-        raise SystemExit(exit_code)
-    
-    graph = runner.load_graph()
-    p = next((x for x in graph["phases"] if x["id"] == a.phase), None)
-    if p is None or not p.get("gate"):
-        raise SystemExit(f"{a.phase!r} não é uma fase com portão; portões: {[x['id'] for x in graph['phases'] if x.get('gate')]}")
-    run = runner.find_run(c, a.run)
-    ids = [x.strip() for x in a.ids.split(",") if x.strip()] if a.ids else None
-    if ids:
-        valid = runner.agent_module(p["agent"]).gate_ids(runner.read_phase(run, a.phase)["data"])
-        bad = [i for i in ids if i not in valid]
-        if bad:
-            raise SystemExit(f"ids inexistentes {bad}; válidos: {valid}")
-    ap = runner.write_approval(run, a.phase, ids)
-    
-    # Invalida fases com soft_gate que dependem deste portão
-    invalidated = runner.invalidate_soft_gate_dependents(c, run, a.phase)
-    if invalidated:
-        print(f"fases invalidadas (soft_gate depende de {a.phase}): {', '.join(invalidated)} — serão re-executadas no próximo swarm-run")
-    
-    print(f"portão {a.phase} aprovado em {run.name}: {ap['ids'] or 'todos com veredito aprovado/ajustar'}\nagora: clippia swarm-run")
+    """DEPRECADO: o portão do critic saiu (swarm v4). Responde com o caminho novo e sai com 0 (scripts antigos não quebram)."""
+    print("portão removido: escolha ids em documentos/moments.md e rode `clippia swarm make --ids`")
 
 
 def cmd_visual(a) -> None:
@@ -600,7 +575,7 @@ def cmd_doctor(a) -> None:
         else:
             print(f"  Transcrição: {transcript_health.resumo(h)}")
             if h.get("status") == "erro":
-                print("  ✗ ERRO: gate de transcrição reprovado (swarm run bloqueia; use --ignore-transcript-health só com decisão)")
+                print("  AVISO: transcrição com fala perdida (o swarm run segue e só anota em run.json.health; corrija com `clippia transcribe --repair-gaps`)")
                 for m in (h.get("gate") or {}).get("motivos") or []:
                     print(f"      - {m}")
                 all_ok = False
@@ -650,14 +625,14 @@ def register(sub) -> None:
     swarm_sub = swarm_parser.add_subparsers(dest="swarm_cmd", required=True, help="subcomando do swarm")
     
     # swarm run
-    sp_run = swarm_sub.add_parser("run", help="roda o grafo do swarm (retomável) até o portão humano")
+    sp_run = swarm_sub.add_parser("run", help="roda o grafo do swarm (retomável): pool -> nota -> moments.json (sem portão)")
     _add_global_args(sp_run, required_campaign=True)
     sp_run.add_argument("--until", default="", help="para depois desta fase")
     sp_run.add_argument("--with", dest="with_", default="", help="fases opcionais a incluir (ex.: visual_check)")
     sp_run.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
     sp_run.add_argument("--fresh", action="store_true", help="com --new: namespace novo de cache (ns-<run>) para medir custo real; nada é apagado")
     sp_run.add_argument("--ignore-transcript-health", action="store_true",
-                        help="roda mesmo com fala perdida no gate (a decisão fica registrada no run.json)")
+                        help="[DEPRECADA, sem efeito] a saúde da transcrição só avisa; nada bloqueia o run")
     sp_run.set_defaults(fn=cmd_run)
     
     # swarm status
@@ -666,9 +641,9 @@ def register(sub) -> None:
     sp_status.set_defaults(fn=cmd_status)
     
     # swarm approve
-    sp_approve = swarm_sub.add_parser("approve", help="aprova um portão humano do swarm (--ids para escolher candidatos)")
-    _add_global_args(sp_approve, required_campaign=True)
-    sp_approve.add_argument("phase"); sp_approve.add_argument("--ids", default="")
+    sp_approve = swarm_sub.add_parser("approve", help="[DEPRECADO] o portão saiu: escolha ids em documentos/moments.md e rode `swarm make --ids`")
+    _add_global_args(sp_approve, required_campaign=False)
+    sp_approve.add_argument("phase", nargs="?", default=""); sp_approve.add_argument("--ids", default="")
     sp_approve.set_defaults(fn=cmd_approve)
     
     # swarm visual
@@ -724,7 +699,7 @@ def register(sub) -> None:
     # swarm make
     sp_make = swarm_sub.add_parser("make", help="por clipe: fit -> creator -> visual_planner -> pré-voo -> (--render) render -> clip-score -> (--visual) visão; resumo em runs/<run>/RESULTADO.md")
     _add_global_args(sp_make, required_campaign=True, add_session_limit=False)
-    sp_make.add_argument("--ids", default="", help="candidatos do critic (k001,k003): usa os rascunhos do creator")
+    sp_make.add_argument("--ids", default="", help="ids de documentos/moments.md (m101,m203): fit -> creator e usa os rascunhos")
     sp_make.add_argument("--clips", default="", help="clipes já existentes em cuts/ (C24,C25)")
     sp_make.add_argument("--recipe", default="", help="receita (padrão: a do rascunho; podcasts/advanced-papel aciona o visual_planner)")
     sp_make.add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO (local, sem tokens)")
@@ -764,7 +739,7 @@ def register(sub) -> None:
         return wrapper
     
     # swarm-run (alias)
-    sp = sub.add_parser("swarm-run", help="[DEPRECADO] Use 'clippia swarm run' — roda o grafo do swarm (retomável) até o portão humano")
+    sp = sub.add_parser("swarm-run", help="[DEPRECADO] Use 'clippia swarm run' — roda o grafo do swarm (retomável): pool -> nota -> moments.json")
     sp.add_argument("--provider", choices=["openrouter", "nvidia"], default="nvidia")
     cliargs.add_campaign_args(sp)
     sp.add_argument("--run", default="", help="pasta runs/<...>_swarm (padrão: a mais recente)"); sp.add_argument("--new", action="store_true", help="começa um run novo")
@@ -774,7 +749,7 @@ def register(sub) -> None:
     sp.add_argument("--with-stories", action="store_true", help="inclui stories completas no episode_map (padrão: minimalista, só chapters/people/brands/tone/candidates)")
     sp.add_argument("--fresh", action="store_true", help="com --new: namespace novo de cache (ns-<run>) para medir custo real")
     sp.add_argument("--ignore-transcript-health", action="store_true",
-                    help="roda mesmo com fala perdida no gate (registrado no run.json)")
+                    help="[DEPRECADA, sem efeito] a saúde da transcrição só avisa; nada bloqueia o run")
     sp.set_defaults(fn=cmd_run)
     
     # swarm-status (alias)
@@ -782,8 +757,8 @@ def register(sub) -> None:
     cliargs.add_campaign_args(sp); sp.add_argument("--run", default=""); sp.set_defaults(fn=cmd_status)
     
     # swarm-approve (alias)
-    sp = sub.add_parser("swarm-approve", help="[DEPRECADO] Use 'clippia swarm approve' — aprova um portão humano do swarm (--ids para escolher candidatos)")
-    cliargs.add_campaign_args(sp); sp.add_argument("phase"); sp.add_argument("--ids", default=""); sp.add_argument("--run", default="")
+    sp = sub.add_parser("swarm-approve", help="[DEPRECADO] o portão saiu: escolha ids em documentos/moments.md e rode `clippia swarm make --ids`")
+    cliargs.add_campaign_args(sp); sp.add_argument("phase", nargs="?", default=""); sp.add_argument("--ids", default=""); sp.add_argument("--run", default="")
     sp.set_defaults(fn=cmd_approve)
     
     # swarm-visual (alias)

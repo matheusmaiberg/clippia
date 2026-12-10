@@ -2,7 +2,7 @@
 Reaproveita as fases e os agentes existentes (runner.run_graph, creator, visual_planner, visual_check) e os comandos do app (`render`, `clip-score`) por subprocesso;
 nenhuma lógica nova de corte/edição. Falha de um passo ou de um clipe NUNCA derruba os outros. Retomável: o estado de cada clipe fica em runs/<run>/make/<C##>.json
 (preso ao sha1 do clip.json + receita + flags); chamadas LLM repetidas saem do cache (0 requisição); MP4 já renderizado para a mesma entrada é reaproveitado.
-O portão humano do critic NÃO é tocado aqui (as fases pós-portão rodam em modo provisório, como no `swarm-run`). Resultado: runs/<run>/RESULTADO.md + resultado.json.
+Não há portão (swarm v4): as fases pós-escolha (fit, compliance_check, creator) rodam só para os ids pedidos. Resultado: runs/<run>/RESULTADO.md + resultado.json.
 """
 from __future__ import annotations
 
@@ -298,7 +298,7 @@ def write_result(run: Path, new: list[dict]) -> Path:
 
 # ---------------------------------------------------------------- lista de trabalho
 def work_items(c: Campaign, a, run: Path, client, catalog, log=print) -> tuple[list[dict], list[dict]]:
-    """-> (itens, pulados). --clips: clipes existentes em cuts/. --ids: candidatos do critic; roda fit -> creator (fases do grafo, retomáveis) e usa os rascunhos."""
+    """-> (itens, pulados). --clips: clipes existentes em cuts/. --ids: momentos da nota (m###); roda fit -> creator (fases do grafo, retomáveis) e usa os rascunhos."""
     items, skipped = [], []
     for cid in [x.strip() for x in (a.clips or "").split(",") if x.strip()]:
         try:
@@ -309,8 +309,8 @@ def work_items(c: Campaign, a, run: Path, client, catalog, log=print) -> tuple[l
     if ids or not items:
         from . import runner
         graph = runner.load_graph()
-        log(f"fases fit -> creator no run {run.name} (retomável; portão do critic não é tocado) ...")
-        out = runner.run_graph(c, c.episode_id(a.episode), run, graph, client, catalog, __import__("factories.agents.models.router", fromlist=["x"]).load_routing(), "creator", log=log)
+        log(f"fases fit -> creator no run {run.name} para {len(ids) or 'todos os'} momentos (retomável) ...")
+        out = runner.run_graph(c, c.episode_id(a.episode), run, graph, client, catalog, __import__("factories.agents.models.router", fromlist=["x"]).load_routing(), "creator", log=log, with_optional=("fit", "compliance_check", "creator"), ids=ids)
         log(f"  requisições das fases: {out['requests']}")
         cr = runner.read_phase(run, "creator")
         if cr is None:
@@ -323,7 +323,7 @@ def work_items(c: Campaign, a, run: Path, client, catalog, log=print) -> tuple[l
                 items.append({"cid": draft[k]["segment_id"], "label": k, "draft": draft[k]["spec"]})
             else:
                 why = (pk.get(k) or {}).get("draft") or {}
-                motivo = f"candidato {k} sem rascunho aprovado: {why.get('estado') or ('sem pacote completo' if k in pk else 'fora da lista de trabalho do fit/critic')}"
+                motivo = f"candidato {k} sem rascunho aprovado: {why.get('estado') or ('sem pacote completo' if k in pk else 'fora da lista de trabalho do fit/nota')}"
                 extra = [str(x) for x in (why.get("descartes") or why.get("revalidacao_descartes") or [])][:3]
                 skipped.append({"clip": k, "label": k, "status": "sem_rascunho", "recipe": a.recipe or "-", "passos": {}, "motivos": [motivo] + extra})
     return items, skipped
