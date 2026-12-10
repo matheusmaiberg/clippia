@@ -2,7 +2,7 @@
 validador completo leria; devolve achados no formato do pré-voo: {"nivel", "codigo", "caminho", "msg"}.
 
 Subconjunto: type (str|lista), properties, required, additionalProperties (bool|schema), items, prefixItems, minItems, maxItems, enum, const,
-minimum, maximum, exclusiveMinimum, pattern, $ref local (#/$defs/...). Anotações próprias: `deprecated` (AVISO campo_obsoleto quando a chave existe)
+minimum, maximum, exclusiveMinimum, pattern, minLength, maxLength (em code points, como `len()`), $ref local (#/$defs/...). Anotações próprias: `deprecated` (AVISO campo_obsoleto quando a chave existe)
 e `x-tempo` (origem|pre|final: só documentação do referencial de tempo do campo).
 
 Campo desconhecido (additionalProperties: false) sai no nível `UNKNOWN_KEY_LEVEL`: começa AVISO (transição) e vira ERRO quando o schema estiver
@@ -60,6 +60,11 @@ def validate(instance: Any, schema: dict, root: dict | None = None, path: str = 
         out.append(_f("ERRO", "schema_valor", path, f"{path}: {instance!r} fora de {schema['enum']}"))
     if isinstance(instance, str) and "pattern" in schema and not re.search(schema["pattern"], instance):
         out.append(_f("ERRO", "schema_valor", path, f"{path}: {instance!r} não casa com {schema['pattern']}"))
+    if isinstance(instance, str):
+        if "minLength" in schema and len(instance) < schema["minLength"]:
+            out.append(_f("ERRO", "schema_valor", path, f"{path}: precisa de ao menos {schema['minLength']} caractere(s), tem {len(instance)}"))
+        if "maxLength" in schema and len(instance) > schema["maxLength"]:
+            out.append(_f("ERRO", "schema_valor", path, f"{path}: no máximo {schema['maxLength']} caractere(s), tem {len(instance)}"))
     if isinstance(instance, (int, float)) and not isinstance(instance, bool):
         if "minimum" in schema and instance < schema["minimum"]:
             out.append(_f("ERRO", "schema_valor", path, f"{path}: {instance} < mínimo {schema['minimum']}"))

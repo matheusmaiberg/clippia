@@ -1,0 +1,30 @@
+{
+ "schema": "post/1",
+ "clip": "C01",
+ "campanha": "x-camp",
+ "titulo": "Minimal clip",
+ "legenda_curta": "Minimal clip #boxing",
+ "descricao_yt": "A short description.\n\n#boxing",
+ "tags_yt": [],
+ "hashtags": [
+  "boxing"
+ ],
+ "cta": {
+  "pergunta": "",
+  "fixar": false
+ },
+ "creditos": [],
+ "plataformas": {},
+ "checklist": [],
+ "origem": {
+  "gerado_por": "render",
+  "em": "2026-12-09T10:00:00",
+  "conteudo_sha1": "8c3ffe2966103c857a6ed019558d17f72ca38bc3"
+ },
+ "base": {
+  "versao": "",
+  "clip_json": "clip.json",
+  "clip_json_sha1": "1111111111111111111111111111111111111111",
+  "texto_sha1": "2222222222222222222222222222222222222222"
+ }
+}

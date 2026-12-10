@@ -1,5 +1,5 @@
-"""Validação estrutural de `recipe/1` e `clip/1` contra os JSON Schemas em `schemas/` (validador próprio: core/jsonschema_lite.py).
-Campo desconhecido começa como AVISO (transição); tipo, obrigatório e valor inválidos são ERRO. Chamado por render, pré-voo e `clippia validate`."""
+"""Validação estrutural de `recipe/1`, `clip/1` e `post/1` contra os JSON Schemas em `schemas/` (validador próprio: core/jsonschema_lite.py).
+Campo desconhecido começa como AVISO (transição; em `post/1` já é ERRO); tipo, obrigatório e valor inválidos são ERRO. Chamado por render, pré-voo e `clippia validate`."""
 from __future__ import annotations
 
 import copy
@@ -39,6 +39,11 @@ def validate_clip(spec: dict) -> list[dict]:
     if isinstance(spec.get("overrides"), dict):
         out += JL.validate(spec["overrides"], _without_required(_schema("recipe-1")), path="$.overrides")
     return out
+
+
+def validate_post(post: dict) -> list[dict]:
+    """`post/1` (contrato de saída da IA e do Postiz): campo desconhecido já é ERRO (D5 do PRD post-json)."""
+    return JL.validate(post, _schema("post-1"), path="$", unknown_level="ERRO")
 
 
 def split(findings: list[dict]) -> tuple[list[dict], list[dict]]:

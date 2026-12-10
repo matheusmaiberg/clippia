@@ -1,0 +1,18 @@
+{
+ "schema": "post/1",
+ "clip": "C08",
+ "campanha": "david-benavidez",
+ "titulo": "David Benavidez Fat Kid Wild Card Knockout Story",
+ "titulos_alt": ["Benavidez Was Called The Fat Kid At Wild Card Gym"],
+ "legenda_curta": "David Benavidez reveals being called 'fat kid' at Wild Card gym then knocking out an amateur champion 🥊 #DoubleCoverage #boxing #Benavidez #WildCard #underdog",
+ "descricao_yt": "David Benavidez shares his Wild Card gym story where he was called the 'fat kid' then knocked out an amateur champion.\n\nFrom the full episode of Double Coverage.\n\nFull episode: https://www.youtube.com/watch?v=FyAd-W8-D7s\n\nCredits: Example Channel — Sparring footage (https://www.youtube.com/watch?v=EXAMPLE)\n\n#DoubleCoverage #boxing #Benavidez #WildCard #underdog",
+ "tags_yt": ["David Benavidez", "Wild Card gym", "Freddie Roach", "boxing story", "Double Coverage podcast"],
+ "hashtags": ["DoubleCoverage", "boxing", "Benavidez", "WildCard", "underdog"],
+ "cta": {"pergunta": "Have you ever been underestimated then proved everyone wrong?", "fixar": true},
+ "creditos": [{"texto": "Example Channel — Sparring footage (https://www.youtube.com/watch?v=EXAMPLE)", "tipo": "broll", "asset": "asset:0123456789ab", "licenca": "terceiros"}],
+ "plataformas": {"youtube": {"visibilidade": "private"}, "x": {"texto": "Benavidez was the 'fat kid' at Wild Card. Then he knocked out a champion. #DoubleCoverage #boxing"}},
+ "capa": {"versao": "e", "t_s": 1.4},
+ "checklist": ["- [ ] Legenda com #DoubleCoverage", "- [ ] Texto de tela em inglês", "- [ ] Sem IA, sem botting, sem imagem negativa"],
+ "origem": {"gerado_por": "ia", "modelo": "nvidia/nemotron-3.5-lightning:free", "prompt": "creator_v2", "run": "20261209_make", "em": "2026-12-09T19:45:02", "conteudo_sha1": "5f1c0a9e0d2b7c4e8a1f3b6d9c2e4a7b0c1d2e3f"},
+ "base": {"versao": "e", "clip_json": "clip.json", "clip_json_sha1": "d4891de018b9e88d95f4b7d6b105bf325d81de16", "texto_sha1": "9b2e4d6f8a0c1e3a5b7d9f1a3c5e7b9d0f2a4c6e"}
+}

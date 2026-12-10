@@ -13,6 +13,8 @@ from core.paths import PROJECT_ROOT
 AI_TERMS = re.compile(r"\b(?:AI|A\.I\.|IA)\b|\b(?:generated|artificial|chatgpt|claude|gpt)\b", re.I)
 AI_UPPER = re.compile(r"\b(?:AI|A\.I\.|IA)\b")
 JAPANESE = re.compile(r"[぀-ヿ一-鿿]")
+EMOJI = "\U0001F300-\U0001FAFF☀-➿️‍"
+CAPTION_OK = re.compile(rf"[\x20-\x7e{EMOJI}]*")
 BRANDS_FILE = PROJECT_ROOT / "docs" / "planejamento" / "03_estilo" / "marcas_bloqueadas.json"
 
 
@@ -62,3 +64,16 @@ def cta_errors(q: str) -> list[str]:
     if not re.fullmatch(r"[\x20-\x7e’“”]+", q.strip() or " "):
         errs.append("cta_question precisa ser ASCII (inglês)")
     return errs
+
+
+def english_findings(name: str, txt: str) -> list[dict]:
+    """Texto de post em inglês simples: CJK = ERRO `japones`; letra não ASCII fora de emoji = AVISO `nao_ingles`.
+    Formato do achado: {"nivel", "codigo", "caminho", "msg"} (`caminho` = `name`)."""
+    out = []
+    if JAPANESE.search(txt):
+        out.append({"nivel": "ERRO", "codigo": "japones", "caminho": name, "msg": f"{name}: «{txt[:60]}» tem japonês (tudo em inglês)"})
+    fora = [ch for ch in txt if ord(ch) > 127 and ch.isalpha() and not JAPANESE.match(ch) and not re.fullmatch(f"[{EMOJI}]", ch)]
+    if fora:
+        out.append({"nivel": "AVISO", "codigo": "nao_ingles", "caminho": name,
+                    "msg": f"{name}: letra fora de ASCII ({''.join(dict.fromkeys(fora))[:10]!r}); o post sai em inglês"})
+    return out
