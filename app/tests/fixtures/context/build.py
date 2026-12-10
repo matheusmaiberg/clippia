@@ -337,6 +337,44 @@ def campanha_units(root: Path) -> Path:
     return root
 
 
+def campanha_60(root: Path) -> Path:
+    """60 clipes (orçamento de tokens do `checklist.md`)."""
+    root.mkdir(parents=True, exist_ok=True)
+    _write(root / "documentos" / "fontes.yaml", "fontes:\n  ep1:\n    arquivo: raw.mp4\n")
+    _write(root / "bruto" / "raw.mp4", "")
+    transcricao = root / "transcricao" / "ep1.json"
+    _write(transcricao, '{"segments": []}\n')
+    _write(root / "transcricao" / "audio" / "ep1.wav", "")
+    _write(root / "transcricao" / "ep1.aligned.json", "{}\n")
+    fonte_sha = sha1_file(transcricao)
+    _units(root, fonte_sha)
+    _json(root / ".clippia" / "campanha.json", {"sinais": {"ativado": False}})
+    _json(
+        root / ".clippia" / "transcript_health" / "ep1.json",
+        {"schema": "transcript_health/1", "status": "ok"},
+    )
+    run = root / ".clippia" / "runs" / "20260101-000001_swarm"
+    _json(run / "run.json", {"schema": "swarm_run/1", "episode": "ep1", "units_sha1": fonte_sha})
+    for n in range(1, 61):
+        clip = root / "cortes" / f"{n:03d} Clipe-{n:03d}"
+        spec = clip / "_fontes" / "a" / "clip.json"
+        _json(spec, {"schema": "clip/1", "segments": [[float(n * 10), float(n * 10 + 30)]]})
+        mp4 = _write(clip / "r.mp4", f"mp4-{n}")
+        _json(
+            clip / "_fontes" / "a" / "saida.json",
+            {
+                "schema": "saida/1",
+                "version": "a",
+                "recipe": "r",
+                "mp4_sha1": sha1_file(mp4),
+                "clip_json_sha1": sha1_file(spec),
+                "promoted_at": f"2026-03-{n:02d}T00:00:00",
+                "layout": "novo",
+            },
+        )
+    return root
+
+
 def campanha_b15(root: Path) -> Path:
     """B15: 15 clipes, 13 runs nas classes medidas, 49 registros -> 19 momentos.
 

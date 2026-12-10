@@ -1,0 +1,279 @@
+{
+ "schema": "context/1",
+ "campanha": "N1",
+ "entradas_sha1": "8c756dd51dc4f6c6b96c3733ac68fd2593466b33",
+ "dados_ate": "2026-02-04T00:00:00",
+ "proximo": {
+  "comando": "clippia clip --campaign N1 --episode ep1 --segs <a-b> --name <titulo> --recipe <receita> --preflight-only",
+  "quem": "ia",
+  "motivo": "etapa spec pendente"
+ },
+ "episodios": [
+  {
+   "id": "ep1",
+   "etapas": {
+    "fontes": "ok",
+    "download": "ok",
+    "transcricao": "ok",
+    "saude": "ok",
+    "alinhamento": "ok",
+    "sinais": "falta",
+    "momentos": "ok",
+    "selecao": "ok"
+   },
+   "comandos": {
+    "fontes": "editar documentos/fontes.yaml",
+    "download": "clippia download-episode --campaign N1 --url <link>",
+    "transcricao": "clippia transcribe --campaign N1 --episode ep1",
+    "saude": "clippia transcribe --campaign N1 --episode ep1 --repair-gaps",
+    "alinhamento": "clippia align --campaign N1 --episode ep1",
+    "sinais": "clippia signals --campaign N1 --episode ep1",
+    "momentos": "clippia swarm-run --campaign N1 --episode ep1 --new",
+    "selecao": "clippia swarm-approve critic --campaign N1 --ids <ids>"
+   },
+   "runs": {
+    "total": 3,
+    "por_classe": {
+     "aprovado": 1,
+     "so_finder": 1,
+     "so_mapa": 1
+    }
+   }
+  }
+ ],
+ "momentos": {
+  "registros": 2,
+  "unicos": 2,
+  "livres": 0,
+  "itens": [
+   {
+    "m": "M01",
+    "id": "20260101-000001_swarm/k001",
+    "ep": "ep1",
+    "start": 100.0,
+    "end": 160.0,
+    "titulo": "Momento A",
+    "votos": 2,
+    "membros": 1,
+    "runs": 1,
+    "estado": "usado",
+    "clipes": [
+     "001"
+    ],
+    "transcricao_velha": false,
+    "cobertura": 1.0,
+    "retention": 0.8
+   },
+   {
+    "m": "M02",
+    "id": "20260102-000002_swarm/k002",
+    "ep": "ep1",
+    "start": 170.0,
+    "end": 230.0,
+    "titulo": "Momento B",
+    "votos": 1,
+    "membros": 1,
+    "runs": 1,
+    "estado": "usado",
+    "clipes": [
+     "004"
+    ],
+    "transcricao_velha": false,
+    "cobertura": 1.0,
+    "retention": 0.0
+   }
+  ]
+ },
+ "clipes": [
+  {
+   "n": 1,
+   "pasta": "001 Clip Um",
+   "layout": "novo",
+   "versoes": [
+    "b"
+   ],
+   "final": {
+    "versao": "b",
+    "mp4": "r.mp4",
+    "regra": "promoted_at"
+   },
+   "estado": "aprovado",
+   "preflight": {
+    "erro": 1,
+    "aviso": 1,
+    "codigos": [
+     "pronome_sem_dono",
+     "fala_cortada"
+    ]
+   },
+   "score": false,
+   "review": {
+    "estado": "aprovado",
+    "mp4_sha1": "cddba178f552d05e66b8b43f9195b3e5bac91ded"
+   },
+   "post": "ok",
+   "postado": false,
+   "postado_plataformas": [],
+   "momento": {
+    "m": "M01",
+    "id": "20260101-000001_swarm/k001",
+    "cobertura": 1.0
+   },
+   "assets": [
+    "asset:0123456789ab"
+   ],
+   "proximo": {
+    "comando": "/clip-preflight --campaign N1 --clip 001",
+    "quem": "ia"
+   }
+  },
+  {
+   "n": 2,
+   "pasta": "002 Clip Dois",
+   "layout": "novo",
+   "versoes": [
+    "c"
+   ],
+   "final": {
+    "versao": "c",
+    "mp4": "r2.mp4",
+    "regra": "promoted_at"
+   },
+   "estado": "desatualizado",
+   "preflight": {
+    "erro": 0,
+    "aviso": 0,
+    "codigos": []
+   },
+   "score": false,
+   "review": {
+    "estado": "desatualizado",
+    "mp4_sha1": "0000000000000000000000000000000000000000"
+   },
+   "post": "ausente",
+   "postado": false,
+   "postado_plataformas": [],
+   "momento": null,
+   "assets": [],
+   "proximo": {
+    "comando": "clippia clip-review --campaign N1 --clip 002 --saida r2 --estado aprovado|rejeitado",
+    "quem": "usuario"
+   }
+  },
+  {
+   "n": 3,
+   "pasta": "003 Clip Tres",
+   "layout": "novo",
+   "versoes": [],
+   "final": {
+    "versao": "",
+    "mp4": "r3.mp4",
+    "regra": "mtime"
+   },
+   "estado": "renderizado",
+   "preflight": {
+    "erro": 0,
+    "aviso": 0,
+    "codigos": []
+   },
+   "score": false,
+   "review": null,
+   "post": "ausente",
+   "postado": true,
+   "postado_plataformas": [
+    "tiktok"
+   ],
+   "momento": null,
+   "assets": [],
+   "proximo": {
+    "comando": "clippia clip --campaign N1 --episode ep1 --segs <a-b> --name <titulo> --recipe <receita> --preflight-only",
+    "quem": "ia"
+   }
+  },
+  {
+   "n": 4,
+   "pasta": "004 Clip Quatro",
+   "layout": "novo",
+   "versoes": [],
+   "final": null,
+   "estado": "rascunho_ia",
+   "preflight": {
+    "erro": 0,
+    "aviso": 0,
+    "codigos": []
+   },
+   "score": false,
+   "review": null,
+   "post": "ausente",
+   "postado": false,
+   "postado_plataformas": [],
+   "momento": {
+    "m": "M02",
+    "id": "20260102-000002_swarm/k002",
+    "cobertura": 1.0
+   },
+   "assets": [],
+   "proximo": {
+    "comando": "clippia clip --campaign N1 --episode ep1 --segs <a-b> --name <titulo> --recipe <receita> --preflight-only",
+    "quem": "ia"
+   }
+  }
+ ],
+ "assets": [
+  {
+   "id": "asset:0123456789ab",
+   "ep": "ep1",
+   "arquivo": "v.mp4",
+   "acao": "acao",
+   "logos": [
+    "logo"
+   ],
+   "ia_gerado": false,
+   "meta": true,
+   "usado_em_manifesto": [
+    "001 Clip Um"
+   ],
+   "usado_em_clip_json": [
+    "001"
+   ]
+  }
+ ],
+ "avisos": [
+  {
+   "codigo": "clipe_sem_post_json",
+   "nivel": "AVISO",
+   "alvo": "002 Clip Dois",
+   "msg": "clipe renderizado sem post.json"
+  },
+  {
+   "codigo": "clipe_sem_post_json",
+   "nivel": "AVISO",
+   "alvo": "003 Clip Tres",
+   "msg": "clipe renderizado sem post.json"
+  },
+  {
+   "codigo": "final_por_mtime",
+   "nivel": "AVISO",
+   "alvo": "cortes/003 Clip Tres",
+   "msg": "sem saida.json: versão final escolhida pelo MP4 mais novo"
+  },
+  {
+   "codigo": "review_desatualizado",
+   "nivel": "AVISO",
+   "alvo": "002 Clip Dois",
+   "msg": "review desatualizado (sha1 do MP4 mudou)"
+  },
+  {
+   "codigo": "run_vazio",
+   "nivel": "AVISO",
+   "alvo": "1/3",
+   "msg": "1 runs sem momento (so_mapa)."
+  }
+ ],
+ "arquivos": {
+  "checklist.md": "escrito",
+  "moments.md": "escrito",
+  "clips.md": "escrito",
+  "assets.md": "escrito"
+ }
+}

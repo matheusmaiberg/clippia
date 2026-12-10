@@ -96,6 +96,8 @@ class RunInfo:
     arquivos: tuple[str, ...]
     portao_aprovado: bool
     avisos: tuple[Aviso, ...]
+    # `ids` do `critic.approved.json` válido; None = todos aprovados (ou sem portão).
+    ids_aprovados: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -263,17 +265,23 @@ def _episodio(
     return "", None
 
 
-def _aprovacao(run_dir: Path) -> tuple[bool, str | None]:
-    """Aprovação válida = `critic.approved.json` com data_sha1 igual ao do critic.json."""
+def _aprovacao(run_dir: Path) -> tuple[bool, str | None, tuple[str, ...] | None]:
+    """Aprovação válida = `critic.approved.json` com data_sha1 igual ao do critic.json.
+
+    Terceiro valor: `ids` do arquivo (None = todos aprovados).
+    """
     aprov = ler_json(run_dir / "critic.approved.json", ("swarm_approval/1",))
     if not aprov.ok:
-        return False, None
+        return False, None, None
     critic = ler_json(run_dir / "critic.json", _SCHEMAS_FASE)
     if not critic.ok:
-        return False, None
+        return False, None, None
     a = str((aprov.valor or {}).get("data_sha1") or "")
     c = str((critic.valor or {}).get("data_sha1") or "")
-    return bool(a and c and a == c), a or None
+    if not (a and c and a == c):
+        return False, None, None
+    ids = (aprov.valor or {}).get("ids")
+    return True, a or None, tuple(str(i) for i in ids) if isinstance(ids, list) else None
 
 
 def _classe(files: set[str], aprovado: bool, dados_por_arquivo: dict[str, dict]) -> str:
@@ -357,7 +365,7 @@ def ler(campanha: Campaign, episodios: tuple[str, ...] = ()) -> Leitura[RunsValo
         else:
             velha = units_fonte != atual
 
-        aprovado, data_sha1 = _aprovacao(run_dir)
+        aprovado, data_sha1, ids_aprovados = _aprovacao(run_dir)
         if aprovado and data_sha1:
             aprovacoes.append((nome, data_sha1))
 
@@ -428,6 +436,7 @@ def ler(campanha: Campaign, episodios: tuple[str, ...] = ()) -> Leitura[RunsValo
                 arquivos=tuple(sorted(files)),
                 portao_aprovado=aprovado,
                 avisos=tuple(avisos),
+                ids_aprovados=ids_aprovados,
             )
         )
 

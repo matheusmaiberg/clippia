@@ -1,0 +1,244 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "context/1",
+  "title": "Contexto de campanha",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "campanha",
+    "entradas_sha1",
+    "dados_ate",
+    "proximo",
+    "episodios",
+    "momentos",
+    "clipes",
+    "assets",
+    "avisos",
+    "arquivos"
+  ],
+  "properties": {
+    "schema": { "const": "context/1" },
+    "campanha": { "type": "string" },
+    "entradas_sha1": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "dados_ate": { "type": "string" },
+    "proximo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["comando", "quem", "motivo"],
+      "properties": {
+        "comando": { "type": "string" },
+        "quem": { "type": "string", "enum": ["ia", "usuario"] },
+        "motivo": { "type": "string" }
+      }
+    },
+    "episodios": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "etapas", "runs"],
+        "properties": {
+          "id": { "type": "string" },
+          "etapas": {
+            "type": "object",
+            "additionalProperties": { "type": "string", "enum": ["ok", "falta", "?", "na"] }
+          },
+          "comandos": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          },
+          "runs": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["total", "por_classe"],
+            "properties": {
+              "total": { "type": "integer", "minimum": 0 },
+              "por_classe": {
+                "type": "object",
+                "additionalProperties": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "momentos": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registros", "unicos", "livres", "itens"],
+      "properties": {
+        "registros": { "type": "integer", "minimum": 0 },
+        "unicos": { "type": "integer", "minimum": 0 },
+        "livres": { "type": "integer", "minimum": 0 },
+        "itens": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "m",
+              "id",
+              "ep",
+              "start",
+              "end",
+              "titulo",
+              "votos",
+              "membros",
+              "runs",
+              "estado",
+              "clipes",
+              "transcricao_velha"
+            ],
+            "properties": {
+              "m": { "type": "string" },
+              "id": { "type": "string" },
+              "ep": { "type": "string" },
+              "start": { "type": ["number", "null"] },
+              "end": { "type": ["number", "null"] },
+              "titulo": { "type": "string" },
+              "votos": { "type": "integer" },
+              "membros": { "type": "integer", "minimum": 0 },
+              "runs": { "type": "integer", "minimum": 0 },
+              "estado": { "type": "string" },
+              "clipes": { "type": "array", "items": { "type": "string" } },
+              "transcricao_velha": { "type": "boolean" },
+              "cobertura": { "type": "number" },
+              "retention": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    "clipes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "n",
+          "pasta",
+          "layout",
+          "versoes",
+          "final",
+          "estado",
+          "preflight",
+          "score",
+          "review",
+          "post",
+          "postado",
+          "postado_plataformas",
+          "momento",
+          "assets"
+        ],
+        "properties": {
+          "n": { "type": "integer" },
+          "pasta": { "type": "string" },
+          "layout": { "type": "string", "enum": ["novo", "legado"] },
+          "versoes": { "type": "array", "items": { "type": "string" } },
+          "final": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["versao", "mp4", "regra"],
+            "properties": {
+              "versao": { "type": "string" },
+              "mp4": { "type": "string" },
+              "regra": { "type": "string" }
+            }
+          },
+          "estado": { "type": "string" },
+          "preflight": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["erro", "aviso", "codigos"],
+            "properties": {
+              "erro": { "type": "integer", "minimum": 0 },
+              "aviso": { "type": "integer", "minimum": 0 },
+              "codigos": { "type": "array", "items": { "type": "string" } }
+            }
+          },
+          "score": { "type": "boolean" },
+          "review": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["estado", "mp4_sha1"],
+            "properties": {
+              "estado": { "type": "string" },
+              "mp4_sha1": { "type": "string" }
+            }
+          },
+          "post": { "type": "string" },
+          "postado": { "type": "boolean" },
+          "postado_plataformas": { "type": "array", "items": { "type": "string" } },
+          "momento": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["m", "id", "cobertura"],
+            "properties": {
+              "m": { "type": "string" },
+              "id": { "type": "string" },
+              "cobertura": { "type": "number" }
+            }
+          },
+          "assets": { "type": "array", "items": { "type": "string" } },
+          "proximo": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["comando", "quem"],
+            "properties": {
+              "comando": { "type": "string" },
+              "quem": { "type": "string", "enum": ["ia", "usuario"] }
+            }
+          }
+        }
+      }
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "ep",
+          "arquivo",
+          "acao",
+          "logos",
+          "ia_gerado",
+          "meta",
+          "usado_em_manifesto",
+          "usado_em_clip_json"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "ep": { "type": "string" },
+          "arquivo": { "type": "string" },
+          "acao": { "type": ["string", "null"] },
+          "logos": { "type": ["array", "null"], "items": { "type": "string" } },
+          "ia_gerado": { "type": "boolean" },
+          "meta": { "type": "boolean" },
+          "usado_em_manifesto": { "type": "array", "items": { "type": "string" } },
+          "usado_em_clip_json": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "avisos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["codigo", "nivel", "alvo", "msg"],
+        "properties": {
+          "codigo": { "type": "string" },
+          "nivel": { "type": "string", "enum": ["ERRO", "AVISO"] },
+          "alvo": { "type": "string" },
+          "msg": { "type": "string" }
+        }
+      }
+    },
+    "arquivos": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    }
+  }
+}
