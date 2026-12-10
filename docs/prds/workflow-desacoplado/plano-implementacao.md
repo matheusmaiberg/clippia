@@ -37,7 +37,7 @@ Rollback: `git revert`; runs novos continuam legíveis só se o fallback ficar (
 Gate: G1.
 
 ## F2 — Avisos de câmera honestos · P · Sonnet · [muda comportamento]
-Entregáveis: `camera.plan` não emite "sem cameras.json" quando a receita tem `tracking.enabled` ou `webcam_roi`; `preflight` imprime `Não verificado:` listando checagens puladas (`logo`, `narrador`, `janelas de câmera`) com o motivo.
+Entregáveis (decisão Q5: sem comando novo, sem IA): `montar_spec`/`helpers` funcionam sem `cameras.json` (nomes do roteiro vêm de `referents`/`episode_map` quando existem, senão o fallback atual); `camera.plan` não emite "sem cameras.json" quando a receita tem `tracking.enabled` ou `webcam_roi`; `preflight` imprime `Não verificado:` listando checagens puladas (`logo`, `narrador`, `janelas de câmera`) com o motivo.
 Arquivos: `app/factories/edit/camera.py:208-210`, `app/factories/edit/helpers.py:63,96,106`, `app/factories/edit/preflight.py`, `app/tests/test_preflight_camera.py`.
 Testes: `simple-plus` sem `cameras.json` → 0 aviso "sem cameras.json", seção `Não verificado:` com 3 linhas; receita sem tracking e sem arquivo → aviso mantido; com arquivo → seção ausente.
 Rollback: `git revert`.

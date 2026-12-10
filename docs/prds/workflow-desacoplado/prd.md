@@ -1,7 +1,7 @@
 # PRD — Workflow desacoplado: contrato por fase, nome único de artefato, fronteira swarm ↔ edit
 
 **Arquivo:** `docs/prds/workflow-desacoplado/prd.md`
-**Status:** proposto, aguardando OK (2026-12-10)
+**Status:** aprovado pelo usuário em 2026-12-10 (Q1-Q5 respondidas, §9); em execução por subagentes Sonnet orquestrados
 **Documentos irmãos:** `plano-implementacao.md` (fases F0-F8) · `gates.md` · `elicitacao-log.md`.
 **Relação:** consolida o que `swarm-simplificacao` (rev. 7), `post-json` e `campaign-context` tocam separadamente. Não substitui nenhum. Não altera os 5 comandos congelados.
 Legenda: **[V]** verificado (arquivo:linha ou comando) · **[H]** hipótese, não lida/medida · **[E]** estimativa.
@@ -87,7 +87,7 @@ Cada fase "possui" um nome de arquivo ou uma regra por convenção, e **nada fal
 2. **Momento por id:** `core/moments_doc.py::resolver(c, id, run=None) -> (run, momento)`, regra única ("run indicado, senão o mais recente que contém o id"), usada por `edit/montar.py`, `swarm/make.py` e `swarm/runner.py` (~25 linhas, remove ~45).
 3. **Porta do edit:** `factories/edit/api.py`, só `import`/`__all__`: `montar_spec`, `recipe.load`, `resolve.load_words`, `montar_plano_broll`, as checagens de texto do pré-voo que `nota`/`pregate` usam, `Timeline`. ≤ 40 linhas.
 4. **Plano de B-roll mora no edit:** `montar_plano_broll` (`make.py:429-470`, ~45 linhas) só usa módulos do edit; vai para `edit/broll_plan.py` com a chamada de IA **injetada** (`textos_fn`). O swarm passa `ctx.ask`.
-5. **Câmera:** `camera.plan` só avisa se a receita não tem `tracking.enabled` nem `webcam_roi`; o `preflight.md` ganha seção final `Não verificado:` com cada checagem pulada e o motivo (`logo`, `narrador`, `janelas de câmera`).
+5. **Câmera:** sem `cameras.json` e sem `webcam_roi`, `montar_spec` não depende do arquivo (janela = rosto detectado ou `default_cx`; nomes do roteiro = pessoas do `episode_map` quando o momento as tem). `camera.plan` só avisa se a receita não tem `tracking.enabled` nem `webcam_roi`; o `preflight.md` ganha seção final `Não verificado:` com cada checagem pulada e o motivo (`logo`, `narrador`, `janelas de câmera`).
 6. **Referentes:** `make` grava `referents` (ids de pessoa da ficha, do `episode_map`) no clip.json; `helpers.findings` passa `moment_referents`. O ERRO continua bloqueando; muda só a precisão.
 
 ## 6. Remover ou fundir ([E])
@@ -120,15 +120,15 @@ Franqueza: este PRD **não** reduz código (O6 não fecha); reduz risco. Se O6 f
 | Silenciar o aviso de câmera esconde problema real | seção `Não verificado:` mantém a informação, tira só o falso |
 | Fingerprint de fase muda com o nome do arquivo | F1 mede: re-rodar com cache LLM = 0 requisição |
 
-## 9. Perguntas ao usuário
+## 9. Decisões do usuário (2026-12-10)
 
-| # | Pergunta | Recomendação | Depende dele? |
-|---|---|---|---|
-| Q1 | Wrapper de fase muda de nome só em runs novos? | Sim | **sim** |
-| Q2 | `pronome_sem_referente` continua bloqueando clipe do swarm, sem correção automática de texto? | Sim; só conectar referentes | **sim** |
-| Q3 | `make.py` continua fundido até o `campaign-context` sair? | Sim | sim |
-| Q4 | Aceita que O6 (menos código) não fecha? | Sim | sim |
-| Q5 | `cameras.json` ganha gerador (`clippia cameras init`)? | Não agora | sim |
+| # | Pergunta | Resposta |
+|---|---|---|
+| Q1 | Wrapper de fase muda de nome só em runs novos? | **Sim**, só runs novos; antigos continuam lidos. |
+| Q2 | `pronome_sem_referente` e o swarm | **Só passar os referentes** ao pré-voo; o ERRO continua; nada reescreve texto. |
+| Q3 | `make.py` continua fundido? | Sim (padrão assumido: não dividir agora). |
+| Q4 | Escopo | **Tudo, F0-F8.** O saldo de código não fecha em zero (§6); aceito. |
+| Q5 | Gerador de `cameras.json` | **Sem comando novo.** Integrar no fluxo existente: na geração do clipe (`montar_spec`, onde a detecção de rosto já roda), a janela de câmera sai do rosto/`default_cx` e vai para `clip.json.cameras[]`; nomes de falantes do roteiro vêm do `episode_map` quando não há `cameras.json`. O arquivo fica opcional (só logos/anúncios). Sem IA. Ver F2. |
 
 ## 10. Não verificado
 
