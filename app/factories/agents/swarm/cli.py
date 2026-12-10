@@ -98,11 +98,45 @@ def _episodio_efetivo(c, a) -> str:
     return c.episode_id(getattr(a, "episode", "") or "")
 
 
+def cmd_run_all(a, c) -> None:
+    """`--episode all`: um run por live de fontes.yaml; a falha de um vai para o cabeçalho do moments.md e os outros seguem."""
+    import copy
+    from .agentes import moments_md
+    if getattr(a, "run", None):
+        raise SystemExit("--run não combina com --episode all (cada episódio tem o seu run)")
+    ids = list(sources.ids(c))
+    if not ids:
+        raise SystemExit("--episode all: nenhuma live declarada em documentos/fontes.yaml")
+    falhas: dict[str, str] = {}
+    for ep in ids:
+        b = copy.copy(a)
+        b.episode = ep
+        print(f"\n=== episódio {ep} ({ids.index(ep) + 1}/{len(ids)}) ===")
+        try:
+            cmd_run(b)
+        except SystemExit as e:
+            falhas[ep] = f"saiu com {e.code}" if not isinstance(e.code, str) else e.code[:200]
+            print(f"FALHA no episódio {ep}: {falhas[ep]}", file=sys.stderr)
+        except Exception as e:                                        # um episódio não derruba os outros
+            falhas[ep] = f"{type(e).__name__}: {str(e)[:200]}"
+            print(f"FALHA no episódio {ep}: {falhas[ep]}", file=sys.stderr)
+    try:
+        print(f"moments.md: {moments_md.regerar(c, falhas=falhas)}")
+    except SystemExit as e:
+        print(str(e.code), file=sys.stderr)
+        raise
+    if falhas:
+        print(f"PARCIAL: {len(falhas)}/{len(ids)} episódios falharam: {', '.join(falhas)}", file=sys.stderr)
+        raise SystemExit(EXIT_ERROR)
+
+
 def cmd_run(a) -> None:
     from factories.agents.models import router
     from . import runner
     from core import log as clog
     c = Campaign.find(a.campaign)
+    if str(getattr(a, "episode", "")).strip().lower() == "all":
+        return cmd_run_all(a, c)
     
     # Early validation (REQ-VAL-01, REQ-VAL-04)
     exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit)
@@ -114,8 +148,15 @@ def cmd_run(a) -> None:
     fresh = bool(getattr(a, "fresh", False))
     if fresh and not a.new:
         raise SystemExit("--fresh só faz sentido com --new (namespace novo de cache para um run novo)")
-    parent = runner.latest_run(c) if a.new else None
-    run = runner.find_run(c, a.run, a.new)
+    novo = bool(a.new)
+    ult = runner.latest_run(c)
+    if not novo and not a.run and ult is not None and (ult / "run.json").is_file():
+        from core.atomicio import read_json
+        ep_ult = str(read_json(ult / "run.json").get("episode") or "")
+        if ep_ult and ep_ult != episode:                              # o último run é de outro episódio: não reaproveitar
+            novo = True
+    parent = ult if novo else None
+    run = runner.find_run(c, a.run, novo)
     client, catalog, key = _make_client(c, a, cache_ns=run.name if fresh else None)
     client.run_id = run.name
     prov = getattr(a, "provider", "") or "nvidia"
@@ -179,6 +220,9 @@ def cmd_run(a) -> None:
         print(f"PARCIAL: {res['janelas_falhas']} janelas sem resposta (ver metrics.janelas_falhas)")
     print(f"Exit code:     {_codigo_saida(res)}")
     print(f"{'─'*60}")
+    if (run / "moments.json").is_file():
+        from .agentes import moments_md
+        print(f"moments.md:    {moments_md.regerar(c)}")
     if res.get("falha_total"):
         raise SystemExit(EXIT_ERROR)
 
@@ -615,7 +659,7 @@ def register(sub) -> None:
         parser.add_argument("--provider", default="nvidia", choices=["openrouter", "nvidia"], help="provedor LLM (padrão: nvidia; openrouter = só modelos :free)")
         if add_session_limit:
             parser.add_argument("--session-limit", type=int, default=150, help="limite de requisições nesta sessão")
-        parser.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml)")
+        parser.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml); `all` só em `swarm run`, explícito: roda todos")
         parser.add_argument("--t-min", type=float, default=None, help="padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)")
     
     swarm_parser = sub.add_parser("swarm", help="swarm de IA (OpenRouter free): orquestra fases, portões, visual planner, interlúdios, make, post, doctor")

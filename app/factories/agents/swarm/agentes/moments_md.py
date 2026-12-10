@@ -1,0 +1,160 @@
+"""Agente moments_md (sem LLM, F5): momentos da nota -> `runs/<run>/moments.json` (moments/1, para `clip --run`) e
+`<campanha>/documentos/moments.md` (PRD §7.3) juntando o último run de cada episódio. Todos os momentos, nota desc, nulos no fim.
+Risco só anotado. Escrita atômica; arquivo sem o cabeçalho `Gerado: ... swarm` nunca é sobrescrito."""
+from __future__ import annotations
+
+import os
+from datetime import datetime
+from pathlib import Path
+
+from core.contracts import HOOK_MAX_S, HOOK_TOL_S, make_moments_doc, validate_moments_doc
+
+from .common import Ctx
+
+VERSION = "1"
+PROMPTS: list[str] = []
+SEM = "—"
+COLUNAS = ("#", "id", "nota", "episódio", "início", "fim", "dur", "título/gancho", "motivo", "riscos (anotação)", "origem")
+
+
+def caminho(c) -> Path:
+    from core import settings
+    return c.documento(settings.load().naming.documentos["moments"])
+
+
+def mmss(s: float) -> str:
+    t = int(round(float(s)))
+    h, r = divmod(t, 3600)
+    m, s2 = divmod(r, 60)
+    return f"{h}:{m:02d}:{s2:02d}" if h else f"{m:02d}:{s2:02d}"
+
+
+def _cel(v) -> str:
+    t = " ".join(str(v if v is not None else "").replace("|", "/").split())
+    return t or SEM
+
+
+def _chave(m: dict):
+    nota = m["flags"].get("nota")
+    ret = m["flags"].get("retencao")
+    return (nota is None, -(nota if nota is not None else 0.0), -(ret if ret is not None else 0.0))
+
+
+def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: dict[str, str] | None = None) -> str:
+    """docs: episódio -> {moments: moments/1, pool: dict|None, nota_metrics: dict, model, health: dict|None}."""
+    ms = []
+    for ep, d in docs.items():
+        ms += [{**m, "_ep": ep, "flags": m.get("flags") or {}} for m in d["moments"].get("moments") or []]
+    ms.sort(key=_chave)                                          # sort estável
+    sem_nota = sum(1 for m in ms if m["flags"].get("nota") is None)
+    removidos = sum(int((d.get("nota_metrics") or {}).get("removidos") or 0) for d in docs.values())
+    lacunas = [(ep, x) for ep, d in docs.items() for x in ((d.get("pool") or {}).get("lacunas_sem_ia") or [])]
+    modelos = sorted({str(d.get("model")) for d in docs.values() if d.get("model")})
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M")
+    eps = ", ".join(f"{ep} (run {runs.get(ep, SEM)})" for ep in docs) or SEM
+    L = [f"# Momentos — {campanha}",
+         f"Gerado: {agora} · swarm v4 · episódios: {eps}",
+         f"Nota = nota_viral da IA (0-10; {', '.join(modelos) or 'modelo não registrado'}) · desempate: retenção do código, calor do YouTube. Risco não altera a nota.",
+         f"Total: {len(ms)} momentos · {removidos} removidos · {sem_nota} sem nota da IA · {len(lacunas)} lacuna sem IA"]
+    for ep, msg in (falhas or {}).items():
+        L.append(f"ERRO episódio {ep}: {msg}")
+    for ep, d in docs.items():
+        h = d.get("health") or {}
+        if h.get("fala_perdida_s"):
+            L.append(f"AVISO transcrição {ep}: {float(h['fala_perdida_s']):.1f} s de fala perdida. "
+                     f"Corrigir: `clippia transcribe --campaign {campanha} --episode {ep} --repair-gaps`")
+    ids = ",".join(dict.fromkeys(m["id"] for m in ms[:2])) or "mXXX"
+    L.append(f"Renderizar: `clippia swarm make --campaign {campanha} --ids {ids} --render` (receita simple-plus; o plano de B-roll sai em _fontes/<v>/broll.md)")
+    L += ["", "| " + " | ".join(COLUNAS) + " |", "|" + "---|" * len(COLUNAS)]
+    for i, m in enumerate(ms, 1):
+        f = m["flags"]
+        nota = f.get("nota")
+        dur = float(m["end"]) - float(m["start"])
+        L.append("| " + " | ".join([str(i), _cel(m["id"]), SEM if nota is None else f"{nota:g}", _cel(m["_ep"]), mmss(m["start"]), mmss(m["end"]),
+                                      f"{dur:.0f} s", _cel(m.get("title") or m.get("hook")), _cel(f.get("motivo")),
+                                      _cel("; ".join(f.get("riscos") or [])), _cel(f.get("origem"))]) + " |")
+    if lacunas:
+        L += ["", "## Lacunas"]
+        for ep, x in lacunas:
+            a, b = (x.get("faixa") or [0, 0])[:2]
+            L.append(f"- {ep} {x.get('ch_id', SEM)} \"{x.get('capitulo') or SEM}\" ({mmss(a)}-{mmss(b)}): sem momento; {x.get('motivo') or 'chamada falhou'}. "
+                     f"Rodar de novo: `clippia swarm run --campaign {campanha} --episode {ep}`.")
+    return "\n".join(L) + "\n"
+
+
+def _do_swarm(p: Path) -> bool:
+    try:
+        topo = p.read_text(encoding="utf-8").splitlines()[:6]
+    except OSError:
+        return False
+    return any(l.startswith("Gerado:") and "swarm" in l for l in topo)
+
+
+def _gravar(p: Path, texto: str) -> None:
+    """Escrita atômica (.tmp + rename); falha no meio não toca o arquivo anterior e não deixa .tmp."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    try:
+        tmp.write_text(texto, encoding="utf-8", newline="\n")
+        os.replace(tmp, p)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _carregar_run(run: Path) -> dict:
+    from core.atomicio import read_json
+    from factories.agents.swarm import runner
+    nota = (runner.read_phase(run, "nota") or {}).get("data") or {}
+    pool = (runner.read_phase(run, "pool") or {}).get("data")
+    rj = read_json(run / "run.json") if (run / "run.json").is_file() else {}
+    return {"moments": read_json(run / "moments.json"), "pool": pool, "nota_metrics": nota.get("metrics"),
+            "model": nota.get("model"), "health": rj.get("health")}
+
+
+def regerar(c, atual: tuple[str, Path, dict] | None = None, falhas: dict[str, str] | None = None) -> Path:
+    """Regera o moments.md inteiro: último run de cada episódio (o `atual`, ainda em memória, se dado) + falhas no cabeçalho."""
+    from factories.agents.swarm import runner
+    p = caminho(c)
+    if p.exists() and not _do_swarm(p):
+        raise SystemExit(f"ERRO: {p} existe e não tem o cabeçalho 'Gerado: ... swarm'; não vou sobrescrever. Renomeie ou mova esse arquivo.")
+    runs = runner.latest_run_por_episodio(c)
+    docs: dict[str, dict] = {ep: _carregar_run(d) for ep, d in runs.items() if not (atual and ep == atual[0])}
+    nomes = {ep: d.name for ep, d in runs.items()}
+    if atual:
+        docs[atual[0]] = atual[2]
+        nomes[atual[0]] = atual[1].name
+    _gravar(p, render(dict(sorted(docs.items())), c.name, nomes, falhas))
+    return p
+
+
+def run(ctx: Ctx) -> dict:
+    import time
+    from core import log as clog
+    clog.step("iniciando moments_md")
+    t0 = time.perf_counter()
+    nota = ctx.inputs["nota"]
+    moments = []
+    for rank, cd in enumerate(nota["candidates"], 1):               # todos, na ordem da nota (nulos no fim); o usuário escolhe os ids depois
+        m = dict(cd["moment"])
+        m.update(id=cd["id"], rank=rank, score=round((cd["nota"] if cd.get("nota") is not None else 0.0) / 10, 4))
+        m["flags"] = {"nota": cd.get("nota"), "motivo": cd.get("motivo"), "sem_nota_ia": bool(cd.get("sem_nota_ia")), "origem": cd.get("origem"),
+                      "riscos": [r["code"] for r in cd["risks"]], "retencao": (cd.get("retention") or {}).get("score"), "gancho": (m.get("flags") or {}).get("gancho")}
+        moments.append(m)
+    method = {"name": "swarm", "version": "4", "executor": "swarm", "prompt_sha1": None,
+              "params": {"t_min": ctx.params["t_min"], "nota_model": nota.get("model")}}
+    doc = make_moments_doc(ctx.c.transcript(ctx.episode).stem, ctx.units_key, method, moments)
+    errs = validate_moments_doc(doc, ctx.idx, min_dur=0.0, max_dur=1e9, hook_max=HOOK_MAX_S + HOOK_TOL_S)
+    if errs:
+        clog.warn(f"moments_md: {len(errs)} aviso(s) de validação (momentos mantidos na lista)", primeiros=errs[:3])
+    md = None
+    if ctx.run_dir is not None:
+        from core.atomicio import read_json
+        rj = ctx.run_dir / "run.json"
+        extra = {"moments": doc, "pool": ctx.inputs.get("pool"), "nota_metrics": nota.get("metrics"), "model": nota.get("model"),
+                 "health": read_json(rj).get("health") if rj.is_file() else None}
+        md = str(regerar(ctx.c, (ctx.episode, ctx.run_dir, extra)))
+    dt = time.perf_counter() - t0
+    clog.step(f"moments_md concluído: {len(moments)} momentos" + (f" -> {md}" if md else ""))
+    clog.metric("phase_duration_s", round(dt, 3), phase="moments", moments=len(moments))
+    return {"schema": "moments_md/1", "n_moments": len(moments), "ids": [m["id"] for m in moments], "md": md, "_files": {"moments.json": doc}}

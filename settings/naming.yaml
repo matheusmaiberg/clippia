@@ -26,4 +26,5 @@ clipes:
 # Arquivos em <campanha>/documentos/.
 documentos:
   regras: "REGRAS.md"
+  moments: "moments.md"        # saída do swarm: todos os momentos de todos os episódios, nota desc
   fontes: "fontes.yaml"        # declara as lives; --episode é obrigatório com 2+ entradas

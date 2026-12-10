@@ -63,9 +63,10 @@
   },
   {
    "id": "moments",
-   "agent": "assemble",
+   "agent": "moments_md",
    "capability": null,
    "inputs": [
+    "pool",
     "nota"
    ]
   },
