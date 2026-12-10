@@ -1,0 +1,132 @@
+{
+ "assinaturas": {
+  "ID.OUT_NAME": "clip-i-swarm",
+  "ID.RECIPE": "podcasts/interlude",
+  "ID.post_render": "(ctx: 'Ctx', clip_id: 'str', run_dir: 'Path', version: 'str' = 'c', log=<built-in function print>, out_name: 'str' = 'clip-i-swarm') -> 'dict'",
+  "ID.run_clip": "(ctx: 'Ctx', clip_id: 'str', *, candidates: 'int' = 3, new_types: 'int' = 3, run_dir: 'Path | None' = None, log=<built-in function print>, draft_path: 'Path | None' = None, out_name: 'str' = 'clip-i-swarm') -> 'dict'",
+  "make.ADV": "podcasts/split/papel",
+  "make.mass_one": "(c: 'Campaign', ctx, client, catalog, cid: 'str', a, run: 'Path', log=<built-in function print>) -> 'dict'",
+  "make.write_mass_result": "(run: 'Path', results: 'list[dict]') -> 'Path'",
+  "make.write_plan": "(c: 'Campaign', ctx, cid: 'str', n: 'int', draft_path: 'Path | None' = None, run: 'Path | None' = None, log=<built-in function print>) -> 'dict'",
+  "postpack.run": "(c: 'Campaign', cid: 'str', spec_name: 'str', regen: 'bool', client, catalog, run_dir: 'Path', episode: 'str' = 'episodio', log=<built-in function print>) -> 'dict'",
+  "visual_check.check_video": "(ctx: 'Ctx', mp4: 'Path', n: 'int' = 10) -> 'dict'",
+  "visual_check.extract_frames": "(mp4: 'Path', n: 'int' = 10, width: 'int' = 540) -> 'list[tuple[float, bytes]]'"
+ },
+ "mass_result": {
+  "arquivos": [
+   "RESULTADO.md",
+   "resultado.json"
+  ],
+  "cabecalhos": [
+   "# RESULTADO da rodada em massa (20261201_make)",
+   "| clipe | spec | standard | interlúdios | n | tipos | dur s | LUFS | buraco visual s | req |",
+   "## C01: ok"
+  ],
+  "clip": [
+   "atualizado",
+   "clip",
+   "label",
+   "motivos",
+   "post",
+   "recipe",
+   "requisicoes",
+   "saidas",
+   "spec",
+   "status"
+  ],
+  "schema": "swarm_make_mass/1"
+ },
+ "post": {
+  "arquivos": [
+   "cortes/001 m426/_fontes/a/clip.post.json",
+   "cortes/001 m426/post.md"
+  ],
+  "md": "post.md",
+  "pacote": "clip.post.json",
+  "pasta": "<NNN Titulo>",
+  "post.json": [
+   "avisos",
+   "caption_short",
+   "clip",
+   "cta_question",
+   "descartes",
+   "generated",
+   "hashtags",
+   "keywords",
+   "model",
+   "prompt",
+   "requisicoes",
+   "spec",
+   "tags",
+   "titles",
+   "youtube_description"
+  ],
+  "retorno": [
+   "avisos",
+   "caption_short",
+   "clip",
+   "cta_question",
+   "descartes",
+   "generated",
+   "hashtags",
+   "keywords",
+   "md",
+   "model",
+   "pacote",
+   "prompt",
+   "requisicoes",
+   "requisicoes_nesta_execucao",
+   "spec",
+   "tags",
+   "titles",
+   "youtube_description"
+  ]
+ },
+ "visual_check": {
+  "achados": [],
+  "doc": [
+   "achados",
+   "aviso",
+   "bytes_por_quadro",
+   "cache",
+   "frames",
+   "model",
+   "n_quadros",
+   "overall",
+   "schema",
+   "tempos_s",
+   "trilha",
+   "video"
+  ],
+  "overall": [
+   "all_text_english",
+   "summary",
+   "text_covers_face_or_watermark",
+   "third_party_logo",
+   "verdict",
+   "watermark_in_all_frames"
+  ]
+ },
+ "visual_plan": {
+  "arquivos": [
+   "clip-adv-swarm.json",
+   "clip-adv-swarm.md"
+  ],
+  "md_cabecalho": "# Plano visual do swarm: 001",
+  "retorno": [
+   "candidatos",
+   "chosen",
+   "erros",
+   "findings",
+   "md",
+   "requests",
+   "spec",
+   "stats"
+  ],
+  "spec": [
+   "plan",
+   "recipe",
+   "schema"
+  ]
+ }
+}

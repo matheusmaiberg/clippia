@@ -1,0 +1,20 @@
+usage: clippia <comando> [opções] swarm visual-plan [-h] --campaign CAMPAIGN [--run RUN] [--new]
+                                                    [--provider {openrouter,nvidia}] [--episode EPISODE]
+                                                    [--t-min T_MIN] --clip CLIP [--candidates CANDIDATES]
+                                                    [--session-limit SESSION_LIMIT]
+
+options:
+  -h, --help            show this help message and exit
+  --campaign CAMPAIGN   apelido da campanha (ex.: shannon-briggs, financial-audit, puffco)
+  --run RUN             pasta runs/<...>_swarm (padrão: a mais recente)
+  --new                 começa um run novo (onde aplicável)
+  --provider {openrouter,nvidia}
+                        provedor LLM (padrão: nvidia; openrouter = só modelos :free)
+  --episode EPISODE     id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml); `all` em
+                        `swarm run` (roda todos) e em `swarm make --ids` (procura o id em todos; repetido =
+                        `ep:m003`); sempre explícito
+  --t-min T_MIN         padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)
+  --clip CLIP           id do clipe (ex.: C24); lê <metadados>/clip-ai-draft.json ou clip.json
+  --candidates CANDIDATES
+                        N planos com N modelos diferentes; escolhe pela pontuação do código
+  --session-limit SESSION_LIMIT

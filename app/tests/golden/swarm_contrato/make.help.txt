@@ -1,0 +1,32 @@
+usage: clippia <comando> [opções] swarm make [-h] --campaign CAMPAIGN [--run RUN] [--new]
+                                             [--provider {openrouter,nvidia}] [--episode EPISODE]
+                                             [--t-min T_MIN] [--ids IDS] [--clips CLIPS] [--recipe RECIPE]
+                                             [--render] [--visual] [--version VERSION]
+                                             [--candidates CANDIDATES] [--session-limit SESSION_LIMIT]
+                                             [--recipes RECIPES] [--post]
+
+options:
+  -h, --help            show this help message and exit
+  --campaign CAMPAIGN   apelido da campanha (ex.: shannon-briggs, financial-audit, puffco)
+  --run RUN             pasta runs/<...>_swarm (padrão: a mais recente)
+  --new                 começa um run novo (onde aplicável)
+  --provider {openrouter,nvidia}
+                        provedor LLM (padrão: nvidia; openrouter = só modelos :free)
+  --episode EPISODE     id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml); `all` em
+                        `swarm run` (roda todos) e em `swarm make --ids` (procura o id em todos; repetido =
+                        `ep:m003`); sempre explícito
+  --t-min T_MIN         padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)
+  --ids IDS             ids de documentos/moments.md (m101,m203 ou ep:m101): monta o clip.json simple-plus +
+                        _fontes/<v>/broll.md + pré-voo (--render renderiza sem ERRO); com --episode resolve
+                        ids repetidos
+  --clips CLIPS         clipes já existentes em cuts/ (C24,C25)
+  --recipe RECIPE       com --ids só podcasts/simple/plus (simple-plus); com --clips: a do rascunho
+                        (podcasts/advanced-papel aciona o visual_planner)
+  --render              renderiza se o pré-voo não tiver ERRO (local, sem tokens)
+  --visual              conferência por quadros (modelo free com visão; 1 requisição por clipe renderizado)
+  --version VERSION     letra da versão do MP4 (padrão: a com --ids; s com --clips)
+  --candidates CANDIDATES
+  --session-limit SESSION_LIMIT
+  --recipes RECIPES     rodada em massa (use com --clips e --render): standard,standard-interludes -> MP4s
+                        novos + post.md + sheet
+  --post                gera post.md se não existir

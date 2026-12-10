@@ -1,0 +1,26 @@
+usage: clippia <comando> [opções] swarm interludes [-h] --campaign CAMPAIGN [--run RUN] [--new]
+                                                   [--provider {openrouter,nvidia}] [--episode EPISODE]
+                                                   [--t-min T_MIN] --clip CLIP [--candidates CANDIDATES]
+                                                   [--new-types NEW_TYPES] [--render] [--version VERSION]
+                                                   [--session-limit SESSION_LIMIT]
+
+options:
+  -h, --help            show this help message and exit
+  --campaign CAMPAIGN   apelido da campanha (ex.: shannon-briggs, financial-audit, puffco)
+  --run RUN             pasta runs/<...>_swarm (padrão: a mais recente)
+  --new                 começa um run novo (onde aplicável)
+  --provider {openrouter,nvidia}
+                        provedor LLM (padrão: nvidia; openrouter = só modelos :free)
+  --episode EPISODE     id do episódio (obrigatório se campanha tem 2+ lives em fontes.yaml); `all` em
+                        `swarm run` (roda todos) e em `swarm make --ids` (procura o id em todos; repetido =
+                        `ep:m003`); sempre explícito
+  --t-min T_MIN         padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)
+  --clip CLIP
+  --candidates CANDIDATES
+                        planos candidatos (modelos diferentes)
+  --new-types NEW_TYPES
+                        tipos novos de animação a pedir/criar
+  --render              se o pré-voo passar sem ERRO, renderiza cuts/C##/standard-interludes-<version>.mp4 +
+                        clip-score + miniaturas/visão
+  --version VERSION
+  --session-limit SESSION_LIMIT
