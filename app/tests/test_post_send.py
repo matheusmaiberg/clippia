@@ -36,9 +36,10 @@ class T(unittest.TestCase):
         self.canais = CANAIS
         self._run, self._sleep = PS.RUN, PS.SLEEP
         PS.RUN, PS.SLEEP = self.fake, self.esperas.append
+        self._cmd, PS._comando = PS._comando, lambda exe: [exe]        # sem o shim real do PATH
 
     def tearDown(self):
-        PS.RUN, PS.SLEEP = self._run, self._sleep
+        PS.RUN, PS.SLEEP, PS._comando = self._run, self._sleep, self._cmd
         self.tmp.cleanup()
 
     def escreve_pack(self, cap, desc):
