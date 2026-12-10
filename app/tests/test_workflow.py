@@ -46,6 +46,8 @@ class Base(unittest.TestCase):
         p = getattr(self.c, pasta) / resto
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x")
+        if pasta == "runs" and not (p.parent / "run.json").exists():
+            (p.parent / "run.json").write_text(json.dumps({"episode": "ep1"}))
         if t:
             os.utime(p, (t, t))
 
@@ -84,6 +86,16 @@ class TestWorkflow(Base):
         self.touch("runs/r1_swarm/episode_map.phase.json", time.time() - 500)
         r, _ = self.rodar(W.cmd_status, self.args())
         self.assertEqual({l["fase"]: l["estado"] for l in r["fases"]}["episode_map"], "falta")
+
+    def test_fase_do_swarm_so_conta_o_run_do_proprio_episodio(self):
+        self.touch("transcricao/ep1.json", time.time() - 900)
+        self.touch("runs/r1_swarm/episode_map.phase.json", time.time() - 500)
+        (self.c.runs / "r1_swarm" / "run.json").write_text(json.dumps({"episode": "ep2"}))
+        r, _ = self.rodar(W.cmd_status, self.args())
+        self.assertEqual({l["fase"]: l["estado"] for l in r["fases"]}["episode_map"], "falta")
+        self.touch("runs/r2_swarm/episode_map.phase.json", time.time() - 400)      # run.json do ep1
+        r, _ = self.rodar(W.cmd_status, self.args())
+        self.assertEqual({l["fase"]: l["estado"] for l in r["fases"]}["episode_map"], "pronta")
 
     def test_g92_run_na_ordem_e_para_na_manual(self):
         self.touch("bruto/a.mp4")

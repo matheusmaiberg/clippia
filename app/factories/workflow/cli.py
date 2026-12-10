@@ -6,19 +6,25 @@ import subprocess
 from pathlib import Path
 BLOQUEADOS = {"clip-review", "gatilhos-approve", "render"}      # nunca executados
 PLACEHOLDERS = {"{campaign}", "{episode}", "{ids}"}
-
 def _fases() -> list[dict]:
     return json.loads(Path(__file__).with_name("fases.json").read_text(encoding="utf-8"))["fases"]
-
 def _campanha(a):
     """(Campaign, episódio efetivo); 2+ lives sem --episode: Campaign.episode_id para (regra existente)."""
     from core.paths import Campaign
     c = Campaign.find(a.campaign)
     return c, c.episode_id(a.episode)
 
+def _ep_do_run(run: Path) -> str:
+    try:
+        return str(json.loads((run / "run.json").read_text(encoding="utf-8")).get("episode") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
 def _achados(c, ep: str, padrao: str) -> list[Path]:
     pasta, _, resto = padrao.replace("{ep}", ep).partition("/")
-    return list(getattr(c, pasta).glob(resto))
+    achados = list(getattr(c, pasta).glob(resto))
+    swarm = pasta == "runs" and resto.startswith("*_swarm/")            # run de outro episódio (ou sem episódio gravado) não conta
+    return [p for p in achados if _ep_do_run(p.parent) == ep] if swarm else achados
 
 def _pronta(c, ep: str, f: dict) -> tuple[bool, str]:
     """Pronta = todos os `gera` existem e não são mais velhos que os `precisa`; `gera` vazio = não detectável = não pronta."""
@@ -31,7 +37,6 @@ def _pronta(c, ep: str, f: dict) -> tuple[bool, str]:
     if entradas and min(p.stat().st_mtime for s in saidas for p in s) < max(p.stat().st_mtime for p in entradas):
         return False, "desatualizada (entrada mais nova que a saída)"
     return True, "artefato existe"
-
 def _argv(f: dict, a, ep: str, ids: str = "", render: bool = False) -> list[str]:
     valores = {"{campaign}": a.campaign, "{episode}": ep, "{ids}": ids}
     out: list[str] = []
@@ -43,11 +48,9 @@ def _argv(f: dict, a, ep: str, ids: str = "", render: bool = False) -> list[str]
         elif out and out[-1].startswith("--"):
             out.pop()                                                    # valor vazio: some junto com a flag
     return [t for t in out if t != "--render" or render]
-
 def _seguro(argv: list[str], render: bool) -> None:
     if argv[0] in BLOQUEADOS or ("--render" in argv and not render):
         raise SystemExit(f"workflow: recusado `{argv[0]}` (passo humano ou render sem --render)")
-
 def _exec(argv: list[str]) -> int:
     """Subprocesso real (injetável via `EXEC`)."""
     p = subprocess.Popen(["clippia", *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
@@ -62,10 +65,8 @@ def _roda(argv: list[str], render: bool = False) -> int:
     rc = EXEC(argv)
     print(f"-> exit {rc}")
     return rc
-
 def _mostra(f: dict, a, ep: str) -> str:
     return "clippia " + " ".join(_argv(f, a, ep, getattr(a, "ids", "") or "<ids>", True))
-
 def _linhas(a) -> tuple[list[dict], str]:
     c, ep = _campanha(a)
     out = []
@@ -74,7 +75,6 @@ def _linhas(a) -> tuple[list[dict], str]:
         out.append({"fase": f["nome"], "estado": "pronta" if ok else ("manual" if f["manual"] else "falta"), "porque": porque,
                     "manual": f["manual"], "motivo": f["motivo"], "comando": _mostra(f, a, ep)})
     return out, ep
-
 def _para_manual(f: dict, cmd: str) -> None:
     print(f"PARA em '{f['nome']}' (manual): {f['motivo']}\n  comando que falta: {cmd}")
 
@@ -107,13 +107,11 @@ def cmd_run(a) -> dict:
         if f["nome"] == a.until:
             break
     return {"executadas": feitas, "parou_em": ""}
-
 def _fase(nome: str) -> dict:
     f = next((x for x in _fases() if x["nome"] == nome), None)
     if f is None:
         raise SystemExit(f"fase {nome!r} desconhecida. Fases: {', '.join(x['nome'] for x in _fases())}")
     return f
-
 def _unica(f: dict, a, ep: str, ids: str = "", render: bool = False) -> dict:
     rc = _roda(_argv(f, a, ep, ids, render), render)
     if rc:
