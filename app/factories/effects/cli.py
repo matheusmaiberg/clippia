@@ -533,12 +533,13 @@ def register(sub) -> None:
     cliargs_add_campaign(sp)
     sp.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio")
     sp.add_argument("--from-legacy", default="", help="caminho do broll_lexico.json legado para migrar (determinístico, sem IA)")
+    sp.add_argument("--if-needed", action="store_true", help="pula o rascunho se documentos/gatilhos.yaml já existe e é válido (0 chamadas de LLM)")
     sp.set_defaults(fn=cmd_gatilhos_draft)
 
     # ------------------------------------------------------------------ gatilhos-approve (F9)
     sp = sub.add_parser("gatilhos-approve", help="usuário aprova e grava documentos/gatilhos.yaml")
     cliargs_add_campaign(sp)
-    sp.add_argument("--run", required=True, help="id do run do rascunho (pasta em .clippia/runs/)")
+    sp.add_argument("--run", default="", help="id do run do rascunho (pasta em .clippia/runs/); vazio = run mais recente com gatilhos.rascunho.yaml")
     sp.add_argument("--replace", action="store_true", help="sobrescreve documentos/gatilhos.yaml existente")
     sp.set_defaults(fn=cmd_gatilhos_approve)
 
@@ -624,14 +625,30 @@ def _carregar_transcricao_palavras(c: Campaign, episode: str) -> list[dict]:
     return [w for s in data.get("segments", []) for w in s.get("words", [])]
 
 
+def _gatilhos_aprovados_validos(c: Campaign) -> bool:
+    """True se documentos/gatilhos.yaml existe, parseia e passa na validação (sem rede/LLM)."""
+    import yaml
+    destino = c.documento("gatilhos.yaml")
+    if not destino.exists():
+        return False
+    try:
+        dados = yaml.safe_load(destino.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    return not validar_gatilhos(dados or {}, campanha_esperada=c.name)
+
+
 def cmd_gatilhos_draft(a) -> None:
-    """`clippia gatilhos-draft --campaign C [--episode E] [--from-legacy <arquivo>]`."""
+    """`clippia gatilhos-draft --campaign C [--episode E] [--from-legacy <arquivo>] [--if-needed]`."""
     import datetime
     import yaml
 
     c = Campaign.find(a.campaign)
     episode = c.episode_id(a.episode)
-    run_dir = c.new_run_dir("gatilhos-draft")
+    # --if-needed: gatilhos são config de campanha, não pós-produção de clipe; já aprovados = nada a fazer.
+    if getattr(a, "if_needed", False) and _gatilhos_aprovados_validos(c):
+        print(f"gatilhos já aprovados em {c.documento('gatilhos.yaml')} (nada a fazer)")
+        return {"run": "", "arquivo": "", "modo": "ja_aprovado"}
 
     if a.from_legacy:
         leg = Path(a.from_legacy)
@@ -656,6 +673,8 @@ def cmd_gatilhos_draft(a) -> None:
             print(f"  ERRO [{e['codigo']}] {e['msg']}")
         raise SystemExit(1)
 
+    # Run dir só depois de gerar+validar: falha de provider/modelo/IA não deixa pasta vazia em runs/.
+    run_dir = c.new_run_dir("gatilhos-draft")
     caminho = run_dir / "gatilhos.rascunho.yaml"
     write_text(caminho, rascunho)
     logevt.step("gatilhos-draft", campanha=c.name, run=run_dir.name, modo=modo, arquivo=str(caminho))
@@ -698,11 +717,27 @@ def _rascunho_ia(c: Campaign, episode: str) -> str:
     return res.text
 
 
+def _ultimo_run_gatilhos(c: Campaign) -> str:
+    """Run mais recente (por mtime do rascunho) com gatilhos.rascunho.yaml, ou '' se nenhum."""
+    runs = c.runs
+    if not runs.is_dir():
+        return ""
+    cands = []
+    for d in runs.iterdir():
+        f = d / "gatilhos.rascunho.yaml"
+        if d.is_dir() and f.is_file():
+            cands.append((f.stat().st_mtime, d.name))
+    return max(cands)[1] if cands else ""
+
+
 def cmd_gatilhos_approve(a) -> None:
-    """`clippia gatilhos-approve --campaign C --run <id> [--replace]`."""
+    """`clippia gatilhos-approve --campaign C [--run <id>] [--replace]` (--run vazio = mais recente)."""
     import yaml
 
     c = Campaign.find(a.campaign)
+    a.run = a.run or _ultimo_run_gatilhos(c)
+    if not a.run:
+        raise SystemExit(f"nenhum rascunho em {c.runs}/*/gatilhos.rascunho.yaml (rode clippia gatilhos-draft --campaign {c.name})")
     run_dir = c.runs / a.run
     rascunho_path = run_dir / "gatilhos.rascunho.yaml"
     if not rascunho_path.exists():

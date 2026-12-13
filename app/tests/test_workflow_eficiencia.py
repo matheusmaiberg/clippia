@@ -1,0 +1,151 @@
+"""PRD workflow-eficiencia: F1 contact-sheet (cache só-música), F2 gatilhos --if-needed/run default,
+F3 reúso lendo item.visual + dedupe de download, F4 cache no-op no make_ids. Sem rede, sem ffmpeg real."""
+import json
+import sys
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core import settings  # noqa: E402
+from factories.download import asset as DL  # noqa: E402
+from factories.edit import broll_reuse as RU  # noqa: E402
+from factories.edit import contact_sheet as CS  # noqa: E402
+from tests.test_effects_gatilhos import LEGADO, _monta_campanha  # noqa: E402
+import factories.effects.cli as CLI  # noqa: E402
+
+
+class ContactSheet(unittest.TestCase):
+    def test_visual_key_ignora_music(self):
+        base = {"segments": [[0, 10]], "hook": ["x"], "music": {"file": "a", "volume": 0.2}}
+        outra = {**base, "music": {"file": "b", "start_s": 4.0, "volume": 0.253}}
+        self.assertEqual(CS.visual_key(base, {}), CS.visual_key(outra, {}))
+
+    def test_visual_key_muda_com_hook(self):
+        a = {"segments": [[0, 10]], "hook": ["x"]}
+        b = {"segments": [[0, 10]], "hook": ["y"]}
+        self.assertNotEqual(CS.visual_key(a, {}), CS.visual_key(b, {}))
+
+    def test_frame_numbers_limitado_e_ordenado(self):
+        brolls = [{"start": 5.0, "end": 7.0}, {"start": 15.0, "end": 17.0}]
+        frames = CS.frame_numbers(28.0, brolls, 30)
+        self.assertTrue(4 <= len(frames) <= 6)
+        self.assertEqual(frames, sorted(frames))
+        self.assertTrue(all(0 <= f < 28 * 30 for f in frames))
+
+
+class ReusoItemVisual(unittest.TestCase):
+    def test_build_index_le_visual_do_item_sem_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            br, mf = root / "assets" / "ep1" / "broll", root / "assets" / "ep1" / "_manifest"
+            br.mkdir(parents=True)
+            mf.mkdir(parents=True)
+            (br / "tommy.mp4").write_bytes(b"x")
+            sha = "a" * 40
+            item = {"file": "tommy.mp4", "sha1": sha, "duration_s": 2.0,
+                    "defaults": {"license": "third-party", "ai_generated": False},
+                    "visual": {"description": "Tommy entering the arena", "tags": ["tommy", "arena"],
+                               "read_by": "fake 2026-12-13"},
+                    "used_in": []}
+            (mf / "manifesto.json").write_text(json.dumps(
+                {"schema": "episode-assets/2", "episode": "ep1", "items": {sha: item}}), encoding="utf-8")
+            idx = RU.build_index(root, domain="general")
+            self.assertEqual([i["nome"] for i in idx], ["tommy.mp4"])
+            self.assertIn("tommy", idx[0]["termos"])
+            self.assertIn("arena", idx[0]["termos"])
+
+
+class DedupeDownload(unittest.TestCase):
+    def _camp(self, tmp: Path):
+        root = tmp
+        br = root / "assets" / "ep1" / "broll"
+        mf = root / "assets" / "ep1" / "_manifest"
+        br.mkdir(parents=True)
+        mf.mkdir(parents=True)
+        (br / "clip.mp4").write_bytes(b"x")
+        sha = "b" * 40
+        item = {"file": "clip.mp4", "sha1": sha, "duration_s": 2.0, "video_id": "Re20_92NPlk",
+                "url": "https://www.youtube.com/shorts/Re20_92NPlk",
+                "clip": {"requested": {"start_s": 15.95, "dur_s": 1.8}, "actual": {"duration_s": 1.8}},
+                "frames": "clip.mp4.frames.jpg",
+                "visual": {"read_by": "fake-vision 2026-12-13"}, "used_in": []}
+        (mf / "manifesto.json").write_text(json.dumps(
+            {"schema": "episode-assets/2", "episode": "ep1", "items": {sha: item}}), encoding="utf-8")
+
+        class Fake:
+            pass
+        f = Fake()
+        f.root = root
+        return f
+
+    def test_reutiliza_com_tolerancia_de_duracao(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = self._camp(Path(tmp))
+            achado = DL._asset_reutilizavel(f, "ep1", "https://www.youtube.com/shorts/Re20_92NPlk", 15.95, 2.0)
+            self.assertIsNotNone(achado)
+            self.assertEqual(achado["sku"] if "sku" in achado else achado["arquivo"].name, "clip.mp4")
+
+    def test_nao_reutiliza_trecho_diferente(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = self._camp(Path(tmp))
+            self.assertIsNone(DL._asset_reutilizavel(f, "ep1", "https://www.youtube.com/shorts/OUTRO12345", 15.95, 2.0))
+
+
+class GatilhosIfNeeded(unittest.TestCase):
+    def test_if_needed_pula_quando_aprovado_e_approve_sem_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            camp, antigo = _monta_campanha(Path(tmp))
+            try:
+                CLI.cmd_gatilhos_draft(Namespace(campaign="meu-camp", episode="episodio",
+                                                 from_legacy=str(LEGADO), if_needed=False))
+                antes = sorted(p.name for p in (camp / ".clippia" / "runs").iterdir())
+                # approve sem --run: usa o mais recente com rascunho
+                CLI.cmd_gatilhos_approve(Namespace(campaign="meu-camp", run="", replace=False))
+                self.assertTrue((camp / "documentos" / "gatilhos.yaml").exists())
+                # --if-needed: já aprovado -> nenhum run novo, nenhum LLM
+                r = CLI.cmd_gatilhos_draft(Namespace(campaign="meu-camp", episode="episodio",
+                                                     from_legacy="", if_needed=True))
+                self.assertEqual(r["modo"], "ja_aprovado")
+                depois = sorted(p.name for p in (camp / ".clippia" / "runs").iterdir())
+                self.assertEqual(antes, depois)
+            finally:
+                settings.SETTINGS_ROOT = antigo
+                settings.reload()
+
+
+class MakeIdsCache(unittest.TestCase):
+    def test_segunda_execucao_nao_rerenderiza(self):
+        from tests.test_swarm_make_simple_plus import Base
+
+        class Cache(Base):
+            def render_fn(self, c, spec, recipe, versao, cid):
+                self.render_chamadas.append((spec, recipe, versao, cid))
+                mp4 = Path(__file__).with_name("_cache_probe.mp4")
+                mp4.write_bytes(b"fake-mp4")
+                self._mp4 = mp4
+                return {"ok": True, "rn": "simple-plus-a", "mp4": str(mp4), "md": None, "wall_s": 0.1, "falha": ""}
+
+        case = Cache(methodName="run")
+        Cache.setUpClass()
+        case.setUp()
+        idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0,
+                "termos": {"search": 2.0, "imagem": 2.0}, "origem": "assets/ep"}]
+        try:
+            out1, _ = case.rodar(render=True, indice=idx)
+            self.assertEqual(out1[0]["status"], "renderizado", out1[0].get("motivos"))
+            self.assertEqual(len(case.render_chamadas), 1)
+            out2, _ = case.rodar(render=True, indice=idx)
+            self.assertEqual(out2[0]["status"], "renderizado")
+            self.assertEqual(len(case.render_chamadas), 1, "segunda execução deveria reutilizar o MP4 (cache F4)")
+            self.assertTrue(out2[0]["passos"]["render"].get("cache"))
+        finally:
+            if getattr(case, "_mp4", None) and case._mp4.exists():
+                case._mp4.unlink()
+            case.tearDown()
+
+
+if __name__ == "__main__":
+    unittest.main()

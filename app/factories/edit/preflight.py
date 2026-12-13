@@ -97,7 +97,7 @@ def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], 
             distinct = explicit
         has_pron = [t for t in toks if t in PRONOUNS]
         if has_pron and (ln["t"] <= window_s or len(distinct) >= 2):
-            if not distinct and not pron_seen and not moment_referents:
+            if not distinct and not pron_seen:      # G5.3: referente da ficha desambigua entre nomeados; sem ninguém nomeado continua ERRO
                 out.append({"nivel": "ERRO", "codigo": "pronome_sem_referente", "t": ln["t"],
                             "msg": f"«{ln['text'][:70]}»: '{has_pron[0]}' sem nenhuma pessoa nomeada antes (fala nem texto de tela)"})
             elif len(distinct) >= 2:

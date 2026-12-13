@@ -91,7 +91,16 @@ def build_index(campaign_root: Path, domain: str | None = None) -> list[dict]:
                 if not arq:
                     continue
                 f = ep / "broll" / arq
-                meta = _jl(mdir / f"{arq}.meta.json")
+                # Formato novo: visual/defaults embutidos no item do manifesto (sem sidecar).
+                # Fallback ao .meta.json legado para assets ainda não migrados.
+                if (it or {}).get("visual") or (it or {}).get("defaults"):
+                    meta = {"visual": (it or {}).get("visual") or {},
+                            "defaults": (it or {}).get("defaults") or {},
+                            "technical": {"duration_s": (it or {}).get("duration_s"),
+                                          "width": (it or {}).get("width"), "height": (it or {}).get("height"),
+                                          "sha1": str(sha)}}
+                else:
+                    meta = _jl(mdir / f"{arq}.meta.json")
                 if not AS.domain_ok({**(it or {}), "visual": AS.normalize_video_meta(meta).get("visual")}, domain):
                     continue
                 tech = AS.normalize_video_meta(meta).get("technical") or {}

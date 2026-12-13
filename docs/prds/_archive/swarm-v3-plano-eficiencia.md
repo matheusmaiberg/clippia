@@ -1,7 +1,9 @@
 # Swarm — plano de eficiência (ganhos rápidos)
 
-Recorte do [PRD.md](PRD.md) focado em **tempo até o resultado**, sem mexer na geração de candidatos (Fase 2 do PRD).
-Data: 2026-12-07. Base: [EVIDENCIAS.md](EVIDENCIAS.md) (E1, E6, E7) + pesquisa de modelos (seção 2).
+> **ARQUIVADO em 2026-12-13** (antes: `docs/prds/swarm-candidatos-v3/PLANO-EFICIENCIA.md`). Superado: controle de raciocínio e escalonamento só por `length` implementados em `app/core/llm_client.py`; critic, árbitro e rules_reviewer saíram no swarm v4 (`docs/prds/swarm-simplificacao/`). Eficiência do fluxo inteiro: `docs/prds/workflow-eficiencia/prd.md`. Histórico, não ler para tarefa corrente.
+
+Recorte do [PRD.md](../swarm-candidatos-v3/PRD.md) focado em **tempo até o resultado**, sem mexer na geração de candidatos (Fase 2 do PRD).
+Data: 2026-12-07. Base: [EVIDENCIAS.md](../swarm-candidatos-v3/EVIDENCIAS.md) (E1, E6, E7) + pesquisa de modelos (seção 2).
 Legenda: **[F]** fato medido/lido · **[E]** estimativa · **[H]** hipótese a testar.
 
 ## 1. Onde vai o tempo hoje [F]

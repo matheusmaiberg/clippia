@@ -1,44 +1,27 @@
 #!/usr/bin/env python3
-"""Validate settings YAML schemas (settings/1)"""
-import yaml
-import sys
+"""Validate settings YAML schemas delegando ao loader real (core/settings.py).
+
+O loader é a fonte única do contrato (paths/naming/campaigns): se ele rejeita, o CI rejeita.
+Antes este script exigia chaves inventadas (folders/clip/recipe/...) que nunca existiram nos YAMLs.
+"""
 import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'app'))
 
 errors = []
-settings_files = ['settings/paths.yaml', 'settings/naming.yaml', 'settings/campaigns.yaml']
-for f in settings_files:
+for f in ['settings/paths.yaml', 'settings/naming.yaml', 'settings/campaigns.yaml']:
     if not os.path.exists(f):
         errors.append(f'{f}: not found')
-        continue
+
+if not errors:
     try:
-        with open(f) as fp:
-            data = yaml.safe_load(fp)
-        if data is None:
-            errors.append(f'{f}: empty or invalid YAML')
-    except yaml.YAMLError as e:
-        errors.append(f'{f}: invalid YAML - {e}')
-
-if os.path.exists('settings/paths.yaml'):
-    with open('settings/paths.yaml') as fp:
-        paths = yaml.safe_load(fp)
-    required_keys = ['roots', 'folders']
-    for k in required_keys:
-        if k not in paths:
-            errors.append(f'paths.yaml: missing required key {k}')
-
-if os.path.exists('settings/naming.yaml'):
-    with open('settings/naming.yaml') as fp:
-        naming = yaml.safe_load(fp)
-    required_keys = ['clip', 'recipe', 'version', 'source', 'document']
-    for k in required_keys:
-        if k not in naming:
-            errors.append(f'naming.yaml: missing required key {k}')
-
-if os.path.exists('settings/campaigns.yaml'):
-    with open('settings/campaigns.yaml') as fp:
-        campaigns = yaml.safe_load(fp)
-    if not isinstance(campaigns, dict):
-        errors.append('campaigns.yaml: root must be a mapping')
+        from core.settings import load
+        load()
+    except SystemExit as e:
+        errors.append(str(e))
+    except Exception as e:
+        errors.append(f'settings: {e}')
 
 if errors:
     for e in errors:

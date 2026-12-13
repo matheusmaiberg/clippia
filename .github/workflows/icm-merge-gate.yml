@@ -81,6 +81,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .[dev]
+          pip install "graphifyy>=0.9,<1"
 
       - name: Cache graphify
         uses: actions/cache@v4
@@ -128,16 +129,16 @@ jobs:
           restore-keys: |
             clippia-${{ runner.os }}-
 
-      - name: Verify golden clip C14 exists
+      # O golden cuts/C14 e a receita podcasts/split-cards nunca existiram neste repo
+      # (dados de campanha vivem fora dele, em Videos/Cortes): o smoke roda os testes
+      # de pré-voo versionados, que são o equivalente executável em checkout limpo.
+      - name: Verify split-cards recipe exists
         run: |
-          test -f cuts/C14/_fontes/clip-a.json || (echo "ERROR: Golden clip C14 not found" && exit 1)
-          test -f app/factories/edit/recipes/podcasts/split-cards/recipe.json || (echo "ERROR: split-cards recipe not found" && exit 1)
+          test -f app/factories/edit/recipes/podcasts/split/cards/recipe.json || (echo "ERROR: split/cards recipe not found" && exit 1)
 
       - name: Run preflight smoke test
         run: |
-          clippia render --spec cuts/C14/_fontes/clip-a.json --recipe podcasts/split-cards --version a --preflight-only --compact
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          python -m pytest app/tests/test_preflight_camera.py app/tests/test_preflight_hook.py app/tests/test_preflight_referentes.py -q
 
   schema-validate:
     name: schema validation (factory/1, settings/*.yaml, recipe/1)

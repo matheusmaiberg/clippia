@@ -52,7 +52,6 @@ def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md:
 
 def _ids_referentes(refs: list[str], registro: dict[str, dict], policy=None) -> list[str] | None:
     """Nomes da ficha do momento (`spec.referents[].refers_to`) -> ids de pessoa do registro (o próprio id vale; `convidado` se for o nome do convidado).
-    Nomes não encontrados no registro ainda assim viram ids próprios (slug): o pré-voo reconhece o referente declarado no momento.
     Sem `referents` (ou nenhum reconhecido) devolve None: o pré-voo roda como antes."""
     from factories.edit import people
     from factories.edit.scorecard import guest_names
@@ -66,8 +65,6 @@ def _ids_referentes(refs: list[str], registro: dict[str, dict], policy=None) -> 
             for pid, p in registro.items():
                 if any(toks and (toks <= set(people.tok(n)) or set(people.tok(n)) <= toks) for n in p["nomes"] if people.tok(n)):
                     out.add(pid)
-            # Referente declarado no momento mas ausente do registro: conta como pessoa nomeada em t=0.0
-            out.add(_slugify(r))
         if any(g in " ".join(people.tok(r)) for g in gnames):
             out.add("convidado")
     return sorted(out) or None
