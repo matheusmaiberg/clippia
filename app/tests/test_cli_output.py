@@ -31,7 +31,7 @@ class TestIdentidade(unittest.TestCase):
         self.assertIn("--compact", ajuda)
         self.assertIn("--json", ajuda)
         self.assertNotIn("py -3.12", ajuda)
-        self.assertLess(len(ajuda), 8000)  # índice curto; sobe para acomodar novos comandos (F9: gatilhos-*, swarm-fx, eval-effects)
+        self.assertLess(len(ajuda), 8200)  # índice curto; sobe para acomodar novos comandos (F9: gatilhos-*, swarm-fx, eval-effects)
 
     def test_sem_comando_mostra_ajuda(self):
         buf = io.StringIO()
@@ -112,6 +112,22 @@ class TestExecutar(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             output.executar("test", fn, None)
         self.assertIn("test: ok", buf.getvalue())
+
+    def test_systemexit_com_motivo_aparece_no_json(self):
+        def fn(_a):
+            raise SystemExit("spec não encontrado: layout versionado")
+
+        output.set_modo("json")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), self.assertRaises(SystemExit):
+            output.executar("clip-audit", fn, None)
+        objeto = json.loads(buf.getvalue())
+        self.assertEqual(objeto["status"], "erro")
+        self.assertIn("spec não encontrado: layout versionado", objeto["resumo"])
+        self.assertNotEqual(objeto["resumo"], ["ERRO: sem saída de texto"])
+
+    def test_caminhos_de_log_nao_colidem_no_mesmo_segundo(self):
+        self.assertNotEqual(output.caminho_log("clip"), output.caminho_log("clip"))
 
     def test_modo_normal_nao_captura(self):
         output.set_modo("normal")

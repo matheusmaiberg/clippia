@@ -1,4 +1,9 @@
 """`clippia post-send`: agenda um clipe no Postiz via CLI `postiz`. Sem --confirm é DRY-RUN (nada de upload nem posts:create).
+`clippia postiz-accounts`: inventário SOMENTE LEITURA dos grupos/contas do Postiz (geral ou por campanha).
+
+Grupo da campanha: `postiz.group` (id ou nome) em campanha.json; sem ele, casa pelo nome do influenciador.
+Plataformas: --platforms, ou `postiz.platforms` em campanha.json, ou vazio = todas as suportadas e conectadas no grupo.
+
 Nunca lê nem imprime env vars do Postiz (o binário as lê sozinho). Subprocesso e espera são trocáveis (RUN/SLEEP) para teste."""
 from __future__ import annotations
 
@@ -12,7 +17,8 @@ from pathlib import Path
 
 RUN = subprocess.run
 SLEEP = time.sleep
-PLATAFORMAS = ("instagram", "youtube")
+PLATAFORMAS = ("youtube", "tiktok", "instagram", "facebook", "x")   # contrato post/1 + fallback de legenda curta
+COMENTARIO_FIXADO = ("youtube", "instagram")                        # plataformas que aceitam o 2º -c (comentário)
 
 
 def _comando(exe: str) -> list[str]:
@@ -30,7 +36,7 @@ def _postiz(*args: str):
 
 
 def _json(txt: str):
-    """Saída do postiz: cabeçalho emoji + JSON. Pega do primeiro { ou [."""
+    """Saída do postiz: cabeçalho emoji + JSON. Pega do primeiro { ou ["""
     i = min([k for k in (txt.find("{"), txt.find("[")) if k >= 0], default=-1)
     if i < 0:
         raise SystemExit("postiz não devolveu JSON")
@@ -65,74 +71,175 @@ def _upload(mp4: Path) -> str:
     raise SystemExit("upload falhou 3x (sem path/status ready)")
 
 
-def _textos(c, folder: Path):
-    """-> (textos por plataforma, pergunta, erros). post/1 (`post.json`) usa efetivo+validate; senão o pacote do swarm (`*.post.json`)."""
+def _cfg_postiz(c) -> dict:
+    """Bloco `postiz` de campanha.json ({} se não houver)."""
+    from core.atomicio import read_json
+    get = getattr(c, "config", None)
+    if not callable(get):
+        return {}
+    p = get("campanha.json")
+    cfg = read_json(p) if p.exists() else {}
+    return cfg.get("postiz") or {}
+
+
+def _textos(c, folder: Path, plats, version_dir: Path | None = None) -> tuple[dict, str, list]:
+    """-> (texto por plataforma, pergunta fixada, erros). post/1 (`post.json`) usa efetivo+validate; senão o pacote do swarm (`*.post.json`).
+    Com `version_dir`, nunca busca texto em outra versão do clipe."""
     from factories.edit import post as P
     from core.policy import FilePolicy
     pol = FilePolicy().load(c)
-    fx = folder / "_fontes"
-    p1 = next(iter(sorted(fx.rglob("post.json"))), None) if fx.is_dir() else None
+    fx = version_dir if version_dir is not None else folder / "_fontes"
+    p1 = fx / "post.json" if version_dir is not None else (next(iter(sorted(fx.rglob("post.json"))), None) if fx.is_dir() else None)
+    if p1 is not None and not p1.is_file():
+        p1 = None
     if p1:
         d = json.loads(p1.read_text(encoding="utf-8"))
         erros = [f["msg"] for f in P.validate(d, pol) if f["nivel"] == "ERRO"]
-        yt = P.efetivo(d, "youtube")
-        return {"instagram": {"texto": P.efetivo(d, "instagram")["legenda"]}, "youtube": {"texto": yt["descricao"], "titulo": yt["titulo"]}}, d["cta"]["pergunta"], erros
-    pk = next(iter(sorted(fx.rglob("*.post.json"), key=lambda f: f.stat().st_mtime, reverse=True)), None) if fx.is_dir() else None
+        out = {}
+        for pl in plats:
+            e = P.efetivo(d, pl)
+            if pl == "youtube":
+                out[pl] = {"texto": e["descricao"], "titulo": e["titulo"], "tags": list(e.get("tags") or [])}
+            elif pl == "x":
+                out[pl] = {"texto": e["texto"]}
+            else:
+                out[pl] = {"texto": e["legenda"]}
+        return out, d["cta"]["pergunta"], erros
+    pk = next(iter(sorted(fx.glob("*.post.json") if version_dir is not None else fx.rglob("*.post.json"),
+                          key=lambda f: f.stat().st_mtime, reverse=True)), None) if fx.is_dir() else None
     if not pk:
-        raise SystemExit(f"sem post.json nem *.post.json em {fx} (rode `clippia swarm post`)")
+        raise SystemExit(f"sem post.json nem *.post.json em {fx} (rode `clippia swarm post` ou `post-seo`)")
     d = json.loads(pk.read_text(encoding="utf-8"))
-    t = {"instagram": {"texto": d["caption_short"]}, "youtube": {"texto": d["youtube_description"], "titulo": d["titles"][0], "tags": [k if isinstance(k, str) else k.get("kw", "") for k in d.get("keywords", [])]}}
-    erros = [f"falta #{h} em {pl}" for h in pol.hashtags_base for pl, v in t.items()
+    tags = [k if isinstance(k, str) else k.get("kw", "") for k in d.get("keywords", [])]
+    out = {}
+    for pl in plats:
+        settings = (d.get("platform_settings") or {}).get(pl) or {}
+        if pl == "youtube":
+            out[pl] = {"texto": d["youtube_description"], "titulo": d["titles"][0], "tags": tags, "settings": settings}
+        else:
+            out[pl] = {"texto": d["caption_short"], "titulo": d["titles"][0], "settings": settings}
+    erros = [f"falta #{h} em {pl}" for h in pol.hashtags_base for pl, v in out.items()
              if not re.search(r"(?<![\w/#])#" + re.escape(h) + r"(?!\w)", v["texto"], re.I)]
-    return t, d.get("cta_question", ""), erros
+    return out, d.get("cta_question", ""), erros
 
 
-def _canais(a, c, plats):
-    lista = _json(_postiz("integrations:list").stdout or "")
-    marca = _norm(c.root.parent.name)
+def _grupos():
+    """Grupos (customers) do Postiz, normalizados para {id, name}."""
+    p = _postiz("integrations:groups")
+    grupos = _json(p.stdout or "")
+    return [{"id": str(g.get("id", "")), "name": str(g.get("name", ""))} for g in (grupos or []) if isinstance(g, dict)]
+
+
+def _customer_id(c) -> str:
+    """Id do grupo do Postiz: `postiz.group` de campanha.json (id ou nome) ou, sem ele, o nome do influenciador."""
+    grupos = _grupos()
+    g = str(_cfg_postiz(c).get("group") or "").strip()
+    if g:
+        matches = [x for x in grupos if x["id"] == g or _norm(x["name"]) == _norm(g)]
+        if not matches:
+            raise SystemExit(f"postiz.group {g!r} de campanha.json não bate com nenhum grupo do Postiz; use --integration <id>")
+    else:
+        nome = str(getattr(c, "influenciador", "") or "").strip()
+        if not nome:
+            raise SystemExit("campanha não tem influenciador (c.influenciador vazio) e campanha.json não tem postiz.group; use --integration <id>")
+        marca = _norm(nome)
+        matches = [x for x in grupos if _norm(x["name"]) == marca]
+        if not matches:
+            raise SystemExit(f"nenhum grupo do Postiz bate com o influenciador '{nome}'; configure postiz.group em campanha.json ou use --integration <id>")
+    if len(matches) > 1:
+        detalhes = ", ".join(f"'{x['name']}' (id={x['id']})" for x in matches)
+        raise SystemExit(f"ambiguidade no grupo do Postiz: {len(matches)} grupos batem ({detalhes}); use --integration <id>")
+    return matches[0]["id"]
+
+
+def _canais(a, c) -> dict:
+    """-> {integration_id: plataforma} a postar."""
     ids = [i for i in (a.integration or "").split(",") if i]
     if ids:
+        lista = _json(_postiz("integrations:list").stdout or "")
         sel = [i for i in lista if i["id"] in ids]
         if len(sel) != len(ids):
             raise SystemExit("--integration: id não encontrado em integrations:list")
         return {i["id"]: i["identifier"] for i in sel}
+    customer_id = _customer_id(c)
+    lista = _json(_postiz("integrations:list", "--group", customer_id).stdout or "")
+    if not lista:
+        raise SystemExit(f"nenhuma integração no grupo da campanha '{c.influenciador}' (customer_id={customer_id}); use --integration <id>")
+    raw = a.platforms or ",".join(str(p) for p in (_cfg_postiz(c).get("platforms") or []))
+    if not raw:    # vazio = todas as suportadas e conectadas (não desabilitadas) no grupo
+        raw = ",".join(p for p in PLATAFORMAS if any((not i.get("disabled")) and i.get("identifier") == p for i in lista))
+    plats = [p for p in raw.split(",") if p]
+    if not set(plats) <= set(PLATAFORMAS):
+        raise SystemExit(f"--platforms aceita {PLATAFORMAS}")
+    if not plats:
+        raise SystemExit(f"nenhuma plataforma suportada conectada no grupo da campanha '{c.influenciador}'; use --platforms ou --integration")
     out = {}
     for pl in plats:
-        cand = [i for i in lista if not i.get("disabled") and i["identifier"] == pl and _norm((i.get("customer") or {}).get("name", "")) == marca]
+        cand = [i for i in lista if not i.get("disabled") and i["identifier"] == pl]
         if len(cand) != 1:
-            raise SystemExit(f"{pl}: {len(cand)} canais para a marca '{c.root.parent.name}'; use --integration <id>")
+            raise SystemExit(f"{pl}: {len(cand)} canais no grupo da campanha '{c.influenciador}'; use --integration <id>")
         out[cand[0]["id"]] = pl
     return out
 
 
+def _settings(pl: str, t: dict, vis: str) -> dict:
+    """Settings completos por plataforma; o pacote pode sobrescrever/acrescentar campos aceitos pelo Postiz."""
+    custom = t.get("settings") or {}
+    if pl == "youtube":
+        base = {"title": t["titulo"][:100], "type": vis, "selfDeclaredMadeForKids": "no",
+                "tags": [{"value": k, "label": k} for k in t.get("tags", []) if k], "made_with_ai": False}
+    elif pl == "instagram":
+        base = {"post_type": "post", "is_trial_reel": False, "collaborators": [], "made_with_ai": False}
+    elif pl == "tiktok":
+        base = {"title": t["titulo"][:90], "privacy_level": "PUBLIC_TO_EVERYONE", "comment": True,
+                "duet": True, "stitch": True, "autoAddMusic": "no", "brand_content_toggle": False,
+                "brand_organic_toggle": False, "video_made_with_ai": False, "content_posting_method": "DIRECT_POST"}
+    elif pl == "facebook":
+        base = {"title": t["titulo"], "post_type": "post", "made_with_ai": False}
+    else:
+        base = {}
+    return {**base, **custom}
+
+
 def cmd_post_send(a, campanha=None) -> None:
     from core import atomicio
-    from core.cliplayout import parse_clip_ref
+    from core.cliplayout import parse_clip_ref, promoted_clip
     if campanha is None:
         from core.paths import Campaign
         campanha = Campaign.find(a.campaign)
     c = campanha
-    plats = [p for p in a.platforms.split(",") if p]
-    if not set(plats) <= set(PLATAFORMAS):
-        raise SystemExit(f"--platforms aceita {PLATAFORMAS}")
     folder = parse_clip_ref(c.root, a.clip).folder
     mp4s = sorted(folder.glob("*.mp4"), key=lambda m: m.stat().st_mtime)
     if not mp4s:
         raise SystemExit(f"sem mp4 em {folder}")
-    pf = next(iter(sorted(folder.rglob("preflight.md"), key=lambda f: f.stat().st_mtime, reverse=True)), None)
-    if pf and re.search(r"^- \*\*ERRO\*\*", pf.read_text(encoding="utf-8"), re.M):
+    promoted = promoted_clip(folder)
+    promoted_dir = promoted[0].parent if promoted else None
+    pf = promoted_dir / "preflight.md" if promoted_dir and (promoted_dir / "preflight.md").is_file() else None
+    if pf is None:
+        pf = next(iter(sorted(folder.rglob("preflight.md"), key=lambda f: f.stat().st_mtime, reverse=True)), None)
+    pf_erros = re.findall(r"^- \*\*ERRO\*\* (.+)$", pf.read_text(encoding="utf-8"), re.M) if pf else []
+    if pf_erros and not a.ignore_preflight:
         raise SystemExit(f"pré-voo com ERRO em {pf}: corrija antes de postar")
-    textos, pergunta, erros = _textos(c, folder)
+    for e in pf_erros:
+        print(f"[pré-voo ignorado por decisão do usuário] {e[:160]}")
+    canais = _canais(a, c)
+    plats = [p for p in PLATAFORMAS if p in canais.values()]
+    textos, pergunta, erros = _textos(c, folder, plats, version_dir=promoted_dir)
     if erros:
         raise SystemExit("texto reprovado: " + "; ".join(erros[:5]))
-    canais, data = _canais(a, c, plats), _quando(a.when)
+    data = _quando(a.when)
     reg_p = c.interno / "postiz" / f"{a.clip.upper()}.json"
     reg = json.loads(reg_p.read_text(encoding="utf-8")) if reg_p.exists() else {"clip": a.clip.upper(), "posts": []}
     ja = {p["integracao"] for p in reg["posts"]}
     if ja & set(canais) and not a.again:
         raise SystemExit(f"já postado em {sorted(ja & set(canais))}; use --again para repostar")
     vis = "private" if a.private else "public"      # decisão do usuário 2026-12-10: tudo público; `--private` só por pedido
-    mp4 = mp4s[-1]
+    if promoted:
+        if promoted[2] is None:
+            raise SystemExit(f"MP4 promovido não encontrado para a versão {promoted_dir.name} em {folder}")
+        mp4 = promoted[2]
+    else:
+        mp4 = mp4s[-1]                         # legado sem saida.json
     for iid, pl in canais.items():
         t = textos[pl]
         extra = f" título={t['titulo'][:100]!r} visibilidade={vis}" if pl == "youtube" else ""
@@ -143,8 +250,11 @@ def cmd_post_send(a, campanha=None) -> None:
     url = _upload(mp4)
     for iid, pl in canais.items():
         t = textos[pl]
-        st = {"title": t["titulo"][:100], "type": vis, "selfDeclaredMadeForKids": "no", "tags": [{"value": k, "label": k} for k in t.get("tags", []) if k]} if pl == "youtube" else {"post_type": "post"}
-        cmd = ["posts:create", "-c", t["texto"], "-m", url] + (["-c", pergunta] if pergunta else []) + ["-i", iid, "-s", data, "-t", "schedule", "--settings", json.dumps(st)]
+        st = _settings(pl, t, vis)
+        cmd = ["posts:create", "-c", t["texto"], "-m", url] \
+            + (["-c", pergunta] if pergunta and pl in COMENTARIO_FIXADO else []) \
+            + ["-i", iid, "-s", data, "-t", "schedule"] \
+            + (["--settings", json.dumps(st)] if st else [])
         p = _postiz(*cmd)
         if p.returncode != 0:
             raise SystemExit(f"posts:create falhou em {pl}: {(p.stderr or p.stdout or '')[-300:]}")
@@ -152,9 +262,37 @@ def cmd_post_send(a, campanha=None) -> None:
             resp = _json(p.stdout or "")
         except (SystemExit, ValueError):
             resp = {}
-        reg["posts"].append({"integracao": iid, "plataforma": pl, "data": data, "midia": url, "visibilidade": vis if pl == "youtube" else "", "resposta": resp})
+        reg["posts"].append({"integracao": iid, "plataforma": pl, "data": data, "midia": url, "visibilidade": vis if pl == "youtube" else "", "resposta": resp, **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
         atomicio.write_json(reg_p, reg, indent=2)
         print(f"agendado {pl} -> {reg_p}")
+
+
+def _linha_integracao(i: dict) -> str:
+    estado = "off" if i.get("disabled") else "on "
+    return f"    [{estado}] {str(i.get('identifier', '?')):10} {i.get('name', '')} <{i.get('profile', '')}> id={i.get('id')}"
+
+
+def cmd_postiz_accounts(a, campanha=None) -> None:
+    """Inventário SOMENTE LEITURA: grupos do Postiz e, com --campaign, as contas do grupo resolvido da campanha."""
+    if a.campaign:
+        from core.paths import Campaign
+        c = campanha if campanha is not None else Campaign.find(a.campaign)
+        gid = _customer_id(c)
+        gname = next((g["name"] for g in _grupos() if g["id"] == gid), "?")
+        lista = _json(_postiz("integrations:list", "--group", gid).stdout or "")
+        print(f"campanha: {c.name} (influenciador: {c.influenciador or '-'})")
+        print(f"grupo postiz: {gname} ({gid})")
+        for i in lista:
+            print(_linha_integracao(i))
+        if not lista:
+            print("  (nenhuma integração neste grupo)")
+        return
+    print("grupos do Postiz:")
+    for g in _grupos():
+        lista = _json(_postiz("integrations:list", "--group", g["id"]).stdout or "")
+        print(f"  {g['name']} ({g['id']}): {len(lista)} integração(ões)")
+        for i in lista:
+            print(_linha_integracao(i))
 
 
 def add_parser(sub) -> None:
@@ -162,11 +300,15 @@ def add_parser(sub) -> None:
     p.add_argument("--campaign", required=True)
     p.add_argument("--clip", required=True)
     p.add_argument("--episode", default="")
-    p.add_argument("--platforms", default="instagram,youtube")
-    p.add_argument("--integration", default="")
-    p.add_argument("--when", default="+12m")
+    p.add_argument("--platforms", default="", help=f"vírgula: {','.join(PLATAFORMAS)}; vazio = postiz.platforms da campanha ou todas as suportadas conectadas no grupo")
+    p.add_argument("--integration", default="", help="ids de integração separados por vírgula (pula a resolução de grupo)")
+    p.add_argument("--when", default="+12m", help="+Nm/+Nh a partir de agora ou ISO 8601")
     p.add_argument("--public", action="store_true", help="(padrão desde 2026-12-10; mantido por compatibilidade)")
     p.add_argument("--private", action="store_true", help="YouTube privado")
     p.add_argument("--confirm", action="store_true")
     p.add_argument("--again", action="store_true")
+    p.add_argument("--ignore-preflight", action="store_true", help="posta mesmo com ERRO no pré-voo (só por decisão explícita do usuário; fica registrado)")
     p.set_defaults(fn=cmd_post_send)
+    q = sub.add_parser("postiz-accounts", help="lista grupos e contas conectadas do Postiz (somente leitura)")
+    q.add_argument("--campaign", default="", help="com campanha: resolve o grupo dela e lista as contas; sem: lista todos os grupos")
+    q.set_defaults(fn=cmd_postiz_accounts)

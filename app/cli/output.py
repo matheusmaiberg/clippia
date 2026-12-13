@@ -13,6 +13,7 @@ import io
 import json
 import re
 import sys
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -52,7 +53,8 @@ class _Captura(io.StringIO):
 
 
 def caminho_log(cmd: str) -> Path:
-    return _LOG_DIR / f"{cmd}-{datetime.now():%Y%m%d-%H%M%S}.log"
+    # Processos no mesmo segundo não compartilham .log/.jsonl nem o .tmp atômico.
+    return _LOG_DIR / f"{cmd}-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}.log"
 
 
 def resumo(texto: str, status: str, max_linhas: int = 6, max_chars: int = 700, largura: int = 140) -> list[str]:
@@ -121,6 +123,9 @@ def executar(cmd: str, fn: Callable[[Any], Any], args: Any) -> None:
         except SystemExit as e:
             codigo = e.code if isinstance(e.code, int) else (0 if e.code in (None, 0, "") else 1)
             status = "ok" if codigo == 0 else "erro"
+            # SystemExit("motivo") não passa por print: preserva o diagnóstico no JSON/log.
+            if codigo and not isinstance(e.code, int) and str(e) and str(e) not in cap.getvalue():
+                print(str(e))
         except BaseException:
             sys.stdout = real
             write_text(log_path, cap.getvalue())

@@ -10,6 +10,7 @@ Este módulo é `core`: NÃO importa `factories` nem `cli` (guarda em test_arqui
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from typing import Protocol
 
 from core import sources
@@ -34,6 +35,7 @@ class CampaignPolicy:
     fontes: tuple[tuple[str, str], ...] = ()   # (episódio, caminho relativo ao root da campanha)
     fontes_offset_s: tuple[tuple[str, float], ...] = ()
     fontes_sha1: tuple[str, ...] = field(default_factory=tuple)
+    preroll_tts_max_s: float = 0.0       # 0 = proibido; exceção explícita no REGRAS.md, com teto absoluto de 5 s
 
     def fonte(self, episode: str) -> str:
         for ep, path in self.fontes:
@@ -60,6 +62,22 @@ def resolve_t_min(explicit: float | None, policy) -> float:
 
 class PolicyProvider(Protocol):
     def load(self, c) -> CampaignPolicy: ...
+
+
+def preroll_tts_limit(regras_text: str) -> float:
+    """Lê só a exceção explícita ``TTS de pré-roll permitido`` + duração máxima.
+
+    Sem as duas declarações na mesma regra, TTS continua proibido. O teto de 5 s
+    vale mesmo se um texto de campanha declarar uma exceção mais permissiva.
+    """
+    for line in (regras_text or "").splitlines():
+        low = line.lower()
+        if "tts de pré-roll permitido" not in low:
+            continue
+        m = re.search(r"duração máxima de\s*(\d+(?:[.,]\d+)?)\s*s\b", low)
+        if m:
+            return min(float(m.group(1).replace(",", ".")), 5.0)
+    return 0.0
 
 
 class FilePolicy:
@@ -92,4 +110,5 @@ class FilePolicy:
             fontes=fontes,
             fontes_offset_s=offsets,
             fontes_sha1=hashes,
+            preroll_tts_max_s=preroll_tts_limit(regras),
         )

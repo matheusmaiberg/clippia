@@ -28,6 +28,7 @@ transcribe = ["faster-whisper>=1.2", "ctranslate2", "av", "onnxruntime", "numpy"
 cutout = ["rembg", "Pillow"]
 llm = ["requests"]
 ics = ["icalendar>=5.0"]
+tts = ["kokoro>=0.9", "soundfile>=0.12"]
 
 [project.scripts]
 clippia = "clippia:main"

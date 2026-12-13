@@ -269,51 +269,51 @@ class EpisodeAssetsTests(unittest.TestCase):
         """load/save_episode_manifest funciona corretamente."""
         # Salvar manifesto
         manifest = {
-            "schema": "episode-assets/1",
+            "schema": "episode-assets/2",
             "episode": "ep1",
-            "itens": {
+            "items": {
                 "sha1abc": {
-                    "arquivo": "test-abc-20s.mp4",
+                    "file": "test-abc-20s.mp4",
                     "sha1": "sha1abc",
-                    "usado_em": ["001 Teste"]
+                    "used_in": ["001 Teste"]
                 }
             }
         }
         save_episode_manifest(self.campaign_root, "ep1", manifest)
-        
+
         # Carregar manifesto
         loaded = load_episode_manifest(self.campaign_root, "ep1")
         self.assertEqual(loaded["episode"], "ep1")
-        self.assertIn("sha1abc", loaded["itens"])
-        self.assertEqual(loaded["itens"]["sha1abc"]["usado_em"], ["001 Teste"])
+        self.assertIn("sha1abc", loaded["items"])
+        self.assertEqual(loaded["items"]["sha1abc"]["used_in"], ["001 Teste"])
     
     def test_register_asset_use_updates_usado_em(self):
         """register_asset_use adiciona clip_ref ao usado_em."""
         # Criar manifesto inicial
         manifest = {
-            "schema": "episode-assets/1",
+            "schema": "episode-assets/2",
             "episode": "ep1",
-            "itens": {
+            "items": {
                 "sha1abc": {
-                    "arquivo": "test-abc-20s.mp4",
+                    "file": "test-abc-20s.mp4",
                     "sha1": "sha1abc",
-                    "usado_em": []
+                    "used_in": []
                 }
             }
         }
         save_episode_manifest(self.campaign_root, "ep1", manifest)
-        
+
         # Registrar uso
         register_asset_use(self.campaign_root, "ep1", "sha1abc", "001 Teste")
-        
+
         # Verificar
         loaded = load_episode_manifest(self.campaign_root, "ep1")
-        self.assertIn("001 Teste", loaded["itens"]["sha1abc"]["usado_em"])
-        
+        self.assertIn("001 Teste", loaded["items"]["sha1abc"]["used_in"])
+
         # Registrar uso novamente (não deve duplicar)
         register_asset_use(self.campaign_root, "ep1", "sha1abc", "001 Teste")
         loaded = load_episode_manifest(self.campaign_root, "ep1")
-        self.assertEqual(loaded["itens"]["sha1abc"]["usado_em"].count("001 Teste"), 1)
+        self.assertEqual(loaded["items"]["sha1abc"]["used_in"].count("001 Teste"), 1)
 
 
 class SafeTitleFolderNameTests(unittest.TestCase):

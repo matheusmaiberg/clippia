@@ -8,10 +8,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import json
 import re
 import warnings
 
-from core.paths import Campaign
+from core.paths import ASSETS_ROOT, Campaign
 from core.settings import load as _settings
 
 
@@ -168,6 +169,47 @@ def version_dir(clip_folder: Path, version: str) -> Path:
     return clip_folder / metadados
 
 
+def promoted_clip(clip_folder: Path) -> tuple[Path, dict, Path | None] | None:
+    """Versão efetivamente promovida: ``(clip.json, saida, MP4 na raiz)``.
+
+    O ``saida.json`` liga spec, receita e MP4; o arquivo na raiz decide quando há
+    várias promoções históricas. Sem metadados suficientes devolve None para o
+    chamador manter seu fallback legado (nunca escolhe outra versão por mtime).
+    """
+    if layout_of(clip_folder) != "novo":
+        return None
+    fontes = clip_folder / _settings().naming.clipes["metadados"]
+    records: list[tuple[Path, dict, Path | None]] = []
+    for vdir in sorted((p for p in fontes.iterdir() if p.is_dir()), key=lambda p: p.name) if fontes.is_dir() else []:
+        spec_path, saida_path = vdir / "clip.json", vdir / "saida.json"
+        if not spec_path.is_file() or not saida_path.is_file():
+            continue
+        try:
+            saida = json.loads(saida_path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        mp4 = None
+        raw_mp4 = Path(str(saida.get("mp4") or ""))
+        if raw_mp4.is_file() and raw_mp4.parent.resolve() == clip_folder.resolve():
+            mp4 = raw_mp4
+        recipe = str(saida.get("recipe") or "")
+        if mp4 is None and recipe:
+            candidate = clip_folder / f"{Path(recipe).name}.mp4"
+            if candidate.is_file():
+                mp4 = candidate
+        records.append((spec_path, saida, mp4))
+    promoted = [r for r in records if r[2] is not None]
+    if not promoted:
+        promoted = [r for r in records if r[1].get("promovida") is True]
+    if not promoted and len(records) == 1:
+        promoted = records
+    if not promoted:
+        return None
+    # Mais de uma receita pode ter saída promovida: usa a promoção mais recente,
+    # mantendo spec/texto/MP4 da MESMA versão em vez de misturar artefatos.
+    return max(promoted, key=lambda r: (str(r[1].get("promoted_at") or ""), r[0].parent.name))
+
+
 def artifact(clip_folder: Path, ref: str, version: str, name: str) -> Path:
     """
     Nomes fixos novos (layout novo):
@@ -293,14 +335,14 @@ def folder_name(number: int, title: str) -> str:
 def _asset_in_episode(campaign_root: Path, episode: str, sha: str) -> Path | None:
     """Asset do episódio cujo sha1 (chave do manifesto) começa com `sha`.
 
-    Fonte: manifesto.json -> itens[<sha1>]["arquivo"] dentro de `episode_assets_dir`
+    Fonte: manifesto.json -> items[<sha1>]["file"] dentro de `episode_assets_dir`
     (o nome do arquivo baixado NÃO leva o sha). Fallback: arquivo em `broll/` com o sha no nome (legado/migrado).
     Mais de um sha1 distinto com o mesmo prefixo = ambíguo (SystemExit); nenhum = None.
     """
     adir = episode_assets_dir(campaign_root, episode)
     hits: dict[str, Path] = {}
-    for key, item in load_episode_manifest(campaign_root, episode).get("itens", {}).items():
-        arq = (item or {}).get("arquivo")
+    for key, item in load_episode_manifest(campaign_root, episode).get("items", {}).items():
+        arq = (item or {}).get("file")
         if str(key).lower().startswith(sha) and arq and (adir / arq).is_file():
             hits[str(key)] = adir / arq
     if not hits and adir.is_dir():
@@ -311,6 +353,34 @@ def _asset_in_episode(campaign_root: Path, episode: str, sha: str) -> Path | Non
         raise SystemExit(f"asset {sha!r} ambíguo no episódio {episode!r} ({len(hits)} candidatos: "
                          f"{', '.join(sorted(p.name for p in hits.values()))}); use mais caracteres do sha1")
     return next(iter(hits.values()), None)
+
+
+def _asset_in_biblioteca(biblioteca: Path, sha: str) -> Path | None:
+    """Resolve pelo catálogo (path da mídia), nunca devolve o JSON do próprio catálogo."""
+    s = _settings()
+    index_path = biblioteca / "_catalogo" / "index.json"
+    if index_path.is_file():
+        try:
+            index = json.loads(index_path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            index = {}
+        hits = {str(k): v for k, v in (index.get("items") or {}).items() if str(k).lower().startswith(sha)}
+        if len(hits) > 1:
+            raise SystemExit(f"asset {sha!r} ambíguo no catálogo global; use mais caracteres do sha1")
+        if hits:
+            raw = str((next(iter(hits.values())) or {}).get("path") or "")
+            if raw:
+                p = Path(raw)
+                candidates = [p] if p.is_absolute() else [s.paths.raiz_saida / p, ASSETS_ROOT / p, biblioteca / p]
+                found = next((f for f in candidates if f.is_file() and f.suffix.lower() != ".json"), None)
+                if found:
+                    return found
+    # Legado sem catálogo: só mídia cujo nome contém o sha; metadados não são asset reproduzível.
+    for f in biblioteca.rglob("*"):
+        if (f.is_file() and f.suffix.lower() != ".json" and "_catalogo" not in f.parts
+                and (f.stem.startswith(sha) or sha in f.name)):
+            return f
+    return None
 
 
 def resolve_asset(campaign_root: Path, ref: str, episode: str = "") -> Path:
@@ -339,12 +409,12 @@ def resolve_asset(campaign_root: Path, ref: str, episode: str = "") -> Path:
                 found = _asset_in_episode(campaign_root, ep_dir.name, sha)
                 if found:
                     return found
-        # 3) Biblioteca global
+        # 3) Biblioteca global: o catálogo aponta para a mídia; seu JSON nunca vai ao ffprobe.
         biblioteca = s.paths.biblioteca
         if biblioteca:
-            for f in biblioteca.rglob("*"):
-                if f.is_file() and (f.stem.startswith(sha) or sha in f.name):
-                    return f
+            found = _asset_in_biblioteca(biblioteca, sha)
+            if found:
+                return found
         raise SystemExit(f"asset {sha!r} não encontrado na campanha nem na biblioteca global")
 
     # Nome simples legado: procurar em assets/ dos clipes (legado)
@@ -360,7 +430,7 @@ def resolve_asset(campaign_root: Path, ref: str, episode: str = "") -> Path:
     biblioteca = s.paths.biblioteca
     if biblioteca:
         for f in biblioteca.rglob("*"):
-            if f.is_file() and (f.name == ref or f.stem == ref):
+            if f.is_file() and f.suffix.lower() != ".json" and (f.name == ref or f.stem == ref):
                 return f
 
     raise SystemExit(f"asset {ref!r} não encontrado")
@@ -453,29 +523,30 @@ def asset_file_name(slug: str, video_id: str, start_s: float, ext: str) -> str:
 
 
 def load_episode_manifest(campaign_root: Path, episode: str) -> dict:
-    """Carrega o manifesto do episódio (assets/<ep>/_manifest/manifesto.json)."""
-    import json
+    """Carrega o manifesto do episódio (assets/<ep>/_manifest/manifesto.json), normalizado para episode-assets/2."""
+    from core import asset_schema as AS
     manifest_path = episode_manifest_dir(campaign_root, episode) / "manifesto.json"
     if manifest_path.exists():
-        return json.loads(manifest_path.read_text(encoding="utf-8"))
-    return {"schema": "episode-assets/1", "episode": episode, "itens": {}}
+        return AS.normalize_episode_manifest(json.loads(manifest_path.read_text(encoding="utf-8")))
+    return {"schema": AS.EPISODE_ASSETS, "episode": episode, "items": {}}
 
 
 def save_episode_manifest(campaign_root: Path, episode: str, manifest: dict) -> None:
-    """Salva o manifesto do episódio."""
+    """Salva o manifesto do episódio em episode-assets/2 (chaves em inglês)."""
     from core.atomicio import write_json
+    from core import asset_schema as AS
     manifest_path = episode_manifest_dir(campaign_root, episode) / "manifesto.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(manifest_path, manifest, indent=1)
+    write_json(manifest_path, AS.normalize_episode_manifest(manifest), indent=1)
 
 
 def register_asset_use(campaign_root: Path, episode: str, asset_sha1: str, clip_ref: str) -> None:
-    """Registra que um asset foi usado em um clipe (atualiza usado_em no manifesto)."""
+    """Registra que um asset foi usado em um clipe (atualiza used_in no manifesto)."""
     manifest = load_episode_manifest(campaign_root, episode)
-    if asset_sha1 not in manifest["itens"]:
-        manifest["itens"][asset_sha1] = {"usado_em": []}
-    if clip_ref not in manifest["itens"][asset_sha1]["usado_em"]:
-        manifest["itens"][asset_sha1]["usado_em"].append(clip_ref)
+    if asset_sha1 not in manifest["items"]:
+        manifest["items"][asset_sha1] = {"sha1": asset_sha1, "used_in": []}
+    if clip_ref not in manifest["items"][asset_sha1]["used_in"]:
+        manifest["items"][asset_sha1]["used_in"].append(clip_ref)
     save_episode_manifest(campaign_root, episode, manifest)
 
 

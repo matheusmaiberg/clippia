@@ -17,12 +17,31 @@ from datetime import datetime
 from typing import Any
 
 from core.schemas import SCHEMA_MOMENTS, SCHEMA_UNITS, check_schema
-DUR_MIN, DUR_MAX = 25.0, 60.0          # janela de duração tocada dos clipes; 60 s tem PRIORIDADE (retenção alta perto de 1 min)
+DUR_MIN, DUR_MAX = 25.0, 60.0          # janela de duração tocada dos clipes (FALLBACK global; a campanha pode Narrow com `campaign_cfg.banda_dur`)
+DUR_ALVO_PADRAO = DUR_MAX              # alvo padrão = topo da banda (preferência monótona, como sempre)
 
 
-def dur_pref(dur: float, lo: float = DUR_MIN, hi: float = DUR_MAX) -> float:
-    """0 em lo, 1 em hi: quanto mais perto de 1 minuto, maior o peso (usado pela heurística e pelo ranking do swarm)."""
-    return min(max((dur - lo) / (hi - lo), 0.0), 1.0)
+def dur_pref(dur: float, lo: float = DUR_MIN, hi: float = DUR_MAX, alvo: float | None = None) -> float:
+    """Preferência de duração: sobe de 0 em `lo` até 1 em `alvo` e desce até 0 em `hi`; fora da banda, 0.
+
+    `alvo` default = `hi` (topo da banda): NESSA forma a função é IDÊNTICA à anterior (monótona, clamp 0..1),
+    então uma campanha sem banda continua byte a byte igual (RF26). Com `alvo < hi` (banda com pico) a cauda
+    cai a 0 em `hi` e vale 0 fora da banda. `alvo <= lo` não divide por zero.
+    """
+    if alvo is None:
+        alvo = hi
+    if hi <= lo:
+        return 1.0 if lo <= dur <= hi else 0.0
+    if alvo >= hi:                                  # pico no fim da banda: monótono (comportamento de sempre)
+        return min(max((dur - lo) / (hi - lo), 0.0), 1.0)
+    if dur < lo or dur > hi:                        # fora da banda: 0
+        return 0.0
+    alvo = min(max(float(alvo), lo), hi)
+    if alvo <= lo:                                  # pico no mínimo: desce desde `lo` (sem divisão por zero)
+        return 1.0 - (dur - lo) / (hi - lo)
+    if dur <= alvo:
+        return (dur - lo) / (alvo - lo)
+    return 1.0 - (dur - alvo) / (hi - alvo)
 
 
 # Taxonomia fechada da mineração por frase (R3) + valores legados ainda aceitos para não
@@ -116,7 +135,8 @@ def make_moment(idx: UnitIndex, mid: str, rank: int, u_start: str, u_end: str, s
                 sense_check: str = "") -> dict:
     """Momento contíguo (sem `parts`) ou montado (com `parts`: lista na ORDEM DE REPRODUÇÃO, cada parte com role
     hook|setup|tension|payoff, u_start, u_end e `drop` opcional). Com `parts`, u_start/u_end são os limites da HISTÓRIA
-    (a menor e a maior unidade tocada) e start/end o intervalo dela em segundos; `dur` é a duração realmente tocada."""
+    (a menor e a maior unidade tocada) e start/end o intervalo dela em segundos; `dur` é sempre a duração realmente
+    tocada (somada nas partes ou contínua)."""
     if parts:
         ks = [k for p in parts for k in part_indices(idx, p)]
         u_start, u_end = idx.units[min(ks)].uid, idx.units[max(ks)].uid
@@ -126,10 +146,10 @@ def make_moment(idx: UnitIndex, mid: str, rank: int, u_start: str, u_end: str, s
         "start": round(idx.units[i].start, 3), "end": round(idx.units[j].end, 3),
         "score": round(float(score), 4), "hook": hook, "reason": reason,
         "category": category if category in CATEGORIES else "outro", "flags": flags or {},
+        "dur": round(parts_duration(idx, parts) if parts else idx.units[j].end - idx.units[i].start, 3),
     }
     if parts:
         m["parts"] = [{k: v for k, v in p.items() if k in ("role", "u_start", "u_end", "drop")} for p in parts]
-        m["dur"] = round(parts_duration(idx, parts), 3)
         m["sense_check"] = sense_check
     if overlay:
         m["overlay"] = overlay

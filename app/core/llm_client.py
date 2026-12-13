@@ -17,7 +17,6 @@ Resiliência: jitter no backoff, circuit breaker por modelo só em memória (3 f
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import os
 import random
@@ -31,6 +30,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import llm_cache
+from .hashing import sha1_bytes
 from .llm_budget import Budget, BudgetExceeded
 from .llm_catalog import is_free, text_only
 from core import log as clog
@@ -285,7 +285,8 @@ class LLMClient:
                   images: list[bytes] | None = None) -> LLMResult:
         entry = self.require_free(model)                                     # 1. antes de qualquer rede
         params = dict(params or {})
-        k = llm_cache.key(model, prompt_id, prompt_sha1, system + "\n\n" + user, {"expect_json": expect_json, **params})
+        image_sha1s = [sha1_bytes(b) for b in images] if images else None     # imagens entram na chave do cache
+        k = llm_cache.key(model, prompt_id, prompt_sha1, system + "\n\n" + user, {"expect_json": expect_json, **params}, image_sha1s=image_sha1s)
         if use_cache and (hit := llm_cache.get(self.cache_llm, k)):             # 2. cache
             clog.metric("llm_latency_s", 0.0, model=model, prompt_id=prompt_id)
             clog.metric("llm_cache_hit", True, model=model, prompt_id=prompt_id)

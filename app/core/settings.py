@@ -7,12 +7,14 @@ Este módulo é ``core``: não importa ``factories`` nem ``cli``.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from core.asset_schema import DOMAINS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SETTINGS_ROOT = PROJECT_ROOT / "settings"
@@ -70,6 +72,9 @@ class NamingCfg:
 @dataclass(frozen=True)
 class CampaignsCfg:
     aliases: dict[str, str]
+    # Mapa opcional apelido -> domínio de uso (enum DOMAINS, core.asset_schema). Default: vazio
+    # (toda campanha fica em "general" = sem filtro de domínio). Schema continua clippia/campaigns/1.
+    domains: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -86,21 +91,73 @@ def load() -> Settings:
     campaigns = _read("campaigns")
 
     roots_cfg = _campo(paths, "roots", dict)
+    bib = roots_cfg.get("biblioteca", "")
+    if bib is not None and not isinstance(bib, str):
+        raise SystemExit("settings: roots.biblioteca deve ser texto (caminho) ou vazio")
     p = PathsCfg(
         raiz_saida=_absoluto(_campo(roots_cfg, "saida", str)),
         raiz_legado=_absoluto(_campo(roots_cfg, "legado", str)),
         pastas=_mapa(paths, "pastas", ("bruto", "cortes", "transcricao", "documentos")),
         interno=_campo(paths, "interno", str),
         internas=_mapa(paths, "internas", ("runs", "avaliacao", "cameras", "identidade", "cache")),
-        biblioteca=_absoluto(roots_cfg.get("biblioteca", "")) if roots_cfg.get("biblioteca") else None,
+        biblioteca=_absoluto(bib) if bib else None,
     )
     n = NamingCfg(
         fontes=_mapa(naming, "fontes", ("download", "exportado")),
         clipes=_mapa(naming, "clipes", ("prefixo", "metadados", "assets", "manifesto")),
         documentos={"moments": "moments.md", **_mapa(naming, "documentos", ("regras", "fontes"))},
     )
-    c = CampaignsCfg(aliases=_mapa(campaigns, "aliases", ()))
+    c = CampaignsCfg(aliases=_mapa(campaigns, "aliases", ()), domains=_domains_campanhas(campaigns))
     return Settings(paths=p, naming=n, campaigns=c)
+
+
+def _domains_campanhas(campaigns: dict[str, Any]) -> dict[str, str]:
+    """Mapa opcional `domains:` de campaigns.yaml (apelido -> domínio), validado contra o enum DOMAINS.
+    Valor fora do enum é erro duro; sem a chave, mapa vazio (default "general" = sem filtro)."""
+    raw = campaigns.get("domains") or {}
+    if not isinstance(raw, dict):
+        raise SystemExit("settings: campaigns.domains deve ser mapa apelido -> domínio (texto)")
+    out: dict[str, str] = {}
+    for k, v in raw.items():
+        d = str(v).strip().lower()
+        if d not in DOMAINS:
+            raise SystemExit(f"settings: campaigns.domains.{k} fora do enum DOMAINS "
+                             f"({' | '.join(DOMAINS)}): {v!r}")
+        out[str(k).strip().lower()] = d
+    return out
+
+
+def _norm_rel(txt: str) -> str:
+    return str(txt).strip().replace("\\", "/").strip("/").lower()
+
+
+def campaign_domain(nome: str) -> str:
+    """Domínio declarado em campaigns.yaml (`domains:`) para um apelido OU caminho de campanha
+    (relativo à raiz de saída). Sem declaração (ou apelido desconhecido) = ``general`` (sem filtro, Q5)."""
+    s = load()
+    doms = s.campaigns.domains
+    if not doms:
+        return "general"
+    chave = _norm_rel(nome)
+    if chave in doms:
+        return doms[chave]
+    alvo = _norm_rel(s.campaigns.aliases.get(chave, chave))
+    for alias, d in doms.items():
+        a = _norm_rel(s.campaigns.aliases.get(alias, alias))
+        if a == alvo:
+            return d
+    return "general"
+
+
+def domain_da_campanha(root: Path) -> str:
+    """Domínio da campanha dona de ``root`` (Path da raiz da campanha): resolve o caminho relativo
+    dentro das raízes configuradas e cai em `campaign_domain`. Fora das raízes = ``general``."""
+    s = load()
+    root = Path(root)
+    for r in (s.paths.raiz_saida, s.paths.raiz_legado):
+        if root == r or root.is_relative_to(r):
+            return campaign_domain(root.relative_to(r).as_posix())
+    return campaign_domain(root.name)
 
 
 def reload() -> Settings:
