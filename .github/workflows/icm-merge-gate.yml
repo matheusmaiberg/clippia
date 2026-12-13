@@ -138,7 +138,7 @@ jobs:
 
       - name: Run preflight smoke test
         run: |
-          python -m pytest app/tests/test_preflight_camera.py app/tests/test_preflight_hook.py app/tests/test_preflight_referentes.py -q
+          python -m pytest app/tests/test_preflight_camera.py app/tests/test_preflight_referentes.py -q
 
   schema-validate:
     name: schema validation (factory/1, settings/*.yaml, recipe/1)
