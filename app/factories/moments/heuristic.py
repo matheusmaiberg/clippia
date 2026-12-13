@@ -22,7 +22,7 @@ from .windows import Range, iter_windows, pick_non_overlapping
 VERSION = "3"
 WEIGHTS = {"excl": 1.2, "digit": 0.5, "story": 1.0, "intense": 0.8, "laugh": 1.0, "name": 0.15,
            "filler": -0.6, "after_question": 1.0, "continuation_start": -1.5, "sentence_end": 0.5,
-           "open_end": -0.5, "dur_bonus": 1.5,                 # dur_bonus: 0 em 25 s, +1.5 em 60 s
+           "open_end": -0.5, "dur_bonus": 1.5,                 # dur_bonus: 0 no mínimo da banda, +1.5 no ALVO (sem banda: 25 s → 60 s)
            "hook": 3.0, "payoff": 2.0, "subject": 2.5,
            "profanity": -2.0, "pause": -1.2, "low_wpm": -1.0, "feedback": -2.0,
            "reacao": 3.0, "reacao_cada": 0.6}                  # motor de áudio: pico forte + nº de reações
@@ -163,7 +163,10 @@ def _window_reaction(signals: dict[str, dict] | None, us, i: int, j: int) -> dic
 def find_moments(idx: UnitIndex, *, min_dur: float = 25.0, max_dur: float = 60.0, t_min: float = 0.0,
                  exclude: Sequence[Range] = (), top: int = 10, subjects: Sequence[str] = (),
                  feedback: dict[str, Any] | None = None, quality: bool = True,
-                 signals: dict[str, dict] | None = None, reacao_weight: float | None = None) -> list[dict]:
+                 signals: dict[str, dict] | None = None, reacao_weight: float | None = None,
+                 dur_alvo: float | None = None) -> list[dict]:
+    """Janelas pontuadas pela heurística. `dur_alvo` = alvo da banda da campanha (pico do `dur_bonus`):
+    sem ele, o alvo é o máximo da banda (monótono, como sempre)."""
     us, W = idx.units, WEIGHTS
     feats = [unit_features(u.text) for u in us]
     uscore = [sum(W[k] * v for k, v in f.items() if k in W) for f in feats]
@@ -182,7 +185,7 @@ def find_moments(idx: UnitIndex, *, min_dur: float = 25.0, max_dur: float = 60.0
         if RE_CONT.match(us[i].text):
             s += W["continuation_start"]
         s += W["sentence_end"] if us[j].text.rstrip().endswith((".", "?", "!")) else W["open_end"]
-        s += W["dur_bonus"] * dur_pref(dur)
+        s += W["dur_bonus"] * dur_pref(dur, min_dur, max_dur, dur_alvo)
 
         q = window_quality(idx, i, j, subjects) if quality else {}
         re = _window_reaction(signals, us, i, j)

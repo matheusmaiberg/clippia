@@ -151,10 +151,13 @@ def _run_used_ranges(c: Campaign) -> list[tuple[float, float]]:
 
 def cmd_find(a) -> None:
     from core.policy import FilePolicy
+    from core import campaign_cfg
 
     c = Campaign.find(a.campaign)
     t0 = time.perf_counter()
     t_min = resolve_t_min(a.t_min, FilePolicy().load(c))
+    lo, hi, alvo = campaign_cfg.banda_dur(c)              # banda da campanha (fonte única); sem config = 25–60/alvo 60
+    tem_banda = campaign_cfg.banda_configurada(c)
     ures, idx = units_for(c, a.episode)
     exclude = _chapter_ranges(c, a.exclude_chapter)
     subjects = _subjects(c)
@@ -168,16 +171,20 @@ def cmd_find(a) -> None:
               "signals": _S.describe(sig_doc)}
     if a.method == "phrases":
         from . import mining
+        # A mineração por frase tem janela própria (22–60 s); com a banda da campanha, usa a dela.
+        p_lo, p_hi, p_alvo = (lo, hi, alvo) if tem_banda else (mining.DUR_MIN, mining.DUR_MAX, None)
         used = []
         if getattr(a, "exclude_used", False) or getattr(a, "novelty", False):
             used = _clip_used_ranges(c) + _run_used_ranges(c)
         params |= {"min_score": a.min_score, "max_per_beat": a.max_per_beat,
                    "max_per_beat_frac": a.max_per_beat_frac, "max_outro_frac": a.max_outro_frac,
                    "block_s": a.coverage, "exclude_used": a.exclude_used, "novelty": a.novelty,
-                   "cold_open": a.cold_open, "min_dur": mining.DUR_MIN, "max_dur": mining.DUR_MAX,
+                   "cold_open": a.cold_open, "min_dur": p_lo, "max_dur": p_hi,
                    "used_ranges": len(used), "weights": mining.WEIGHTS}
+        if tem_banda:
+            params["dur_alvo"] = p_alvo
         moments, met = mining.find_phrases(
-            idx, min_dur=mining.DUR_MIN, max_dur=mining.DUR_MAX, t_min=t_min, exclude=exclude,
+            idx, min_dur=p_lo, max_dur=p_hi, dur_alvo=p_alvo, t_min=t_min, exclude=exclude,
             top=top, min_score=a.min_score, subjects=subjects, signals=sig_marks,
             used_ranges=used, novelty=a.novelty, exclude_used=a.exclude_used,
             max_per_beat=a.max_per_beat, max_per_beat_frac=a.max_per_beat_frac,
@@ -190,8 +197,8 @@ def cmd_find(a) -> None:
                     candidatos=met["candidatos"], selecionados=met["selecionados"])
         run_dir = c.new_run_dir("phrases")
         _save_run(c, run_dir, ures, method, moments, "codigo", script, time.perf_counter() - t0,
-                  {k: v for k, v in met.items() if k not in ("beats",)}, min_dur=mining.DUR_MIN,
-                  max_dur=mining.DUR_MAX)
+                  {k: v for k, v in met.items() if k not in ("beats",)}, min_dur=p_lo,
+                  max_dur=p_hi)
         logevt.step("run salvo", run=run_dir.name, momentos=len(moments))
         print(f"{run_dir.name}: {len(moments)} momentos (de {met['candidatos']} frases candidatas) -> {run_dir / 'moments.json'}")
         print(f"  beats: {met['beats']} | duração mediana {met['duracao_mediana']}s | VAD {'on' if met['vad'] else 'off'}")
@@ -204,9 +211,11 @@ def cmd_find(a) -> None:
                          "category": m["category"], "overlay": m.get("overlay", [])} for m in moments[:10]]}
     if a.method == "heuristic":
         re_w = _S.config(c).get("peso_reacao")
-        params |= {"min_dur": 25.0, "max_dur": 60.0, "weights": heuristic.WEIGHTS, "reacao_weight": re_w}
+        params |= {"min_dur": lo, "max_dur": hi, "weights": heuristic.WEIGHTS, "reacao_weight": re_w}
+        if tem_banda:
+            params["dur_alvo"] = alvo
         top_int = top if top is not None else 10
-        moments = heuristic.find_moments(idx, min_dur=25.0, max_dur=60.0, t_min=t_min, exclude=exclude,
+        moments = heuristic.find_moments(idx, min_dur=lo, max_dur=hi, dur_alvo=alvo, t_min=t_min, exclude=exclude,
                                          top=top_int, subjects=subjects, feedback=feedback, signals=sig_marks,
                                          reacao_weight=re_w)
         ver, script = heuristic.VERSION, Path(heuristic.__file__)
@@ -221,7 +230,8 @@ def cmd_find(a) -> None:
                 t_min=t_min, feedback=fb_meta.get("arquivo") or fb_meta.get("motivo") or None,
                 registros=fb_meta.get("registros"), bloqueio=fb_meta.get("bloqueio"))
     run_dir = c.new_run_dir(a.method)
-    _save_run(c, run_dir, ures, method, moments, "codigo", script, time.perf_counter() - t0)
+    _save_run(c, run_dir, ures, method, moments, "codigo", script, time.perf_counter() - t0,
+              min_dur=lo, max_dur=hi)
     logevt.step("run salvo", run=run_dir.name, momentos=len(moments))
     for m in moments:
         logevt.info("momento", id=m.get("id", ""), inicio=round(m["start"], 2), fim=round(m["end"], 2),
@@ -331,7 +341,7 @@ def cmd_llm_prepare(a) -> None:
     cuts = llc.read_cuts(llc.find_llc(c.bruto)) if llc.find_llc(c.bruto) else []
     run_dir = c.new_run_dir("llm")
     t_min = resolve_t_min(a.t_min, FilePolicy().load(c))
-    prompt = llm.render_prompt(t_min)
+    prompt = llm.render_prompt(t_min, c)          # com a campanha: a banda de duração entra no prompt
     write_text(run_dir / "prompt.md", prompt)
 
     duration = read_json(c.transcript(a.episode)).get("duration")
@@ -376,8 +386,10 @@ def cmd_llm_prepare(a) -> None:
 
 
 def cmd_llm_ingest(a) -> None:
+    from core import campaign_cfg
     c = Campaign.find(a.campaign)
     t0 = time.perf_counter()
+    lo, hi, _alvo = campaign_cfg.banda_dur(c)              # banda da campanha (fonte única); sem config = 25–60
     ures, idx = units_for(c, a.episode)
     run_dir = c.runs / _validar_nome(a.run, "--run")
     meta = read_json(run_dir / "llm_meta.json")
@@ -386,11 +398,12 @@ def cmd_llm_ingest(a) -> None:
     raw_legacy = run_dir / "llm_raw.json"
     if raw_legacy.exists():
         raw = llm.parse_raw(raw_legacy.read_text(encoding="utf-8-sig"))
-        moments, stats = llm.ingest(idx, raw, t_min=meta["t_min"], top=meta["top"])
+        moments, stats = llm.ingest(idx, raw, t_min=meta["t_min"], top=meta["top"], min_dur=lo, max_dur=hi)
         method = {"name": "llm", "version": llm.VERSION, "executor": a.executor, "prompt_sha1": meta["prompt_sha1"],
                   "params": {"t_min": meta["t_min"], "top": meta["top"], "descartes": {k: v for k, v in stats.items() if k != "erros"}}}
         _save_run(c, run_dir, ures, method, moments, a.executor, Path(llm.__file__), time.perf_counter() - t0,
-                  {"descartes": {k: v for k, v in stats.items() if k not in ("erros", "recebidos")}})
+                  {"descartes": {k: v for k, v in stats.items() if k not in ("erros", "recebidos")}},
+                  min_dur=lo, max_dur=hi)
         print(f"{a.run}: {len(moments)} válidos de {stats['recebidos']} | descartes: "
               f"{ {k: v for k, v in stats.items() if k not in ('erros', 'recebidos')} }")
         for e in stats["erros"][:8]:
@@ -417,7 +430,7 @@ def cmd_llm_ingest(a) -> None:
             print(f"  aviso: {raw_file.name} não encontrado, pulando lote {bm['batch']}")
             continue
         raw = llm.parse_raw(raw_file.read_text(encoding="utf-8-sig"))
-        moments, stats = llm.ingest(idx, raw, t_min=t_min, top=top_global)
+        moments, stats = llm.ingest(idx, raw, t_min=t_min, top=top_global, min_dur=lo, max_dur=hi)
 
         # Estatísticas acumuladas
         for k, v in stats.items():
@@ -451,7 +464,7 @@ def cmd_llm_ingest(a) -> None:
                             "params": {"t_min": t_min, "top": top_global, "batch_min": meta["batch_min"],
                                        "num_batches": meta["num_batches"]}},
                            kept)
-    errs = validate_moments_doc(doc, idx)
+    errs = validate_moments_doc(doc, idx, min_dur=lo, max_dur=hi)
     if errs:
         raise SystemExit("moments.json inválido:\n  " + "\n  ".join(errs))
 

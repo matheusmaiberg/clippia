@@ -10,10 +10,11 @@ from __future__ import annotations
 import hashlib
 import math
 import time
+from collections import Counter
 from datetime import datetime
 
 from core import atomicio
-from core.contracts import DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, make_moment, norm, part_indices, parts_duration, validate_moment
+from core.contracts import DUR_ALVO_PADRAO, DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, make_moment, norm, part_indices, parts_duration, validate_moment
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -22,7 +23,7 @@ from core.llm_budget import BudgetExceeded
 from factories.moments import heuristic, llm as mllm
 
 from .. import dimensionamento
-from . import episode_map, nota, evidence, fit, hook, pregate, retention
+from . import episode_map, nota, evidence, fit, hook, pregate, retention, transcricao
 from .common import Ctx, played
 
 VERSION = "1"
@@ -32,6 +33,8 @@ PROMPTS: list[str] = []
 MIN_FALA_LACUNA_S = 20.0   # capítulo com menos fala que isso não vira lacuna
 MAX_INPUT_TOKENS = 4000    # teto de entrada por chamada (~4 caracteres por token); acima disso o capítulo vai em 2 metades
 OVERLAP_MIN = 0.5      # fração das unidades tocadas (do menor) em comum para dois momentos serem o mesmo
+HOOK_TOKEN_MIN = 0.8   # fração dos tokens do gancho menor que precisam aparecer no outro NA MESMA ORDEM
+HOOK_TOKEN_MINIMO = 3  # gancho com menos de 3 tokens ("Yes", "Right") é ruído, não duplicata: fica fora da regra
 
 
 def story_alts(idx, stories: list[dict], raw: dict) -> list[str]:
@@ -88,18 +91,34 @@ def _from_story(idx, s: dict, stories: list[dict], words, params: dict, names: l
     m = make_moment(idx, "m000", 0, fixed["parts"][0]["u_start"], fixed["parts"][-1]["u_end"], 0.0, fixed["hook"], raw["reason"], raw["category"],
                     flags={"gancho": info}, parts=fixed["parts"])
     if params.get("fit_enabled", True):
-        fm, finfo = fit.fit_parts(idx, m, words, params.get("fit"), params.get("retention"), names, params.get("t_min", 0.0))
+        # banda da campanha (min, max, alvo): vem dos params da fase (`dur_band`; o mesmo que `pool.banda(ctx)` lê)
+        fm, finfo = fit.fit_parts(idx, m, words, params.get("fit"), params.get("retention"), names, params.get("t_min", 0.0), banda=params.get("dur_band"))
         if fm is not None and finfo.get("estado") == "ajustado":
             m = dict(fm, flags={**(m.get("flags") or {}), "fit": {k: v for k, v in finfo.items() if k != "estado"}})
     return m
 
 
 # ------------------------------------------------------------------------------------------------ riscos objetivos
-def objective_risks(ctx: Ctx, m: dict) -> list[dict]:
+def banda(ctx: Ctx) -> tuple[float, float, float]:
+    """Banda de duração da CAMPANHA (min, max, alvo) em segundos.
+
+    O runner injeta `dur_band` nos params da fase (`campaign_cfg.banda_dur`, fonte única); fase sem
+    o param (ex.: testes) cai no contrato global — igual à banda padrão de sempre.
+    """
+    bruto = (getattr(ctx, "params", None) or {}).get("dur_band")
+    try:
+        lo, hi, alvo = (float(x) for x in bruto)
+    except (TypeError, ValueError):
+        return (DUR_MIN, DUR_MAX, DUR_ALVO_PADRAO)
+    return (lo, hi, alvo)
+
+
+def objective_risks(ctx: Ctx, m: dict, health: dict | None = None, words: list[dict] | None = None) -> list[dict]:
     """Falha objetiva medida pelo código -> risco (nunca remove)."""
     out: list[dict] = []
+    lo, hi, _alvo = banda(ctx)
     try:
-        errs = validate_moment(m, ctx.idx, DUR_MIN, DUR_MAX, HOOK_MAX_S + HOOK_TOL_S)
+        errs = validate_moment(m, ctx.idx, lo, hi, HOOK_MAX_S + HOOK_TOL_S)
     except (KeyError, ValueError, TypeError, IndexError) as e:
         return [{"code": "nao_renderizavel", "detail": f"ID de unidade inválido: {e}"[:300], "source": "codigo"}]
     for e in errs:
@@ -111,6 +130,7 @@ def objective_risks(ctx: Ctx, m: dict) -> list[dict]:
         why = None
     if why:
         out.append({"code": "nao_renderizavel", "detail": f"toca região bloqueada ({why})", "source": "codigo"})
+    out += transcricao.riscos(m, ctx.idx, health=health, words=words)
     return out
 
 
@@ -161,6 +181,68 @@ def assign_ids(idx, items: list[dict], previous: dict[str, str] | None = None) -
         usados.add(mapa[h])
         it["id"] = mapa[h]
     return mapa
+
+
+# ------------------------------------------------------------------------------------------------ ganchos repetidos
+def _chave_gancho(it: dict) -> str:
+    """Gancho normalizado para comparar o texto sem maiúsculas nem pontuação."""
+    return norm(str((it.get("moment") or {}).get("hook") or ""))
+
+
+def _lcs_tokens(a: list[str], b: list[str]) -> int:
+    """Maior sequência comum aos dois ganchos, na ordem em que aparece (subsequência ordenada)."""
+    linha = [0] * (len(b) + 1)
+    for ta in a:
+        diag = 0
+        for j, tb in enumerate(b, 1):
+            anterior = linha[j]
+            if ta == tb:
+                linha[j] = diag + 1
+            elif linha[j - 1] > linha[j]:
+                linha[j] = linha[j - 1]
+            diag = anterior
+    return linha[-1]
+
+
+def _gancho_contido(a: str, b: str) -> bool:
+    """Dois ganchos são equivalentes quando são iguais ou os tokens do menor aparecem no maior como
+    subsequência ORDENADA, cobrindo >= HOOK_TOKEN_MIN dos tokens do menor.
+    Ordem importa: os mesmos tokens fora de ordem NÃO são duplicata (crédito do programa x fala).
+    Gancho com menos de HOOK_TOKEN_MINIMO tokens não entra na regra (igualdade também)."""
+    if not a or not b:
+        return False
+    ta, tb = a.split(), b.split()
+    if len(ta) > len(tb):
+        ta, tb = tb, ta
+    if len(ta) < HOOK_TOKEN_MINIMO:
+        return False
+    if a == b:
+        return True
+    comuns = sum((Counter(ta) & Counter(tb)).values())      # pré-filtro barato: sem multiconjunto suficiente, nem calcula ordem
+    if comuns / len(ta) < HOOK_TOKEN_MIN:
+        return False
+    return _lcs_tokens(ta, tb) / len(ta) >= HOOK_TOKEN_MIN
+
+
+def _anotar_gancho_duplicado(it: dict, id_irmao: str) -> None:
+    """Acrescenta o risco de gancho repetido, citando o id do irmão."""
+    detail = f"Gancho repetido com o momento {id_irmao}."
+    riscos = it.setdefault("code_risks", [])
+    if not any(r.get("code") == "gancho_duplicado" and r.get("detail") == detail for r in riscos):
+        riscos.append({"code": "gancho_duplicado", "detail": detail, "source": "codigo"})
+
+
+def anotar_ganchos_duplicados(items: list[dict]) -> None:
+    """Anota os dois lados de cada gancho repetido; não funde, remove nem reordena os momentos."""
+    chaves = [_chave_gancho(it) for it in items]
+    for i, a in enumerate(chaves):
+        if not a:
+            continue
+        for j in range(i + 1, len(items)):
+            b = chaves[j]
+            if b and _gancho_contido(a, b):
+                _anotar_gancho_duplicado(items[i], str(items[j].get("id") or ""))
+                _anotar_gancho_duplicado(items[j], str(items[i].get("id") or ""))
 
 
 # ------------------------------------------------------------------------------------------------ capítulos
@@ -260,7 +342,7 @@ def _prepare_raws(ctx: Ctx, raws: list, stories: list[dict], words, names: list[
             continue
         fixed = dict(fixed)
         if words is not None and ctx.params.get("fit_enabled", True) and fixed.get("parts"):
-            fm, finfo = fit.fit_parts(idx, fixed, words, ctx.params.get("fit"), ctx.params.get("retention"), names, ctx.params.get("t_min", 0.0))
+            fm, finfo = fit.fit_parts(idx, fixed, words, ctx.params.get("fit"), ctx.params.get("retention"), names, ctx.params.get("t_min", 0.0), banda=banda(ctx))
             if fm is not None and finfo.get("estado") == "ajustado":
                 fixed = dict(fm)
         out.append(fixed)
@@ -336,6 +418,7 @@ def _ingest_gap(ctx: Ctx, raws: list, a: float, b: float, stories, words, names)
     válida alguma fica de fora. Momento que já passa na validação normal sai igual a antes."""
     idx = ctx.idx
     t_min = float(ctx.params.get("t_min", 0.0))
+    lo, hi, _alvo = banda(ctx)
     stats = {"overlay_invalido": 0, "reparados": 0, "anotados": 0, "sem_unidade": 0, "erros": []}
     out: list[dict] = []
     for r in raws:
@@ -349,7 +432,7 @@ def _ingest_gap(ctx: Ctx, raws: list, a: float, b: float, stories, words, names)
             stats["erros"].append("sem unidade válida dentro da faixa do capítulo")
             continue
         pr = _prepare_raws(ctx, [rep], stories, words, names)[0]
-        ms, st = mllm.ingest(idx, [pr], t_min=t_min, min_dur=DUR_MIN, max_dur=DUR_MAX, top=1, hook_max=HOOK_MAX_S + HOOK_TOL_S)
+        ms, st = mllm.ingest(idx, [pr], t_min=t_min, min_dur=lo, max_dur=hi, top=1, hook_max=HOOK_MAX_S + HOOK_TOL_S)
         if ms and not acoes:
             out.append(ms[0])
             continue
@@ -394,7 +477,7 @@ def _check_budget(ctx: Ctx, n: int) -> None:
 
 
 # ------------------------------------------------------------------------------------------------ run
-def _item(ctx: Ctx, gate, origem: str, m: dict, words, rcfg: dict, hm, hmax: float) -> dict:
+def _item(ctx: Ctx, gate, origem: str, m: dict, words, rcfg: dict, hm, hmax: float, health: dict | None = None) -> dict:
     """Momento -> item do pool: pré-portão (conserta), retenção e riscos de código. Nunca descarta."""
     idx = ctx.idx
     extra: list[dict] = []
@@ -411,7 +494,7 @@ def _item(ctx: Ctx, gate, origem: str, m: dict, words, rcfg: dict, hm, hmax: flo
         ret = {"score": 0.0, "components": {}}
     have: set[tuple] = set()
     risks: list[dict] = []
-    for r in nota.code_risks(m2, idx) + nota.pregate_risks({"moment": m2, "pregate": pinfo}) + objective_risks(ctx, m2) + extra:
+    for r in nota.code_risks(m2, idx, policy=gate.policy) + nota.pregate_risks({"moment": m2, "pregate": pinfo}) + objective_risks(ctx, m2, health=health, words=words) + extra:
         key = (r["code"], r["detail"][:60])
         if key not in have:
             have.add(key)
@@ -441,6 +524,14 @@ def run(ctx: Ctx) -> dict:
     gate = pregate.Gate(ctx, stories, names)
     hm = evidence.heat_levels(ctx.c)
     hmax = max((v for _, _, v in hm), default=1.0) or 1.0
+    from core import transcript_health
+    try:
+        health = transcript_health.load(ctx.c, ctx.episode)       # uma leitura por execução; 0 requisição
+    except Exception as e:
+        # saúde corrompida NÃO é "não há nada": a fala perdida fica sem medição (n/a no G11)
+        health = None
+        clog.warn(f"saúde da transcrição indisponível ({type(e).__name__}); a fala perdida NÃO é medida "
+                  f"(o check do G11 fica n/a)")
 
     brutos: list[tuple[str, dict]] = []
     for s in stories:
@@ -449,10 +540,11 @@ def run(ctx: Ctx) -> dict:
             brutos.append(("ficha", m))
     n_fichas = len(brutos)
     k_heur = max(1, math.ceil(_speech_minutes(idx, t_min)))
-    for m in heuristic.find_moments(idx, min_dur=DUR_MIN, max_dur=DUR_MAX, t_min=t_min, exclude=evidence.exclude_ranges(ctx.c), top=k_heur):
+    lo, hi, alvo = banda(ctx)
+    for m in heuristic.find_moments(idx, min_dur=lo, max_dur=hi, dur_alvo=alvo, t_min=t_min, exclude=evidence.exclude_ranges(ctx.c), top=k_heur):
         brutos.append(("heuristico", m))
 
-    items = [_item(ctx, gate, origem, m, words, rcfg, hm, hmax) for origem, m in brutos]
+    items = [_item(ctx, gate, origem, m, words, rcfg, hm, hmax, health) for origem, m in brutos]
     gerados = len(items)
     chs = chapters_of(ctx)
     _label(chs, items)
@@ -475,7 +567,7 @@ def run(ctx: Ctx) -> dict:
             if erro:
                 sem_ia.append({"ch_id": g["ch_id"], "capitulo": g["title"], "faixa": [round(a, 1), round(b, 1)], "motivo": erro})
                 continue
-            novos += [_item(ctx, gate, "lacuna_llm", m, words, rcfg, hm, hmax) for m in moments]
+            novos += [_item(ctx, gate, "lacuna_llm", m, words, rcfg, hm, hmax, health) for m in moments]
         gerados += len(novos)
         _label(chs, novos)
         kept, f2 = fuse(idx, kept + novos)
@@ -492,6 +584,7 @@ def run(ctx: Ctx) -> dict:
     mapa = assign_ids(idx, kept, prev)
     if mids is not None:
         atomicio.write_json(mids, mapa)
+    anotar_ganchos_duplicados(kept)          # depois dos ids: o risco cita o irmão; a lista não muda
 
     kept.sort(key=lambda it: (-it["retention"]["score"], it["id"]))
     cands: list[dict] = []

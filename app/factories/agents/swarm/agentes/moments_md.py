@@ -9,7 +9,7 @@ from pathlib import Path
 
 from core.contracts import HOOK_MAX_S, HOOK_TOL_S, make_moments_doc, validate_moments_doc
 
-from . import medidas
+from . import medidas, topo
 from .common import Ctx
 
 VERSION = "1"
@@ -41,11 +41,47 @@ def _chave(m: dict):
     return (nota is None, -(nota if nota is not None else 0.0), -(ret if ret is not None else 0.0))
 
 
-def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: dict[str, str] | None = None) -> str:
-    """docs: episódio -> {moments: moments/1, pool: dict|None, nota_metrics: dict, model, health: dict|None}."""
+def _linha_g11(ep: str, g11: dict) -> str:
+    """Linha informativa do G11 por episódio; `AVISO` quando o gate não passa."""
+    passaram = int(g11.get("passaram") or 0)
+    avaliados = int(g11.get("avaliados") or 0)
+    top_n = int(g11.get("top_n") or topo.TOP_N)
+    prefixo = "" if g11.get("passa") else "AVISO "
+    linha = f"{prefixo}G11 {ep}: {passaram}/{top_n} passaram nos 4 checks de sanidade"
+    partes = []
+    banda = g11.get("banda") or []
+    if len(banda) == 2:
+        partes.append(f"banda {float(banda[0]):g}–{float(banda[1]):g} s")
+    if avaliados != top_n:                       # B3: diz qual dos dois é (não havia 10 vs topo ruim)
+        partes.append(f"avaliados: {avaliados} — havia menos de {top_n} momentos para avaliar")
+    if not g11.get("fala_perdida_medido", True):  # A1: o check de fala perdida não foi medido
+        partes.append("fala_perdida n/a — não medida")
+    if partes:
+        linha += " (" + "; ".join(partes) + ")"
+    falhas = g11.get("falhas") or []
+    if falhas:
+        detalhe = "; ".join(f"{f.get('id') or SEM} ({', '.join(f.get('checks') or [])})" for f in falhas)
+        linha += f"; falharam: {detalhe}"
+    return linha
+
+
+def _aviso_fala_perdida(ep: str, g11: dict, motivo: str = "") -> str:
+    """AVISO de 'fala perdida não medida' (A1): o motivo entra sempre no cabeçalho."""
+    if g11.get("fala_perdida_medido", True):
+        return ""
+    why = str(motivo or g11.get("fala_perdida_motivo") or "").strip() or "saúde da transcrição indisponível"
+    return (f"AVISO fala perdida {ep}: não medida ({why}) — o check fala_perdida do G11 fica n/a "
+            f"(não conta como aprovado).")
+
+
+def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: dict[str, str] | None = None,
+           banda=None) -> str:
+    """docs: episódio -> {moments: moments/1, pool: dict|None, nota_metrics: dict, model, health, idx}.
+    `banda` = (min, max) da campanha para o check (d) do G11; sem ela, o contrato global."""
     ms = []
     for ep, d in docs.items():
-        ms += [{**m, "_ep": ep, "flags": m.get("flags") or {}} for m in d["moments"].get("moments") or []]
+        ms += [{**m, "_ep": ep, "_idx": d.get("idx"), "flags": m.get("flags") or {}}
+               for m in d["moments"].get("moments") or []]
     ms.sort(key=_chave)                                          # sort estável
     med = [n for n in medidas.REGISTRO if any((m["flags"].get("medidas") or {}).get(n) for m in ms)]   # uma coluna por medida presente; sem medidas = colunas de sempre
     colunas = COLUNAS[:-1] + tuple(med) + COLUNAS[-1:]
@@ -58,9 +94,19 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
     L = [f"# Momentos — {campanha}",
          f"Gerado: {agora} · swarm v4 · episódios: {eps}",
          f"Nota = nota_viral da IA (0-10; {', '.join(modelos) or 'modelo não registrado'}) · desempate: retenção do código, calor do YouTube. Risco não altera a nota.",
+         "Início–fim = janela da história; dur = duração tocada pelo clipe.",
          f"Total: {len(ms)} momentos · {removidos} removidos · {sem_nota} sem nota da IA · {len(lacunas)} lacuna sem IA"]
     for ep, msg in (falhas or {}).items():
         L.append(f"ERRO episódio {ep}: {msg}")
+    for ep, d in docs.items():
+        idx = d.get("idx")
+        if idx is None:
+            continue
+        g11 = topo.avaliar(d["moments"].get("moments") or [], idx, d.get("health"), banda=banda)
+        L.append(_linha_g11(ep, g11))
+        aviso = _aviso_fala_perdida(ep, g11, str(d.get("health_motivo") or ""))
+        if aviso:
+            L.append(aviso)
     for ep, d in docs.items():
         h = d.get("health") or {}
         if h.get("fala_perdida_s"):
@@ -74,9 +120,9 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
     for i, m in enumerate(ms, 1):
         f = m["flags"]
         nota = f.get("nota")
-        dur = float(m["end"]) - float(m["start"])
+        dur = topo.duracao_tocada(m, m.get("_idx"))
         L.append("| " + " | ".join([str(i), _cel(m["id"]), SEM if nota is None else f"{nota:g}", _cel(m["_ep"]), mmss(m["start"]), mmss(m["end"]),
-                                      f"{dur:.0f} s", _cel(m.get("title") or m.get("hook")), _cel(f.get("motivo")),
+                                      f"{float(dur):.0f} s", _cel(m.get("title") or m.get("hook")), _cel(f.get("motivo")),
                                       _cel("; ".join(f.get("riscos") or []))]
                                      + [_cel(medidas.resumos(f.get("medidas")).get(n)) for n in med] + [_cel(f.get("origem"))]) + " |")
     if lacunas:
@@ -108,29 +154,69 @@ def _gravar(p: Path, texto: str) -> None:
         raise
 
 
-def _carregar_run(run: Path) -> dict:
+def _indice_unidades(c, episode: str):
+    """Índice de unidades do episódio; None quando a transcrição/unidades não existem."""
+    try:
+        if not c.transcript(episode).exists():
+            return None
+        from factories import stages  # noqa: F401  (registra o estágio units)
+        from core.units_index import units_for
+        _ures, idx = units_for(c, episode)
+        return idx
+    except (Exception, SystemExit):
+        return None
+
+
+def _saude_episodio(c, episode: str, resumo: dict | None = None) -> tuple[dict | None, str]:
+    """Saúde completa da transcrição; usa o resumo do run apenas como reserva.
+
+    Devolve (saúde, motivo): o motivo diz por que a fala perdida **não foi medida**
+    (saúde ausente / indisponível) — é o que vira o AVISO do G11 (F11.6 / A1).
+    """
+    try:
+        from core import transcript_health
+        full = transcript_health.load(c, episode)
+        if isinstance(full, dict):
+            return full, ""
+    except (Exception, SystemExit) as e:
+        motivo = f"saúde da transcrição indisponível ({type(e).__name__})"
+    else:
+        motivo = "saúde da transcrição ausente"
+    if isinstance(resumo, dict):
+        janelas = resumo.get("janelas") or []
+        return {"gate": {"janelas": janelas}, "janelas": janelas}, ("" if janelas else motivo)
+    return None, motivo
+
+
+def _carregar_run(c, run: Path) -> dict:
     from core.atomicio import read_json
     from factories.agents.swarm import runner
     nota = (runner.read_phase(run, "nota") or {}).get("data") or {}
     pool = (runner.read_phase(run, "pool") or {}).get("data")
     rj = read_json(run / "run.json") if (run / "run.json").is_file() else {}
-    return {"moments": read_json(run / "moments.json"), "pool": pool, "nota_metrics": nota.get("metrics"),
-            "model": nota.get("model"), "health": rj.get("health")}
+    moments = read_json(run / "moments.json")
+    episode = str(moments.get("episode") or rj.get("episode") or "")
+    health, health_motivo = _saude_episodio(c, episode, rj.get("health"))
+    return {"moments": moments, "pool": pool, "nota_metrics": nota.get("metrics"),
+            "model": nota.get("model"), "health": health, "health_motivo": health_motivo,
+            "idx": _indice_unidades(c, episode)}
 
 
 def regerar(c, atual: tuple[str, Path, dict] | None = None, falhas: dict[str, str] | None = None) -> Path:
     """Regera o moments.md inteiro: último run de cada episódio (o `atual`, ainda em memória, se dado) + falhas no cabeçalho."""
+    from core import campaign_cfg
     from core.moments_doc import ultimo_run_por_episodio
     p = caminho(c)
     if p.exists() and not _do_swarm(p):
         raise SystemExit(f"ERRO: {p} existe e não tem o cabeçalho 'Gerado: ... swarm'; não vou sobrescrever. Renomeie ou mova esse arquivo.")
     runs = ultimo_run_por_episodio(c)
-    docs: dict[str, dict] = {ep: _carregar_run(d) for ep, d in runs.items() if not (atual and ep == atual[0])}
+    docs: dict[str, dict] = {ep: _carregar_run(c, d) for ep, d in runs.items() if not (atual and ep == atual[0])}
     nomes = {ep: d.name for ep, d in runs.items()}
     if atual:
         docs[atual[0]] = atual[2]
         nomes[atual[0]] = atual[1].name
-    _gravar(p, render(dict(sorted(docs.items())), c.name, nomes, falhas))
+    lo, hi, _alvo = campaign_cfg.banda_dur(c)              # banda da campanha no check (d) do G11
+    _gravar(p, render(dict(sorted(docs.items())), c.name, nomes, falhas, banda=(lo, hi)))
     return p
 
 
@@ -144,7 +230,12 @@ def run(ctx: Ctx) -> dict:
     por_medida = (ctx.inputs.get("medidas") or {}).get("por_momento") or {}
     for rank, cd in enumerate(nota["candidates"], 1):               # todos, na ordem da nota (nulos no fim); o usuário escolhe os ids depois
         m = dict(cd["moment"])
-        m.update(id=cd["id"], rank=rank, score=round((cd["nota"] if cd.get("nota") is not None else 0.0) / 10, 4))
+        score = m.get("score")
+        if score is None:
+            score = (cd.get("retention") or {}).get("score")
+        if score is not None:
+            m["score"] = round(float(score), 4)
+        m.update(id=cd["id"], rank=rank)
         m["flags"] = {"nota": cd.get("nota"), "motivo": cd.get("motivo"), "sem_nota_ia": bool(cd.get("sem_nota_ia")), "origem": cd.get("origem"),
                       "riscos": [r["code"] for r in cd["risks"]], "retencao": (cd.get("retention") or {}).get("score"), "gancho": (m.get("flags") or {}).get("gancho")}
         if por_medida.get(cd["id"]):
@@ -160,8 +251,10 @@ def run(ctx: Ctx) -> dict:
     if ctx.run_dir is not None:
         from core.atomicio import read_json
         rj = ctx.run_dir / "run.json"
+        run_health = read_json(rj).get("health") if rj.is_file() else None
+        health, health_motivo = _saude_episodio(ctx.c, ctx.episode, run_health)
         extra = {"moments": doc, "pool": ctx.inputs.get("pool"), "nota_metrics": nota.get("metrics"), "model": nota.get("model"),
-                 "health": read_json(rj).get("health") if rj.is_file() else None}
+                 "health": health, "health_motivo": health_motivo, "idx": ctx.idx}
         md = str(regerar(ctx.c, (ctx.episode, ctx.run_dir, extra)))
     dt = time.perf_counter() - t0
     clog.step(f"moments_md concluído: {len(moments)} momentos" + (f" -> {md}" if md else ""))

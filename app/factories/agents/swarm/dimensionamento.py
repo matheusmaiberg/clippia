@@ -161,7 +161,9 @@ def _tok(s: str) -> int:
 
 def estimate(c, idx, episode: str, graph: dict, routing: dict, t_min: float | None = None, set_: dict | None = None) -> dict:
     """Chamadas e tokens (entrada/saída) por fase para a configuração atual, SEM rede. As janelas das fichas vêm dos capítulos sem LLM (YouTube -> mapa antigo -> 120 s):
-    no run real vêm do mapa do estágio 1, então o número pode variar. Lacunas e nota dependem do que as fases anteriores listarem (frações medidas no replay)."""
+    no run real vêm do mapa do estágio 1, então o número pode variar. Lacunas e nota dependem do que as fases anteriores listarem (frações medidas no replay).
+    BANDA: a janela da CAMPANHA (`campaign_cfg.banda_dur`, fonte única) entra na conta do prompt de sistema: com banda configurada, o prompt é o RENDERIZADO
+    (DUR_MIN/DUR_MAX/DUR_RULE com os números da campanha); sem banda, o texto cru de sempre — a estimativa não muda (RF26/D19)."""
     from core import campaign_cfg, prompt_store
     from . import runner
     from .agentes import episode_map as em, evidence, pool
@@ -172,8 +174,16 @@ def estimate(c, idx, episode: str, graph: dict, routing: dict, t_min: float | No
     tm = float(params.get("t_min", 0.0))
     ctx = Ctx(c, idx, "", episode, None, {}, routing, params)
     cfg = campaign_cfg.load(c)
+    b_min, b_max, b_alvo = campaign_cfg.banda_dur(c)       # a banda da campanha (fonte única; nomes à parte: o laço abaixo usa `lo`/`hi`)
+    com_banda = campaign_cfg.banda_configurada(c)            # a campanha DECLARA uma janela?
     base = {"PERFIL": cfg["perfil"] or "(a campanha não descreve o canal)", "CRITERIO_IMAGEM_NEGATIVA": cfg["imagem_negativa_criterio"] or IMG_NEG_PADRAO, "T_MIN": f"{tm:g}"}
     fases: list[dict] = []
+
+    def sys_tok(prompt_id: str) -> int:
+        """Tokens do prompt de sistema. Com banda da campanha: o prompt RENDERIZADO (a janela da campanha
+        entra na conta). Sem banda: o texto cru de sempre (a estimativa fica byte a byte igual à de hoje)."""
+        p = prompt_store.load(prompt_id)
+        return _tok(p.render(c=c) if com_banda else p.text)
 
     def fase(nome, cap, chamadas, entrada, saida_est, obs=""):
         mx = max_tokens(dim, cap, routing)
@@ -181,12 +191,12 @@ def estimate(c, idx, episode: str, graph: dict, routing: dict, t_min: float | No
                       "saida_tok_por_chamada_est": int(min(saida_est, mx or saida_est)), "saida_tok_max": mx, "obs": obs})
 
     # estágio 1: mapa
-    sys_m = prompt_store.load("episode_map").render(**base, **em.map_vars(dim))
+    sys_m = prompt_store.load("episode_map").render(c=c, **base, **em.map_vars(dim))
     fase("episode_map/mapa", "episode_map", 1, _tok(sys_m) + _tok(em.mapa_user(ctx)), MAPA_OUT_TOK)
     # estágio 2: fichas (janelas dos capítulos sem LLM)
     wins = em.plan_windows(em._hint_chapters(ctx), idx.units[-1].end if len(idx) else None, dim)
     fmin, fmax = fichas_faixa(dim)
-    sys_f = prompt_store.load("fichas").render(**base, **em.fichas_vars(dim, 0, 0))
+    sys_f = prompt_store.load("fichas").render(c=c, **base, **em.fichas_vars(dim, 0, 0))
     excl = em.blocked_ranges(ctx)
     n_fichas = 0.0
     ent = []
@@ -202,26 +212,34 @@ def estimate(c, idx, episode: str, graph: dict, routing: dict, t_min: float | No
     chs = pool.chapters_of(ctx)
     n_lac = round(FRACAO_LACUNAS * len(chs))
     total_txt = _tok(pool._units_text(idx, 0.0, idx.units[-1].end, tm)) if len(idx) else 0
-    sys_l = _tok(prompt_store.load("moment_finder").text)
+    sys_l = sys_tok("moment_finder")
     fase("pool/lacunas", "moments_window", n_lac, sys_l + BRIEF_TOK + total_txt / max(len(chs), 1), LACUNA_OUT_TOK, f"~{FRACAO_LACUNAS:.0%} dos {len(chs)} capítulos ficam sem momento (0 a {len(chs)})")
     k_heur = max(1, math.ceil(pool._speech_minutes(idx, tm)))
     n_mom = math.ceil(FRACAO_FUSAO * (n_fichas + k_heur) * MARGEM)
     lote = lote_nota(dim)
     n_nota = math.ceil(n_mom / lote) if n_mom else 0
-    sys_n = _tok(prompt_store.load("nota").text)
+    sys_n = sys_tok("nota")
     fase("nota", "critic_cold_viewer", n_nota, sys_n + BRIEF_TOK + lote * MOMENTO_IN_TOK, lote * MOMENTO_OUT_TOK + 100, f"~{n_mom} momentos em lotes de {lote}")
     chamadas = sum(f["chamadas"] for f in fases)
     ent_tot = sum(f["chamadas"] * f["entrada_tok_por_chamada"] for f in fases)
     sai_tot = sum(f["chamadas"] * f["saida_tok_por_chamada_est"] for f in fases)
-    return {"schema": "swarm_estimativa/1", "dimensionamento": dim, "fases": fases,
-            "total": {"chamadas": chamadas, "entrada_tok": int(ent_tot), "saida_tok_est": int(sai_tot), "session_limit_minimo": math.ceil(chamadas * 1.5) + 2,
-                      "obs": "tokens ~4 caracteres cada; saída é estimativa (o teto é saida_tok_max); session-limit = 1,5x chamadas + 2 (reparos de JSON e escalada de max_tokens gastam requisições extras)"}}
+    est = {"schema": "swarm_estimativa/1", "dimensionamento": dim, "fases": fases,
+           "total": {"chamadas": chamadas, "entrada_tok": int(ent_tot), "saida_tok_est": int(sai_tot), "session_limit_minimo": math.ceil(chamadas * 1.5) + 2,
+                     "obs": "tokens ~4 caracteres cada; saída é estimativa (o teto é saida_tok_max); session-limit = 1,5x chamadas + 2 (reparos de JSON e escalada de max_tokens gastam requisições extras)"}}
+    if com_banda:
+        # a campanha DECLARA a janela: a estimativa mostra qual foi usada (sem config, o documento é o de sempre, byte a byte)
+        est["banda"] = {"min": b_min, "max": b_max, "alvo": b_alvo}
+    return est
 
 
 def report(est: dict) -> str:
     """Texto do `swarm run --estimar`."""
     L = ["Estimativa do swarm (zero rede) para a configuração atual:", "  dimensionamento: " + ", ".join(f"{k}={v}" for k, v in est["dimensionamento"].items() if k != "max_tokens")
          + (" | max_tokens: " + ", ".join(f"{k}={v}" for k, v in est["dimensionamento"]["max_tokens"].items()) if est["dimensionamento"]["max_tokens"] else ""), ""]
+    b = est.get("banda")
+    if b:
+        L.append(f"  banda de duração: {b['min']:g}–{b['max']:g} s (alvo {b['alvo']:g} s)")
+        L.append("")
     L.append(f"  {'fase':20} {'chamadas':>8} {'entrada/chamada':>16} {'saída est./teto':>16}")
     for f in est["fases"]:
         L.append(f"  {f['fase']:20} {f['chamadas']:>8} {f['entrada_tok_por_chamada']:>16} {str(f['saida_tok_por_chamada_est']) + '/' + str(f['saida_tok_max']):>16}   {f['obs']}")

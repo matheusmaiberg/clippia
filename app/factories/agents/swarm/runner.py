@@ -224,10 +224,15 @@ def record_health(run: Path, health: dict, *, override: bool = False, blocked: b
     return doc
 
 
-def fingerprint(phase: dict, mod, params: dict, units_key: str, ups: dict) -> tuple[str, dict]:
+def fingerprint(phase: dict, mod, params: dict, units_key: str, ups: dict, c: Campaign | None = None) -> tuple[str, dict]:
+    """Fingerprint da fase: prompt, globals (banda da campanha!), params, unidades e entradas.
+
+    A banda de duração entra em `prompt_globals` (números do prompt) e em `params["dur_band"]`:
+    mudar a config da campanha invalida o cache das fases (R16).
+    """
     from core import prompt_store
     prompts = {pid: prompt_store.load(pid).sha1 for pid in mod.PROMPTS}
-    fp = sha1_json({"phase": phase["id"], "agent": phase["agent"], "version": mod.VERSION, "prompts": prompts, "prompt_globals": prompt_store.globals_fingerprint(), "params": params, "units": units_key,
+    fp = sha1_json({"phase": phase["id"], "agent": phase["agent"], "version": mod.VERSION, "prompts": prompts, "prompt_globals": prompt_store.globals_fingerprint(c), "params": params, "units": units_key,
                     "ups": {k: v["data_sha1"] for k, v in ups.items()}})
     return fp, prompts
 
@@ -240,6 +245,10 @@ def _params(graph: dict, phase: dict, c: Campaign | None = None, t_min: float | 
         from core import campaign_cfg
         base = campaign_cfg.swarm_params(c, base, t_min=t_min)
     p = {**base, **phase.get("params", {})}
+    if c is not None:
+        from core import campaign_cfg
+        lo, hi, alvo = campaign_cfg.banda_dur(c)          # banda da campanha (fonte única); entra no fingerprint (R16)
+        p["dur_band"] = [lo, hi, alvo]
     p["dimensionamento"] = dimensionamento.resolve(p.get("dimensionamento"), set_)
     return p
 
@@ -269,7 +278,7 @@ def status(c: Campaign, episode: str, run: Path, graph: dict, t_min: float | Non
             row["estado"] = "bloqueada" if block else ("opcional (--with)" if p.get("optional") else "pendente")
             row["motivo"] = block
         else:
-            fp = fingerprint(p, mod, _params(graph, p, c, t_min), ures.key, ups)[0] if block is None else None
+            fp = fingerprint(p, mod, _params(graph, p, c, t_min), ures.key, ups, c)[0] if block is None else None
             row["estado"] = "feita" if fp == ph["input_sha1"] else ("desatualizada" if block is None else "feita (entrada bloqueada)")
             row["requisicoes"], row["modelos"] = ph.get("requests"), ph.get("models")
             row["exec"] = phase_exec(ph)
@@ -344,7 +353,7 @@ def run_graph(c: Campaign, episode: str, run: Path, graph: dict, client, catalog
             stopped = stopped or f"{pid}: {block}"
             clog.warn(f"[{display_name}] BLOQUEADA", reason=block)
             continue
-        fp, prompts = fingerprint(p, mod, params, ures.key, ups)
+        fp, prompts = fingerprint(p, mod, params, ures.key, ups, c)
         ph = read_phase(run, pid)
         if ph is not None and ph["input_sha1"] == fp:
             skipped += 1

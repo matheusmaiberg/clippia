@@ -12,7 +12,8 @@ from factories.agents.models import router
 
 
 RISK_CODES = ("referente_ambiguo", "pronome_sem_referente", "contexto_faltando", "sem_payoff", "imagem_negativa",
-              "marca_no_texto", "patrocinio", "emenda_brusca", "abertura_host_cta", "logo_no_quadro", "apresentador_ausente", "duracao_fora", "nao_renderizavel", "outro")
+              "marca_no_texto", "patrocinio", "emenda_brusca", "abertura_host_cta", "logo_no_quadro", "apresentador_ausente", "duracao_fora", "nao_renderizavel",
+              "fala_perdida", "legenda_corrompida", "credito_bumper", "gancho_fora_da_janela", "gancho_duplicado", "outro")
 
 
 IMG_NEG_PADRAO = ("só conta como imagem negativa o que o PRÓPRIO clipe usa para humilhar, difamar ou acusar sem lastro o convidado, o apresentador ou o programa "
@@ -70,7 +71,7 @@ class Ctx:
                   "reasoning": cap.get("reasoning", "default")}
         chain = models or self.ranked(capability)
         res, trail = self.client.complete_chain(chain, prompt_id=f"{p.id}_v{p.version}", prompt_sha1=p.sha1,
-                                                system=p.render(**vars), user=user, params=params, validate=validate, images=images)
+                                                system=p.render(c=self.c, **vars), user=user, params=params, validate=validate, images=images)
         self.calls.append({"task": task or prompt_id, "prompt": f"{p.id}_v{p.version}", "prompt_sha1": p.sha1, "model": res.model,
                            "served_by": res.served_by, "cache": res.cached, "cache_origin": res.cache_origin,
                            "cache_latency_s": res.cache_latency_s, "latency_s": res.latency_s, "trail": trail})
