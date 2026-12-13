@@ -215,12 +215,14 @@ def cmd_validate_effect(a) -> None:
 # ---------------------------------------------------------------- index
 
 def _gerar_indice_texto(reg) -> str:
-    """Gera o índice compacto para LLM (uma linha por efeito)."""
+    """Gera o índice compacto para LLM (uma linha por efeito que o LLM pode escolher: ai_selectable)."""
     linhas: list[str] = []
     linhas.append("# Índice de efeitos para LLM (effect/1) — gerado por `clippia effects index`.")
     linhas.append("# Formato: id@major | slot | domain | kind | ai_selectable | resumo (≤ 60 chars)")
     for eid in sorted(reg.effects.keys()):
         eff = reg.effects[eid]
+        if not eff.ai_selectable:                  # estilo de receita/motor: o LLM não escolhe, então não gasta orçamento do índice
+            continue
         resumo = (eff.description or eff.title or "").replace("\n", " ").strip()[:60]
         linhas.append(f"{eid} | slot={eff.slot} | domain={eff.domain} | kind={eff.kind or '-'} | ai={eff.ai_selectable} | {resumo}")
     return "\n".join(linhas) + "\n"
@@ -676,7 +678,7 @@ def _rascunho_ia(c: Campaign, episode: str) -> str:
     palavras = _carregar_transcricao_palavras(c, episode)
     trecho = " | ".join(f"{w.get('w','')}" for w in palavras[:200])
 
-    client, _catalog, _key = make_client(c, session_limit=50, provider="openrouter")
+    client, _catalog, _key = make_client(c, session_limit=50, provider="nvidia")
     client.run_id = f"gatilhos-draft-{c.name}"
     prompt = load_prompt("fx_selector")  # reusa o esquema de saída JSON do seletor
     system = (
@@ -690,7 +692,7 @@ def _rascunho_ia(c: Campaign, episode: str) -> str:
         "Gere: schema, campanha, busca (sufixo + aliases), pessoas (nome + alias), "
         "broll_eventos (frases filmáveis citadas), stoplist (palavras abstratas a evitar), numeros.limiar_choque."
     )
-    res = client.complete(model="openrouter/gpt-4o-mini:free", prompt_id="fx_selector",
+    res = client.complete(model="nvidia/nemotron-3.5-lightning-30b-a3b", prompt_id="fx_selector",
                           prompt_sha1="", system=system, user=usuario,
                           params={"temperature": 0.2, "max_tokens": 1500}, expect_json=False)
     return res.text
@@ -747,7 +749,7 @@ def _cliente_llm(c: Campaign, resposta_gravada: str):
     if resposta_gravada:
         return _ClienteFixo([resposta_gravada])
     from core.llm_setup import make_client
-    client, _catalog, _key = make_client(c, session_limit=50, provider="openrouter")
+    client, _catalog, _key = make_client(c, session_limit=50, provider="nvidia")
     client.run_id = f"swarm-fx-{c.name}"
     return client
 

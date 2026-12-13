@@ -14,7 +14,7 @@ from core.cliargs import add_campaign_args
 from core.paths import PROJECT_ROOT, Campaign
 from core.settings import load as settings
 from core.units_index import units_for
-from core.cliplayout import parse_clip_ref, clip_dir, layout_of, scan_clips, iter_clip_folders
+from core.cliplayout import parse_clip_ref, parse_clip_number, clip_dir, layout_of, scan_clips, iter_clip_folders
 from factories import stages  # noqa: F401  (registra o estágio units, usado por units_for)
 from factories.edit import migrate as MG
 from . import review as RV
@@ -118,9 +118,22 @@ def cmd_render(a) -> None:
         print("  emendas ajustadas ao vale de silêncio:", sum(1 for r in rep if r["acao"] != "-"), "emenda(s) mexida(s);", sum(1 for r in rep if r["ruim_depois"]), "com fala dos dois lados")
     bmd = _broll_md(out_dir, getattr(a, "version", ""), spec_path.parent)
     _preflight(c, spec, rec, words, out_dir, a, broll_md=bmd)
-    info = RD.render(c, spec, out_dir, recipe_name=a.recipe, version=getattr(a, "version", ""), broll_md=bmd)
-    for w in info["warnings"]:
+    prova = bool(getattr(a, "contact_sheet", False))
+    info = None
+    if prova:
+        from factories.edit import contact_sheet as CS
+        info = CS.cached(spec_path.parent / "contact.jpg", spec, rec, bmd)
+    if info is None:
+        info = RD.render(c, spec, out_dir, recipe_name=a.recipe, version=getattr(a, "version", ""), broll_md=bmd,
+                         contact_sheet=prova, contact_out=spec_path.parent / "contact.jpg" if prova else None)
+    for w in info.get("warnings", []):
         print("  aviso:", w)
+    if prova:
+        if spec.get("music") and info.get("cache"):
+            print("  aviso: prova visual reutilizada; música e sincronia precisam ser conferidas no clip-review")
+        print(f"prova visual {'reutilizada (cache)' if info.get('cache') else 'gerada'} -> {info['contact_sheet']}")
+        return {"receita": rec.get("name", a.recipe or spec["recipe"]), "contact_sheet": info["contact_sheet"],
+                "cache": bool(info.get("cache")), "avisos": len(info.get("warnings", [])) + int(bool(spec.get("music") and info.get("cache")))}
     print(f"{info['recipe']} -> {info['mp4']} ({info['final_dur']:.1f}s) em {info.get('wall_s')}s")
     return {"receita": info["recipe"], "mp4": str(info["mp4"]), "dur_s": round(info["final_dur"], 3),
             "avisos": len(info["warnings"])}
@@ -199,7 +212,7 @@ def cmd_post_seo(a) -> None:
     """Gera/valida `cortes/C##/seo.md` (título, descrição, tags, miniatura, comentário fixado) a partir do clip.json."""
     from core.policy import FilePolicy
     from . import seo as SEO, resolve as RS
-    from core.cliplayout import scan_clips
+    from core.cliplayout import promoted_clip, scan_clips
 
     c = Campaign.find(a.campaign)
     policy = FilePolicy().load(c)
@@ -207,11 +220,26 @@ def cmd_post_seo(a) -> None:
     if not a.clip and not a.all:
         raise SystemExit("informe --clip C## ou --all")
     targets = []
+    clip_number = parse_clip_number(a.clip) if a.clip else None
     for cr in scan_clips(c.root):
-        if a.clip and cr.folder.name != a.clip:
+        if a.clip and clip_number is not None and cr.number != clip_number:
             continue
         d = cr.folder
         spec_path = d / metadados / "clip.json"
+        if not spec_path.exists():
+            # Layout novo: saida.json + MP4 na raiz identificam a versão promovida.
+            promoted = promoted_clip(d)
+            if promoted:
+                spec_path = promoted[0]
+            else:
+                # Fallback legado sem saida.json: mantém a versão alfabética mais recente.
+                fontes_dir = d / metadados
+                versoes = sorted(
+                    (p for p in fontes_dir.iterdir() if p.is_dir() and (p / "clip.json").exists()),
+                    key=lambda p: p.name,
+                ) if fontes_dir.is_dir() else []
+                if versoes:
+                    spec_path = versoes[-1] / "clip.json"
         if spec_path.exists():
             targets.append((d, spec_path))
     if not targets:
@@ -629,6 +657,14 @@ def register(sub) -> None:
     sp.add_argument("--say", action="append", default=[], help='"frase=caminho.png" (pop quando a frase é dita)')
     sp.add_argument("--version", default="", help="letra da versão: gera standard-b.mp4 etc. na raiz do clipe")
     sp.add_argument("--cards", default="", help="JSON com os itens de split_cards/1 (receita split-cards)"); sp.add_argument("--cta", default="", help="pergunta de comentário do post (inglês, termina em ?)")
+    sp.add_argument("--preroll-video", default="", help="vídeo de fundo do pré-roll (caminho ou asset:sha12); sem ele não há pré-roll")
+    sp.add_argument("--preroll-voice", default="", help="arquivo de voz/TTS do pré-roll (toca antes do episódio)")
+    sp.add_argument("--preroll-dur", type=float, default=3.0, help="duração do pré-roll em s (padrão 3.0)")
+    sp.add_argument("--preroll-start", type=float, default=0.0, help="início no vídeo de fundo do pré-roll (s, padrão 0)")
+    sp.add_argument("--preroll-volume", type=float, default=1.0, help="volume da voz do pré-roll (padrão 1.0)")
+    sp.add_argument("--preroll-says", default="", help="frase falada no pré-roll; se omitida e --preroll-guest/--preroll-topic dados, compõe a frase This is what <guest> talked about <topic>.")
+    sp.add_argument("--preroll-guest", default="", help="convidado do episódio (para compor a frase do pré-roll)")
+    sp.add_argument("--preroll-topic", default="", help="assunto do clipe (para compor a frase do pré-roll)")
     sp.add_argument("--no-camera", action="store_true"); sp.add_argument("--no-snap", action="store_true", help="não leva as emendas ao vale de silêncio")
     sp.add_argument("--preflight-only", action="store_true", help="só monta o roteiro e os achados (preflight.md), sem renderizar")
     sp.add_argument("--ignore-preflight", action="store_true", help="renderiza mesmo com ERRO no pré-voo (não libera a trava de B-roll)")
@@ -640,6 +676,7 @@ def register(sub) -> None:
     sp.add_argument("--preflight-only", action="store_true"); sp.add_argument("--ignore-preflight", action="store_true"); sp.add_argument("--ignore-broll", action="store_true"); sp.add_argument("--no-snap", action="store_true")
     sp.add_argument("--strict", action="store_true", help="em --preflight-only, sai com codigo != 0 quando houver ERRO")
     sp.add_argument("--version", default="", help="letra da versão: gera <receita>-<letra>.mp4 na raiz do clipe")
+    sp.add_argument("--contact-sheet", action="store_true", help="prova visual 540 px em _fontes/<v>/contact.jpg; sem MP4/loudnorm; reutiliza se só music mudou")
     sp = sub.add_parser("seams"); add_campaign_args(sp); sp.set_defaults(fn=cmd_seams)
     sp.add_argument("--clip", required=True, help="id do clipe, ex.: C01"); sp.add_argument("--version", default="", help="versão da variante A/B (padrão: próxima letra livre; use v1, a, b...)")
     sp = sub.add_parser("clip-score"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_score)

@@ -182,7 +182,7 @@ def efetivo(post: dict, plataforma: str) -> dict:
         yt = pl.get("youtube") or {}
         return {"titulo": yt.get("titulo") or post["titulo"], "descricao": yt.get("descricao") or post["descricao_yt"],
                 "tags": yt.get("tags") or post["tags_yt"], "visibilidade": yt.get("visibilidade") or "private"}
-    if plataforma in ("instagram", "tiktok"):
+    if plataforma in ("instagram", "tiktok", "facebook"):
         return {"legenda": (pl.get(plataforma) or {}).get("legenda") or post["legenda_curta"]}
     if plataforma == "x":
         return {"texto": (pl.get("x") or {}).get("texto") or post["legenda_curta"]}

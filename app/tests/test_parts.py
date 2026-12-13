@@ -208,9 +208,9 @@ class PeoplePops(unittest.TestCase):
                     "logan-paul": {"nomes": ["logan paul", "logan"], "pasta": "p/logan"},
                     "jake-paul": {"nomes": ["jake paul", "jake"], "pasta": None},
                     "floyd": {"nomes": ["floyd mayweather"], "pasta": "p/semfoto"}}
-        mk = lambda path, **kw: {"tipo": "imagens", "path": path, "licenca": "livre", "ia_gerado": False, "contem_logo": False, **kw}
+        mk = lambda path, **kw: {"tipo": "imagens", "path": path, "licenca": "livre", "ia_gerado": False, **kw}
         self.itens = {"a": mk("p/tyson/recortes/solo.png"), "b": mk("p/logan/recortes/logan.png"),
-                      "c": mk("p/tyson/recortes/com_logo.png", contem_logo=True)}
+                      "c": mk("p/tyson/recortes/ia_nao_revisada.png", ia_gerado=None)}
         self.cfg = {"lead_s": 0.3, "duration_s": 2.2, "side": "right", "height": 700, "y": 860}
 
     def test_first_mention_only_and_playback_order(self):
@@ -231,7 +231,7 @@ class PeoplePops(unittest.TestCase):
         self.assertTrue(pops[1]["at"] >= pops[0]["at"] + 2.2)             # sem sobreposição (adiado)
         self.assertTrue(any("jake paul" in w and "sem foto" in w for w in warns))
         self.assertTrue(any("floyd mayweather" in w for w in warns))
-        self.assertEqual(pops[0]["file"], "{assets}/p/tyson/recortes/solo.png")  # o recorte com logo é ignorado
+        self.assertEqual(pops[0]["file"], "{assets}/p/tyson/recortes/solo.png")  # o asset com IA não revisada é ignorado
         skip, _ = self.people.plan_pops(self.words, tl, self.reg, self.itens, self.cfg, skip_files={"p/tyson/recortes/solo.png"})
         self.assertEqual([p["person"] for p in skip], ["logan-paul"])
 
@@ -356,10 +356,10 @@ class SplitPhotos(unittest.TestCase):
         words = [{"w": " " + w, "s": i * 0.5, "e": i * 0.5 + 0.4, "p": 1} for i, w in enumerate(toks)]
         tl = Timeline([(0.0, len(toks) * 0.5)], 1.0)
         reg = {"mike-tyson": {"nomes": ["mike tyson"], "pasta": "p/t"}, "logan-paul": {"nomes": ["logan"], "pasta": "p/l"}}
-        mk = lambda path: {"tipo": "imagens", "path": path, "licenca": "livre", "ia_gerado": False, "contem_logo": False}
+        mk = lambda path: {"tipo": "imagens", "path": path, "licenca": "livre", "ia_gerado": False}
         itens = {k: mk(k) for k in ("p/t/a.jpg", "p/t/b.jpg", "p/l/c.jpg")}
         vis = {"acao": "x", "tags": ["portrait"], "cena": "retrato", "enquadramento": "rosto", "pessoas": 1, "foco": {"x": .5, "y": .3},
-               "logos": [], "textos": [], "energia": "baixa", "tom": [], "cor": "colorida", "sensivel": "", "lido_por": "t"}
+               "textos": [], "energia": "baixa", "tom": [], "cor": "colorida", "sensivel": "", "lido_por": "t"}
         orig = people.AMeta.load
         people.AMeta.load = lambda p: {"visual": vis}
         try:

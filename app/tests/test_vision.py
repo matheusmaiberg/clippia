@@ -1,6 +1,10 @@
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -88,6 +92,17 @@ class CameraInjection(unittest.TestCase):
             )
         self.assertTrue(fb.called)
         self.assertTrue(all(row[2:] == [11, 22] for row in cams))
+
+
+class CameraReferenceDiagnostics(unittest.TestCase):
+    def test_load_refs_buffer_vazio_explica_qual_referencia_falhou(self):
+        with tempfile.TemporaryDirectory() as td:
+            cam_dir = Path(td)
+            (cam_dir / "cameras.json").write_text(json.dumps({"main": {"cx": 960, "ref": "bad.jpg"}}), encoding="utf-8")
+            (cam_dir / "bad.jpg").write_bytes(b"not-a-frame")
+            with patch.object(camera.subprocess, "run", return_value=SimpleNamespace(stdout=b"", stderr=b"")):
+                with self.assertRaisesRegex(RuntimeError, "bad.jpg"):
+                    camera.load_refs(cam_dir)
 
 
 if __name__ == "__main__":

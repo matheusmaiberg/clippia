@@ -36,16 +36,18 @@ def ts(t: float) -> str:
     return f"{int(h)}:{int(m):02}:{s:05.2f}"
 
 
-def events(words: list[dict], tl: Timeline, cap: dict) -> list[tuple[float, float, str]]:
+def events(words: list[dict], tl: Timeline, cap: dict, caption_cards: list[dict] | None = None) -> list[tuple[float, float, str]]:
     if not cap.get("enabled", True):
         return []
     ev: list[tuple[float, float, str]] = []
     case = cap.get("case", "upper")
+    cards = [(float(c["start_s"]) * tl.speed, float(c["end_s"]) * tl.speed) for c in (caption_cards or [])]
     cycle = [ass_color(c) for c in cap.get("color_cycle", [])]       # cor por grupo, em rodízio ao longo do clipe
     gi = 0
     for (s0, s1), off in zip(tl.segments, tl.offsets):
         ws = [dict(w=clean(w["w"], case), p=w["w"].strip()[-1:] in ".?!", s=w["s"] - s0 + off, e=min(w["e"], s1) - s0 + off)
               for w in words if w["s"] >= s0 - 0.02 and w["s"] < s1 - 0.01 and w["e"] <= s1 + 0.1 and clean(w["w"], case)]   # palavra que começa depois do corte não toca: sem legenda
+        ws = [w for w in ws if not any(c0 < w["e"] and w["s"] < c1 for c0, c1 in cards)]   # janela de cartão de legenda: a fala é substituída pelo texto do cartão
         groups, cur = [], []
         for w in ws:
             if cur and len(cur[0]["w"]) + len(w["w"]) + 1 > cap["max_chars"]:
@@ -89,21 +91,25 @@ def no_overlap(ev: list[tuple[float, float, str]], min_s: float) -> list[tuple[f
 
 
 def build_ass(words: list[dict], tl: Timeline, recipe: dict, hook: list[str], extra_styles: list[str] | None = None,
-              extra_events: list[str] | None = None) -> str:
+              extra_events: list[str] | None = None, caption_cards: list[dict] | None = None) -> str:
     cap, hk, cv = recipe["captions"], recipe["hook"], recipe["canvas"]
     lines = ["[Script Info]", "ScriptType: v4.00+", f"PlayResX: {cv['w']}", f"PlayResY: {cv['h']}", "WrapStyle: 2", "",
              "[V4+ Styles]",
              "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding",
-             f"Style: Cap,{cap['font']},{cap['size']},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,{cap['outline']},{cap['shadow']},{cap.get('align', 2)},40,{cap.get('margin_r', 40)},{cap['margin_v']},1",
-             f"Style: Hook,{hk.get('font', cap['font'])},{hk['size']},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,{cap['outline']},{cap['shadow']},2,40,40,{cv['h'] - hk['bottom_y']},1",
+             f"Style: Cap,{cap['font']},{cap['size']},&H00FFFFFF,&H00FFFFFF,&H00000000,&H{cap.get('back_alpha', '64')}000000,-1,0,0,0,100,100,0,0,1,{cap['outline']},{cap['shadow']},{cap.get('align', 2)},40,{cap.get('margin_r', 40)},{cap['margin_v']},1",
+             f"Style: Hook,{hk.get('font', cap['font'])},{hk['size']},&H00FFFFFF,&H00FFFFFF,&H00000000,&H{cap.get('back_alpha', '64')}000000,-1,0,0,0,100,100,0,0,1,{cap['outline']},{cap['shadow']},2,40,40,{cv['h'] - hk['bottom_y']},1",
              "", "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"]
     if extra_styles:                                     # cartões etc.: estilos entram junto dos demais, eventos ANTES da legenda (desenham por baixo)
         lines[lines.index("[Events]") - 1:lines.index("[Events]") - 1] = extra_styles
     if hk["enabled"] and hook:
-        txt = rf"{{\fad({hk['fade_in_ms']},{hk['fade_out_ms']})}}" + hook[0] + (r"\N" + YEL + hook[1] if len(hook) > 1 else "")
+        # hook de 1 linha usa a cor de destaque (a 2ª linha, quando existe, é a amarela)
+        first = hook[0] if len(hook) > 1 else YEL + hook[0]
+        txt = rf"{{\fad({hk['fade_in_ms']},{hk['fade_out_ms']})}}" + first + (r"\N" + YEL + hook[1] if len(hook) > 1 else "")
         # tempos do ASS correm na linha pré-aceleração: o hook dura hook.duration_s no vídeo FINAL
         lines.append(f"Dialogue: 1,{ts(hk['start_s'])},{ts(hk['duration_s'] * tl.speed)},Hook,,0,0,0,,{txt}")
     lines += extra_events or []
-    for t0, t1, txt in events(words, tl, cap):
+    for c in caption_cards or []:                       # texto exato no cartão (sem `clean`: preserva caixa e pontuação)
+        lines.append(f"Dialogue: 0,{ts(float(c['start_s']) * tl.speed)},{ts(float(c['end_s']) * tl.speed)},Cap,,0,0,0,,{c['text']}")
+    for t0, t1, txt in events(words, tl, cap, caption_cards):
         lines.append(f"Dialogue: 0,{ts(t0)},{ts(t1)},Cap,,0,0,0,,{txt}")
     return "\n".join(lines) + "\n"

@@ -5,8 +5,88 @@ from pathlib import Path
 
 from core import log as logevt, sources
 from core.atomicio import read_json
+from core.paths import Campaign
 from core.units_index import units_for
 from factories import stages  # noqa: F401  (registra o estágio units, usado por units_for)
+
+
+def _brolls_do_clip_existente(c: Campaign, cid: str) -> list[dict] | None:
+    """Procura o clip.json mais recente da pasta do clipe e devolve seus `broll`, se houver.
+
+    Usado ao re-renderizar um clipe existente via `cmd_clip` / `swarm make`: o `montar_spec`
+    monta o spec do zero e não conhece os brolls que já estavam declarados no clip.json anterior.
+    Sem esta preservação, os B-rolls configurados no clip.json são descartados e não entram no
+    filtro ffmpeg (não aparecem no MP4 final).
+    """
+    from core.cliplayout import clip_dir
+
+    out_dir = clip_dir(c, cid)
+
+    # Layout novo: _fontes/<v>/clip.json (pega a versão mais recente por nome de pasta)
+    for vdir in sorted(out_dir.glob("_fontes/*")):
+        cj = vdir / "clip.json"
+        if cj.is_file():
+            try:
+                spec_antigo = read_json(cj)
+                if spec_antigo.get("broll"):
+                    return spec_antigo["broll"]
+            except Exception:
+                continue
+
+    # Legado: clip.json na raiz ou <receita>-<v>.clip.json
+    candidatos = [out_dir / "clip.json"] + sorted(out_dir.glob("*.clip.json"))
+    for cj in candidatos:
+        if cj.is_file():
+            try:
+                spec_antigo = read_json(cj)
+                if spec_antigo.get("broll"):
+                    return spec_antigo["broll"]
+            except Exception:
+                continue
+
+    return None
+
+
+def _preroll_bloco(a, recipe: dict, momento: dict | None) -> dict | None:
+    """Pré-roll opcional do clipe: vídeo de fundo + voz (TTS) que toca ANTES do conteúdo do episódio.
+    A frase (`says`) é informada direta (`--preroll-says`) ou composta a partir do convidado e do
+    assunto do clipe: "This is what {guest} talked about {topic}." O tema (`topic`) cai de volta no
+    `title` do momento quando não informado. Sem `video` => sem pré-roll.
+    Defaults vêm de recipe["tts_preroll"] (ativado só quando enabled=true); flags --preroll-* sobrem os defaults."""
+    tts = recipe.get("tts_preroll") or {}
+    enabled = bool(tts.get("enabled", False))
+    # Sem defaults de receita nem flags CLI => nada
+    if not enabled and not any(getattr(a, f"preroll_{k}", None) for k in ("video", "voice", "dur", "start", "volume", "says", "guest", "topic")):
+        return None
+
+    video = getattr(a, "preroll_video", "") or tts.get("video", "") or ""
+    if not video:
+        return None
+
+    pr = {
+        "video": video,
+        "start_s": float(getattr(a, "preroll_start", tts.get("start_s", 0)) or 0),
+        "dur_s": float(getattr(a, "preroll_dur", tts.get("dur_s", 3.0)) or 3.0),
+    }
+    voice = getattr(a, "preroll_voice", "") or tts.get("voice", "") or ""
+    if voice:
+        pr["voice"] = voice
+        pr["voice_volume"] = float(getattr(a, "preroll_volume", tts.get("volume", 1.0)) or 1.0)
+        pr["voice_ia"] = bool(getattr(a, "preroll_voice_ia", tts.get("voice_ia", True)))
+    guest = getattr(a, "preroll_guest", "") or tts.get("guest", "") or ""
+    topic = getattr(a, "preroll_topic", "") or tts.get("topic", "") or ""
+    if not topic and momento:
+        topic = momento.get("title", "") or ""
+    says = getattr(a, "preroll_says", "") or tts.get("says", "") or ""
+    if not says and guest and topic:
+        says = f"This is what {guest} talked about {topic}."
+    if says:
+        pr["says"] = says
+    if guest:
+        pr["guest"] = guest
+    if topic:
+        pr["topic"] = topic
+    return pr
 
 
 def montar_spec(c, a, momento: dict | None = None):
@@ -65,6 +145,16 @@ def montar_spec(c, a, momento: dict | None = None):
             "source": str(src), "offset_s": sources.offset(c, a.episode),
             "segments": [list(s) for s in segs], "cameras": cams, "hook": [h for h in a.hook.split("|") if h] or (m or {}).get("overlay", []),
             "title": a.title or (m or {}).get("title", ""), "tags": [], "triggers": triggers}
+    pr = _preroll_bloco(a, recipe, m)
+    if pr:
+        tts = recipe.get("tts_preroll") or {}
+        if bool(tts.get("enabled", False)) and not pr.get("voice") and pr.get("says"):
+            from . import tts_preroll as TP
+            voz_gerada = TP.gerar(c, a.episode, pr["says"], tts.get("voice"))
+            if voz_gerada:
+                pr["voice"] = str(voz_gerada)
+                pr["voice_ia"] = True
+        spec["preroll"] = pr
     if m and m.get("parts"):
         from factories.edit.timeline import Timeline
         spec["phases"] = RS.phases_for_parts(idx, words, m["parts"], recipe["cut_rules"], Timeline([tuple(s) for s in segs], recipe["speed"]).final_dur)
@@ -75,6 +165,16 @@ def montar_spec(c, a, momento: dict | None = None):
         spec["cta_question"] = cta
     cid = a.id or RD.next_clip_id(c)
     spec["id"], spec["nome"] = cid, a.name
+
+    # Preservar brolls do clip.json anterior ao re-renderizar um clipe existente via cmd_clip /
+    # swarm make. O montar_spec monta o spec do zero e não conhece os brolls já declarados no
+    # clip.json anterior; sem isso eles são descartados e não entram no filtro ffmpeg.
+    if a.id:
+        broll_antigos = _brolls_do_clip_existente(c, cid)
+        if broll_antigos:
+            spec["broll"] = broll_antigos
+            logevt.step("brolls preservados do clip anterior", cid=cid, qtd=len(broll_antigos))
+
     logevt.step("spec montado", episodio=a.episode, clip=cid, receita=a.recipe, trechos=len(segs),
                 source=spec.get("source", "") or None)
     if snap_report:

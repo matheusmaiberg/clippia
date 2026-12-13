@@ -13,7 +13,7 @@ import subprocess
 from pathlib import Path
 
 from . import people
-from .timeline import Timeline
+from .timeline import Timeline, word_in_segment
 
 PAUSE_S = 0.35
 SETUP_OPENERS = re.compile(r"^(?:so|and|then|well|like|i was|we kind of|yeah|um|uh)\b", re.I)
@@ -40,8 +40,9 @@ def played_words(words: list[dict], tl: Timeline) -> list[dict]:
     out = []
     for (a, b), off in zip(tl.segments, tl.offsets):
         for w in words:
-            if w["s"] >= a - 0.02 and w["s"] < b - 0.01 and w["e"] <= b + 0.1:
-                out.append({"w": w["w"].strip(), "s": (w["s"] - a + off) / tl.speed, "e": (min(w["e"], b) - a + off) / tl.speed})
+            if word_in_segment(w, a, b):
+                s = max(w["s"], a)                    # jitter antes do corte: conta a partir do início do trecho
+                out.append({"w": w["w"].strip(), "s": (s - a + off) / tl.speed, "e": (min(w["e"], b) - a + off) / tl.speed})
     return sorted(out, key=lambda x: x["s"])
 
 

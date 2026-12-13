@@ -20,7 +20,7 @@ from core.atomicio import read_json, write_json
 from .ports import FaceDetector
 
 SCHEMA = "track/1"
-ALGO = 3    # muda quando a conta das chaves muda (degrau no meio do frame, filtro de falso positivo): invalida track.json antigo
+ALGO = 4    # muda quando a conta das chaves muda (degrau no meio do frame, filtro de falso positivo, multirosto por bloco): invalida track.json antigo
 SAMPLE_W, SAMPLE_H = 640, 360
 DEFAULTS = {
     "enabled": False, "detector": "mediapipe-blaze-full", "alvo": "nariz", "amostra_fps": 0,
@@ -147,6 +147,18 @@ def choose_face(rows: list[list[dict]], min_score: float, salto_px: float) -> tu
     return out, (multi / len(rows) if rows else 0.0)
 
 
+def multi_flags(rows: list[list[dict]], min_score: float) -> np.ndarray:
+    """Por frame: há 2+ rostos comparáveis (a mesma regra de `choose_face`)? A decisão de multirosto é por BLOCO (plano), não por trecho:
+    um trecho com plano aberto (2 rostos) e plano fechado (1 rosto) não pode mandar o fechado para a câmera/`default_cx`."""
+    out = np.zeros(len(rows), dtype=bool)
+    for i, faces in enumerate(rows):
+        fs = [f for f in faces if f["score"] >= min_score]
+        if len(fs) >= 2:
+            big = max(f["w"] for f in fs)
+            out[i] = sum(1 for f in fs if f["w"] >= 0.6 * big) >= 2
+    return out
+
+
 def filter_false_positives(ts: np.ndarray, rows: list[list[dict]], cuts: list[float], min_score: float,
                            janela_px: float, min_run: int = 3) -> tuple[list[list[dict]], int]:
     """Tira caixas que não são rosto: largura fora de 0,5-2x a mediana do plano (trecho entre cortes) ou que não persistem
@@ -258,7 +270,8 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
         cnt["falso_positivo"] += fp
         if fp:
             avisos.append(f"tracking_falso_positivo: {fp} caixa(s) descartada(s) em {ts[0]:.2f}-{ts[-1]:.2f}s (largura fora do plano ou sem persistência)")
-        chosen, multi = choose_face(faces_seg, float(p["min_score"]), float(p["salto_frac"]) * src_w)
+        chosen, _ = choose_face(faces_seg, float(p["min_score"]), float(p["salto_frac"]) * src_w)
+        mflags = multi_flags(faces_seg, float(p["min_score"]))
         nx = np.array([f["nx"] if f else np.nan for f in chosen], dtype=float)
         jumps = [i for i in range(1, len(nx)) if not np.isnan(nx[i]) and not np.isnan(nx[i - 1])
                  and abs(nx[i] - nx[i - 1]) > float(p["salto_frac"]) * src_w]
@@ -266,6 +279,7 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
         for a, b in blocks_seg:
             bt, bx = ts[a:b], nx[a:b]
             det = float(np.mean(~np.isnan(bx)))
+            multi = float(np.mean(mflags[a:b])) if b > a else 0.0
             t_end = float(bt[-1]) + 1.0 / fps
             if det < 0.5 or (multi > 0.3 and p["multirosto"] == "camera"):
                 origem = "camera" if multi > 0.3 else "padrao"

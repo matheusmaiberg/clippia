@@ -21,11 +21,12 @@ from pathlib import Path
 
 from core import log as logevt, sources
 from core.atomicio import read_json, write_json, write_text
+from core.naming import output_stem
 from core.paths import Campaign
 from core.policy import FilePolicy
 from core.settings import load as settings
 
-from . import advanced, captions, cards as cards_mod, compliance, graph, post, recipe as recipe_mod, resolve, scorecard, sfx_bus, title_overlay
+from . import advanced, captions, cards as cards_mod, compliance, contact_sheet as contact_mod, graph, post, recipe as recipe_mod, resolve, scorecard, sfx_bus, title_overlay
 from .timeline import Timeline
 from factories.effects.core.conflicts import mesclar_achados
 
@@ -198,17 +199,17 @@ def resolve_pops(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c: C
 
 
 def check_asset(path: Path) -> str | None:
-    """Se o arquivo está na biblioteca, exige que o manifesto o libere (licença, IA, logo). Devolve aviso se estiver fora dela."""
-    from factories.assets import manifest as M
+    """Se o arquivo está na biblioteca, exige que o manifesto o libere (licença e IA). Devolve aviso se estiver fora dela."""
+    from factories.assets import api
     from core.paths import ASSETS_ROOT
     try:
         rel = path.resolve().relative_to(ASSETS_ROOT.resolve()).as_posix()
     except ValueError:
-        return f"{path.name} fora de content/assets/: sem checagem de licença/logo"
-    item = next((it for it in M.load(ASSETS_ROOT).values() if it.get("path") == rel), None)
+        return f"{path.name} fora de content/assets/: sem checagem de licença/IA"
+    item = next((it for it in api.manifest.load(ASSETS_ROOT).values() if it.get("path") == rel), None)
     if item is None:
         raise SystemExit(f"{rel} não está no manifesto (rode assets-scan e classifique)")
-    why = M.usable(item)
+    why = api.manifest.usable(item)
     if why:
         raise SystemExit(f"asset bloqueado {rel}: {'; '.join(why)}")
     return None
@@ -221,7 +222,7 @@ def resolve_photos(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c:
     if recipe.get("layout", {}).get("type") != "split":
         return [], warns
     if not imgs and recipe["layout"].get("auto_photos"):
-        from factories.assets import manifest as AM
+        from factories.assets import api
         from core.paths import ASSETS_ROOT
         from . import people
         if "split_auto" not in spec:                              # congela: biblioteca nova não muda clipe já feito
@@ -238,20 +239,20 @@ def resolve_photos(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c:
     min_hold = recipe["layout"]["min_hold_s"]
     lo, hi = min(a for a, _ in tl.segments), max(b for _, b in tl.segments)      # trechos podem estar fora de ordem (cold open)
     starts = []
-    from factories.assets import manifest as AM, meta as AMeta
+    from factories.assets import api
     from core.paths import ASSETS_ROOT
     used: set[str] = set()
     for k, im in enumerate(imgs):
         if "pick" in im:                              # escolha determinística pelos manifestos visuais (sem LLM)
             pk = im["pick"]
-            res = AMeta.find(ASSETS_ROOT, AM.load(ASSETS_ROOT), AMeta.terms(" ".join(pk["q"])), folder=pk.get("folder", ""),
+            res = api.meta.find(ASSETS_ROOT, api.manifest.load(ASSETS_ROOT), api.meta.terms(" ".join(pk["q"])), folder=pk.get("folder", ""),
                              exclude=used, limit=1)
             if not res or res[0][0] <= 0:
                 warns.append(f"split_images[{k}] pick {pk['q']}: nenhuma imagem liberada combina; ignorada")
                 continue
             _, rel, m = res[0]
-            foco = m["visual"]["foco"]
-            im = {**im, "file": str(ASSETS_ROOT / rel), "fit": "cover", "focus_x": foco["x"], "focus_y": foco["y"]}
+            focus = m["visual"]["focus"]
+            im = {**im, "file": str(ASSETS_ROOT / rel), "fit": "cover", "focus_x": focus["x"], "focus_y": focus["y"]}
             used.add(rel)
         f = recipe_mod.resolve_path(im["file"], c)
         w = check_asset(f)
@@ -284,6 +285,52 @@ def probe_video(path: Path) -> dict:
                          capture_output=True, text=True, check=True).stdout
     d = json.loads(out)
     return {"w": int(d["streams"][0]["width"]), "h": int(d["streams"][0]["height"]), "dur": float(d["format"]["duration"])}
+
+
+def probe_dur(path: Path) -> float:
+    """Duração (s) de qualquer mídia, vídeo ou só áudio (ffprobe)."""
+    return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                                capture_output=True, text=True, check=True).stdout.strip())
+
+
+def prepend_preroll(c: Campaign, spec: dict, recipe: dict, wm: Path | None, body: Path, out: Path, fonts: Path, rn: str,
+                    clip_dir: Path | None = None) -> None:
+    """Pré-roll = `[vídeo trimado + voz opcional + marca d'água] | corpo` por corte seco (concat), DEPOIS do render do corpo:
+    legenda, B-roll, riser, trilha e loudnorm do corpo continuam nos tempos de sempre. O áudio do vídeo do pré-roll é descartado."""
+    pr = spec["preroll"]
+    v = resolve_broll_file(pr["video"], c, clip_dir, spec.get("episode", ""))
+    d, st = float(pr["dur_s"]), float(pr.get("start_s", 0))
+    W, H, fps = recipe["canvas"]["w"], recipe["canvas"]["h"], recipe["canvas"]["fps"]
+    enc = recipe["encode"]
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(v)]
+    n = 1
+    if pr.get("voice"):
+        cmd += ["-i", pr["voice"]]; vi = n; n += 1
+    else:
+        vi = None
+    cmd += ["-i", str(body)]
+    bi = n; n += 1
+    fg = [f"[0:v]trim=start={st}:duration={d},setpts=PTS-STARTPTS,scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={fps},format=yuv420p[pv0]"]
+    last = "pv0"
+    if wm is not None:
+        wmc = recipe.get("watermark", {})
+        cmd += ["-i", str(wm)]
+        wi = n; n += 1
+        fg.append(f"[{wi}:v]scale={int(wmc['width'])}:-1,format=rgba[wm]")
+        fg.append(f"[pv0][wm]overlay=x='(main_w-overlay_w)/2':y='main_h-overlay_h-{int(wmc.get('margin_bottom', 0))}':format=auto[pv]")
+        last = "pv"
+    if vi is not None:
+        fg.append(f"[{vi}:a]aresample=48000,aformat=channel_layouts=stereo,volume={float(pr.get('voice_volume', 1.0))},apad,atrim=0:{d},afade=t=out:st={max(d - 0.15, 0):.3f}:d=0.15[pa]")
+    else:
+        fg.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{d}[pa]")
+    fg.append(f"[{bi}:a]aresample=48000,aformat=channel_layouts=stereo[ba]")
+    fg.append(f"[{last}][pa][{bi}:v][ba]concat=n=2:v=1:a=1[v][a]")
+    write_text(fonts / f"{rn}.preroll.filter.txt", (";" + chr(10)).join(fg))
+    cmd += ["-/filter_complex", f"{rn}.preroll.filter.txt", "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", enc["preset"], "-crf", str(enc["crf"]),
+            "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", enc["audio_bitrate"], "-movflags", "+faststart", str(out)]
+    rc = subprocess.call(cmd, cwd=str(fonts))
+    if rc != 0:
+        raise SystemExit(f"ffmpeg do pré-roll saiu com código {rc}")
 
 
 def auto_split_videos(spec: dict, recipe: dict) -> dict | None:
@@ -537,17 +584,17 @@ def make_interludes(c: Campaign, spec: dict, recipe: dict, wins: list[dict], tl:
 
 def credits_for(files: list[Path]) -> list[str]:
     """Linhas de crédito dos assets cuja licença exige atribuição (CC BY etc.); domínio público/CC0 não geram linha."""
-    from factories.assets import meta as AMeta
+    from factories.assets import api
     out, seen = [], set()
     for f in files:
-        m = AMeta.load(f)
+        m = api.meta.load(f)
         if m is None and f.parent.name == "recortes":                 # recorte herda a fonte da foto original
-            m = next((AMeta.load(o) for o in f.parent.parent.glob(f.stem + ".*") if o.suffix.lower() in (".jpg", ".png") and AMeta.load(o)), None)
-        src = (m or {}).get("fonte") or {}
-        lic = src.get("licenca", "")
+            m = next((api.meta.load(o) for o in f.parent.parent.glob(f.stem + ".*") if o.suffix.lower() in (".jpg", ".png") and api.meta.load(o)), None)
+        src = (m or {}).get("source") or {}
+        lic = src.get("license", "")
         if not lic or re.match(r"^(public domain|pd\b|pd-|cc0)", lic, re.I):
             continue
-        line = f"Photo: {src.get('autor') or 'unknown'} / {src.get('site', 'Wikimedia Commons')} / {lic} ({src.get('pagina', '')})"
+        line = f"Photo: {src.get('author') or 'unknown'} / {src.get('site', 'Wikimedia Commons')} / {lic} ({src.get('page', '')})"
         if line not in seen:
             seen.add(line); out.append(line)
     return out
@@ -565,6 +612,44 @@ def output_root(p: Path) -> Path:
     while p.name == meta and p.name != cortes:
         p = p.parent
     return p
+
+
+def promoted_paths(out_dir: Path, rname_full: str, version: str) -> tuple[Path, Path]:
+    """Caminhos promovidos na raiz do clipe: `<receita>-<v>.mp4` e `.md` (a versão entra uma única vez)."""
+    rn = output_stem(rname_full, version)
+    return out_dir / f"{rn}.mp4", out_dir / f"{rn}.md"
+
+
+def previous_version_in(out_dir: Path, rname_full: str, skip: str = "") -> str:
+    """Versão já promovida na raiz para a receita (letra ou vN), ignorando `skip`; "" se não há.
+
+    O regex parte do stem SEM versão: o nome promovido já traz a versão (`simple-plus-a.mp4`).
+    """
+    base = output_stem(rname_full, "")
+    for f in sorted(out_dir.glob(f"{base}-*.mp4")):
+        m = re.fullmatch(rf"{re.escape(base)}-(?:([a-z])|v(\d+))\.mp4", f.name)
+        if not m:
+            continue
+        v = m.group(1) or f"v{m.group(2)}"
+        if v != skip:
+            return v
+    return ""
+
+
+def demote_previous(out_dir: Path, rname_full: str, previous_version: str) -> None:
+    """Move o par MP4/.md de uma versão anterior de volta para `_fontes/<v>/` (se existir na raiz)."""
+    if not previous_version:
+        return
+    stem = output_stem(rname_full, previous_version)
+    old_vdir = version_dir(out_dir, previous_version)
+    old_vdir.mkdir(parents=True, exist_ok=True)
+    for ext in (".mp4", ".md"):
+        src = out_dir / f"{stem}{ext}"
+        if src.exists():
+            dst = old_vdir / src.name
+            if dst.exists():                           # já há uma cópia em _fontes/<v>/: não sobrescreve, guarda ao lado
+                dst = old_vdir / f"{src.stem}.anterior{src.suffix}"
+            src.replace(dst)
 
 
 def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, fonts: Path, rn: str) -> tuple[list[list[float]] | None, list[str]]:
@@ -622,6 +707,8 @@ def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | N
     if spec.get("broll"):
         if not recipe.get("broll", {}).get("enabled"):
             warns.append(f"receita {recipe.get('name')} não liga broll: {len(spec['broll'])} B-roll(s) do clip.json ignorados")
+            logevt.warn("brolls ignorados pela receita", codigo="broll_ignorado_receita",
+                        qtd=len(spec["broll"]), receita=recipe.get("name"))
         else:
             for b in spec["broll"]:
                 f = resolve_broll_file(b["file"], c, clip_dir, spec.get("episode", ""))
@@ -635,6 +722,9 @@ def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | N
                 s0, e0 = round(b["start"] * fps) / fps, min(round(b["end"] * fps) / fps, tl.final_dur)
                 broll.append({**b, "start": s0, "end": e0, "file": str(f), "src_start": float(b.get("src_start", 0))})
             broll.sort(key=lambda b: b["start"])
+            logevt.step("brolls resolvidos", codigo="broll_resolvidos", qtd=len(broll),
+                        intervalos=[f"{b['start']}-{b['end']}s" for b in broll],
+                        arquivos=[Path(b["file"]).name for b in broll])
             sw = recipe["broll"].get("swoosh")
             if sw:                                                    # swoosh na entrada de cada B-roll (o pico do som cai no fim do deslize)
                 f = recipe_mod.resolve_path(sw, c)
@@ -647,25 +737,46 @@ def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | N
                 if b["start"] < a["end"]:
                     raise SystemExit(f"B-rolls sobrepostos: {a['start']}-{a['end']} e {b['start']}-{b['end']}")
     music = None
-    if spec.get("music"):
-        if not recipe.get("music", {}).get("enabled"):
+    rm = recipe.get("music") or {}
+    spec_music = spec.get("music") or ({"file": rm["file"]} if rm.get("enabled") and rm.get("file") else None)   # trilha padrão da receita
+    if spec_music:
+        if not rm.get("enabled"):
             warns.append(f"receita {recipe.get('name')} não liga music: trilha do clip.json ignorada")
         else:
-            f = recipe_mod.resolve_path(spec["music"]["file"], c)
+            f = recipe_mod.resolve_path(spec_music["file"], c)
             if not f.exists():
                 raise SystemExit(f"trilha ausente: {f}")
-            music = {**recipe["music"], **spec["music"], "file": str(f)}
+            music = {**recipe["music"], **spec_music, "file": str(f)}
     return broll, music, warns
 
 
-def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = None, dry: bool = False, version: str = "", broll_md: Path | None = None) -> dict:
+def gerar_falas_txt(segments: list[list[float]], words: list[dict], dst: Path,
+                    inicio_margem: float = 0.02, fim_margem: float = 0.1) -> Path | None:
+    """Escreve `falas.txt` com o texto falado do clipe: um bloco por segmento (palavras cuja
+    janela [s, e] fica dentro do segmento com margem de 0.02s no início e 0.1s no fim),
+    blocos juntados com "\n". Retorna o caminho gravado ou None se não houver texto."""
+    blocos: list[str] = []
+    for start, end in segments:
+        s0 = float(start) - inicio_margem
+        e1 = float(end) + fim_margem
+        parte = " ".join(w["w"] for w in words if s0 <= w["s"] and w["e"] <= e1).strip()
+        if parte:
+            blocos.append(parte)
+    if not blocos:
+        return None
+    write_text(dst, "\n".join(blocos))
+    return dst
+
+
+def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = None, dry: bool = False, version: str = "", broll_md: Path | None = None,
+           contact_sheet: bool = False, contact_out: Path | None = None) -> dict:
     """Renderiza um clipe no layout novo.
     
     Novo layout (P2):
     - Pasta do clipe: `NNN Título/` (congelada no primeiro render)
     - Versão: `_fontes/<v>/` onde `<v>` = letra única por clipe (a, b, c...)
     - Arquivos em `_fontes/<v>/` com nomes fixos
-    - Promoção para raiz após render bem-sucedido: `<receita>.mp4`, `<receita>.md`, `post.md`
+    - Promoção para raiz após render bem-sucedido: `<receita>-<v>.mp4`, `<receita>-<v>.md`, `post.md`
     - `saida.json` registra: version, recipe, mp4_sha1, clip_json_sha1, promoted_at, previous_version
     """
     # Verificar se é layout novo ou legado
@@ -679,12 +790,12 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     
     rname_full = recipe_name or spec["recipe"]
     recipe = recipe_mod.load(rname_full, spec.get("overrides"))
+    if contact_sheet:                                                     # prova visual: nem análise nem filtro de loudnorm
+        recipe = {**recipe, "audio": {**recipe["audio"], "loudnorm": None}}
     from . import validar
     schema_erros, schema_avisos = validar.split(validar.validate_clip(spec) + validar.validate_recipe(recipe))
     if schema_erros:                                                      # contrato quebrado: falha aqui, com o caminho do campo, não no meio do ffmpeg
         raise SystemExit("contrato inválido (clip.json/receita): " + "; ".join(validar.fmt(f) for f in schema_erros))
-    from core.naming import output_stem                                    # porta: um único lugar decide nomes de saída
-
     rn = output_stem(rname_full, version)                                  # simple, simple-v1, interlude-v1...
     segs = [tuple(s) for s in spec["segments"]]
     for x, (a0, a1) in enumerate(segs):                      # mesmo tempo de origem tocado duas vezes tornaria triggers/fotos ambíguos
@@ -718,7 +829,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     pops, w2 = resolve_pops(spec, recipe, words, tl, c)
     warns += w2
     if recipe["pop"].get("enabled", True) and spec.get("auto_people", recipe["pop"].get("auto_people", False)):
-        from factories.assets import manifest as AM
+        from factories.assets import api
         from core.paths import ASSETS_ROOT
         from . import people
         if "people_pops" not in spec:                              # congela: biblioteca nova não muda clipe já feito
@@ -773,11 +884,13 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
                               "params": {k2: c_[k2] for k2 in ("kind", "eyebrow", "title", "from", "to") if k2 in c_}})
             cs = []
     ass_name = f"{rn}.ass"
-    fixes = (spec.get("visual_plan") or {}).get("caption_fixes", {}) if recipe.get("overlay") else {}
+    vpl = spec.get("visual_plan") or {}
+    fixes = vpl.get("caption_fixes", {}) if recipe.get("overlay") else {}
     words_cap = advanced.apply_caption_fixes(words, fixes)
     write_text(fonts / ass_name, captions.build_ass(words_cap, tl, recipe, spec.get("hook", []),
                                                    cards_mod.style_lines(recipe["captions"]["font"]) if cs else None,
-                                                   cards_mod.ass_events(cs, tl.speed, recipe["canvas"]["w"], ccfg["card_top"], ccfg["card_h"], cov) if cs else None))
+                                                   cards_mod.ass_events(cs, tl.speed, recipe["canvas"]["w"], ccfg["card_top"], ccfg["card_h"], cov) if cs else None,
+                                                   vpl.get("caption_cards") or []))
     ovl, ometa = None, {}
     eng = recipe.get("overlay", {}).get("engine")
     if eng == "hyperframes":
@@ -802,6 +915,11 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     warns += wx
     trk, wtrk = resolve_track(c, spec, recipe, tl, src, fonts, rn)
     warns += wtrk
+    blocos_sem_rosto = [re.search(r"\[tracking_(?:multirosto|sem_rosto)\] bloco ([\d.]+)-([\d.]+)s fica em cx=[\d.]+ \(padrão\)", w) for w in wtrk]
+    sem_rosto = sum(float(m[2]) - float(m[1]) for m in blocos_sem_rosto if m)
+    if sem_rosto > 1.5 and not (spec.get("overrides") or {}).get("tracking_sem_rosto_ok"):
+        raise SystemExit(f"[tracking_sem_rosto] {sem_rosto:.1f}s do corte sem rosto detectável e sem janela de câmera em cameras.json: o quadro 9:16 cai no centro (cx padrão). Rode o plano de câmeras (cameras.json da campanha) ou "
+                         f"tire o trecho do clipe; se for aceitável, marque \"overrides\": {{\"tracking_sem_rosto_ok\": true}} no clip.json. Avisos: {wtrk[:3]}")
     sfx = sfx + [b["sfx"] for b in broll if "sfx" in b]
     pr = probe_video(src)
     if "split" in recipe.get("name", "").lower() and pr["w"] < pr["h"]:
@@ -860,8 +978,16 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
         write_json(vdir / ("clip.json" if not version else f"clip-{version}.json"), spec, indent=1)
         write_json(vdir / f"{rn}.clip.json", spec, indent=1)                      # o conteúdo EXATO desta saída (versões de receitas diferentes não se sobrescrevem)
         write_json(vdir / f"{rn}.recipe.json", recipe, indent=1)
-    
+
+    # falas.txt — texto falado do clipe (um bloco por segmento, juntado com "\n")
+    # Novo layout: raiz do clipe (cortes/C##/falas.txt). Legado: _fontes/<v>/falas.txt.
+    falas_dst = (output_root(out_dir) if layout == "novo" else vdir) / "falas.txt"
+    falas_path = gerar_falas_txt(spec["segments"], words, falas_dst)
+    if falas_path:
+        logevt.step("falas.txt gravado", target=str(falas_path))
+
     enc, mp4 = recipe["encode"], (out_dir / f"{rn}.mp4").resolve()
+    body_mp4 = fonts / f"{rn}.corpo.mp4"
     ln = recipe.get("audio", {}).get("loudnorm")
     info = {"photos": [(round(p["start"], 2), round(p["end"], 2), Path(p["file"]).name) for p in photos], "recipe": rname_full, "mp4": str(mp4), "final_dur": tl.final_dur, "warnings": warns, "pops": len(pops),
             "videos": [(round(v["start"], 2), round(v["end"], 2), v["src_start"], v["src_end"]) for v in vclips],
@@ -869,6 +995,15 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     logevt.step("grafo pronto", receita=rname_full, dur_s=round(tl.final_dur, 2),
                 trechos=len(segs), videos=len(vclips), overlay=bool(ovl), seco=bool(dry))
     if dry:                                                                    # dry-run não mede nada (a análise decodifica áudio da fonte)
+        return info
+    if contact_sheet:
+        contact = contact_out or (vdir / "contact.jpg")
+        frames = contact_mod.generate(plan, fonts, contact, tl.final_dur, broll, recipe["canvas"]["fps"])
+        contact_mod.save_metadata(contact, spec, recipe, broll_md, frames)
+        if music:
+            warns.append("prova visual não confere música nem sincronia; confira o áudio no clip-review")
+        info.update(mp4=None, contact_sheet=str(contact), contact_frames=frames, cache=False)
+        logevt.artifact(contact)
         return info
     filter_name, measured = f"{rn}.filter.txt", None
     if ln:                                                                     # loudnorm de 2 passadas: mede só o áudio e re-monta o filtro com measured_* (linear)
@@ -890,11 +1025,14 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     cmd += ["-/filter_complex", filter_name,                                   # filtro por ARQUIVO (cwd=_fontes): a linha de comando do Windows estoura em ~32 mil caracteres
             "-map", "[v]", "-map", plan.audio_label, "-c:v", "libx264",
             "-preset", enc["preset"], "-crf", str(enc["crf"]), "-pix_fmt", "yuv420p", "-r", str(recipe["canvas"]["fps"]),
-            "-c:a", "aac", "-b:a", enc["audio_bitrate"], "-movflags", "+faststart", str(mp4)]
+            "-c:a", "aac", "-b:a", enc["audio_bitrate"], "-movflags", "+faststart", str(body_mp4 if spec.get("preroll") else mp4)]
     t0 = time.perf_counter()
     rc = subprocess.call(cmd, cwd=str(fonts))
     if rc != 0:
         raise SystemExit(f"ffmpeg saiu com código {rc}")
+    if spec.get("preroll"):
+        prepend_preroll(c, spec, recipe, wm, body_mp4, mp4, fonts, rn, output_root(out_dir))
+        info["final_dur"] = tl.final_dur + float(spec["preroll"]["dur_s"])
     logevt.artifact(mp4, wall_s=round(time.perf_counter() - t0, 1))
     if ln:                                                                     # confere o que saiu (o linear volta ao dinâmico se o pico não deixa fechar)
         vl = verify_loudness(mp4, ln)
@@ -910,34 +1048,18 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     clip_json_path = vdir / "clip.json"
     clip_json_sha1 = sha1_file(clip_json_path) if clip_json_path.exists() else ""
     
-    # Promoção para raiz (layout novo): move <receita>.mp4, <receita>.md, post.md para raiz do clipe
+    # Promoção para raiz (layout novo): move <receita>-<v>.mp4, <receita>-<v>.md, post.md para raiz do clipe
     if layout == "novo":
-        # Verificar se já existe versão anterior na raiz
-        previous_version = ""
-        for existing_mp4 in out_dir.glob("*.mp4"):
-            m = re.fullmatch(rf"{re.escape(rn)}-([a-z])\.mp4", existing_mp4.name)
-            if m:
-                previous_version = m.group(1)
-                # Mover versão anterior de volta para _fontes/<v>/
-                old_vdir = version_dir(out_dir, previous_version)
-                old_vdir.mkdir(parents=True, exist_ok=True)
-                # Mover MP4
-                existing_mp4.rename(old_vdir / existing_mp4.name)
-                # Mover .md se existir
-                existing_md = out_dir / f"{rn}-{previous_version}.md"
-                if existing_md.exists():
-                    existing_md.rename(old_vdir / existing_md.name)
-                # Mover post.md se existir (apenas se pertence a esta versão)
-                post_md = out_dir / "post.md"
-                # post.md é compartilhado, não movemos
-                break
-        
-        # Promover nova versão para raiz
-        promoted_mp4 = out_dir / f"{rn}-{version}.mp4"
-        shutil.move(str(mp4), str(promoted_mp4))
-        
+        # Rebaixa a versão anterior promovida para _fontes/<v>/ (a atual pode estar na raiz: não mexer nela)
+        previous_version = previous_version_in(out_dir, rname_full, skip=version)
+        demote_previous(out_dir, rname_full, previous_version)
+
+        # Promover nova versão para raiz (a versão já entra no stem: não concatenar de novo)
+        promoted_mp4, recipe_md = promoted_paths(out_dir, rname_full, version)
+        if mp4.resolve() != promoted_mp4.resolve():
+            shutil.move(str(mp4), str(promoted_mp4))
+
         # Gerar .md da receita
-        recipe_md = out_dir / f"{rn}-{version}.md"
         write_text(recipe_md, post.make_md(spec, recipe, rn, tl.final_dur, segs, [], policy=policy))
         
         # post.md (um por clipe, só cria se não existe)

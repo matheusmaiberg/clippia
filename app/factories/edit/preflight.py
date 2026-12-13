@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 
 from . import people
-from .timeline import Timeline
+from .timeline import Timeline, WORD_EDGE_EPS, clamp_src_to_segment, word_in_segment
 
 PRONOUNS = {"he", "him", "his", "she", "her", "hers"}      # só singular: "they/them" referem grupos
 PROFANITY = re.compile(r"\b(?:fuck\w*|shit\w*|bitch\w*|asshole|dick|pussy|nigg\w+)\b|\bBS\b", re.I)
@@ -42,20 +42,22 @@ def build_script(spec: dict, words: list[dict], tl: Timeline, names: dict[float,
     """Frases tocadas, na ordem de reprodução: [{t (s finais), speaker, text, words}]."""
     lines: list[dict] = []
     for a, b in tl.segments:
-        ws = [w for w in words if w["s"] >= a - 0.02 and w["s"] < b - 0.01 and w["e"] <= b + 0.1]
+        ws = [w for w in words if word_in_segment(w, a, b)]
         cur: list[dict] = []
         for w in ws:
             cur.append(w)
             if w["w"].strip()[-1:] in ".?!":
-                lines.append(_line(cur, spec, tl, names)); cur = []
+                lines.append(_line(cur, spec, tl, names, a)); cur = []
         if cur:
-            lines.append(_line(cur, spec, tl, names))
+            lines.append(_line(cur, spec, tl, names, a))
     return lines
 
 
-def _line(ws: list[dict], spec: dict, tl: Timeline, names: dict[float, str]) -> dict:
-    t = tl.to_final(ws[0]["s"]) or 0.0
-    return {"t": round(t, 1), "speaker": speaker_at(spec.get("cameras", []), ws[0]["s"], names),
+def _line(ws: list[dict], spec: dict, tl: Timeline, names: dict[float, str], seg_start: float | None = None) -> dict:
+    src = ws[0]["s"] if seg_start is None else clamp_src_to_segment(ws[0]["s"], seg_start)   # jitter antes do corte -> t = início do trecho
+    t = tl.to_final(src)
+    t = 0.0 if t is None else t
+    return {"t": round(t, 1), "speaker": speaker_at(spec.get("cameras", []), src, names),
             "text": " ".join(w["w"].strip() for w in ws), "words": ws}
 
 
@@ -95,7 +97,7 @@ def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], 
             distinct = explicit
         has_pron = [t for t in toks if t in PRONOUNS]
         if has_pron and (ln["t"] <= window_s or len(distinct) >= 2):
-            if not distinct and not pron_seen:
+            if not distinct and not pron_seen and not moment_referents:
                 out.append({"nivel": "ERRO", "codigo": "pronome_sem_referente", "t": ln["t"],
                             "msg": f"«{ln['text'][:70]}»: '{has_pron[0]}' sem nenhuma pessoa nomeada antes (fala nem texto de tela)"})
             elif len(distinct) >= 2:
@@ -233,13 +235,14 @@ def video_findings(vclips: list[dict], vsrc: dict, ly: dict) -> list[dict]:
     return out
 
 
-def hook_findings(ws_final: list[dict], screen_text: list[str], registry: dict[str, dict]) -> list[dict]:
+def hook_findings(ws_final: list[dict], screen_text: list[str], registry: dict[str, dict], policy=None) -> list[dict]:
     """Gancho dos 3 s iniciais (fala + texto de tela/cartão 1). Só AVISO: não há dado de views que justifique bloquear.
     gancho_fraco: nenhum traço (número, extremo, conflito, citação, pergunta, sujeito) ou abre com marcador de setup.
-    gancho_sem_sujeito: nem a fala nem a tela nomeiam de quem/do quê é o vídeo."""
+    gancho_sem_sujeito: nem a fala nem a tela nomeiam de quem/do quê é o vídeo.
+    `policy` (CampaignPolicy): os nomes de `falantes` contam como sujeito, igual ao scorecard/render."""
     from . import scorecard
     text = scorecard.hook_text(ws_final)
-    feats = scorecard.hook_features(text + " " + " ".join(screen_text[:2]), screen_text, registry)
+    feats = scorecard.hook_features(text + " " + " ".join(screen_text[:2]), screen_text, registry, policy=policy)
     out = []
     core = [f for f in feats if not f.startswith("sujeito")]
     if not core or scorecard.SETUP_OPENERS.match(text.strip()):
@@ -316,7 +319,7 @@ def played_words(words: list[dict], segs: list[tuple[float, float]]) -> set[int]
     got = set()
     for a, b in segs:
         for k, w in enumerate(words):
-            if w["s"] >= a - 0.02 and w["s"] < b - 0.01 and w["e"] <= b + 0.1:
+            if word_in_segment(w, a, b):
                 got.add(k)
     return got
 
@@ -367,6 +370,18 @@ def seam_findings(levels: list[dict], thr_db: float, segs: list[tuple[float, flo
     return out
 
 
+def _played_seconds(w: dict, segs: list[tuple[float, float]]) -> float:
+    """Tempo da palavra que realmente toca (interseção com os trechos), em segundos de origem."""
+    return sum(max(0.0, min(w["e"], b) - max(w["s"], a)) for a, b in segs)
+
+
+def _cut_at_seam(w: dict, a_end: float, b_start: float) -> bool:
+    """A palavra atravessa a borda que ela encosta além da tolerância: fim passa do corte ou começo vem antes dele."""
+    near_end = abs(w["e"] - a_end) < 0.25
+    near_start = abs(w["s"] - b_start) < 0.25
+    return (near_end and w["e"] > a_end + WORD_EDGE_EPS) or (near_start and w["s"] < b_start - WORD_EDGE_EPS)
+
+
 def structural_findings(script: list[dict], segs: list[tuple[float, float]], words: list[dict], final_dur: float) -> list[dict]:
     out = []
     seg_starts = [a for a, _ in segs[1:]]
@@ -376,7 +391,13 @@ def structural_findings(script: list[dict], segs: list[tuple[float, float]], wor
     seams = [(a, b) for (_, a), (b, _) in zip(segs, segs[1:]) if abs(a - b) >= 0.03]
     for (a_end, b_start) in seams:
         near = [w for w in words if abs(w["e"] - a_end) < 0.25 or abs(w["s"] - b_start) < 0.25]
-        weak = [w["w"].strip() for w in near if w.get("p", 1) < 0.6 or w["e"] - w["s"] < 0.06]
+        weak = []
+        for w in near:
+            played = _played_seconds(w, segs)
+            if played <= 0:                      # palavra inteiramente no trecho cortado: a emenda não a atravessa
+                continue
+            if _cut_at_seam(w, a_end, b_start) or played < 0.06:
+                weak.append(w["w"].strip())
         if weak:
             out.append({"nivel": "AVISO", "codigo": "corte_em_palavra_incerta", "t": 0.0, "msg": f"emenda perto de palavra duvidosa do Whisper: {weak[:3]}"})
     if len(seams) > 6 or (final_dur > 0 and len(seams) > final_dur / 4):
@@ -475,7 +496,7 @@ def _instrucao_ia(c_hint: str, slots: str, max_s: float = BROLL_MAX_S) -> str:
     return (f"INSTRUÇÃO PARA A IA: (1) slots sugeridos (pessoas citadas/eventos, fora do gancho e das emendas): {slots}. "
             f"(2) para cada slot que cobre uma lacuna: `clippia download-asset --campaign <c> --clip {c_hint} --url <link> --start <s> --dur <s do trecho> --note \"o que aparece\"` "
             f"(procure o vídeo pela consulta sugerida; o trecho usado na tela tem no máximo {max_s:g} s); "
-            "(3) leia a folha de quadros `_manifest/<arquivo>.frames.jpg` e preencha o sidecar (visual.tags, defaults.ia_gerado, visual.lido_por); "
+            "(3) leia a folha de quadros `_manifest/<arquivo>.frames.jpg` e preencha o item do manifesto do episódio (visual.tags, defaults.ai_generated, visual.read_by; campos em inglês); "
             f"(4) acrescente em `broll` do clip.json {{file, start, end (<= {max_s:g} s), src_start}} com `start`/`end` do slot; (5) rode `--preflight-only` de novo. Não renderize antes.")
 
 
@@ -520,24 +541,70 @@ def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str =
     return out
 
 
-def broll_sidecar(f: Path) -> Path:
-    """Sidecar do B-roll: `assets/<ep>/_manifest/<arquivo>.meta.json` quando o vídeo está em `assets/<ep>/broll/` (layout do `download-asset`);
-    `<pasta do vídeo>/_manifest/<arquivo>.meta.json` (padrão antigo); aceita o formato mais antigo ao lado do vídeo."""
+def broll_meta(f: Path) -> dict | None:
+    """Metadados do B-roll direto do manifesto do episódio (`episode-assets/2`), sem sidecar.
+
+    Procura o `manifesto.json` em `<pasta do vídeo>/<manifesto>/` (layout legado) e em
+    `<pasta do vídeo>/../<manifesto>/` quando o vídeo está em `broll/` (layout do `download-asset`).
+    Devolve o item normalizado cujo `file` bate com o nome do vídeo, ou None."""
+    import json
+    from core import asset_schema as AS
     from core.settings import load as settings
-    pasta = settings().naming.clipes["manifesto"]
-    novo = f.parent / pasta / f"{f.name}.meta.json"
-    cands = [novo]
+    man = settings().naming.clipes["manifesto"]
+    cands = [f.parent / man / "manifesto.json"]
     if f.parent.name == "broll":
-        cands.insert(0, f.parent.parent / pasta / f"{f.name}.meta.json")
-    cands.append(Path(str(f) + ".meta.json"))
-    return next((x for x in cands if x.exists()), novo)
+        cands.insert(0, f.parent.parent / man / "manifesto.json")
+    for mf in cands:
+        if not mf.is_file():
+            continue
+        try:
+            m = AS.normalize_episode_manifest(json.loads(mf.read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError):
+            continue
+        for it in m.get("items", {}).values():
+            if str(it.get("file") or "") == f.name:
+                return it
+    return None
+
+
+def preroll_findings(spec: dict, resolve, probe_dur, tts_max_s: float = 0.0) -> list[dict]:
+    """Pré-roll (`spec.preroll`): arquivos, duração do vídeo/voz, voz de IA. `resolve(nome) -> Path`; `probe_dur(Path) -> float`.
+    `tts_max_s` = exceção explícita da campanha (0 = proibido), sempre limitada a 5 s e somente neste pré-roll."""
+    pr = spec.get("preroll")
+    if not pr:
+        return []
+    out: list[dict] = []
+    d = float(pr["dur_s"])
+    try:
+        v = resolve(pr["video"])
+    except SystemExit as e:
+        return [{"nivel": "ERRO", "codigo": "preroll_ausente", "t": 0.0, "msg": f"pré-roll {pr['video']}: {e}"}]
+    if not v.exists():
+        return [{"nivel": "ERRO", "codigo": "preroll_ausente", "t": 0.0, "msg": f"vídeo do pré-roll não existe: {v}"}]
+    if float(pr.get("start_s", 0)) + d > probe_dur(v) + 0.05:
+        out.append({"nivel": "ERRO", "codigo": "preroll_curto", "t": 0.0, "msg": f"pré-roll pede {pr.get('start_s', 0)}+{d}s mas {v.name} tem {probe_dur(v):.1f}s"})
+    if pr.get("voice"):
+        vf = Path(pr["voice"])
+        if not vf.exists():
+            out.append({"nivel": "ERRO", "codigo": "preroll_ausente", "t": 0.0, "msg": f"voz do pré-roll não existe: {vf}"})
+        elif probe_dur(vf) > d + 0.05:
+            out.append({"nivel": "AVISO", "codigo": "preroll_voz_cortada", "t": 0.0, "msg": f"arquivo de voz ({probe_dur(vf):.1f}s) passa de dur_s ({d}s): o fim é cortado (confira se é só silêncio)"})
+        if pr.get("voice_ia", True):
+            limite = min(max(float(tts_max_s), 0.0), 5.0)
+            if limite <= 0:
+                out.append({"nivel": "ERRO", "codigo": "preroll_voz_ia", "t": 0.0, "msg": "voz do pré-roll é de IA/TTS (ou não declarada em voice_ia=false): a campanha não declara a exceção de TTS no REGRAS.md; só segue com --ignore-preflight por decisão explícita"})
+            elif d > limite:
+                out.append({"nivel": "ERRO", "codigo": "preroll_voz_ia", "t": 0.0, "msg": f"TTS do pré-roll tem {d:g}s; a exceção da campanha permite no máximo {limite:g}s (teto absoluto 5s)"})
+    if d > 5.0:
+        out.append({"nivel": "AVISO", "codigo": "preroll_longo", "t": 0.0, "msg": f"pré-roll de {d}s atrasa o gancho (campanha: hook <= 3,5 s)"})
+    return out
 
 
 def broll_source_findings(spec: dict, resolve) -> list[dict]:
-    """Fonte de cada B-roll (sidecar `video-meta/1` ao lado do arquivo; `resolve(nome) -> Path`). ERRO: arquivo ausente, IA.
-    AVISO: sem sidecar ou não revisado (ia_gerado nulo, lido_por vazio), nota de risco em `visual.sensivel`. Logo de terceiros no B-roll NÃO é mais checado
-    (decisão do usuário em 2026-12-07); `visual.logos` segue sendo só informativo no sidecar."""
-    import json
+    """Fonte de cada B-roll (metadados embutidos no manifesto do episódio; `resolve(nome) -> Path`). ERRO: arquivo ausente, IA.
+    AVISO: sem manifesto/não revisado (ai_generated nulo, read_by vazio), nota de risco em `visual.sensitive`.
+    Logo de terceiros no B-roll NÃO é checado (decisão do usuário em 2026-12-11)."""
+    from factories.assets import api
     out: list[dict] = []
     for b in spec.get("broll") or []:
         t = float(b.get("start", 0))
@@ -549,19 +616,18 @@ def broll_source_findings(spec: dict, resolve) -> list[dict]:
         if not f.exists():
             out.append({"nivel": "ERRO", "codigo": "broll_ausente", "t": t, "msg": f"arquivo de B-roll não existe: {f}"})
             continue
-        sc = broll_sidecar(f)
-        if not sc.exists():
-            out.append({"nivel": "AVISO", "codigo": "broll_sem_manifesto", "t": t, "msg": f"B-roll {f.name} sem sidecar .meta.json (use `clippia download-asset`)"})
+        m = broll_meta(f)
+        if not m:
+            out.append({"nivel": "AVISO", "codigo": "broll_sem_manifesto", "t": t, "msg": f"B-roll {f.name} sem metadados no manifesto do episódio (use `clippia download-asset`)"})
             continue
-        m = json.loads(sc.read_text(encoding="utf-8-sig"))
         v, df = m.get("visual") or {}, m.get("defaults") or {}
-        if df.get("ia_gerado") is True:
+        if df.get("ai_generated") is True:
             out.append({"nivel": "ERRO", "codigo": "broll_ia", "t": t, "msg": f"B-roll {f.name} marcado como gerado por IA: proibido na campanha"})
-        if df.get("ia_gerado") is None or not v.get("lido_por"):
+        if df.get("ai_generated") is None or not v.get("read_by"):
             out.append({"nivel": "AVISO", "codigo": "broll_nao_revisado", "t": t,
-                        "msg": f"B-roll {f.name} não revisado: leia _manifest/{f.name}.frames.jpg e preencha defaults.ia_gerado e visual.lido_por"})
-        if v.get("sensivel"):
-            out.append({"nivel": "AVISO", "codigo": "broll_sensivel", "t": t, "msg": f"B-roll {f.name}: {v['sensivel']}"})
+                        "msg": f"B-roll {f.name} não revisado: leia _manifest/{f.name}.frames.jpg e preencha defaults.ai_generated e visual.read_by no manifesto"})
+        if v.get("sensitive"):
+            out.append({"nivel": "AVISO", "codigo": "broll_sensivel", "t": t, "msg": f"B-roll {f.name}: {v['sensitive']}"})
     return out
 
 

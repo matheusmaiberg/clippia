@@ -367,8 +367,9 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
     for k, b in enumerate(broll):
         input_index = b0 + k
         if broll_effect is not None:
-            s = b["start"] * speed          # domínio final (pós-speed)
-            e = b["end"] * speed            # domínio final (pós-speed)
+            b_speed = float(b.get("speed", speed))
+            s = b["start"] * b_speed          # domínio final (pós-speed)
+            e = b["end"] * b_speed            # domínio final (pós-speed)
             T = float(br.get("in_s", 0.0)) * speed
             curve = int(br.get("in_curve", 2))
             sigma = float(br.get("blur_sigma", 0.0))
@@ -382,6 +383,8 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
                 "start": s,
                 "end": e,
             }
+            if "speed" in b:
+                params["speed"] = b_speed
             if T > 0:
                 params["in_s"] = T
                 params["in_curve"] = curve
@@ -422,12 +425,13 @@ def _broll_inline(recipe: dict, tl: Timeline, b: dict, input_index: int, W: int,
     """Cadeia inline do B-roll (fallback quando o efeito Registry não está disponível).
     Retorna DUAS linhas de filtro (preparo `[brK]` e overlay `[boK]`; o chamador junta com `;`) e a entrada -i, sem tocar na lista global de inputs.
     """
-    s, e = b["start"] * speed, b["end"] * speed
+    b_speed = float(b.get("speed", speed))
+    s, e = b["start"] * b_speed, b["end"] * b_speed
     bi = [["-ss", f"{b['src_start']:.3f}", "-t", f"{e - s + 0.3:.3f}", "-i", b["file"]]]
     T = float(br.get("in_s", 0.0)) * speed
     curve = int(br.get("in_curve", 2))
     sigma, settle, ain = float(br.get("blur_sigma", 0)), float(br.get("settle_scale", 1.0)), float(br.get("alpha_in_s", 0)) * speed
-    chain = f"[{input_index}:v]trim=duration={e - s:.4f},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1,fps={fps_out / speed:.6f},setpts=PTS-STARTPTS+{s:.4f}/TB"
+    chain = f"[{input_index}:v]trim=duration={e - s:.4f},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1,fps={fps_out / b_speed:.6f},setpts=PTS-STARTPTS/{b_speed:g}+{s:.4f}/TB"
     if settle > 1.0:
         Z = float(br.get("settle_s", 0.4)) * speed
         chain += f",scale=w='trunc({W}*(1+{settle - 1:.4f}*pow(1-clip((t-{s:.4f})/{Z:.4f},0,1),3))/2)*2':h=-2:eval=frame:flags=bicubic,crop={W}:{H}"
@@ -549,6 +553,45 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
                 fg.append(f"{audio}{ef_out.filters[0]}[aedge]")
                 audio = "[aedge]"
 
+    # --- audio.voice.process (slot A15, domínio pre) ---
+    # Voice Processing: HPF, EQ low/presence boost, Compressor
+    voice_proc = recipe.get("voice_process") or {}
+    if voice_proc.get("enabled", False):
+        vp = get_registry().get("audio.voice.process@1")
+        if vp:
+            vp_params = {
+                "highpass_hz": voice_proc.get("highpass_hz", 80),
+                "low_boost_hz": voice_proc.get("low_boost_hz", 120),
+                "low_boost_db": voice_proc.get("low_boost_db", 3),
+                "presence_boost_hz": voice_proc.get("presence_boost_hz", 4000),
+                "presence_boost_db": voice_proc.get("presence_boost_db", 2),
+                "compressor_ratio": voice_proc.get("compressor_ratio", 3),
+                "compressor_threshold_db": voice_proc.get("compressor_threshold_db", -18),
+                "compressor_attack_ms": voice_proc.get("compressor_attack_ms", 10),
+                "compressor_release_ms": voice_proc.get("compressor_release_ms", 100),
+                "compressor_makeup_db": voice_proc.get("compressor_makeup_db", 0),
+            }
+            vp_ctx = _efx_ctx(recipe, tl, "A15", "pre", {
+                "highpass_hz": "g",
+                "low_boost_hz": "g",
+                "low_boost_db": ".2f",
+                "presence_boost_hz": "g",
+                "presence_boost_db": ".2f",
+                "compressor_ratio": ".2f",
+                "compressor_threshold_db": ".2f",
+                "compressor_attack_ms": ".2f",
+                "compressor_release_ms": ".2f",
+                "compressor_makeup_db": ".2f",
+            }, assets)
+            vp_out = vp.build(vp_params, vp_ctx)
+            if vp_out.findings:
+                for f in vp_out.findings:
+                    if f.get("nivel") == "ERRO":
+                        raise SystemExit(f"voice.process effect build failed: {f.get('msg')}")
+            if vp_out.filters:
+                fg.append(f"{audio}{vp_out.filters[0]}[avoice]")
+                audio = "[avoice]"
+
     for sk, s in enumerate(sfx):
         ms = int(float(s["at_s"]) * 1000)
         inputs.append(["-i", s["file"]])
@@ -628,6 +671,11 @@ def _audio_tail(recipe: dict, tl: Timeline, audio: str, idx: int, sfx: list[dict
                     audio = f"[amx{idx}]"
                     inputs += bed_out.inputs
                     idx += 1
+
+    ea = float((recipe.get("end_fade") or {}).get("audio_s", 0) or 0)
+    if ea > 0:                                              # sai junto com o fade para o preto
+        fg.append(f"{audio}afade=t=out:st={max(tl.final_dur - ea, 0):.3f}:d={ea:.3f}[aend]")
+        audio = "[aend]"
 
     ln = recipe["audio"].get("loudnorm")
     if ln:                                                  # volume de entrega: o loudnorm sobe o áudio para o alvo e limita o pico; aresample porque ele sai a 192 kHz
@@ -715,12 +763,79 @@ def audio_plan(recipe: dict, tl: Timeline, src: Path, sfx: list[dict], music: di
     return Plan(";\n".join(fg + lines), inputs + extra, audio, findings)
 
 
+def _color_grade_filter(recipe: dict, tl: Timeline, assets: AssetView | None) -> str | None:
+    """Cadeia FFmpeg do efeito video.color.grade@1 (slot V5) a partir de `recipe.color_grade`; None se desligado."""
+    cfg = recipe.get("color_grade") or {}
+    if not cfg.get("enabled", False):
+        return None
+    cg = get_registry().get("video.color.grade@1")
+    if not cg:
+        return None
+    chaves = ("contrast", "highlights", "shadows", "whites", "blacks", "temperature", "tint", "saturation",
+              "vibrance", "sharpen", "vignette_intensity", "vignette_softness")
+    params = {k: cfg.get(k, 0) for k in chaves}
+    params["lut_file"] = cfg.get("lut_file", "")
+    out = cg.build(params, _efx_ctx(recipe, tl, "V15", "pre", {k: ".2f" for k in chaves}, assets))
+    for f in out.findings or []:
+        if f.get("nivel") == "ERRO":
+            raise SystemExit(f"color.grade effect build failed: {f.get('msg')}")
+    return out.filters[0] if out.filters else None
+
+
+def _mask_box(recipe: dict) -> tuple[int, int]:
+    """(largura, altura) da janela 4:5: `framing.mask.width` (padrão = canvas inteiro), altura = largura*5/4."""
+    cfg = (recipe.get("framing") or {}).get("mask") or {}
+    w = int(cfg.get("width", recipe["canvas"]["w"])) // 2 * 2
+    return w, int(w * 5 / 4) // 2 * 2
+
+
+def _mask_frame_lines(recipe: dict, tl: Timeline, assets: AssetView | None) -> list[str] | None:
+    """Linhas do efeito video.mask.rounded@1 ([mv] -> [bg]) a partir de `recipe.framing.mask`; None se desligado."""
+    cfg = (recipe.get("framing") or {}).get("mask") or {}
+    if not cfg.get("enabled", False):
+        return None
+    ef = get_registry().get("video.mask.rounded@1")
+    if not ef:
+        raise SystemExit("efeito video.mask.rounded@1 ausente da biblioteca (framing.mask.enabled=true)")
+    ao = cfg.get("animate_open") or {}
+    box_w, box_h = _mask_box(recipe)
+    params = {"target_width": box_w, "target_height": box_h,
+              "corner_radius": int(cfg.get("corner_radius", 42)),
+              "enabled_open": bool(ao.get("enabled", False)),
+              "anim_duration": float(ao.get("duration_s", 0.5))}
+    params["start_height"] = int(ao.get("start_height", round(box_w * 9 / 16 / 2) * 2))   # 16:9 da largura da janela
+    out = ef.build(params, _efx_ctx(recipe, tl, "V10", "pre", {}, assets))
+    for f in out.findings or []:
+        if f.get("nivel") == "ERRO":
+            raise SystemExit(f"mask.rounded effect build failed: {f.get('msg')}")
+    return list(out.filters)
+
+
+def _framed_window(recipe: dict, tl: Timeline, cx: str, sw: int, sh: int, zoom_factor_expr: str,
+                   grade: str | None, frame: list[str]) -> list[str]:
+    """Hospedeiro da moldura 4:5: zoom + recorte da janela + cor -> [mv]; o efeito de máscara leva [mv] a [bg].
+    O recorte vem ANTES de qualquer custo por pixel e a escala parte da altura da janela (não do canvas 9:16)."""
+    box_w, box_h = _mask_box(recipe)
+    zm = recipe.get("zoom") or {}
+    if zm.get("mode") == "ken-burns":                  # zoom contínuo 100% -> `to` ao longo do clipe inteiro
+        to = float(zm.get("to", 1 + float(zm.get("amount", 0.08))))
+        zoom_factor_expr = f"(1+{to - 1:.4f}*min(t/{max(tl.pre_dur, 0.1):.3f},1))"
+    sc_w = f"trunc({box_h}*{sw}/{sh}*{zoom_factor_expr}/2)*2"
+    sc_h = f"trunc({box_h}*{zoom_factor_expr}/2)*2"
+    crop_x = f"clip(({cx})*iw/{sw}-{box_w // 2},0,iw-{box_w})"
+    chain = f"[cv]scale=w='{sc_w}':h='{sc_h}':eval=frame,crop={box_w}:{box_h}:x='{crop_x}':y='(ih-{box_h})/2',setsar=1"
+    if grade:
+        chain += "," + grade
+    return [chain + ",format=yuv420p[mv]"] + frame
+
+
 def _pipe_layout(recipe: dict, tl: Timeline, cx: str, cy: str,
                  sw: int, sh: int, W: int, H: int,
                  photos: list[dict] | None, vclips: list[dict] | None,
-                 watermark: Path | None) -> tuple[list[str], list[list[str]]]:
+                 watermark: Path | None, grade: str | None = None,
+                 frame: list[str] | None = None) -> tuple[list[str], list[list[str]]]:
     """Slots V10 (layout) — replica do graph.py original para GG2.
-    Retorna (fg_additions, photo_inputs)."""
+    Retorna (fg_additions, photo_inputs). `grade`/`frame`: só no layout com moldura 4:5 (efeitos de cor e de máscara)."""
     layout = recipe.get("layout", {"type": "standard"})["type"]
     if layout not in ("standard", "split", "split-video", "split-cards", "split-stage"):
         raise SystemExit(f"layout desconhecido: {layout}")
@@ -744,12 +859,18 @@ def _pipe_layout(recipe: dict, tl: Timeline, cx: str, cy: str,
         # Standard layout: replicar template antigo byte-a-byte para GG2
         cv = recipe["canvas"]
         zoom_factor_expr = _get_zoom_factor_expr(recipe, tl)
-        fg.append(
-            f"[cv]scale=w='trunc({cv['h']}*{sw}/{sh}*{zoom_factor_expr}/2)*2':"
-            f"h='trunc({cv['h']}*{zoom_factor_expr}/2)*2':eval=frame,"
-            f"crop={W}:{H}:x='clip(({cx})*iw/{sw}-{W // 2},0,iw-{W})':y='(ih-{H})/2',setsar=1[bg]"
-        )
-        photo_inputs = []
+
+        if frame:
+            fg += _framed_window(recipe, tl, cx, sw, sh, zoom_factor_expr, grade, frame)
+            photo_inputs = []
+        else:
+            # Original standard layout (9:16 full)
+            fg.append(
+                f"[cv]scale=w='trunc({cv['h']}*{sw}/{sh}*{zoom_factor_expr}/2)*2':"
+                f"h='trunc({cv['h']}*{zoom_factor_expr}/2)*2':eval=frame,"
+                f"crop={W}:{H}:x='clip(({cx})*iw/{sw}-{W // 2},0,iw-{W})':y='(ih-{H})/2',setsar=1[bg]"
+            )
+            photo_inputs = []
     return fg, photo_inputs
 
 
@@ -789,11 +910,20 @@ def _pipe_video_slots(fg: list[str], inputs: list[list[str]], last: str, idx: in
                       recipe: dict, tl: Timeline, cx: str, cy: str, sw: int, sh: int,
                       W: int, H: int, photos: list[dict] | None, vclips: list[dict] | None,
                       watermark: Path | None, overlay: Path | None, broll: list[dict] | None,
-                      pops: list[dict], speed: float, ass_name: str) -> tuple[list[str], list[list[str]], str, int]:
+                      pops: list[dict], speed: float, ass_name: str,
+                      assets: AssetView | None = None) -> tuple[list[str], list[list[str]], str, int]:
     """Slots V10→V80 — replica do graph.py original para GG2."""
     # V10 layout
-    lay_fg, photo_inputs = _pipe_layout(recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark)
+    grade = _color_grade_filter(recipe, tl, assets)
+    frame = _mask_frame_lines(recipe, tl, assets)
+    lay_fg, photo_inputs = _pipe_layout(recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, grade, frame)
     fg += lay_fg
+
+    # V5 color_grade: com moldura 4:5 a cor já entrou DENTRO da janela (vinheta nas bordas do quadro, não do canvas)
+    if grade and not frame:
+        fg.append(f"[{last}]{grade}[v5]")
+        last = "v5"
+
     # V20 broll
     broll = broll or []
     br_fg, br_inputs, last = _pipe_broll(recipe, tl, broll, len(tl.segments), watermark, len(photo_inputs), last)
@@ -806,7 +936,8 @@ def _pipe_video_slots(fg: list[str], inputs: list[list[str]], last: str, idx: in
         inputs.append(["-i", str(watermark)])
         wmc = recipe.get("watermark", {})
         if wmc.get("position") == "bottom-center":
-            fg.append(f"[{idx}:v]scale={int(wmc['width'])}:-1,format=rgba[wm]")
+            op = float(wmc.get("opacity", 1.0))
+            fg.append(f"[{idx}:v]scale={int(wmc['width'])}:-1,format=rgba" + (f",colorchannelmixer=aa={op:.2f}" if op < 1 else "") + "[wm]")
             fg.append(f"[{last}][wm]overlay=x='(main_w-overlay_w)/2':y='main_h-overlay_h-{int(wmc.get('margin_bottom', 0))}':format=auto[o1]")
         else:
             fg.append(f"[{idx}:v]scale={W}:{H},format=rgba[wm]")
@@ -835,6 +966,11 @@ def _pipe_video_slots(fg: list[str], inputs: list[list[str]], last: str, idx: in
         fg.append(f"color=c=white@0.95:s={W}x{pb['height']}:d={tl.pre_dur:.3f},format=rgba[bar]")
         fg.append(f"[{last}][bar]overlay=x='-w+w*t/{tl.pre_dur:.3f}':y={pb['y']}:format=auto[o2]")
         last = "o2"
+    # fade para o preto no fim do clipe (recipe.end_fade.video_s)
+    ef = float((recipe.get("end_fade") or {}).get("video_s", 0) or 0)
+    if ef > 0:
+        fg.append(f"[{last}]fade=t=out:st={max(tl.pre_dur - ef, 0):.3f}:d={ef:.3f}[vfade]")
+        last = "vfade"
     # V70 ASS + V80 speed
     if speed != 1.0:
         fg.append(f"[{last}]ass={ass_name}[vo]")
@@ -863,7 +999,7 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
         L = s1 - s0; inputs.append(["-ss", f"{s0:.3f}", "-t", f"{L:.3f}", "-i", str(src)])
         fg.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}]"); fg.append(_seg_audio_line(i, L, au))
     fg.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[cv][ca]")
-    fg, inputs, last, idx = _pipe_video_slots(fg, inputs, last, idx, recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, overlay, broll, pops, speed, ass_name)
+    fg, inputs, last, idx = _pipe_video_slots(fg, inputs, last, idx, recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, overlay, broll, pops, speed, ass_name, assets=assets or AssetView())
     audio = "[cas]" if speed != 1.0 else "[ca]"
     tail, tail_inputs, audio, idx, _ = _audio_tail(recipe, tl, audio, idx, sfx, music, measured=loudnorm_measured,
                                                    assets=assets or AssetView(), findings_out=findings)

@@ -11,7 +11,7 @@ import numpy as np
 
 from core.paths import ASSETS_ROOT
 from core.settings import PROJECT_ROOT, load as settings
-from factories.assets import manifest as assets_manifest
+from factories.assets import api
 
 SR = 48000
 LEAD_S = 0.03
@@ -48,7 +48,7 @@ def synth_library(dest: Path) -> dict[str, Path]:
                                capture_output=True, text=True)
             if r.returncode != 0:
                 raise RuntimeError(f"síntese de {name} falhou: {r.stderr[-200:]}")
-            (dest / f"{name}.meta.json").write_text(json.dumps({"licenca": "propria", "ia_gerado": False, "fonte": f"ffmpeg lavfi: {expr}"}, indent=1), encoding="utf-8")
+            (dest / f"{name}.meta.json").write_text(json.dumps({"license": "own", "ai_generated": False, "source": f"ffmpeg lavfi: {expr}"}, indent=1), encoding="utf-8")
         out[name] = f
     return out
 
@@ -63,7 +63,7 @@ def resolve_sounds_from_manifest(sound_ids: list[str], *, cache_dir: Path | None
     A identidade é o id completo: `synth:zz` e `asset:zz` são sons distintos, mesmo com o mesmo sufixo."""
     out = {}
     findings: list[dict] = []
-    itens = assets_manifest.load(ASSETS_ROOT)
+    itens = api.manifest.load(ASSETS_ROOT)
 
     # Cache local para sons sintetizados (evita re-síntese). Nunca dentro de ASSETS_ROOT: o diretório só nasce no ramo que sintetiza.
     synth_cache = cache_dir or _default_synth_cache()
@@ -73,7 +73,7 @@ def resolve_sounds_from_manifest(sound_ids: list[str], *, cache_dir: Path | None
         # Procurar no manifesto
         found = None
         for item in itens.values():
-            if item.get("tipo") == "sons" and (item.get("nome") == f"{name}.wav" or item.get("fonte", "").endswith(f":{name}") or item.get("fonte") == f"synth:{name}"):
+            if api.schema.type_of(item) == "sfx" and (item.get("name") == f"{name}.wav" or str(item.get("source", "")).endswith(f":{name}") or item.get("source") == f"synth:{name}"):
                 found = item
                 break
         
@@ -87,8 +87,8 @@ def resolve_sounds_from_manifest(sound_ids: list[str], *, cache_dir: Path | None
                     continue
             
             # Se é som sintetizado (fonte synth:), sintetizar no cache
-            if found.get("fonte", "").startswith("synth:"):
-                synth_name = found["fonte"].split(":", 1)[1]
+            if str(found.get("source", "")).startswith("synth:"):
+                synth_name = str(found["source"]).split(":", 1)[1]
                 if synth_name in LIB:
                     f = synth_cache / f"{synth_name}.wav"
                     if not f.exists():

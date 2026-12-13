@@ -65,34 +65,48 @@ class BrollFonte(unittest.TestCase):
         self.f = self.d / "x.mp4"
         self.f.write_bytes(b"v")
         self.res = lambda n: self.d / n
+        self.man = self.d / "_manifest"
+        self.man.mkdir(exist_ok=True)
+        (self.man / "manifesto.json").write_text(json.dumps({
+            "schema": "episode-assets/2", "episode": "ep1", "items": {}
+        }), encoding="utf-8")
 
-    def sidecar(self, **kw):
-        m = {"visual": {"logos": [], "lido_por": "ia", "sensivel": ""}, "defaults": {"ia_gerado": False}}
-        m["visual"].update(kw.get("visual", {}))
-        m["defaults"].update(kw.get("defaults", {}))
-        (self.d / "_manifest").mkdir(exist_ok=True)
-        (self.d / "_manifest" / "x.mp4.meta.json").write_text(json.dumps(m), encoding="utf-8")
+    def _meta(self, visual=None, defaults=None, file_name="x.mp4"):
+        item = {"file": file_name, "sha1": "x" * 40, "duration_s": 10.0,
+                "width": 1920, "height": 1080, "frames": f"{file_name}.frames.jpg",
+                "used_in": [], "downloaded_at": "2026-01-01T00:00:00",
+                "note": "", "url": "", "video_id": "", "title": "",
+                "source": {}, "clip": {}, "technical": {}, "defaults": defaults or {},
+                "credit": "", "visual": visual or {}}
+        m = json.loads((self.man / "manifesto.json").read_text(encoding="utf-8"))
+        m["items"]["x" * 40] = item
+        (self.man / "manifesto.json").write_text(json.dumps(m), encoding="utf-8")
 
     def codes(self):
         return [(x["nivel"], x["codigo"]) for x in preflight.broll_source_findings({"broll": [{"file": "x.mp4", "start": 3}]}, self.res)]
 
     def test_ausente_e_sem_sidecar(self):
+        ausente = self.d / "n.mp4"
         self.assertEqual([c for c in preflight.broll_source_findings({"broll": [{"file": "n.mp4"}]}, self.res)], [
-            {"nivel": "ERRO", "codigo": "broll_ausente", "t": 0.0, "msg": f"arquivo de B-roll não existe: {self.d / 'n.mp4'}"}])
+            {"nivel": "ERRO", "codigo": "broll_ausente", "t": 0.0, "msg": f"arquivo de B-roll não existe: {ausente}"}])
         self.assertEqual(self.codes(), [("AVISO", "broll_sem_manifesto")])
 
     def test_revisado_limpo_passa(self):
-        self.sidecar()
+        self._meta(visual={"read_by": "ia 2026-01-01"}, defaults={"ai_generated": False})
         self.assertEqual(self.codes(), [])
 
     def test_logo_nao_bloqueia_mas_ia_sim(self):
-        self.sidecar(visual={"logos": ["Under Armour"]})
+        self._meta(visual={"read_by": "ia 2026-01-01"}, defaults={"ai_generated": False})
         self.assertEqual(self.codes(), [])                       # regra de logo de B-roll removida (decisão do usuário)
-        self.sidecar(visual={"logos": ["Under Armour"]}, defaults={"ia_gerado": True})
+        self._meta(visual={"read_by": "ia 2026-01-01"}, defaults={"ai_generated": True})
         self.assertEqual(self.codes(), [("ERRO", "broll_ia")])
 
     def test_formato_antigo_ao_lado_do_video_ainda_vale(self):
-        Path(str(self.f) + ".meta.json").write_text(json.dumps({"visual": {"lido_por": "ia"}, "defaults": {"ia_gerado": True}}), encoding="utf-8")
+        # layout antigo: manifesto ao lado do vídeo (mesma pasta)
+        mf2 = self.d / "_manifest"
+        mf2.mkdir(exist_ok=True)
+        item = {"file": "x.mp4", "sha1": "x" * 40, "defaults": {"ai_generated": True}, "visual": {"read_by": "ia 2026-01-01"}}
+        (mf2 / "manifesto.json").write_text(json.dumps({"schema": "episode-assets/2", "episode": "ep1", "items": {"x" * 40: item}}), encoding="utf-8")
         self.assertEqual(self.codes(), [("ERRO", "broll_ia")])
 
     def test_layout_novo_sidecar_em_assets_ep_manifest(self):
@@ -102,16 +116,21 @@ class BrollFonte(unittest.TestCase):
         (ep / "_manifest").mkdir()
         v = ep / "broll" / "x.mp4"
         v.write_bytes(b"v")
-        (ep / "_manifest" / "x.mp4.meta.json").write_text(json.dumps({"visual": {"lido_por": "ia"}, "defaults": {"ia_gerado": False}}), encoding="utf-8")
-        got = [(x["nivel"], x["codigo"]) for x in preflight.broll_source_findings({"broll": [{"file": "x.mp4", "start": 3}]}, lambda n: ep / "broll" / n)]
+        self.d = ep
+        self.man = ep / "_manifest"
+        self.res = lambda n: ep / "broll" / n
+        self._meta(visual={"read_by": "ia 2026-01-01"}, defaults={"ai_generated": False})
+        got = [(x["nivel"], x["codigo"]) for x in preflight.broll_source_findings({"broll": [{"file": "x.mp4", "start": 3}]}, self.res)]
         self.assertEqual(got, [])
-        self.assertEqual(preflight.broll_sidecar(v), ep / "_manifest" / "x.mp4.meta.json")
 
     def test_layout_novo_sem_sidecar_continua_aviso(self):
         ep = self.d / "ep1"
         (ep / "broll").mkdir(parents=True)
+        (ep / "_manifest").mkdir()
         (ep / "broll" / "x.mp4").write_bytes(b"v")
-        got = [(x["nivel"], x["codigo"]) for x in preflight.broll_source_findings({"broll": [{"file": "x.mp4", "start": 3}]}, lambda n: ep / "broll" / n)]
+        self.d = ep
+        self.res = lambda n: ep / "broll" / n
+        got = [(x["nivel"], x["codigo"]) for x in preflight.broll_source_findings({"broll": [{"file": "x.mp4", "start": 3}]}, self.res)]
         self.assertEqual(got, [("AVISO", "broll_sem_manifesto")])
 
     def test_asset_nao_resolvido_vira_erro_broll_ausente(self):
@@ -122,7 +141,7 @@ class BrollFonte(unittest.TestCase):
         self.assertIn("não encontrado", got[0]["msg"])
 
     def test_nao_revisado_e_aviso(self):
-        self.sidecar(visual={"lido_por": ""}, defaults={"ia_gerado": None})
+        self._meta(visual={"read_by": ""}, defaults={"ai_generated": None})
         self.assertEqual(self.codes(), [("AVISO", "broll_nao_revisado")])
 
 

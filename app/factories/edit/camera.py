@@ -57,10 +57,14 @@ def load_refs(cam_dir: Path) -> "Refs":
         if refs.color:
             r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(cam_dir / c["ref"]), "-frames:v", "1",
                                 "-vf", "scale=32:18:flags=area,format=rgb24", "-f", "rawvideo", "-"], capture_output=True, timeout=60)
+            if len(r.stdout) != 32 * 18 * 3:
+                raise RuntimeError(f"referência de câmera {c['ref']!r}: ffmpeg não extraiu o frame (buffer vazio ou incompleto)")
             arr = np.frombuffer(r.stdout, dtype=np.uint8).astype(np.float32).reshape(18, 32, 3)
         else:
             r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(cam_dir / c["ref"]), "-frames:v", "1",
                                 "-vf", f"scale={TW}:{TH},format=gray", "-f", "rawvideo", "-"], capture_output=True, timeout=60)
+            if len(r.stdout) != TW * TH:
+                raise RuntimeError(f"referência de câmera {c['ref']!r}: ffmpeg não extraiu o frame (buffer vazio ou incompleto)")
             arr = np.frombuffer(r.stdout, dtype=np.uint8).astype(np.float32).reshape(TH, TW)
         refs[cid] = (float(c["cx"]), arr)
     return refs

@@ -168,6 +168,8 @@
   "zoom": {
    "type": "object",
    "properties": {
+    "mode": {"enum": ["intro-settle", "ken-burns"], "description": "intro-settle (padrão): abre com zoom que assenta; ken-burns: zoom contínuo 100% -> `to` no clipe todo"},
+    "to": {"type": "number", "description": "fator final do ken-burns (1.08 = 108%)"},
     "amount": {
      "type": "number"
     },
@@ -330,6 +332,11 @@
       "asis"
      ]
     },
+    "back_alpha": {
+     "type": "string",
+     "pattern": "^[0-9A-Fa-f]{2}$",
+     "description": "alfa ASS da sombra (00 opaco .. FF transparente)"
+    },
     "color_cycle": {
      "type": "array",
      "items": {
@@ -469,6 +476,11 @@
     },
     "crop_alpha": {
      "type": "boolean"
+    },
+    "opacity": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
     }
    },
    "required": [
@@ -528,6 +540,9 @@
    ],
    "additionalProperties": false
   },
+  "color_grade": {"type": "object", "description": "video.color.grade@1 (aplicado dentro da janela quando há framing.mask)", "properties": {"enabled": {"type": "boolean"}, "contrast": {"type": "number"}, "highlights": {"type": "number"}, "shadows": {"type": "number"}, "whites": {"type": "number"}, "blacks": {"type": "number"}, "temperature": {"type": "number"}, "tint": {"type": "number"}, "saturation": {"type": "number"}, "vibrance": {"type": "number"}, "sharpen": {"type": "number"}, "vignette_intensity": {"type": "number"}, "vignette_softness": {"type": "number"}, "lut_file": {"type": "string"}}, "additionalProperties": false},
+  "voice_process": {"type": "object", "description": "audio.voice.process@1", "properties": {"enabled": {"type": "boolean"}, "highpass_hz": {"type": "number"}, "low_boost_hz": {"type": "number"}, "low_boost_db": {"type": "number"}, "presence_boost_hz": {"type": "number"}, "presence_boost_db": {"type": "number"}, "compressor_ratio": {"type": "number"}, "compressor_threshold_db": {"type": "number"}, "compressor_attack_ms": {"type": "number"}, "compressor_release_ms": {"type": "number"}, "compressor_makeup_db": {"type": "number"}}, "additionalProperties": false},
+  "end_fade": {"type": "object", "description": "fade para o preto no fim do clipe", "properties": {"video_s": {"type": "number", "minimum": 0}, "audio_s": {"type": "number", "minimum": 0}}, "additionalProperties": false},
   "sfx": {
    "type": "array",
    "items": {
@@ -633,6 +648,7 @@
   "music": {
    "type": "object",
    "properties": {
+     "file": {"type": "string", "description": "trilha padrão da receita (o music do clip.json sobrepõe)"},
     "enabled": {
      "type": "boolean"
     },
@@ -650,6 +666,55 @@
     "enabled"
    ],
    "additionalProperties": false
+  },
+  "tts_preroll": {
+    "type": "object",
+    "description": "Pré-roll de voz (TTS) opcional que toca ANTES do conteúdo do episódio, no simple-plus. Quando enabled=true, o clipe ganha spec.preroll com video/voice/says compostos pela receita ou pelo momento.",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "video": {
+      "type": "string",
+      "description": "vídeo de fundo do pré-roll (caminho ou asset:sha12)"
+     },
+     "voice": {
+      "type": "string",
+      "description": "arquivo de voz/TTS do pré-roll (caminho ou asset:sha12)"
+     },
+     "dur_s": {
+      "type": "number",
+      "description": "duração do pré-roll em segundos"
+     },
+     "start_s": {
+      "type": "number",
+      "description": "início no vídeo de fundo do pré-roll (segundos)"
+     },
+     "volume": {
+      "type": "number",
+      "description": "volume da voz do pré-roll"
+     },
+     "voice_ia": {
+      "type": "boolean",
+      "description": "marca se a voz é gerada por IA/TTS (trava o pré-voo a menos que --ignore-preflight)"
+     },
+     "guest": {
+      "type": "string",
+      "description": "convidado do episódio (para compor a frase This is what <guest> talked about <topic>.)"
+     },
+     "topic": {
+      "type": "string",
+      "description": "assunto do clipe (para compor a frase)"
+     },
+     "says": {
+      "type": "string",
+      "description": "frase falada no pré-roll; se omitida e guest+topic existirem, compõe automaticamente"
+     }
+    },
+    "required": [
+     "enabled"
+    ],
+    "additionalProperties": false
   },
   "tracking": {
    "type": "object",

@@ -11,6 +11,10 @@ import re
 import unicodedata
 from pathlib import Path
 
+from factories.assets import api
+
+AS = api.schema  # core.asset_schema sai inteiro pela porta da factory assets
+
 LIMIAR = 2.0
 PENALIDADE_REPETICAO = 3.0
 _STOP = frozenset("the and for with from that this his her was are you your but not out off into over about they them have has had its "
@@ -32,11 +36,11 @@ def _jl(p: Path) -> dict:
 
 
 def _termos_do_meta(meta: dict, extra: list[str]) -> dict[str, float]:
-    """Termo -> peso: tags/logos/pessoas 2, resto 1."""
-    v = meta.get("visual") or {}
+    """Termo -> peso: tags/objects/people 2, resto 1 (campos do sidecar em inglês, v2)."""
+    v = AS.normalize_visual((meta or {}).get("visual"))
     out: dict[str, float] = {}
-    forte = list(v.get("tags") or []) + [x for x in (v.get("logos") or []) if isinstance(x, str)] + [x for x in (v.get("pessoas") if isinstance(v.get("pessoas"), list) else []) if isinstance(x, str)]
-    fraco = [v.get("acao", ""), v.get("cena", ""), v.get("enquadramento", "")] + extra
+    forte = list(v.get("tags") or []) + list(v.get("objects") or []) + list(v.get("people") or [])
+    fraco = [v.get("description", ""), v.get("scene", ""), v.get("framing", "")] + extra
     for fonte, peso in ((fraco, 1.0), (forte, 2.0)):
         for s in fonte:
             for t in tokens(s):
@@ -45,7 +49,7 @@ def _termos_do_meta(meta: dict, extra: list[str]) -> dict[str, float]:
 
 
 def _item(arquivo: Path, sha1: str, dur, meta: dict, extra: list[str], origem: str) -> dict | None:
-    if not arquivo.is_file() or (meta.get("defaults") or {}).get("ia_gerado") is True:
+    if not arquivo.is_file() or (AS.normalize_video_meta(meta).get("defaults") or {}).get("ai_generated") is True:
         return None
     ref = f"asset:{sha1[:12]}" if sha1 else str(arquivo)
     termos = _termos_do_meta(meta, extra + [arquivo.stem])
@@ -56,10 +60,18 @@ def _item(arquivo: Path, sha1: str, dur, meta: dict, extra: list[str], origem: s
     return {"arquivo": ref, "nome": arquivo.name, "dur_s": d, "termos": termos, "origem": origem}
 
 
-def build_index(campaign_root: Path) -> list[dict]:
-    """Lista `{arquivo (asset:<sha12> ou caminho), nome, dur_s, termos{termo: peso}, origem}`. Duplicatas (mesmo sha) contam uma vez."""
+def build_index(campaign_root: Path, domain: str | None = None) -> list[dict]:
+    """Lista `{arquivo (asset:<sha12> ou caminho), nome, dur_s, termos{termo: peso}, origem}`. Duplicatas (mesmo sha) contam uma vez.
+
+    `domain`: filtro de domínio (PRD asset-library-catalog F3) aplicado na montagem do índice — None =
+    resolve pela campanha dona de `campaign_root` (settings/campaigns.yaml `domains:`); fora das raízes ou
+    sem declaração = 'general' = sem filtro. Asset com `not_for` no domínio ativo é descartado; asset sem
+    `domains` (não classificado) serve pra tudo."""
+    from core.settings import domain_da_campanha
     from core.settings import load as settings
     s = settings()
+    if domain is None:
+        domain = domain_da_campanha(campaign_root)
     manif = s.naming.clipes["manifesto"]
     out: list[dict] = []
     vistos: set[str] = set()
@@ -73,28 +85,35 @@ def build_index(campaign_root: Path) -> list[dict]:
     if assets.is_dir():
         for ep in sorted(d for d in assets.iterdir() if d.is_dir()):
             mdir = ep / manif
-            itens = (_jl(mdir / "manifesto.json").get("itens") or {})
+            itens = AS.normalize_episode_manifest(_jl(mdir / "manifesto.json")).get("items") or {}
             for sha, it in itens.items():
-                arq = (it or {}).get("arquivo")
+                arq = (it or {}).get("file")
                 if not arq:
                     continue
                 f = ep / "broll" / arq
                 meta = _jl(mdir / f"{arq}.meta.json")
-                add(_item(f, str(sha), it.get("dur_s") or (meta.get("tecnico") or {}).get("dur_s"), meta,
+                if not AS.domain_ok({**(it or {}), "visual": AS.normalize_video_meta(meta).get("visual")}, domain):
+                    continue
+                tech = AS.normalize_video_meta(meta).get("technical") or {}
+                add(_item(f, str(sha), it.get("duration_s") or tech.get("duration_s"), meta,
                           [it.get("note", ""), it.get("title", "")], f"assets/{ep.name}"))
             for sc in sorted(mdir.glob("*.meta.json")) if mdir.is_dir() else []:
-                meta = _jl(sc)
+                meta = AS.normalize_video_meta(_jl(sc))
+                if not AS.domain_ok({"visual": meta.get("visual")}, domain):
+                    continue
                 f = ep / "broll" / sc.name[:-len(".meta.json")]
-                tec = meta.get("tecnico") or {}
-                add(_item(f, str(tec.get("sha1") or ""), tec.get("dur_s"), meta, [], f"assets/{ep.name}"))
+                tech = meta.get("technical") or {}
+                add(_item(f, str(tech.get("sha1") or ""), tech.get("duration_s"), meta, [], f"assets/{ep.name}"))
     cortes = campaign_root / s.paths.pastas["cortes"]
     if cortes.is_dir():
         for clip in sorted(d for d in cortes.iterdir() if d.is_dir()):
             mdir = clip / s.naming.clipes["assets"] / manif
             for sc in sorted(mdir.glob("*.meta.json")) if mdir.is_dir() else []:
-                meta = _jl(sc)
-                tec = meta.get("tecnico") or {}
-                add(_item(clip / s.naming.clipes["assets"] / sc.name[:-len(".meta.json")], str(tec.get("sha1") or ""), tec.get("dur_s"), meta, [], f"cortes/{clip.name}"))
+                meta = AS.normalize_video_meta(_jl(sc))
+                if not AS.domain_ok({"visual": meta.get("visual")}, domain):
+                    continue
+                tech = meta.get("technical") or {}
+                add(_item(clip / s.naming.clipes["assets"] / sc.name[:-len(".meta.json")], str(tech.get("sha1") or ""), tech.get("duration_s"), meta, [], f"cortes/{clip.name}"))
     return out
 
 

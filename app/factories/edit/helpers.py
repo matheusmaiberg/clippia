@@ -52,15 +52,22 @@ def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md:
 
 def _ids_referentes(refs: list[str], registro: dict[str, dict], policy=None) -> list[str] | None:
     """Nomes da ficha do momento (`spec.referents[].refers_to`) -> ids de pessoa do registro (o próprio id vale; `convidado` se for o nome do convidado).
+    Nomes não encontrados no registro ainda assim viram ids próprios (slug): o pré-voo reconhece o referente declarado no momento.
     Sem `referents` (ou nenhum reconhecido) devolve None: o pré-voo roda como antes."""
     from factories.edit import people
     from factories.edit.scorecard import guest_names
     gnames, out = guest_names(policy), set()
     for r in refs:
         toks = set(people.tok(r))
-        for pid, p in registro.items():
-            if r == pid or any(toks and (toks <= set(people.tok(n)) or set(people.tok(n)) <= toks) for n in p["nomes"] if people.tok(n)):
-                out.add(pid)
+        exatos = {pid for pid, p in registro.items() if r == pid or any(toks and toks == set(people.tok(n)) for n in p["nomes"])}   # "Tyson Fury" não puxa o "Mike Tyson"
+        if exatos:
+            out |= exatos
+        else:
+            for pid, p in registro.items():
+                if any(toks and (toks <= set(people.tok(n)) or set(people.tok(n)) <= toks) for n in p["nomes"] if people.tok(n)):
+                    out.add(pid)
+            # Referente declarado no momento mas ausente do registro: conta como pessoa nomeada em t=0.0
+            out.add(_slugify(r))
         if any(g in " ".join(people.tok(r)) for g in gnames):
             out.add("convidado")
     return sorted(out) or None
@@ -134,6 +141,10 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         from .render import output_root, resolve_broll_file
         clip_dir = output_root(out_dir)
         fs += preflight.broll_source_findings(spec_b, lambda n: resolve_broll_file(n, c, clip_dir, spec.get("episode", "")))
+    if spec.get("preroll"):
+        from .render import output_root, resolve_broll_file, probe_dur as _pd
+        fs += preflight.preroll_findings(spec, lambda n: resolve_broll_file(n, c, output_root(out_dir), spec.get("episode", "")), _pd,
+                                         tts_max_s=getattr(policy, "preroll_tts_max_s", 0.0))
     ep = c.episode_id(spec.get("episode", ""))
     wav = c.audio(ep)
     if wav.exists():
@@ -142,7 +153,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         fs += preflight.seam_findings(seams.seam_levels(au, segs_t), au.threshold(), segs_t, words, (c.transcricao / f"{ep}.aligned.json").exists())
     photos = None
     if recipe.get("layout", {}).get("type") == "split":
-        from ..assets import manifest as AM
+        from ..assets import api
         if spec.get("split_images"):
             photos, pw = [{"file": x.get("file") or "pick:" + "+".join(x["pick"]["q"]), "start": 0, "end": 0, "person": "manual", "why": "split_images"}
                           for x in spec["split_images"]], []
@@ -152,7 +163,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
             photos, pw = people.plan_photos_da_campanha(c, words, tl, recipe["layout"], spec.get("hook", []))
         fs += preflight.photo_findings(photos, pw)
     ws_final = scorecard.played_words(words, tl)
-    fs += preflight.hook_findings(ws_final, screen_txt, reg_efetiva)
+    fs += preflight.hook_findings(ws_final, screen_txt, reg_efetiva, policy)
     for pid in people.famosos_nao_declarados(c, words, tl, spec.get("hook", [])):
         fs.append({"nivel": "ERRO", "codigo": "famoso_nao_declarado", "t": 0.0,
                    "msg": f"famoso '{pid}' é nomeado mas não está em documentos/gatilhos.yaml da campanha: sem foto/pop automático (declare-o ou ignore). Regra: famoso nomeado pela 1ª vez ganha foto."})
@@ -245,7 +256,8 @@ def _score_clip(c: Campaign, clip_dir: Path, rn: str, metas: dict) -> dict:
     screen = [x for x in spec.get("hook", [])]
     m = {"dur_s": round(tl.final_dur, 1), "first_word_s": round(ws[0]["s"], 2) if ws else None, "wpm": scorecard.wpm(ws),
          "pauses_ge_350ms": len(scorecard.pauses(ws)), **au, "hook_text_3s": scorecard.hook_text(ws)}
-    m["hook_features"] = scorecard.hook_features(m["hook_text_3s"], screen, people.load_registry())
+    from core.policy import FilePolicy
+    m["hook_features"] = scorecard.hook_features(m["hook_text_3s"], screen, people.load_registry(), policy=FilePolicy().load(c))
     m["visual_gap_max_s"], m["visual_gap_median_s"] = scorecard.gaps(ev, tl.final_dur)
     m["visual_events"] = ev
     res = {"schema": "clipscore/1", "clip": clip_dir.name, "receita": rn, "mp4_bytes": mp4.stat().st_size, **m,

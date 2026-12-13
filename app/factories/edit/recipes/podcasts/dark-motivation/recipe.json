@@ -1,0 +1,190 @@
+{
+  "schema": "recipe/1",
+  "name": "podcasts/dark-motivation",
+  "version": 4,
+  "descricao": "Dark Motivation / High-Retention Short — fundo preto, janela 4:5 com cantos arredondados (r=90, 1000 px de largura) e abertura 16:9->4:5 em 0,5 s, Ken Burns 100->108%, grade Dark Teal & Orange dentro da janela, voz tratada (HPF/EQ/compressor), legenda Impact MAIÚSCULA branca com contorno preto, no centro da janela, marca a 75%, riser, fade para o preto, loudnorm -14 LUFS.",
+  "canvas": {
+    "w": 1080,
+    "h": 1920,
+    "fps": 30,
+    "source_w": 1920
+  },
+  "speed": 1.0,
+  "zoom": {
+    "mode": "ken-burns",
+    "to": 1.08,
+    "amount": 0.08,
+    "duration": 1.5
+  },
+  "framing": {
+    "default_cx": 960,
+    "mask": {
+      "enabled": true,
+      "aspect": "4:5",
+      "corner_radius": 90,
+      "animate_open": {
+        "enabled": true,
+        "duration_s": 0.5,
+        "easing": "ease-out",
+        "start_height_ratio": 0.45
+      },
+      "width": 1000
+    }
+  },
+  "captions": {
+    "enabled": true,
+    "preset": "dark-motivation",
+    "font": "Impact",
+    "size": 84,
+    "margin_v": 0,
+    "outline": 5,
+    "shadow": 0,
+    "highlight": false,
+    "words_per_group": 1,
+    "max_chars": 24,
+    "min_event_s": 0.08,
+    "hold_after_s": 0.35,
+    "case": "lower",
+    "color_cycle": [
+      "FFFFFF",
+      "2EE86B",
+      "7CD4FF",
+      "FFE600"
+    ],
+    "align": 5
+  },
+  "hook": {
+    "enabled": true,
+    "start_s": 0.1,
+    "duration_s": 2.8,
+    "size": 72,
+    "bottom_y": 340,
+    "fade_in_ms": 200,
+    "fade_out_ms": 300,
+    "font": "Impact"
+  },
+  "pop": {
+    "enabled": false
+  },
+  "progress_bar": {
+    "enabled": false
+  },
+  "watermark": {
+    "file": "{identity}/logo-alpha.png",
+    "position": "bottom-center",
+    "width": 318,
+    "margin_bottom": 160,
+    "crop_alpha": true,
+    "opacity": 0.75
+  },
+  "cut_rules": {
+    "min_total_s": 25,
+    "max_total_s": 60,
+    "pad_start_s": 0.08,
+    "pad_end_s": 0.15,
+    "neighbor_gap_s": 0.02,
+    "filler_max_words": 5,
+    "filler_regex": [
+      "^(you know what i'?m saying)\\??$",
+      "^(you know)\\??$",
+      "^(right)\\??$",
+      "^(yeah)\\.?$",
+      "^(man)\\.?$",
+      "^(uh+|um+)\\.?$"
+    ],
+    "lead_trim_max_words": 3,
+    "lead_trim_regex": [
+      "^(let's go|all right|alright|okay|ok|yeah|yes|so|well|man|look|listen|oh|wow|damn)$"
+    ],
+    "lead_trim_words": [
+      "so",
+      "well"
+    ]
+  },
+  "sfx": [
+    {
+      "role": "riser",
+      "file": "{assets}/sons/riser/u_1pruylktlg-riser-7-130957.mp3",
+      "at_s": 0,
+      "volume": 0.6,
+      "skip_s": 1.0
+    }
+  ],
+  "music": {
+    "enabled": true,
+    "fade_s": 1.5,
+    "start_s": 34,
+    "volume": 0.14,
+    "file": "C:/Users/mathe/Music/Music for Shorts/Songs/Songs/Call Me.mp3"
+  },
+  "audio": {
+    "edge_fade_s": 0.015
+  },
+  "color_grade": {
+    "enabled": true,
+    "contrast": 25,
+    "highlights": -15,
+    "shadows": -20,
+    "whites": -5,
+    "blacks": -15,
+    "temperature": -25,
+    "tint": 3,
+    "saturation": -8,
+    "vibrance": 0,
+    "sharpen": 25,
+    "vignette_intensity": 20,
+    "vignette_softness": 60,
+    "lut_file": ""
+  },
+  "voice_process": {
+    "enabled": true,
+    "highpass_hz": 80,
+    "low_boost_hz": 120,
+    "low_boost_db": 3,
+    "presence_boost_hz": 3500,
+    "presence_boost_db": 2,
+    "compressor_ratio": 3,
+    "compressor_threshold_db": -18,
+    "compressor_attack_ms": 10,
+    "compressor_release_ms": 120,
+    "compressor_makeup_db": 2
+  },
+  "broll": {
+    "enabled": false,
+    "cada_s": 5.0,
+    "max_s": 2.0,
+    "in_s": 0.12,
+    "in_curve": 3,
+    "blur_sigma": 28,
+    "settle_scale": 1.04,
+    "settle_s": 0.4,
+    "alpha_in_s": 0.06,
+    "swoosh": "{assets}/sons/whoosh/dragon-studio-simple-whoosh-382724.mp3",
+    "swoosh_lead_s": 0.15,
+    "swoosh_volume": 0.7,
+    "spacing_s": 3.0,
+    "density_cap_s": 5.0,
+    "seam_guard_s": 3.0,
+    "tail_guard_s": 1.0
+  },
+  "tracking": {
+    "enabled": true,
+    "preset": "agil"
+  },
+  "encode": {
+    "preset": "veryfast",
+    "crf": 20,
+    "audio_bitrate": "160k"
+  },
+  "post": {
+    "title_max": 100,
+    "base_tags": []
+  },
+  "layout": {
+    "type": "standard"
+  },
+  "end_fade": {
+    "video_s": 0.6,
+    "audio_s": 0.6
+  }
+}
