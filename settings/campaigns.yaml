@@ -6,7 +6,22 @@ schema: clippia/campaigns/1
 aliases:
   fortnite-creative: "Emiru/Fortnite"
   emiru-fortnite: "Emiru/Fortnite"
-  shannon-briggs: "podcast/double-coverage/campanhas/shannon-briggs"
-  financial-audit: "podcast/caleb-hammer/campanhas/financial-audit"
-  puffco: "streams/BenDaDonnn/campanhas/puffco"
-  sledgehammer: "podcast/tom-segura/campanhas/sledgehammer"
+  shannon-briggs: "podcast/double-coverage/shannon-briggs"
+  financial-audit: "podcast/caleb-hammer/financial-audit"
+  puffco: "streams/BenDaDonnn/puffco"
+  sledgehammer: "podcast/tom-segura/sledgehammer"
+  inside-deal: "podcast/inside-deal/ryan-serhant"
+  sean-omalley: "podcast/double-coverage/sean-omalley"
+
+# Domínio de uso de cada campanha (enum em core/asset_schema.py: DOMAINS).
+# assets-find/split/broll_reuse filtram os assets por ele; campanha sem entrada aqui
+# fica em "general" = sem filtro. Ajuste conforme a campanha:
+#   puffco: entertainment
+#   sledgehammer: entertainment
+domains:
+  fortnite-creative: gaming
+  emiru-fortnite: gaming
+  financial-audit: finance
+  shannon-briggs: combat-sports
+  sean-omalley: combat-sports
+  inside-deal: business

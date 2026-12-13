@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Clippia Open Source CLI clipping tool — extrai, transcreve e monta clipes verticais de podcasts/entrevistas"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["PyYAML>=6", "markdown-it-py>=3", "jinja2>=3.1"]
+dependencies = ["PyYAML>=6", "markdown-it-py>=3", "jinja2>=3.1", "numpy"]
 license = { text = "MIT" }
 authors = [{ name = "Matheus Maiberg" }]
 keywords = ["clipping", "podcast", "ffmpeg", "whisper", "shorts", "video"]
@@ -23,11 +23,13 @@ Homepage = "https://github.com/matheusmaiberg/clippia"
 Repository = "https://github.com/matheusmaiberg/clippia"
 
 [project.optional-dependencies]
+dev = ["pytest", "Pillow", "numpy"]
 vision = ["mediapipe>=1.3", "numpy"]
 transcribe = ["faster-whisper>=1.2", "ctranslate2", "av", "onnxruntime", "numpy"]
 cutout = ["rembg", "Pillow"]
 llm = ["requests"]
 ics = ["icalendar>=5.0"]
+tts = ["kokoro>=0.9", "soundfile>=0.12"]
 
 [project.scripts]
 clippia = "clippia:main"

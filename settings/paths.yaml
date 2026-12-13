@@ -7,10 +7,12 @@ roots:
   saida: "C:/Users/mathe/Videos/Cortes"
   # Campanhas antigas. Somente leitura; mantido para não quebrar trabalho existente.
   legado: "content"
-  # Biblioteca global de assets (fora de campanhas). Opcional.
-  biblioteca: ""
+  # Biblioteca global de assets NOVOS (fora de campanhas, fora do repo — dado local, não versionado).
+  # Vazia = fallback content/assets (legado, somente leitura; o catálogo não pode ser gravado lá).
+  # Decisão Q1 (PRD asset-library-catalog rev. 1): C:/Users/mathe/Videos/biblioteca
+  biblioteca: "C:/Users/mathe/Videos/biblioteca"
 
-# Pastas visíveis ao usuário dentro de <raiz>/<influenciador>/<campanha>/.
+# Pastas visíveis ao usuário dentro de <raiz>/<tipo>/<influenciador>/<campanha>/.
 pastas:
   bruto: "bruto"              # vídeos-fonte (raw.mp4 = download da live, edited.mp4 = exportado)
   cortes: "cortes"            # ÚNICO destino de clipes gerados (não existe cuts/ nem clips/)

@@ -1,5 +1,5 @@
-"""Comando `campaign-tracking`: tracking de publicações por campanha.
-Subcomandos: init, add, update, validate, summary, ics, missing.
+"""Comandos `campaign-init` (estrutura da campanha) e `campaign-tracking` (publicações).
+Subcomandos de tracking: init, add, update, validate, summary, ics, missing.
 """
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ from pathlib import Path
 def register(sub: argparse._SubParsersAction) -> None:
     from .postsend import add_parser as _post_send
     _post_send(sub)
+    p_new = sub.add_parser("campaign-init", help="Cria a estrutura padrão de uma campanha nova (pastas de settings/paths.yaml, .clippia, identidade)")
+    p_new.add_argument("--campaign", required=True, help="Apelido de settings/campaigns.yaml ou caminho relativo (ex.: podcast/inside-deal/ryan-serhant)")
+    p_new.set_defaults(fn=cmd_init_campaign)
     p = sub.add_parser("campaign-tracking", help="Tracking de publicações da campanha")
     sub_cmd = p.add_subparsers(dest="tracking_cmd", required=True)
 
@@ -78,6 +81,59 @@ def _get_campaign(campaign_name: str):
     return Campaign.find(campaign_name)
 
 
+def cmd_init_campaign(a) -> dict:
+    """Cria a estrutura padrão da campanha: as pastas visíveis de `settings/paths.yaml`
+    (`assets/` entra mesmo se o YAML não listar), `identidade/` (nome em `paths.internas`)
+    e `.clippia/` com `campanha.json` mínimo. Idempotente: nunca apaga nem sobrescreve
+    arquivo existente. `--campaign` é apelido ou caminho relativo à raiz de saída
+    (absoluto e `..` são ERRO, como no resto da CLI)."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from core.atomicio import write_json
+    from core.paths import sem_nivel_campanhas
+    from core.settings import load as settings
+
+    s = settings()
+    raw = str(a.campaign).strip().replace("\\", "/").strip("/")
+    rel = s.campaigns.aliases.get(raw.lower(), raw).replace("\\", "/").strip("/")
+    p = Path(rel)
+    if p.is_absolute() or p.drive or ".." in p.parts or not rel:
+        raise SystemExit(f"--campaign inválido (absoluto, com '..' ou vazio): {a.campaign!r}")
+    # Campanha nova segue o layout atual, mesmo que o apelido/caminho traga o nível antigo.
+    rel = sem_nivel_campanhas(rel)
+    root = s.paths.raiz_saida / rel
+    if not root.is_relative_to(s.paths.raiz_saida):
+        raise SystemExit(f"campanha fora da raiz de saída ({root}); ajuste settings/paths.yaml")
+
+    nomes = [*s.paths.pastas.values(), s.paths.pastas.get("assets", "assets")]
+    alvos = list(dict.fromkeys(
+        [root / nome for nome in nomes]
+        + [root / s.paths.internas["identidade"], root / s.paths.interno]
+    ))
+    criadas, existentes = [], []
+    for d in alvos:
+        if d.is_dir():
+            existentes.append(str(d))
+        else:
+            d.mkdir(parents=True, exist_ok=True)
+            criadas.append(str(d))
+
+    cfg = root / s.paths.interno / "campanha.json"
+    if cfg.exists():
+        existentes.append(str(cfg))
+    else:
+        write_json(cfg, {"nome": root.name}, indent=2)
+        criadas.append(str(cfg))
+
+    print(f"campanha: {root}")
+    for c in criadas:
+        print(f"  criada: {c}")
+    for e in existentes:
+        print(f"  já existia: {e}")
+    print(f"OK: estrutura pronta ({len(criadas)} criada(s), {len(existentes)} já existia(m))")
+    return {"campanha": str(root), "criadas": criadas, "existentes": existentes}
+
+
 def cmd_init(a) -> None:
     c = _get_campaign(a.campaign)
     tracking_path = c.tracking_path
@@ -86,13 +142,8 @@ def cmd_init(a) -> None:
     tracking_path.parent.mkdir(parents=True, exist_ok=True)
     from .models import GlobalConfig, TrackingData
     from datetime import datetime
-    # Influenciador: pasta pai da pasta "campanhas" (ex: podcast/double-coverage/campanhas/shannon-briggs -> double-coverage)
-    parts = c.root.parts
-    influenciador = "unknown"
-    for i, part in enumerate(parts):
-        if part == "campanhas" and i > 0:
-            influenciador = parts[i - 1]
-            break
+    # Influenciador: pai da campanha; no layout antigo, o pai de `campanhas/`.
+    influenciador = c.influenciador or "unknown"
     gc = GlobalConfig(
         campanha=c.name,
         influenciador=influenciador,

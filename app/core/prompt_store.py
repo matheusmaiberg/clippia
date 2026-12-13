@@ -25,18 +25,29 @@ def _fmt(x: float) -> str:
     return f"{x:g}"
 
 
-def global_vars(_depth: int = 0) -> dict[str, str]:
-    """Janela de duração e limite de gancho, SEMPRE de core/contracts (nunca hardcode nos .md); DUR_RULE = parágrafo único de dur_rule_v1.md."""
-    from .contracts import DUR_MAX, DUR_MIN, HOOK_MAX_S
-    nums = {"DUR_MIN": _fmt(DUR_MIN), "DUR_MAX": _fmt(DUR_MAX), "HOOK_MAX": _fmt(HOOK_MAX_S)}
+def _banda(c) -> tuple[float, float, float]:
+    """Banda de duração: a da CAMPANHA (`campaign_cfg.banda_dur`, fonte única) ou o contrato global."""
+    if c is None:
+        from .contracts import DUR_MAX, DUR_MIN
+        return (DUR_MIN, DUR_MAX, DUR_MAX)
+    from .campaign_cfg import banda_dur
+    return banda_dur(c)
+
+
+def global_vars(c=None, _depth: int = 0) -> dict[str, str]:
+    """Janela de duração e limite de gancho, SEMPRE de core/contracts + da banda da CAMPANHA (nunca hardcode
+    nos .md); DUR_RULE = parágrafo único de dur_rule_v2.md. Sem campanha (`c=None`) vale o contrato global."""
+    from .contracts import HOOK_MAX_S
+    lo, hi, _alvo = _banda(c)
+    nums = {"DUR_MIN": _fmt(lo), "DUR_MAX": _fmt(hi), "HOOK_MAX": _fmt(HOOK_MAX_S)}
     if _depth == 0:
-        nums["DUR_RULE"] = load("dur_rule").render()
+        nums["DUR_RULE"] = load("dur_rule").render(c=c)
     return nums
 
 
-def globals_fingerprint() -> dict:
-    """Entra no fingerprint das fases: mudou a janela ou o texto da regra de duração, as fases que usam prompt rodam de novo."""
-    g = global_vars()
+def globals_fingerprint(c=None) -> dict:
+    """Entra no fingerprint das fases: mudou a janela (banda da campanha) ou o texto da regra de duração, as fases que usam prompt rodam de novo."""
+    g = global_vars(c)
     return {"vars": g, "dur_rule_sha1": load("dur_rule").sha1}
 
 
@@ -51,11 +62,13 @@ class Prompt:
     sha1: str
     path: Path
 
-    def render(self, **vars) -> str:
+    def render(self, c=None, **vars) -> str:
+        """Renderiza o prompt. `c` = campanha: a banda de duração dela entra em DUR_MIN/DUR_MAX/DUR_RULE
+        (sem campanha, vale o contrato global)."""
         out = self.text
         for k, v in vars.items():
             out = out.replace("{" + k + "}", str(v))
-        g = global_vars(1 if self.id == "dur_rule" else 0)       # dur_rule não referencia DUR_RULE (sem recursão)
+        g = global_vars(c, 1 if self.id == "dur_rule" else 0)       # dur_rule não referencia DUR_RULE (sem recursão)
         for k in ("DUR_RULE", "DUR_MIN", "DUR_MAX", "HOOK_MAX"):   # DUR_RULE primeiro: já vem com os números renderizados
             if k in g:
                 out = out.replace("{" + k + "}", g[k])

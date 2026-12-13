@@ -14,14 +14,61 @@ from core.settings import PROJECT_ROOT, load as _settings
 
 # Compatibilidade com quem importa a constante. A fonte real é settings/paths.yaml.
 CAMPAIGNS_ROOT = _settings().paths.raiz_saida
-# Biblioteca global de assets: não é dado de vídeo, continua no projeto.
+# Biblioteca global de assets legada: não é dado de vídeo, continua no projeto (SOMENTE LEITURA).
+# NÃO muda com roots.biblioteca: Leituras legadas continuam nele; só a raiz NOVA de escrita muda.
 ASSETS_ROOT = PROJECT_ROOT / "content" / "assets"
+
+# Nome da pasta do catálogo dentro da raiz da biblioteca.
+CATALOGO_DIR = "_catalogo"
+
+
+def biblioteca_root() -> Path:
+    """Raiz da biblioteca global de assets NOVOS: ``roots.biblioteca`` (settings/paths.yaml) quando
+    preenchida e não vazia; senão fallback = ASSETS_ROOT (content/assets, legado, somente leitura).
+
+    Resolvida na hora da chamada (não no import): testes trocam SETTINGS_ROOT e recarregam settings.
+    """
+    s = _settings()
+    b = s.paths.biblioteca
+    return Path(b) if b else ASSETS_ROOT
+
+
+def catalogo_root(create: bool = False) -> Path:
+    """``<biblioteca_root()>/_catalogo`` — destino único do catálogo (asset/1 + index.json).
+
+    Com ``create=True`` cria a pasta (mkdir parents), só quando ``roots.biblioteca`` está preenchida:
+    nunca dentro de content/, bruto/ ou .llc (somente leitura).
+    """
+    root = biblioteca_root()
+    d = root / CATALOGO_DIR
+    if create:
+        if root == ASSETS_ROOT:
+            raise SystemExit("roots.biblioteca vazia em settings/paths.yaml: o catálogo não pode ser gravado "
+                             "em content/ (somente leitura); preencha a raiz da biblioteca")
+        d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def __getattr__(name: str):
+    # BIBLIOTECA_ROOT como constante de módulo, mas resolvida a cada acesso (testes monkeypatcham settings).
+    if name == "BIBLIOTECA_ROOT":
+        return biblioteca_root()
+    raise AttributeError(f"module {__name__!r} não tem o atributo {name!r}")
 
 
 def roots() -> tuple[Path, ...]:
     """Raízes de campanha, na ordem de preferência (nova primeiro, legada depois)."""
     s = _settings()
     return (s.paths.raiz_saida, s.paths.raiz_legado)
+
+
+def sem_nivel_campanhas(rel: str) -> str:
+    """Remove o nível `campanhas/` (layout antigo) de um caminho relativo, se houver."""
+    partes = Path(str(rel)).parts
+    if len(partes) <= 1:
+        return str(rel)
+    mantidas = [p for i, p in enumerate(partes) if not (p.lower() == "campanhas" and i < len(partes) - 1)]
+    return "/".join(mantidas) if mantidas else str(rel)
 
 
 def _e_campanha(d: Path, s) -> bool:
@@ -55,19 +102,24 @@ class Campaign:
             raise SystemExit(f"apelido de campanha inválido em settings/campaigns.yaml: {chave!r} -> {rel!r}")
 
         hits: list[Path] = []
-        for root in roots():
-            cand = root / rel
-            if _e_campanha(cand, s):
-                hits.append(cand)
-        if not hits:
-            sufixo = "/" + rel.lower()
+        # Compatibilidade: o apelido pode trazer o nível antigo `campanhas/`
+        # (<tipo>/<influenciador>/campanhas/<campanha>) e a campanha estar no layout novo.
+        variantes = list(dict.fromkeys([rel, sem_nivel_campanhas(rel)]))
+        for variante in variantes:
             for root in roots():
-                if not root.is_dir():
-                    continue
-                for d in root.rglob("*"):
-                    path = "/" + d.relative_to(root).as_posix().lower()
-                    if path.endswith(sufixo) and _e_campanha(d, s):
-                        hits.append(d)
+                cand = root / variante
+                if _e_campanha(cand, s):
+                    hits.append(cand)
+        if not hits:
+            for variante in variantes:
+                sufixo = "/" + variante.lower()
+                for root in roots():
+                    if not root.is_dir():
+                        continue
+                    for d in root.rglob("*"):
+                        path = "/" + d.relative_to(root).as_posix().lower()
+                        if path.endswith(sufixo) and _e_campanha(d, s):
+                            hits.append(d)
         unicos = list(dict.fromkeys(hits))
         if len(unicos) != 1:
             lista = "".join(f"\n  - {h}" for h in unicos)
@@ -82,6 +134,24 @@ class Campaign:
     @property
     def name(self) -> str:
         return self.root.name
+
+    @property
+    def influenciador(self) -> str:
+        """Pasta do influenciador acima da campanha.
+
+        Layout novo: `<tipo>/<influenciador>/<campanha>`. No layout antigo, o nível
+        `campanhas/` fica entre os dois e é ignorado. Raiz com só `<influenciador>/<campanha>`
+        também funciona; campanha solta na raiz devolve texto vazio.
+        """
+        rel = self.root
+        for r in roots():
+            if self.root.is_relative_to(r):
+                rel = self.root.relative_to(r)
+                break
+        parts = rel.parts
+        if len(parts) >= 3 and parts[-2].lower() == "campanhas":
+            return parts[-3]
+        return parts[-2] if len(parts) >= 2 else ""
 
     def _existente(self, novo: str, *antigos: str) -> Path:
         for nome in (novo, *antigos):

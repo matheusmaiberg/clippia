@@ -39,7 +39,7 @@ def write_settings(root, saida, legado, aliases=None):
     (root / "paths.yaml").write_text(yaml.safe_dump({
         "schema": "clippia/paths/1",
         "roots": {"saida": Path(saida).as_posix(), "legado": Path(legado).as_posix()},
-        "pastas": {"bruto": "bruto", "cortes": "cortes", "transcricao": "transcricao", "documentos": "documentos"},
+        "pastas": {"bruto": "bruto", "cortes": "cortes", "transcricao": "transcricao", "documentos": "documentos", "assets": "assets"},
         "interno": ".clippia",
         "internas": {"runs": "runs", "avaliacao": "avaliacao", "cameras": "cameras", "identidade": "identidade", "cache": "cache"},
     }), encoding="utf-8")
@@ -157,6 +157,31 @@ class CampaignFind(unittest.TestCase):
                              "m1/../m1/campanhas/ep-b"):
                     with self.assertRaises(SystemExit):
                         paths.Campaign.find(ruim)        # --campaign nunca redireciona output
+        finally:
+            tmp.cleanup()
+
+
+class CampaignInit(unittest.TestCase):
+    def test_cria_pastas_incluindo_assets_e_e_idempotente(self):
+        from types import SimpleNamespace
+        from factories.campaign.cli import cmd_init_campaign
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        saida, legado = root / "Cortes", root / "content"
+        write_settings(root / "settings", saida, legado, aliases={"nova": "podcast/show/campanha"})
+        try:
+            with settings_root(root / "settings"):
+                cmd_init_campaign(SimpleNamespace(campaign="nova"))
+                base = saida / "podcast/show/campanha"
+                for nome in ("bruto", "cortes", "transcricao", "documentos", "assets", "identidade", ".clippia"):
+                    self.assertTrue((base / nome).is_dir(), f"faltou {nome}/")
+                cfg = base / ".clippia" / "campanha.json"
+                self.assertTrue(cfg.is_file())
+                self.assertEqual(read_json(cfg)["nome"], "campanha")
+                r2 = cmd_init_campaign(SimpleNamespace(campaign="nova"))   # idempotente: não sobrescreve
+                self.assertEqual(r2["criadas"], [])
+                with self.assertRaises(SystemExit):
+                    cmd_init_campaign(SimpleNamespace(campaign="../fora"))
         finally:
             tmp.cleanup()
 

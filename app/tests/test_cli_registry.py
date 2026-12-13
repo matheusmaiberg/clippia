@@ -13,12 +13,12 @@ from cli import factory_contract as fc  # noqa: E402
 from cli import main as climain  # noqa: E402
 from cli import registry  # noqa: E402
 
-COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind", "score", "assets-scan", "assets-check", "assets-index", "clip", "render",
-                    "assets-find", "assets-fetch", "assets-migrate", "seams", "align", "ref-add", "ref-analyze", "ref-style", "clip-score", "interlude-list", "interlude-proof", "test",
+COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind", "score", "assets-scan", "assets-check", "assets-describe", "assets-index", "clip", "render",
+                    "assets-find", "assets-fetch", "assets-migrate", "assets-migrate-schema", "assets-catalog", "seams", "align", "ref-add", "ref-analyze", "ref-style", "clip-score", "interlude-list", "interlude-proof", "test",
                     "transcribe", "track", "validate", "recipe", "cutout", "words", "signals", "download-episode", "download-asset",
                     "llm-models-refresh", "llm-ping", "prompts-check", "llm-budget", "llm-task-smoke",
                     "doctor", "status", "runs", "clip-audit", "faces", "post-seo", "clip-rename", "cortes-migrate",
-                    "campaign-tracking", "post-send", "swarm",
+                    "campaign-init", "campaign-tracking", "post-send", "postiz-accounts", "swarm",
                     "list", "show", "validate-effect", "index", "explain-order", "eval-effect", "scan-sounds",
                     "clip-review",
                     # F9: camada de intencao e gatilhos por campanha

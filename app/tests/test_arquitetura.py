@@ -78,11 +78,16 @@ class TestArvore(unittest.TestCase):
 class TestIntactos(unittest.TestCase):
     def test_prompt_moments_sha1_e_caminho_novo(self):
         p = APP / "prompts" / "moments_v1.md"
-        self.assertEqual(_sha1(p), SHA1_PROMPT_MOMENTS)
+        self.assertEqual(_sha1(p), SHA1_PROMPT_MOMENTS)          # v1 CONGELADO: não muda um byte
+        p2 = APP / "prompts" / "moments_v2.md"                    # v2 em uso (banda por placeholder)
         from factories.moments import llm
-        self.assertEqual(llm.PROMPT.resolve(), p.resolve())
+        self.assertEqual(llm.PROMPT.resolve(), p2.resolve())
         # Normalize line endings for cross-platform comparison (CRLF vs LF)
-        expected = p.read_text(encoding="utf-8").replace("{T_MIN}", "25").replace("\r\n", "\n")
+        from core import prompt_store
+        regra = prompt_store.load("dur_rule").render()
+        expected = (p2.read_text(encoding="utf-8")
+                    .replace("{T_MIN}", "25").replace("{DUR_MIN}", "25").replace("{DUR_MAX}", "60")
+                    .replace("{HOOK_MAX}", "3.5").replace("{DUR_RULE}", regra).replace("\r\n", "\n"))
         actual = llm.render_prompt(25.0).replace("\r\n", "\n")
         self.assertEqual(actual, expected)
 

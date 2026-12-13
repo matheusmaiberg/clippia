@@ -13,7 +13,7 @@ from core.paths import Campaign
 from core.policy import FilePolicy
 from core.settings import load as settings
 from factories.edit import recipe as R
-from core.cliplayout import clip_dir, parse_clip_ref
+from core.cliplayout import clip_dir, parse_clip_ref, promoted_clip
 
 from . import audit
 
@@ -40,16 +40,19 @@ def _subjects(cfg: dict[str, Any], policy) -> list[str]:
     return list(dict.fromkeys(v.strip() for v in vals if v.strip()))
 
 
-def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any]) -> tuple[Path, Path, Path, Path, str]:
+def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint: Path | None = None) -> tuple[Path, Path, Path, Path, str]:
     """(spec, receita, preflight, score, rn) a partir dos artefatos já gravados pelo clip/render."""
     spec_path = _input(c, a.spec, "--spec")
+    recipe_path, rn = None, ""
+    recipe_dirs = [spec_hint.parent] if spec_hint and spec_hint.parent != fonts else []
     if spec_path is None:
         cand = []
-        for rp in sorted(fonts.glob("*.recipe.json")):
-            rn = rp.name[:-len(".recipe.json")]
-            sp = fonts / f"{rn}.clip.json"
-            if sp.exists():
-                cand.append((sp, rp, rn))
+        for base in recipe_dirs + [fonts]:
+            for rp in sorted(base.glob("*.recipe.json")):
+                rn = rp.name[:-len(".recipe.json")]
+                sp = base / "clip.json" if base != fonts else base / f"{rn}.clip.json"
+                if sp.exists():
+                    cand.append((sp, rp, rn))
         if a.recipe:
             cand = [x for x in cand if canonical(read_json(x[1]).get("name", "")) == canonical(a.recipe)] or cand
         use = next((x for x in cand if canonical(read_json(x[0]).get("recipe", "")) == canonical(spec.get("recipe", ""))), None)
@@ -70,8 +73,10 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any]) -> tuple[
     spec_path = Path(spec_path)
     if recipe_path is None or not Path(recipe_path).exists():
         recipe_path = R.RECIPES_ROOT / str(spec.get("recipe", "")) / "recipe.json"
-    preflight_path = _input(c, a.preflight, "--preflight") or fonts / "preflight.md"
-    scores = sorted(fonts.glob("*.score.json"))
+    version_preflight = spec_hint.parent / "preflight.md" if spec_hint else None
+    default_preflight = fonts / "preflight.md" if (fonts / "preflight.md").exists() else (version_preflight or fonts / "preflight.md")
+    preflight_path = _input(c, a.preflight, "--preflight") or default_preflight
+    scores = sorted({s for base in recipe_dirs + [fonts] for s in base.glob("*.score.json")})
     score_path = _input(c, a.score, "--score") or next((s for s in scores if rn and s.name.startswith(rn)), None)
     return spec_path, Path(recipe_path), preflight_path, score_path if score_path else "", rn
 
@@ -103,11 +108,12 @@ def cmd_clip_audit(a) -> None:
     if not clip_dir.is_dir():
         raise SystemExit(f"clipe {a.clip!r} não encontrado em {c.cortes}")
     fonts = clip_dir / settings().naming.clipes["metadados"]
-    spec_p = _input(c, a.spec, "--spec") or (fonts / "clip.json" if (fonts / "clip.json").exists() else clip_dir / "clip.json")
+    promoted = promoted_clip(clip_dir)
+    spec_p = _input(c, a.spec, "--spec") or (promoted[0] if promoted else (fonts / "clip.json" if (fonts / "clip.json").exists() else clip_dir / "clip.json"))
     if not spec_p.exists():
         raise SystemExit(f"spec não encontrado: {spec_p}")
     spec = read_json(spec_p)
-    spec_p, recipe_p, preflight_p, score_p, rn = _resolve_inputs(c, a, fonts, spec)
+    spec_p, recipe_p, preflight_p, score_p, rn = _resolve_inputs(c, a, fonts, spec, spec_hint=spec_p)
     spec = read_json(spec_p)
     recipe = read_json(recipe_p) if recipe_p.exists() else R.load(spec.get("recipe", ""), spec.get("overrides"))
     policy = FilePolicy().load(c)

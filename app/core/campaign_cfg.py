@@ -13,6 +13,11 @@
                     true: o pré-portão do swarm descarta clipe em que o apresentador (rótulo de câmera em maiúsculas, p.ex. "CALEB") aparece falando em < min_share
                     (padrão 0,2) das unidades tocadas com falante conhecido (campanha "Caleb em quadro")
   peso_60s          peso (em votos) do bônus de duração perto de 60 s no ranking do swarm; ausente/0 = NEUTRO (padrão)
+  dur_min / dur_max / dur_alvo
+                    BANDA DE DURAÇÃO da campanha (segundos): mínimo, máximo e o ALVO (o pico da preferência).
+                    Ausentes = contrato global (25, 60, alvo 60). `dur_alvo` ausente = `dur_max`.
+                    Inválido (min >= max, alvo fora da faixa, valor não numérico) = ERRO CLARO na leitura
+                    (`banda_dur`): nunca um valor silencioso. Ver `banda_dur`.
   swarm             sobrescritas de params do swarm.json (p.ex. {"fit": {"stretch": false}}), mescladas em profundidade
   sinais            motor de áudio (gritos/reações): {"ativado": true, "peso_reacao", "gs_db", "rc_db", ...}. FALSO por padrão
                     (só a campanha que opta muda o `find`); streams ligam, podcast fica no texto. Ver factories/moments/signals.py
@@ -76,6 +81,55 @@ def _merge(a: dict, b: dict) -> dict:
     for k, v in b.items():
         out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
     return out
+
+
+# ------------------------------------------------------------------------------------------------ banda de duração
+def banda_dur(c) -> tuple[float, float, float]:
+    """BANDA DE DURAÇÃO da campanha: (min, max, alvo) em segundos. FONTE ÚNICA (RF23).
+
+    Sem config (sem `dur_min`/`dur_max`/`dur_alvo`) → contrato global (25, 60, 60).
+    Com config → o que a campanha pediu; `dur_alvo` ausente = `dur_max`.
+    Valor inválido (min >= max, alvo fora de [min, max], não numérico) = SystemExit com mensagem clara.
+
+    A validação mora AQUI, e não em `load`, para `load` continuar sendo uma LEITURA CRUA da config
+    (quem chama decide o que fazer com a banda; o código NUNCA grava a config — ela é do usuário).
+    """
+    return _banda_de(load(c))
+
+
+def banda_configurada(c) -> bool:
+    """True se a campanha DECLARA a banda de duração (alguma das três chaves). Serve para quem tem
+    um fallback próprio (ex.: a mineração por frase) saber se deve usar a banda da campanha."""
+    cfg = load(c) or {}
+    return any(cfg.get(k) is not None for k in ("dur_min", "dur_max", "dur_alvo"))
+
+
+def _banda_de(cfg: dict) -> tuple[float, float, float]:
+    """Banda a partir de um dict de config já lido (sem I/O)."""
+    from core.contracts import DUR_MAX, DUR_MIN
+
+    raw_min = (cfg or {}).get("dur_min")
+    raw_max = (cfg or {}).get("dur_max")
+    raw_alvo = (cfg or {}).get("dur_alvo")
+    if raw_min is None and raw_max is None and raw_alvo is None:
+        return (DUR_MIN, DUR_MAX, DUR_MAX)
+    lo = _segundos("dur_min", raw_min, DUR_MIN)
+    hi = _segundos("dur_max", raw_max, DUR_MAX)
+    alvo = _segundos("dur_alvo", raw_alvo, hi)
+    if lo >= hi:
+        raise SystemExit(f"config inválida da campanha: dur_min ({lo:g}) tem de ser MENOR que dur_max ({hi:g})")
+    if not (lo <= alvo <= hi):
+        raise SystemExit(f"config inválida da campanha: dur_alvo ({alvo:g}) fora de [{lo:g}, {hi:g}]")
+    return (lo, hi, alvo)
+
+
+def _segundos(nome: str, valor, padrao: float) -> float:
+    """Segundos da config: ausente = padrão; não numérico = erro claro (nunca valor silencioso)."""
+    if valor is None:
+        return float(padrao)
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        raise SystemExit(f"config inválida da campanha: {nome} tem de ser um número de segundos (veio {valor!r})")
+    return float(valor)
 
 
 def swarm_params(c, base: dict, t_min: float | None = None) -> dict:

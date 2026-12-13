@@ -12,7 +12,7 @@ Português (Brasil), direto, sem suavizar. Carregado em toda sessão: só segura
 ## 1. Onde as coisas moram
 - `app/` é todo o código; nunca código em `bruto/`. Receitas, factories e legado `content/` (somente leitura): `app/ARCHITECTURE.md`.
 - Nome de artefato tem um dono: wrapper de fase = `<id>.phase.json`; documento de domínio = nome do schema (`moments.json`). O swarm importa de `edit` só por `factories/edit/api.py`. Fontes de config: tabela em `app/ARCHITECTURE.md`.
-- Saídas (fonte única `settings/*.yaml`): `C:\Users\mathe\Videos\Cortes\<influenciador>\<campanha>\` com `bruto/`, `cortes/C##/<receita>.mp4`, `transcricao/`, `documentos/`; o resto em `.clippia/`.
+- Saídas (fonte única `settings/*.yaml`): `C:\Users\mathe\Videos\Cortes\<tipo>\<influenciador>\<campanha>\` com `bruto/`, `cortes/C##/<receita>.mp4`, `transcricao/`, `documentos/`; o resto em `.clippia/`.
 
 ## 2. Regras duras
 - `bruto/` (e legado `raw/`) e `.llc`: somente leitura. Não escrever, mover ou apagar nada sem confirmação (inclui cache e pastas vazias). `.clippia/` é estado interno: não editar à mão; apagar só com confirmação.
