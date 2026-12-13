@@ -2,7 +2,7 @@
   "schema": "factory/1",
   "nome": "assets",
   "camada": "assets",
-  "descricao": "Biblioteca global de elementos (assets/): manifesto, bloqueios de licença/IA/logo, busca por manifesto visual e download do Wikimedia Commons",
+  "descricao": "Biblioteca global de elementos (assets/): manifesto assets/2 (chaves em ingles, ver core/asset_schema.py), bloqueios de licença/IA, busca por manifesto visual e download do Wikimedia Commons",
   "entradas": [
     "assets/**",
     "Wikimedia Commons (rede, só assets-fetch)"
@@ -16,9 +16,12 @@
   "comandos": [
     "assets-scan",
     "assets-check",
+    "assets-describe",
     "assets-find",
     "assets-fetch",
     "assets-index",
-    "assets-migrate"
+    "assets-migrate",
+    "assets-migrate-schema",
+    "assets-catalog"
   ]
 }

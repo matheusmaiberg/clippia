@@ -433,20 +433,20 @@ def apply_migration(
             
             # Atualizar manifesto do episódio
             manifest = load_episode_manifest(campaign.root, original.episode)
-            if sha1 not in manifest["itens"]:
-                manifest["itens"][sha1] = {
-                    "arquivo": original.new_path.name,
+            if sha1 not in manifest["items"]:
+                manifest["items"][sha1] = {
+                    "file": original.new_path.name,
                     "sha1": sha1,
                     "slug": original.slug,
                     "start_s": original.start_s,
-                    "usado_em": [],
-                    "migrado_em": datetime.now().isoformat(timespec="seconds"),
+                    "used_in": [],
+                    "migrated_at": datetime.now().isoformat(timespec="seconds"),
                     "origem_legada": str(original.old_path.relative_to(campaign.root)),
                 }
             # Registrar uso no clipe PARA TODOS os planos (original + duplicatas)
             for plan in plans:
-                if plan.clip_ref not in manifest["itens"][sha1]["usado_em"]:
-                    manifest["itens"][sha1]["usado_em"].append(plan.clip_ref)
+                if plan.clip_ref not in manifest["items"][sha1]["used_in"]:
+                    manifest["items"][sha1]["used_in"].append(plan.clip_ref)
             save_episode_manifest(campaign.root, original.episode, manifest)
             
             _append_journal(campaign, {

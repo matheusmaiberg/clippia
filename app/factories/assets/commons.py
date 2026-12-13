@@ -11,7 +11,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from core.atomicio import write_json
+from core.asset_schema import normalize_image_meta
+from core.atomicio import read_json, write_json
 from core.paths import ASSETS_ROOT
 
 API = "https://commons.wikimedia.org/w/api.php"
@@ -47,7 +48,7 @@ def fetch(query: str, dest: Path, max_n: int, must: str = "", min_w: int = 700, 
         raise SystemExit(f"assets-fetch só escreve dentro de content/assets/ ({dest})")
     dest.mkdir(parents=True, exist_ok=True)
     got: list[Path] = []
-    seen_titles = {json.loads(f.read_text(encoding="utf-8")).get("fonte", {}).get("titulo") for f in dest.glob("*.meta.json")}
+    seen_titles = {normalize_image_meta(read_json(f))["source"]["title"] for f in dest.glob("*.meta.json")}
     for pg in range(pages):
         for page in sorted(search(query, 50, pg * 50), key=lambda x: x.get("index", 0)):
             if len(got) >= max_n:
@@ -68,13 +69,13 @@ def fetch(query: str, dest: Path, max_n: int, must: str = "", min_w: int = 700, 
             img.write_bytes(urllib.request.urlopen(req, timeout=60).read())
             w, h = ii.get("thumbwidth", ii["width"]), ii.get("thumbheight", ii["height"])
             write_json(Path(str(img) + ".meta.json"), {
-                "schema": "image-meta/1",
-                "fonte": {"site": "Wikimedia Commons", "pagina": ii["descriptionurl"], "titulo": title, "licenca": lic,
-                          "autor": _plain(md.get("Artist", {}).get("value", "")),
-                          "descricao_fonte": _plain(md.get("ImageDescription", {}).get("value", ""))[:400],
-                          "data": _plain(md.get("DateTimeOriginal", {}).get("value", ""))},
-                "arquivo": {"largura": w, "altura": h, "aspecto": round(w / h, 3)},
-                "defaults": {"licenca": "livre" if PD_OK.match(lic) else "licenciada", "ia_gerado": False},
+                "schema": "image-meta/2",
+                "source": {"site": "Wikimedia Commons", "page": ii["descriptionurl"], "title": title, "license": lic,
+                           "author": _plain(md.get("Artist", {}).get("value", "")),
+                           "description": _plain(md.get("ImageDescription", {}).get("value", ""))[:400],
+                           "date": _plain(md.get("DateTimeOriginal", {}).get("value", ""))},
+                "file": {"width": w, "height": h, "aspect": round(w / h, 3)},
+                "defaults": {"license": "free" if PD_OK.match(lic) else "licensed", "ai_generated": False},
                 "visual": None,
             }, indent=1)
             seen_titles.add(title)

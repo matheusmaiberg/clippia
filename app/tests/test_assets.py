@@ -61,8 +61,8 @@ class AssetsIndexTests(unittest.TestCase):
         self.assertEqual(len(result["episodios"]), 2)
         self.assertIn("ep1", result["episodios"])
         self.assertIn("ep2", result["episodios"])
-        self.assertEqual(len(result["episodios"]["ep1"]["itens"]), 2)
-        self.assertEqual(len(result["episodios"]["ep2"]["itens"]), 1)
+        self.assertEqual(len(result["episodios"]["ep1"]["items"]), 2)
+        self.assertEqual(len(result["episodios"]["ep2"]["items"]), 1)
         self.assertEqual(len(result["duplicatas"]), 0)
     
     def test_assets_index_finds_duplicates(self):
@@ -128,10 +128,10 @@ class MediaUseSoundsTests(unittest.TestCase):
         
         self.assertEqual(len(items), 3)
         for item in items:
-            self.assertEqual(item["tipo"], "sons")
-            self.assertEqual(item["licenca"], "livre")
-            self.assertIsNone(item["ia_gerado"])  # null até revisão manual
-            self.assertEqual(item["fonte"], "media-use/Pixabay")
+            self.assertEqual(item["type"], "sfx")
+            self.assertEqual(item["license"], "free")
+            self.assertIsNone(item["ai_generated"])  # null até revisão manual
+            self.assertEqual(item["source"], "media-use/Pixabay")
             self.assertIn("media-use", item["tags"])
             self.assertIn("pixabay", item["tags"])
             self.assertEqual(len(item["id"]), 40)  # SHA1
@@ -165,11 +165,11 @@ class SynthesizedSoundsTests(unittest.TestCase):
         
         self.assertEqual(len(items), 2)
         for item in items:
-            self.assertEqual(item["tipo"], "sons")
-            self.assertEqual(item["licenca"], "propria")
-            self.assertEqual(item["ia_gerado"], False)
-            self.assertTrue(item["fonte"].startswith("synth:"))
-            self.assertIn(item["fonte"], ["synth:thud", "synth:pop"])
+            self.assertEqual(item["type"], "sfx")
+            self.assertEqual(item["license"], "own")
+            self.assertEqual(item["ai_generated"], False)
+            self.assertTrue(item["source"].startswith("synth:"))
+            self.assertIn(item["source"], ["synth:thud", "synth:pop"])
             self.assertEqual(len(item["id"]), 40)  # SHA1
 
 
@@ -215,9 +215,9 @@ class AssetsScanWithImportsTests(unittest.TestCase):
         reloaded = assets_manifest.load(self.assets_root)
         self.assertEqual(len(reloaded), 1)
         item = list(reloaded.values())[0]
-        self.assertEqual(item["licenca"], "livre")
-        self.assertIsNone(item["ia_gerado"])
-        self.assertEqual(item["fonte"], "media-use/Pixabay")
+        self.assertEqual(item["license"], "free")
+        self.assertIsNone(item["ai_generated"])
+        self.assertEqual(item["source"], "media-use/Pixabay")
     
     def test_assets_scan_imports_synth(self):
         """assets-scan --import-synth adiciona sons sintetizados à biblioteca global."""
@@ -244,9 +244,9 @@ class AssetsScanWithImportsTests(unittest.TestCase):
         self.assertEqual(added, 1)
         reloaded = assets_manifest.load(self.assets_root)
         item = list(reloaded.values())[0]
-        self.assertEqual(item["licenca"], "propria")
-        self.assertEqual(item["ia_gerado"], False)
-        self.assertEqual(item["fonte"], "synth:thud")
+        self.assertEqual(item["license"], "own")
+        self.assertEqual(item["ai_generated"], False)
+        self.assertEqual(item["source"], "synth:thud")
 
 
 class AssetsCheckBlocksUnknownAI(unittest.TestCase):
@@ -268,7 +268,6 @@ class AssetsCheckBlocksUnknownAI(unittest.TestCase):
             "path": "sons/test.wav",
             "licenca": "livre",
             "ia_gerado": None,  # null = não confirmado
-            "contem_logo": False,
             "ausente": False
         }
         why = assets_manifest.usable(item)
@@ -281,7 +280,6 @@ class AssetsCheckBlocksUnknownAI(unittest.TestCase):
             "path": "sons/test.wav",
             "licenca": "livre",
             "ia_gerado": True,
-            "contem_logo": False,
             "ausente": False
         }
         why = assets_manifest.usable(item)
@@ -294,7 +292,6 @@ class AssetsCheckBlocksUnknownAI(unittest.TestCase):
             "path": "sons/test.wav",
             "licenca": "livre",
             "ia_gerado": False,
-            "contem_logo": False,
             "ausente": False
         }
         why = assets_manifest.usable(item)

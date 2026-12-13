@@ -1,10 +1,13 @@
 """B2: resolve_asset / find_asset_by_sha1 resolvem pelo manifesto do episódio (assets/<ep>/broll + _manifest)."""
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -27,7 +30,7 @@ def add(root: Path, ep: str, sha: str, nome: str) -> Path:
     f = d / nome                       # nome SEM sha: é como o download-asset grava
     f.write_bytes(b"v")
     m = load_episode_manifest(root, ep)
-    m["itens"][sha] = {"arquivo": nome, "sha1": sha}
+    m["items"][sha] = {"file": nome, "sha1": sha}
     save_episode_manifest(root, ep, m)
     return f
 
@@ -74,6 +77,25 @@ class ResolveAssetManifesto(unittest.TestCase):
         f = add(self.root, "ep1", SHA_A, "vaca-xyz-3s.mp4")
         self.assertEqual(find_asset_by_sha1(self.root, SHA_A, "ep1"), f)
         self.assertIsNone(find_asset_by_sha1(self.root, SHA_C, "ep1"))
+
+    def test_catalogo_global_resolve_path_do_video_nao_o_json(self):
+        biblioteca = self.root / "biblioteca"
+        saida = self.root / "Cortes"
+        sha = "458460da40ded56708e7b085579774b3e010d0d1"
+        entry = biblioteca / "_catalogo" / sha[:2] / f"{sha}.json"
+        entry.parent.mkdir(parents=True)
+        entry.write_text("{}", encoding="utf-8")
+        media = saida / "podcast" / "show" / "assets" / "ep001" / "broll" / "fight.mp4"
+        media.parent.mkdir(parents=True)
+        media.write_bytes(b"video")
+        index = {"items": {sha: {"path": "podcast/show/assets/ep001/broll/fight.mp4", "base": "saida"}}}
+        (biblioteca / "_catalogo" / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        cfg = SimpleNamespace(paths=SimpleNamespace(
+            pastas={"cortes": "cortes", "assets": "assets"}, biblioteca=biblioteca, raiz_saida=saida))
+        with mock.patch("core.cliplayout._settings", return_value=cfg):
+            got = resolve_asset(self.root, "asset:" + sha[:12], "ep001")
+        self.assertEqual(got, media)
+        self.assertNotEqual(got.suffix, ".json")
 
 
 if __name__ == "__main__":
