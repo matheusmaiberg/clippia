@@ -7,6 +7,7 @@ Saída final: <campanha>/runs/<data>_swarm/moments.json (moments/1), consumível
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 from core import cliargs
 from core.paths import Campaign
@@ -323,13 +324,48 @@ def cmd_replay(a) -> None:
     print(replay.report_md(doc))
 
 
+def _ler_rotulos(path: Path) -> tuple[list[dict], list[str]]:
+    """Lê os rótulos humanos da nota (`<campanha>/.clippia/avaliacao/rotulos.jsonl`, arquivo do usuário: SÓ LEITURA).
+    Uma linha por momento: `{"id": "m761", "nota": 9.0, "motivo": "..."}`.
+    Linha malformada = aviso e segue (nunca derruba o `swarm metrics`)."""
+    import json
+    rows: list[dict] = []
+    avisos: list[str] = []
+    p = Path(path)
+    if not p.is_file():
+        return rows, avisos
+    with p.open(encoding="utf-8-sig") as f:
+        for n, linha in enumerate(f, 1):
+            if not linha.strip():
+                continue
+            try:
+                obj = json.loads(linha)
+            except Exception as e:
+                avisos.append(f"linha {n}: JSON inválido ({type(e).__name__})")
+                continue
+            if not isinstance(obj, dict):
+                avisos.append(f"linha {n}: não é um objeto JSON")
+                continue
+            rid = obj.get("id")
+            if not isinstance(rid, str) or not rid.strip():
+                avisos.append(f"linha {n}: sem 'id'")
+                continue
+            v = obj.get("nota")
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not (0.0 <= float(v) <= 10.0):
+                avisos.append(f"linha {n}: 'nota' precisa ser um número de 0 a 10")
+                continue
+            rows.append({"id": rid.strip(), "nota": float(v), "motivo": str(obj.get("motivo") or "")[:140]})
+    return rows, avisos
+
+
 def cmd_metrics(a) -> None:
     """Métricas do PRD §6 sobre um run já gravado (`runs/<run>/metrics.json`), 0 requisição."""
     import json as _json
     from core.atomicio import read_json, write_json
+    from core import campaign_cfg
     from core.units_index import units_for
     from . import runner
-    from .agentes import metrics
+    from .agentes import metrics, topo
     c = Campaign.find(a.campaign)
     episode = c.episode_id(a.episode)
     run = runner.find_run(c, a.run)
@@ -338,7 +374,27 @@ def cmd_metrics(a) -> None:
     chapters = metrics.load_chapters(c, total)
     gold_p = c.avaliacao / "gold.json"
     gold = read_json(gold_p) if gold_p.exists() else None
-    doc = metrics.compute(run, idx, chapters, gold)
+    rotulos, avisos = _ler_rotulos(c.rotulos)
+    for av in avisos:
+        print(f"AVISO: {c.rotulos.name} {av}; rótulo ignorado", file=sys.stderr)
+    try:
+        from core import transcript_health
+        health = transcript_health.load(c, episode)
+    except (Exception, SystemExit) as e:
+        health = None
+        motivo_saude = f"saúde da transcrição indisponível ({type(e).__name__})"
+    else:
+        motivo_saude = ""
+    doc = metrics.compute(run, idx, chapters, gold, rotulos=rotulos, health=health, c=c)
+    # G11 com a BANDA DA CAMPANHA (fonte única: `campaign_cfg.banda_dur`); sem config = 25–60 s, como sempre.
+    lo, hi, _alvo = campaign_cfg.banda_dur(c)
+    momentos = (read_json(run / "moments.json").get("moments") or []) if (run / "moments.json").is_file() else []
+    doc["g11"] = topo.avaliar(momentos, idx, health, banda=(lo, hi))
+    if not doc["g11"].get("fala_perdida_medido", True):
+        # fala perdida não medida: o check vira n/a e o gate nunca reporta "passou" sem medir (F11.6 / A1)
+        motivo = motivo_saude or str(doc["g11"].get("fala_perdida_motivo") or "") or "saúde da transcrição indisponível"
+        print(f"AVISO: {motivo}; o check de fala perdida do G11 fica n/a (não medido, não conta como aprovado)",
+              file=sys.stderr)
     ph = runner.read_phase(run, "pool") or runner.read_phase(run, "candidate_pool") or runner.read_phase(run, "moment_finder") or {}
     if ph.get("units_sha1") and ph["units_sha1"] != ures.key:
         print(f"AVISO: run {run.name} usou units {ph['units_sha1'][:12]}, hoje {ures.key[:12]}; "

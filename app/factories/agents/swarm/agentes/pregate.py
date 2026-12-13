@@ -12,7 +12,8 @@ import re
 
 from core import campaign_cfg
 from core.atomicio import read_json
-from core.contracts import DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, part_indices, parts_duration, validate_moment
+from core.contracts import HOOK_MAX_S, HOOK_TOL_S, part_indices, parts_duration, validate_moment
+from core.policy import FilePolicy
 
 from factories.moments import heuristic
 
@@ -37,6 +38,7 @@ class Gate:
     def __init__(self, ctx, stories: list[dict], names: list[str]):
         self.ctx, self.idx, self.stories, self.names = ctx, ctx.idx, stories or [], [n.lower() for n in names]
         self.cfg = campaign_cfg.load(ctx.c)
+        self.policy = FilePolicy().load(ctx.c)                 # nomes de falantes: a mesma fonte do pré-voo/render
         self.t_min = float(ctx.params.get("t_min", 0.0))
         self.excl = evidence.exclude_ranges(ctx.c)
         cams = ctx.c.cameras / "cameras.json"
@@ -113,7 +115,7 @@ class Gate:
             out.append({"code": "patrocinio", "uids": list(dict.fromkeys(sp)), "detail": f"patrocínio em {len(set(sp))} unidade(s)"})
         try:
             from . import nota
-            for r in nota.preflight_risks(idx, m):
+            for r in nota.preflight_risks(idx, m, policy=self.policy):
                 if r["code"] == "referente_ambiguo":
                     out.append({"code": "referente_ambiguo", "uids": [], "detail": r["detail"]})
                 elif r["code"] == "patrocinio" and not sp:
@@ -305,10 +307,18 @@ class Gate:
         return cur, {"estado": "anotado" if notes else ("consertado" if acoes else "limpo"), "achados": achados0, "acoes": acoes, "anotacoes": notes}
 
     def _refit(self, m: dict, words) -> dict | None:
+        """Reajusta a duração dentro da BANDA da CAMPANHA (min, max, alvo).
+
+        A banda vem de `pool.banda(self.ctx)` (o `dur_band` dos params da fase; import local porque o
+        `pool` importa o `pregate` — sem banda, vale o contrato global 25-60 s, como sempre).
+        """
+        from . import pool                       # import local: `pool` importa o `pregate` (evita ciclo)
+        banda = pool.banda(self.ctx)
+        lo, hi, _alvo = banda
         d = m.get("dur") or parts_duration(self.idx, m["parts"])
-        if DUR_MIN <= d <= DUR_MAX:
+        if lo <= d <= hi:
             return m
-        fm, info = fit.fit_parts(self.idx, m, words, self.ctx.params.get("fit"), self.ctx.params.get("retention"), self.names, self.t_min)
+        fm, info = fit.fit_parts(self.idx, m, words, self.ctx.params.get("fit"), self.ctx.params.get("retention"), self.names, self.t_min, banda=banda)
         return fm if fm is not None and info.get("estado") in ("ajustado", "dentro") else None
 
 

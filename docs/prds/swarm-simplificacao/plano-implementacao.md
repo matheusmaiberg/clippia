@@ -155,6 +155,53 @@ Entregáveis: 1 execução, e só uma:
 Rollback: não se aplica (o run fica em `.clippia/runs/`; o `moments.md` é regerado).
 Gate: G10.
 
+## F11 — Correções da auditoria real `ryan-serhant` (rev. 8) e banda de duração por campanha (rev. 9)
+
+Cinco unidades **sequenciais** (um subagente por vez: o provedor devolve 429 com chamadas concorrentes). Detalhe e requisitos no PRD (rev. 8 §13, rev. 9 §14). Nenhuma toca campanha: só o repositório.
+
+### F11.1 — Risco de transcrição por momento
+Entregáveis: módulo determinístico `agentes/transcricao.py` com `fala_perdida`, `legenda_corrompida`, `credito_bumper`, `gancho_fora_da_janela`; integrado em `pool.objective_risks`.
+Arquivos: `agentes/transcricao.py` (novo), `agentes/common.py`, `agentes/pool.py`, `app/tests/test_swarm_transcricao.py` (novo).
+Testes: `app/tests/test_swarm_transcricao.py` (12) + suíte.
+Rollback: `git revert`. Gate: G11/G12.
+**Estado (2026-12-12): FEITO (rev. 2).** Hits no episódio real: legenda `u0066/u0067/u0079`; créditos `u0114/u0118/u0336/u0337/u0338/u0340`; 0 falso positivo em 690 unidades.
+
+### F11.2 — Gancho repetido anotado, `dur` sempre presente, `score` independente
+Entregáveis: `gancho_duplicado` nos dois lados (sem fusão, remoção ou reordenação); `dur` tocada em todo momento; `score` = score do código (a nota fica em `flags.nota`); `moments.md` mostra a duração tocada.
+Arquivos: `agentes/pool.py`, `agentes/moments_md.py`, `core/contracts.py`, `app/tests/test_swarm_pool_dedupe.py` (novo).
+Testes: `app/tests/test_swarm_pool_dedupe.py` (8) + suíte.
+Rollback: `git revert`. Gate: G12.
+**Estado (2026-12-12): FEITO (rev. 2).** 1 par real (`m864`×`m774`); falso positivo do crédito do programa (`m066`×`m548`) eliminado pela exigência de ordem (LCS ≥ 80 %) e piso de 3 tokens.
+
+### F11.3 — Calibração mensurável da nota
+Entregáveis: `swarm metrics` com a distribuição da nota (`nota_dist`) e a comparação com rótulos humanos (`nota_rotulos`: MAE, top-10 em comum, Spearman) lendo `.clippia/avaliacao/rotulos.jsonl` (só leitura); prompt `nota_v2.md` (escala inteira).
+Arquivos: `agentes/metrics.py`, `swarm/cli.py`, `app/prompts/nota_v2.md` (novo), `app/tests/test_swarm_metrics_nota.py` (novo).
+Testes: `app/tests/test_swarm_metrics_nota.py` (12) + suíte.
+Rollback: `git revert`. Gate: G12.
+**Estado (2026-12-12): FEITO.** Medição real das 52 notas: média 4,97 · mediana 4,5 · banda 6–8,5 = 34,6 % · **faixa 9–10 vazia** · 16 distintas · 36 empates. O sha1 novo invalida o cache da nota (R14): o próximo run real gasta requisições.
+
+### F11.4 — Gate de qualidade do top-10 (G11) + docs
+Entregáveis: `agentes/topo.py` com 4 checks determinísticos nos 10 primeiros (gancho literal, fala perdida ≤ 20 %, sem crédito, duração na banda); AVISO no `documentos/moments.md` quando falha; bloco `g11` + contagens `dur`/`score` no `metrics.json` (G12); docs (`gates.md`, `ARCHITECTURE.md`, `06_swarm/CONTEXT.md`, índice).
+Arquivos: `agentes/topo.py` (novo), `agentes/moments_md.py`, `agentes/metrics.py`, `swarm/cli.py`, `agentes/transcricao.py`, `app/tests/test_swarm_topo.py` (novo), `docs/prds/swarm-simplificacao/gates.md`, `app/ARCHITECTURE.md`, `docs/planejamento/06_swarm/CONTEXT.md`, `docs/planejamento/00_contexto/architecture.indice.md`.
+Testes: `app/tests/test_swarm_topo.py` + suíte + `indice_check.py` (exit 0).
+Rollback: `git revert`. Gate: G11/G12.
+**Estado (2026-12-12): FEITO.** Medição real (run `20261211-003747_swarm`): G11 **PASSA no limite — 8/10**; as duas falhas são de duração (`m842` 76,0 s, `m059` 93,7 s).
+
+### F11.5 — Banda de duração por campanha (rev. 9)
+Entregáveis: `campaign_cfg.banda_dur(c)` como fonte única; `contracts.dur_pref(dur, lo, hi, alvo)` com pico no alvo; a banda vale em validação, heurística, mineração, `moments find`, prompt (`DUR_MIN`/`DUR_MAX`/`DUR_RULE`), fingerprint das fases, `fit`, `pregate`, G11 e `metrics`. **Default sem mudança** (25–60 s, alvo 60 = comportamento atual byte a byte).
+Arquivos: `core/contracts.py`, `core/campaign_cfg.py`, `core/prompt_store.py`, `factories/moments/{heuristic,mining,cli}.py`, `swarm/agentes/{pool,topo,common,moments_md,fit,pregate,metrics}.py`, `swarm/{runner,cli,dimensionamento}.py`, `app/tests/test_swarm_dur_band.py` (novo), `app/ARCHITECTURE.md`, `docs/planejamento/06_swarm/CONTEXT.md`, `docs/planejamento/00_contexto/architecture.indice.md`.
+Testes: `app/tests/test_swarm_dur_band.py` + suíte + `indice_check.py` (exit 0).
+Rollback: `git revert`. Gate: G11/G12.
+**Estado (2026-12-12): FEITO (rev. 2).** Mecanismo pronto (`banda_dur`, `dur_pref` com alvo, banda em validação/heurística/mineração/prompt/fit/pregate/G11/`metrics`/fingerprint); **nenhuma campanha recebe valor agora** — o comportamento real continua 25–60 s até o usuário escrever as chaves (D20). Medida da rev. 2 no dado real: com banda 25–37, `m864` (43,96 s) é encurtado para **33,08 s** e valida dentro da banda.
+
+### F11.6 — Auditoria de bugs da série F11 (teste vivo + caça de defeitos)
+Origem: **teste vivo** (run `20261212-093804_swarm`, campanha `ryan-serhant`, 8 requisições, exit 0) + caça de bugs por subagente sobre o diff da F11 (1 ALTO, 4 MÉDIOS, 6 BAIXOS; **nenhum CRÍTICO**).
+Entregáveis (decididos no PRD, §15): (A1) terceiro estado no check de fala perdida do G11 — "não medido" nunca conta como aprovado; (B3) o AVISO distingue "havia menos de 10 para avaliar"; (M1) banda do `metrics.json` no layout legado; (M2) `top10_ia` usa a ordem real da fase `nota`; (M3) faixas de duração da diversidade vêm da banda da campanha; (M4) `moments llm-prepare` renderiza a banda da campanha; (B2) fallback de fala perdida prefere `health["gaps"]`; (B4/B5) `fit` limita (não descarta) os alvos do usuário e o alvo é alcançável quando `dur_alvo == dur_min`; (B1/B6) texto do PRD e `gates.md` corrigidos (prompt `dur_rule` adiado — mudá-lo invalidaria o cache de 13 chamadas).
+Arquivos: `swarm/agentes/{transcricao,topo,moments_md,metrics,pool,fit}.py`, `swarm/cli.py`, `factories/moments/{llm,cli}.py`, `app/prompts/moments_v2.md` (novo), `app/tests/test_swarm_*.py`.
+Testes: um teste por achado corrigido + suíte (tem de ficar nas **8 falhas pré-existentes**).
+Rollback: `git revert`. Gate: G11/G12.
+**Estado (2026-12-12): EM CURSO** (correções em subagentes sequenciais: A1+B3 → M1/M2/M3 → M4 → B2/B4/B5).
+
 ---
 
 ## Resumo
@@ -172,5 +219,11 @@ Gate: G10.
 | F8 Desinchar | G | Sonnet + revisão Opus | não | interno; CLI dos 5 comandos igual | G8 |
 | F9 Docs | P | Sonnet | não | não | G9 |
 | F10 Medição | P | Sonnet (OK dado) | escreve run e `moments.md` | não | G10 |
+| F11.1 Riscos de transcrição | M | subagente (sequencial) | não | só anotação | G11/G12 |
+| F11.2 Gancho duplicado + `dur`/`score` | M | subagente (sequencial) | não | anotação + campo | G12 |
+| F11.3 Calibração da nota | M | subagente (sequencial) | não | métrica + prompt | G12 |
+| F11.4 Gate do top-10 | M | subagente (sequencial) | não | só AVISO | G11/G12 |
+| F11.5 Banda de duração | M | subagente (sequencial) | não (config é do usuário) | só se a campanha configurar | G11/G12 |
+| F11.6 Auditoria de bugs da F11 | M | subagente (sequencial) | não | só anotação/métrica; G11 passa a avisar quando não mediu | G11/G12 |
 
 Fora do plano, de propósito: download automático de B-roll (regra "sem IA", fonte conferida); migração do `swarm post` para `post.json` (PRD post-json); mudança de modelo ou de transcrição; render automático no `swarm run`; apagar `visual-plan`, `interludes`, `visual`, `post` e `make --recipes` (Q4).

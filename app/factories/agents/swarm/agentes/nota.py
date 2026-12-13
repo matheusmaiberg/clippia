@@ -25,8 +25,9 @@ def _risks(raw) -> list[dict]:
     return out
 
 
-def preflight_risks(idx, m: dict) -> list[dict]:
-    """Mesmas regras do pré-voo (`edit/preflight.findings`) sobre o roteiro tocado: pronome sem dono, referente ambíguo, patrocínio. Falha = sem achado (nunca inventa)."""
+def preflight_risks(idx, m: dict, policy=None) -> list[dict]:
+    """Mesmas regras do pré-voo (`edit/preflight.findings`) sobre o roteiro tocado: pronome sem dono, referente ambíguo, patrocínio.
+    `policy` (CampaignPolicy): os nomes de `falantes` contam como pessoa nomeada, igual ao pré-voo/render. Falha = sem achado (nunca inventa)."""
     try:
         from factories.edit.api import people, preflight
         t, script = 0.0, []
@@ -34,7 +35,7 @@ def preflight_risks(idx, m: dict) -> list[dict]:
             u = idx.units[k]
             script.append({"t": round(t, 1), "speaker": "?", "text": u.text, "words": []})
             t += u.dur
-        fs = preflight.findings(script, list(m.get("overlay") or []), people.load_registry())
+        fs = preflight.findings(script, list(m.get("overlay") or []), people.load_registry(), policy=policy)
         seen, out = set(), []
         for f in fs:
             if f["codigo"] in PREFLIGHT_CODES and f["nivel"] == "ERRO" and f["codigo"] not in seen:
@@ -45,11 +46,11 @@ def preflight_risks(idx, m: dict) -> list[dict]:
         return []
 
 
-def code_risks(m: dict, idx=None) -> list[dict]:
+def code_risks(m: dict, idx=None, policy=None) -> list[dict]:
     """Riscos que o código detecta sozinho: IA/japonês/marca escrita na tela (compliance) + pronome/referente/patrocínio no roteiro (pré-voo)."""
     f = {"overlay": " / ".join(m.get("overlay") or []), "title": m.get("title", "")}
     out = [{"code": x["codigo"], "detail": x["msg"], "source": "codigo"} for x in compliance.text_findings(f, {"overlay"})]
-    return out + (preflight_risks(idx, m) if idx is not None else [])
+    return out + (preflight_risks(idx, m, policy=policy) if idx is not None else [])
 
 
 PREGATE_CODE = {"pronome_sem_dono": "pronome_sem_referente", "abertura_host_cta": "abertura_host_cta", "patrocinio": "patrocinio"}
@@ -130,6 +131,7 @@ def run(ctx: Ctx) -> dict:
     from concurrent.futures import ThreadPoolExecutor
     from core import log as clog
     from core.llm_budget import BudgetExceeded
+    from core.policy import FilePolicy
     clog.step("iniciando nota")
     t0 = time.perf_counter()
     fin = ctx.inputs.get("pool")
@@ -139,7 +141,8 @@ def run(ctx: Ctx) -> dict:
     por_medida = (ctx.inputs.get("medidas") or {}).get("por_momento") or {}          # sem a fase (ou medidas: []) = tudo como antes
     cands_prompt = [dict(c, medidas=por_medida[c["id"]]) if c["id"] in por_medida else c for c in cands]
     head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"
-    cr_code = {c["id"]: list(c.get("code_risks") or code_risks(c["moment"], ctx.idx)) for c in cands}
+    pol = FilePolicy().load(ctx.c)                                        # falantes da campanha contam como pessoa nomeada
+    cr_code = {c["id"]: list(c.get("code_risks") or code_risks(c["moment"], ctx.idx, policy=pol)) for c in cands}
     dim = dimensionamento.of(ctx.params)
     batches = _chunks(cands_prompt, dimensionamento.lote_nota(dim))
     _check_budget(ctx, len(batches))

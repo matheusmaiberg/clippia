@@ -135,3 +135,26 @@ Cada gate é objetivo: um comando ou uma contagem, com critério de passa/falha.
 | G10.5 | Cobertura | `metrics.capitulos_cobertos` | ≥ 17/20 |
 | G10.6 | Registro | `docs/prds/swarm-simplificacao/medicao-F10.md` | tabela fase × parede × requisições + comparação com a baseline do PRD §1.2-D |
 | G10.7 | Não renderizou | listagem de `cortes/` antes/depois | 0 MP4 novo |
+
+## G11 — qualidade do top-10 (mede e avisa; nunca reprova)
+
+| ID | Critério | Como medir | Passa se |
+|---|---|---|---|
+| G11.1 | Top-10 da nota | `agentes/topo.py::avaliar` sobre os 10 primeiros momentos em ordem de nota | 10 momentos avaliados; cada um recebe os 4 checks |
+| G11.2 | Gancho literal | `transcricao.riscos_gancho_fora_da_janela` nas unidades tocadas | cada avaliado recebe veredito `gancho_literal`; a função do risco é a fonte única |
+| G11.3 | Fala perdida | `transcricao.fala_perdida_na_janela` + `core.transcript_health.load` (0 requisição) | cada avaliado recebe veredito `fala_perdida`; passa quando a perda é ≤ 20 % da duração tocada |
+| G11.4 | Sem crédito/rodapé | `transcricao.riscos_credito_bumper` nas unidades tocadas | cada avaliado recebe veredito `sem_credito`; a função do risco é a fonte única |
+| G11.5 | Duração tocada | `core.contracts.parts_duration` (com `parts`) ou `dur`/`end - start` (contígua), limites da **banda da campanha** (`core.campaign_cfg.banda_dur`; padrão 25–60 s) | cada avaliado recebe veredito `duracao`; passa dentro da banda (padrão: 25 a 60 s) |
+| G11.6 | Placar do gate | bloco `g11` de `metrics.json` e linha `G11 <episódio>` no cabeçalho de `documentos/moments.md` | **PASSA** se ≥ 8 dos 10 passaram os 4 checks; se não, a linha começa com `AVISO` e traz os ids + checks que falharam. *Com menos de 10 momentos para avaliar, o AVISO diz que não havia 10 para avaliar (não é "topo ruim") — rev. 9, B3* |
+| G11.7 | Gate não veta | comparar o `moments.json` antes/depois e o exit code do run | 0 momento removido/reordenado; run continua válido (não vira erro) |
+| G11.8 | Fala perdida **medida** (rev. 9, A1) | `g11.fala_perdida_medido` no `metrics.json` + o AVISO de "não medida" no `moments.md` | a saúde da transcrição está disponível **ou** o check aparece como `n/a` com aviso — o gate **nunca** reporta "passou" sem ter medido |
+
+## G12 — métricas de calibração e sanidade
+
+| ID | Critério | Como medir | Passa se |
+|---|---|---|---|
+| G12.1 | Distribuição da nota | `swarm metrics`: bloco `nota_dist` + seção `## Nota` | histograma, média, desvio, mediana, banda 6–8,5, notas distintas e empates presentes |
+| G12.2 | Calibração contra rótulos | `swarm metrics`: bloco `nota_rotulos`, com `<campanha>/.clippia/avaliacao/rotulos.jsonl` quando houver | MAE, acordo do top-10 e Spearman presentes; sem rótulos, a seção diz `sem rótulos` e não erra |
+| G12.3 | Resultado do G11 | `swarm metrics`: bloco `g11` + seção `## Qualidade do top-10 (G11)` | placar, contagem por check e ids/checks que falharam presentes |
+| G12.4 | `dur` no `moments.json` | `momentos_com_dur` em `metrics.json` | 1 por momento com `dur` (run novo: total/total) |
+| G12.5 | `score` independente da nota | `momentos_com_score_independente` em `metrics.json` | `score` é o score do código; a nota fica em `flags.nota` (run novo: total/total) |

@@ -1,13 +1,15 @@
-"""Ajustador DETERMINÍSTICO de duração (0 requisição): leva um momento fora de DUR_MIN-DUR_MAX (core/contracts) para dentro da janela; a IA nunca participa e o resultado passa por validate_moment.
+"""Ajustador DETERMINÍSTICO de duração (0 requisição): leva um momento fora da BANDA de duração para dentro da janela; a IA nunca participa e o resultado passa por validate_moment.
 LONGO: corta enrolação do menor valor ao maior sem quebrar a história (nunca toca em `hook`/`payoff`, em unidade com negação/ressalva nem na 1ª que cita cada pessoa); máximo `max_drops` cortes; 1ª passada só em emenda limpa.
 CURTO: estende com unidades vizinhas coerentes (sem pausa > gap_max_s, sem patrocínio, mesma história), escolhendo o passo que mantém a nota de retenção; termina o payoff em frase completa.
 Cada ajuste vira um registro (`acoes`) com a unidade, o motivo e a nota de retenção antes/depois.
+BANDA: a janela é a da CAMPANHA (`banda` = min, max, alvo; fonte única `campaign_cfg.banda_dur`). Sem banda = contrato global (25-60/alvo 60) e o comportamento é o de sempre.
 """
 from __future__ import annotations
 
 import re
 
-from core.contracts import DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, STORY_MAX_S, part_indices, parts_duration, validate_moment
+from core import log as clog
+from core.contracts import DUR_ALVO_PADRAO, DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, STORY_MAX_S, part_indices, parts_duration, validate_moment
 
 from factories.moments import features
 
@@ -19,6 +21,67 @@ DEFAULTS = {"target_max": DUR_MAX - 0.5, "target_min": DUR_MIN + 1.0, "max_drops
 NEGATION = re.compile(r"\b(?:not|never|no|nobody|nothing|none|neither|nor|but|however|except|unless|although|though|only if|didn't|couldn't|wouldn't|can't|won't|don't|wasn't|isn't|aren't|weren't|hadn't|haven't|shouldn't)\b|n't\b|^(?:but|however|unless|except)\b", re.I)
 JUNK = re.compile(r"^(?:yeah|yes|right|okay|ok|man|wow|uh+|um+|you know(?: what i'?m saying)?|i mean|exactly|true|for real|oh|damn|wild)[\s.,!?]*$", re.I)
 END = re.compile(r"[.!?][\"'”’)]*\s*$")
+
+
+def banda_padrao() -> tuple[float, float, float]:
+    """Banda padrão (contrato global): (25, 60, 60)."""
+    return (DUR_MIN, DUR_MAX, DUR_ALVO_PADRAO)
+
+
+def _banda(banda) -> tuple[float, float, float]:
+    """Normaliza a banda recebida: (min, max, alvo). Sem banda (ou banda inválida) = contrato global."""
+    if not banda:
+        return banda_padrao()
+    try:
+        lo, hi, alvo = (float(x) for x in banda)
+    except (TypeError, ValueError):
+        return banda_padrao()
+    return (lo, hi, alvo)
+
+
+def cfg_banda(banda) -> dict:
+    """Alvos do ajuste derivados da BANDA: corta até `max-0,5`, estica até o `alvo` (se o alvo for o topo
+    da banda, estica até `max-2`, como sempre). Sem folga quando o alvo está no piso da banda.
+    Banda padrão (25/60/60) -> os mesmos valores de `DEFAULTS`."""
+    lo, hi, alvo = _banda(banda)
+    target_max = hi - 0.5
+    target_min = alvo if alvo - lo < 1.0 else lo + 1.0
+    return {"target_max": target_max, "target_min": min(target_min, target_max),
+            "stretch_to": alvo if alvo < hi else hi - 2.0}
+
+
+def _cfg_alvos(cfg_in: dict | None, banda) -> dict:
+    """Cruza os alvos do usuário com a BANDA (limite duro).
+
+    Dentro da banda, o valor do usuário vence; fora, ele é limitado ao limite da banda e o
+    ajuste fica visível no log central. A janela final é coerente: `target_min <= stretch_to <= target_max`.
+    """
+    lo, hi, _alvo = _banda(banda)
+    derivados = cfg_banda(banda)
+    pedidos: dict[str, float] = {}
+    for key in ("target_max", "target_min", "stretch_to"):
+        if not cfg_in or key not in cfg_in:
+            continue
+        try:
+            pedidos[key] = float(cfg_in[key])
+        except (TypeError, ValueError):
+            clog.warn(f"fit: alvo '{key}' do usuário é inválido; mantido o valor derivado da banda",
+                      codigo="fit_alvo_invalido", campo=key, valor_pedido=str(cfg_in[key]),
+                      valor_aplicado=derivados[key], banda_min=lo, banda_max=hi)
+    limitados = {key: min(max(valor, lo), hi) for key, valor in pedidos.items()}
+    cfg = {**derivados, **limitados}
+    if cfg["target_min"] > cfg["target_max"]:
+        cfg["target_min"] = cfg["target_max"]
+    cfg["stretch_to"] = min(max(cfg["stretch_to"], cfg["target_min"]), cfg["target_max"])
+    for key, pedido in pedidos.items():
+        aplicado = cfg[key]
+        if aplicado != pedido:
+            motivo = "fora_da_banda" if limitados[key] != pedido else "alvos_incoerentes"
+            clog.warn(f"fit: alvo '{key}' do usuário ajustado de {pedido:g} para {aplicado:g} s "
+                      f"(banda {lo:g}–{hi:g})",
+                      codigo="fit_alvo_limitado", campo=key, valor_pedido=pedido,
+                      valor_aplicado=aplicado, motivo=motivo, banda_min=lo, banda_max=hi)
+    return cfg
 
 
 def _words_n(t: str) -> int:
@@ -85,8 +148,10 @@ def _clean(idx, k: int, played: set[int]) -> bool:
     return prev is None or bool(END.search(idx.units[prev].text))
 
 
-def shorten(idx, parts: list[dict], words, cfg: dict, cfg_ret: dict, names: list[str], m0: dict) -> tuple[list[dict] | None, dict]:
+def shorten(idx, parts: list[dict], words, cfg: dict, cfg_ret: dict, names: list[str], m0: dict,
+            banda: tuple[float, float, float] | None = None) -> tuple[list[dict] | None, dict]:
     parts = [dict(p) for p in parts]
+    _lo, hi, _alvo = _banda(banda)
     prot = _protected(idx, parts, names)
     acoes, drops = [], 0
     for relaxed in (False, True):
@@ -104,8 +169,8 @@ def shorten(idx, parts: list[dict], words, cfg: dict, cfg_ret: dict, names: list
                           "motivo": "baixo valor (muleta/repetição/sem gancho)", "segundos": round(before - parts_duration(idx, parts), 1),
                           **({"aviso": "corte_no_meio_de_frase"} if relaxed else {})})
     d = parts_duration(idx, parts)
-    if d > DUR_MAX:
-        return None, {"motivo": "nao_coube", "dur": round(d, 1), "acoes": acoes, "detalhe": f"{drops} cortes e ainda {d:.1f}s > {DUR_MAX:g}s sem quebrar hook/payoff/negação/referente"}
+    if d > hi:
+        return None, {"motivo": "nao_coube", "dur": round(d, 1), "acoes": acoes, "detalhe": f"{drops} cortes e ainda {d:.1f}s > {hi:g}s sem quebrar hook/payoff/negação/referente"}
     return parts, {"acoes": acoes, "dur": round(d, 1)}
 
 
@@ -122,8 +187,10 @@ def _neighbor_ok(idx, k: int, played: set[int], gap_max: float, lo_k: int, hi_k:
     return (idx.units[max(hi_k, k)].end - idx.units[min(lo_k, k)].start) <= STORY_MAX_S
 
 
-def extend(idx, parts: list[dict], words, cfg: dict, cfg_ret: dict, t_min: float, m0: dict) -> tuple[list[dict] | None, dict]:
+def extend(idx, parts: list[dict], words, cfg: dict, cfg_ret: dict, t_min: float, m0: dict,
+           banda: tuple[float, float, float] | None = None) -> tuple[list[dict] | None, dict]:
     parts = [dict(p) for p in parts]
+    lo, _hi, _alvo = _banda(banda)
     body = [i for i, p in enumerate(parts) if p.get("role") != "hook"]
     first, last = body[0], body[-1]
     acoes = []
@@ -188,15 +255,20 @@ def extend(idx, parts: list[dict], words, cfg: dict, cfg_ret: dict, t_min: float
         acoes.append({"acao": "estendeu", "lado": "antes" if side == "back" else "depois", "uid": idx.units[k].uid, "texto": idx.units[k].text[:80],
                       "motivo": "abaixo do mínimo" if below else ("fechar frase do payoff" if not ends_ok else "mais história sem perder retenção"), "retencao": round(s, 3)})
     d = parts_duration(idx, parts)
-    if d < DUR_MIN:
-        return None, {"motivo": "nao_coube", "dur": round(d, 1), "acoes": acoes, "detalhe": f"sem vizinhas coerentes para chegar a {DUR_MIN:g}s (parou em {d:.1f}s)"}
+    if d < lo:
+        return None, {"motivo": "nao_coube", "dur": round(d, 1), "acoes": acoes, "detalhe": f"sem vizinhas coerentes para chegar a {lo:g}s (parou em {d:.1f}s)"}
     return parts, {"acoes": acoes, "dur": round(d, 1)}
 
 
-def fit_parts(idx, m: dict, words, cfg_in: dict | None = None, cfg_ret: dict | None = None, names: list[str] | None = None, t_min: float = 0.0) -> tuple[dict | None, dict]:
+def fit_parts(idx, m: dict, words, cfg_in: dict | None = None, cfg_ret: dict | None = None, names: list[str] | None = None, t_min: float = 0.0,
+              banda: tuple[float, float, float] | None = None) -> tuple[dict | None, dict]:
     """Momento (moments/1 ou cru com `parts`) -> (momento ajustado | None, info{estado: dentro|ajustado|falhou, acoes, dur_antes, dur_depois, retencao_antes/depois}).
+    `banda` = (min, max, alvo) da CAMPANHA (fonte: `campaign_cfg.banda_dur`): a janela do ajuste e a validação.
+    Sem banda = contrato global (25-60/alvo 60) -> os alvos e o resultado são os de sempre, byte a byte.
     Momento sem `parts` (contíguo) não é ajustado aqui: estado `nao_aplicavel`."""
+    lo, hi, _alvo = _banda(banda)
     cfg = {**DEFAULTS, **(cfg_in or {})}
+    cfg = {**cfg, **_cfg_alvos(cfg_in, banda)}     # banda = limite duro; dentro dela, o usuário manda
     cfg_ret = {**retention.DEFAULT_CFG, **(cfg_ret or {})}
     parts = m.get("parts")
     if not parts:
@@ -206,10 +278,11 @@ def fit_parts(idx, m: dict, words, cfg_in: dict | None = None, cfg_ret: dict | N
     except (KeyError, ValueError, TypeError):
         return m, {"estado": "nao_aplicavel", "motivo": "ids inválidos"}
     info = {"dur_antes": round(d0, 1)}
-    if DUR_MIN <= d0 <= DUR_MAX:
+    if lo <= d0 <= hi:
         return m, {**info, "estado": "dentro", "acoes": []}
     r0 = _ret(idx, parts, words, cfg_ret, m)
-    new, det = (shorten(idx, parts, words, cfg, cfg_ret, names or [], m) if d0 > DUR_MAX else extend(idx, parts, words, cfg, cfg_ret, t_min, m))
+    new, det = (shorten(idx, parts, words, cfg, cfg_ret, names or [], m, banda) if d0 > hi
+                else extend(idx, parts, words, cfg, cfg_ret, t_min, m, banda))
     info.update(det, retencao_antes=r0)
     if new is None:
         return None, {**info, "estado": "falhou"}
@@ -219,7 +292,7 @@ def fit_parts(idx, m: dict, words, cfg_in: dict | None = None, cfg_ret: dict | N
     out["u_start"], out["u_end"] = idx.units[min(ks)].uid, idx.units[max(ks)].uid
     out["start"], out["end"] = round(idx.units[min(ks)].start, 3), round(idx.units[max(ks)].end, 3)
     out["dur"] = round(parts_duration(idx, new), 3)
-    errs = validate_moment(out, idx, DUR_MIN, DUR_MAX, HOOK_MAX_S + HOOK_TOL_S)
+    errs = validate_moment(out, idx, lo, hi, HOOK_MAX_S + HOOK_TOL_S)
     info["retencao_depois"] = _ret(idx, new, words, cfg_ret, out)
     if errs:
         return None, {**info, "estado": "falhou", "motivo": "validacao", "detalhe": "; ".join(errs)[:300]}

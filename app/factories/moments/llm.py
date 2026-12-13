@@ -15,14 +15,16 @@ from core.contracts import DUR_MAX, DUR_MIN, HOOK_MAX_S, UnitIndex, make_moment,
 from . import features
 
 VERSION = "2"
-PROMPT = Path(__file__).resolve().parents[2] / "prompts" / "moments_v1.md"      # app/prompts/ (centralizado)
+PROMPT = Path(__file__).resolve().parents[2] / "prompts" / "moments_v2.md"      # app/prompts/ (centralizado; o v1 fica congelado por sha1)
 CJK = re.compile("[" + chr(0x3000) + "-" + chr(0x30ff) + chr(0x3400) + "-" + chr(0x9fff) + chr(0xac00) + "-" + chr(0xd7af) + chr(0xff00) + "-" + chr(0xffef) + "]")      # CJK, pontuação CJK e formas full/halfwidth
 OVERLAY_OK = re.compile(r"[A-Z0-9 .,'!?&:$%-]+")      # inglês simples; sem chaves nem barra invertida (tags de override do ASS)
 
 
-def render_prompt(t_min: float) -> str:
-    from core import prompt_store                       # carregador único de app/prompts/ (moments_v1.md, sha1 intacto)
-    return prompt_store.load("moments", 1).render(T_MIN=f"{t_min:g}")
+def render_prompt(t_min: float, c=None) -> str:
+    """Prompt do método LLM manual. `c` = campanha: a banda de duração dela entra em DUR_MIN/DUR_MAX/DUR_RULE
+    (sem campanha, vale o contrato global 25-60 s)."""
+    from core import prompt_store                       # carregador único de app/prompts/ (moments_v2.md; v1 congelado por sha1)
+    return prompt_store.load("moments", 2).render(c=c, T_MIN=f"{t_min:g}")
 
 
 def build_input(idx: UnitIndex, cuts: list[tuple[float, float]], t_min: float, duration: float | None,

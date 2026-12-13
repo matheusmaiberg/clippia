@@ -12,7 +12,8 @@ Diferenças em relação à heurística `heuristic.py` (que continua sendo o pis
     descontam (`novelty`) o score.
   * R7 pausa: medida por VAD/energia no wav (quando existe), e as flags são calibradas por
     percentil do próprio corpus — nenhuma flag dispara em >40% das janelas.
-  * R8 duração: pico em ~30 s, decaindo até 60 s; hard cap em `max_dur`.
+  * R8 duração: pico em ~30 s, decaindo até 60 s; hard cap em `max_dur`. Com a banda da campanha
+    (`dur_min`/`dur_max`/`dur_alvo`) a curva usa a faixa dela (mesma forma: pico, patamar e cauda negativa).
   * R9 tela: o momento já sai com `overlay` (2 linhas <= 24), `title` e `cta_question`.
   * R10 id estável: `m-<uid_inicial>-<hash curto do span>` (rank não entra).
   * R11 cold open: `cold_open=True` monta `parts` (payoff primeiro) sem repetir unidade.
@@ -234,15 +235,35 @@ class VAD:
 
 
 # --- score --------------------------------------------------------------------
-def dur_bonus(d: float) -> float:
-    """Pico determinístico em ~30 s, cai até 45 s, negativo até o cap de 60 s."""
-    if d < DUR_MIN:
-        return -1.0 * (DUR_MIN - d) / 5.0
-    if d <= DUR_TARGET:
-        return (d - DUR_MIN) / (DUR_TARGET - DUR_MIN)
-    if d <= DUR_SWEET_MAX:
-        return 1.0 - (d - DUR_TARGET) / (DUR_SWEET_MAX - DUR_TARGET)
-    return -0.3 * (d - DUR_SWEET_MAX) / (DUR_MAX - DUR_SWEET_MAX)
+def dur_bonus(d: float, lo: float = DUR_MIN, hi: float = DUR_MAX, alvo: float = DUR_TARGET,
+              sweet: float = DUR_SWEET_MAX) -> float:
+    """Pico determinístico em `alvo`, cai até 0 em `sweet` e fica negativo até `hi`.
+
+    Sem banda de campanha: 22 s → 30 s → 45 s → 60 s (a forma de sempre). Com a banda da campanha
+    (`lo`, `hi`, `alvo`), o `sweet` é a metade do caminho alvo→máximo: MESMA FORMA, escala da campanha.
+    """
+    if d < lo:
+        return -1.0 * (lo - d) / 5.0
+    if d <= alvo:
+        if alvo <= lo:                                 # pico no mínimo: desce desde `lo` (sem divisão por zero)
+            return 1.0 - (d - lo) / (hi - lo)
+        return (d - lo) / (alvo - lo)
+    if d <= sweet:
+        if sweet <= alvo:
+            return 1.0
+        return 1.0 - (d - alvo) / (sweet - alvo)
+    if hi <= sweet:
+        return 0.0
+    return -0.3 * (d - sweet) / (hi - sweet)
+
+
+def _alvo_sweet(dur_alvo: float | None, lo: float, hi: float) -> tuple[float, float]:
+    """(alvo, sweet) do bônus de duração: com a campanha, o alvo é dela e o `sweet` fica no meio do
+    caminho alvo→máximo (mesma forma da curva de sempre); sem campanha, as constantes locais."""
+    if dur_alvo is None:
+        return DUR_TARGET, min(DUR_SWEET_MAX, hi)
+    alvo = min(max(float(dur_alvo), lo), hi)
+    return alvo, min((alvo + hi) / 2.0, hi)
 
 
 def _unit_features(text: str) -> dict[str, float]:
@@ -337,9 +358,11 @@ def build_candidates(idx: UnitIndex, *, min_dur: float = DUR_MIN, max_dur: float
                      t_min: float = 0.0, exclude: Sequence[tuple[float, float]] = (),
                      subjects: Sequence[str] = (), signals: dict[str, dict] | None = None,
                      used_ranges: Sequence[tuple[float, float]] = (), novelty: bool = False,
-                     exclude_used: bool = False, vad: VAD | None = None) -> list[dict]:
+                     exclude_used: bool = False, vad: VAD | None = None,
+                     dur_alvo: float | None = None) -> list[dict]:
     us = idx.units
     W = WEIGHTS
+    alvo, sweet = _alvo_sweet(dur_alvo, min_dur, max_dur)
     feats = [_unit_features(u.text) for u in us]
     uscore = [sum(W[k] * v for k, v in f.items() if k in W) for f in feats]
     pre = [0.0]
@@ -374,7 +397,7 @@ def build_candidates(idx: UnitIndex, *, min_dur: float = DUR_MIN, max_dur: float
         prof = min(len(RE_PROFANITY.findall(text)), 3) / 3.0
         sc += (W["hook"] * hook_val + W["payoff"] * payoff_val
                + W["subject"] * (1 if subject_ok else -1) + W["profanity"] * prof
-               + W["dur"] * dur_bonus(d))
+               + W["dur"] * dur_bonus(d, lo=min_dur, hi=max_dur, alvo=alvo, sweet=sweet))
 
         marks = [signals[u.uid] for u in us[i:j + 1] if signals and u.uid in signals]
         exc = max((m.get("excitacao", 0.0) for m in marks), default=0.0)
@@ -583,8 +606,10 @@ def find_phrases(idx: UnitIndex, *, min_dur: float = DUR_MIN, max_dur: float = D
                  used_ranges: Sequence[tuple[float, float]] = (), novelty: bool = False,
                  exclude_used: bool = False, max_per_beat: int = 3, max_per_beat_frac: float = 0.25,
                  max_outro_frac: float = 0.15, block_s: float = 0.0, cold_open: bool = False,
-                 wav: Path | None = None, vad: VAD | None = None) -> tuple[list[dict], dict]:
-    """Mina a live inteira e devolve (momentos, métricas). Nenhum modelo, nenhuma rede."""
+                 wav: Path | None = None, vad: VAD | None = None,
+                 dur_alvo: float | None = None) -> tuple[list[dict], dict]:
+    """Mina a live inteira e devolve (momentos, métricas). Nenhum modelo, nenhuma rede.
+    `dur_alvo` = alvo da banda da campanha (pico do bônus de duração); sem ele, a forma de sempre."""
     if vad is None and wav is not None and Path(wav).exists():
         try:
             vad = VAD(Path(wav))
@@ -592,7 +617,7 @@ def find_phrases(idx: UnitIndex, *, min_dur: float = DUR_MIN, max_dur: float = D
             vad = None
     cands = build_candidates(idx, min_dur=min_dur, max_dur=max_dur, t_min=t_min, exclude=exclude,
                              subjects=subjects, signals=signals, used_ranges=used_ranges,
-                             novelty=novelty, exclude_used=exclude_used, vad=vad)
+                             novelty=novelty, exclude_used=exclude_used, vad=vad, dur_alvo=dur_alvo)
     chosen = select(cands, top=top, min_score=min_score, max_per_beat=max_per_beat,
                     max_per_beat_frac=max_per_beat_frac, max_outro_frac=max_outro_frac, block_s=block_s)
     # R7: recalibra as flags no corpus ENTREGUE (não nos 8801 candidatos), senão uma flag

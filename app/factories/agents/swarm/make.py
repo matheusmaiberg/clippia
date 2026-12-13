@@ -143,6 +143,18 @@ def render(c: Campaign, spec: Path, recipe: str, version: str, cid: str) -> dict
             "wall_s": round(time.perf_counter() - t0, 1), "falha": "" if ok else ((p.stderr or "") + (p.stdout or ""))[-600:]}
 
 
+def visual_proof(c: Campaign, spec: Path, recipe: str, version: str, cid: str) -> dict:
+    """Prova no mesmo comando público do render; o cache só-música mora no edit.render."""
+    p = app_cmd("render", "--campaign", c.name, "--spec", str(spec), "--recipe", recipe,
+                "--version", version, "--contact-sheet", timeout=1800)
+    contact = spec.parent / "contact.jpg"
+    cache = "reutilizada (cache)" in (p.stdout or "")
+    ok = p.returncode == 0 and contact.is_file()
+    return {"ok": ok, "contact_sheet": str(contact) if ok else None, "cache": cache,
+            "motivo": "somente_musica_ou_noop" if cache else "gerada",
+            "falha": "" if ok else ((p.stderr or "") + (p.stdout or ""))[-600:]}
+
+
 def score(c: Campaign, cid: str, rn: str) -> dict:
     p = app_cmd("clip-score", "--campaign", c.name, "--clip", cid, "--recipe", rn, timeout=900)
     from core.cliplayout import parse_clip_ref, artifact
@@ -205,6 +217,12 @@ def make_one(c: Campaign, ctx, client, item: dict, a, run: Path, log=print) -> d
         res["status"], res["motivos"] = "reprovado_no_preflight", res["motivos"] + pf["erros"][:6]
         return _finish(res, st, stf, client, r0)
     res["status"] = "aprovado_no_preflight"
+    if getattr(a, "contact_sheet", False):
+        pv = step("prova_visual", lambda: visual_proof(c, spec, recipe, version, cid))
+        if not pv.get("ok"):
+            res["status"], res["motivos"] = "falhou_na_prova_visual", res["motivos"] + [pv.get("falha", "")[-300:]]
+            return _finish(res, st, stf, client, r0)
+        res["status"], res["contact_sheet"] = "aguardando_prova_visual", pv["contact_sheet"]
     if not a.render:
         return _finish(res, st, stf, client, r0)
     from core.naming import output_stem
