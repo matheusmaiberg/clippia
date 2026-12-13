@@ -153,7 +153,7 @@ class Asset(unittest.TestCase):
         self.assertEqual(len(item["technical"]["sha1"]), 40)
 
         # Verificar manifesto do episódio (episode-assets/2, chaves em inglês)
-        manifest_dir = r["sidecar"].parent
+        manifest_dir = r["manifest"].parent
         manifesto_path = manifest_dir / "manifesto.json"
         self.assertTrue(manifesto_path.exists())
         manifesto = json.loads(manifesto_path.read_text(encoding="utf-8"))

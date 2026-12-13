@@ -106,6 +106,7 @@ def validate_slots_match_graph(slots_path: Path, graph_path: Path) -> list[str]:
     # Ordem esperada de chain_rank no graph.py (baseado na leitura do código)
     expected_video_order = [
         ("V10", "layout"),      # concat + layout -> [bg]
+        ("V15", "color_grade"),  # color grading -> [v5]
         ("V20", "broll"),       # broll -> [boN]
         ("V30", "overlay"),     # HyperFrames overlay -> [bgo]
         ("V40", "watermark"),   # watermark -> [o1]
@@ -117,29 +118,26 @@ def validate_slots_match_graph(slots_path: Path, graph_path: Path) -> list[str]:
 
     expected_audio_order = [
         ("A10", "concat_atempo"), # concat + atempo -> [ca]/[cas]
+        ("A15", "voice_process"),  # voice processing (HPF, EQ, compressor)
         ("A20", "sfx"),          # sfx amix
         ("A30", "music"),        # music sidechain
         ("A40", "loudnorm"),     # loudnorm final
     ]
 
-    # Verificar se os slots existem e têm chain_rank correto
-    for expected_rank, (sid, nome) in enumerate(expected_video_order, 1):
-        slot = sm.get(sid)
-        if not slot:
-            errors.append(f"Slot {sid} ({nome}) não encontrado em slots.json")
-        elif slot.chain_rank != expected_rank * 10:
-            errors.append(f"Slot {sid}: chain_rank esperado {expected_rank * 10}, encontrado {slot.chain_rank}")
-        elif slot.nome != nome:
-            errors.append(f"Slot {sid}: nome esperado '{nome}', encontrado '{slot.nome}'")
-
-    for expected_rank, (sid, nome) in enumerate(expected_audio_order, 1):
-        slot = sm.get(sid)
-        if not slot:
-            errors.append(f"Slot {sid} ({nome}) não encontrado em slots.json")
-        elif slot.chain_rank != expected_rank * 10:
-            errors.append(f"Slot {sid}: chain_rank esperado {expected_rank * 10}, encontrado {slot.chain_rank}")
-        elif slot.nome != nome:
-            errors.append(f"Slot {sid}: nome esperado '{nome}', encontrado '{slot.nome}'")
+    # Cada slot existe, tem o nome esperado e o chain_rank cresce na ordem do graph.py
+    # (a ordem importa, não o valor absoluto: slots intercalados como V15/A15 não renumeram os demais).
+    for ordem in (expected_video_order, expected_audio_order):
+        anterior = -1
+        for sid, nome in ordem:
+            slot = sm.get(sid)
+            if not slot:
+                errors.append(f"Slot {sid} ({nome}) não encontrado em slots.json")
+                continue
+            if slot.chain_rank <= anterior:
+                errors.append(f"Slot {sid}: chain_rank {slot.chain_rank} deveria ser > {anterior} (ordem do graph.py)")
+            if slot.nome != nome:
+                errors.append(f"Slot {sid}: nome esperado '{nome}', encontrado '{slot.nome}'")
+            anterior = slot.chain_rank
 
     # Verificar decisões específicas
     v40 = sm.get("V40")

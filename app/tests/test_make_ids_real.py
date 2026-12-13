@@ -98,7 +98,9 @@ class MakeIdsReal(unittest.TestCase):
         md.write_bytes(BP.render(rows, h).encode("utf-8"))
         spec = json.loads(Path(r["spec"]).read_text(encoding="utf-8"))
         self.assertFalse(spec.get("broll"))                                                # o clip.json não traz broll: o render lê o broll.md
+        (pasta / "musica.mp3").write_bytes(b"x")                                           # trilha em tmp: a receita aponta para um arquivo absoluto da máquina de quem escreveu
         recipe = R.load(spec["recipe"], spec.get("overrides"))
+        recipe["music"] = {**recipe.get("music", {}), "file": str(pasta / "musica.mp3")}
         tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
         broll, music, warns = RD.resolve_extras(spec, recipe, tl, self.c, Path(r["clip_dir"]), md)
         self.assertEqual([b["file"] for b in broll], [str(pasta / "canelo.mp4"), str(pasta / "canelo2.mp4")])
@@ -106,7 +108,7 @@ class MakeIdsReal(unittest.TestCase):
         self.assertEqual([b["src_start"] for b in broll], [3.0, 1.0])
         for b, row in zip(broll, rows):                                                    # o render alinha ao quadro: tolerância de 1 quadro
             self.assertAlmostEqual(b["start"], row["inicio"], delta=0.05)
-        self.assertIsNone(music)
+        self.assertEqual(music["file"], str(pasta / "musica.mp3"))                          # trilha padrão da receita resolvida (arquivo tmp, não o da máquina)
         pl = BP.carregar(md, lambda n: (pasta / n).exists())
         self.assertEqual(len(pl["items"]), 2)
         self.assertEqual(sum(f["codigo"] == "broll_pendente" for f in pl["achados"]), len(rows) - 3)   # só as `pendente` restantes

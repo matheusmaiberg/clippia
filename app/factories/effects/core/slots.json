@@ -16,6 +16,19 @@
       "nota": "Concat dos segmentos + layout (standard/split/split-video/split-cards/split-stage). Produz [bg] ou [vtop]+[pbN]->vstack->[bg]. Host family 'video.layout' injeta scale_factor para V10.scale."
     },
     {
+      "id": "V15",
+      "nome": "color_grade",
+      "chain_rank": 15,
+      "input_rank": 15,
+      "domain": "pre",
+      "cardinality": "single",
+      "owner": "effects",
+      "hosts": [],
+      "aggregator": "replace",
+      "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+      "nota": "Color Grading (LUT, curves, colorbalance, eq, unsharp, vignette). Domínio PRE. Aplicado após layout (V10) e antes de B-roll (V20)."
+    },
+    {
       "id": "V20",
       "nome": "broll",
       "chain_rank": 20,
@@ -84,7 +97,7 @@
       "id": "V70",
       "nome": "text",
       "chain_rank": 70,
-      "input_rank": 50,
+      "input_rank": 150,
       "domain": "pre",
       "cardinality": "single",
       "owner": "effects",
@@ -133,6 +146,19 @@
       "aggregator": "replace",
       "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
       "nota": "Concat de áudio dos segmentos + atempo (se speed != 1). Produz [ca] ou [cas]. DONO = engine."
+    },
+    {
+      "id": "A15",
+      "nome": "voice_process",
+      "chain_rank": 15,
+      "input_rank": 15,
+      "domain": "pre",
+      "cardinality": "single",
+      "owner": "effects",
+      "hosts": [],
+      "aggregator": "replace",
+      "requires_layout": ["standard", "split", "split-video", "split-cards", "split-stage"],
+      "nota": "Voice Processing (HPF, EQ low/presence boost, Compressor). Domínio PRE. Aplicado após concat+atempo (A10) e antes de SFX (A20)."
     },
     {
       "id": "A20",

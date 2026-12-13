@@ -1,0 +1,82 @@
+"""Regressão: o nome promovido do render leva a versão UMA vez (`simple-plus-a.mp4`, nunca `-a-a`).
+
+O render grava a versão já dentro do stem (`core.naming.output_stem`) e o bloco de
+promoção do layout novo concatenava a versão de novo. Também cobria a detecção da
+versão anterior: o regex partia de um stem já versionado e nunca encontrava nada,
+deixando os MP4 antigos empilhados na raiz.
+"""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(APP))
+
+from factories.edit import render
+
+RECEITA = "podcasts/simple/plus"
+
+
+class RenderNamingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = Path(self.tmp.name) / "001 clipe"        # layout novo: "NNN Título"
+        self.out.mkdir()
+
+    def test_versao_a_nao_duplica_no_nome(self):
+        mp4, md = render.promoted_paths(self.out, RECEITA, "a")
+        self.assertEqual(mp4.name, "simple-plus-a.mp4")
+        self.assertEqual(md.name, "simple-plus-a.md")
+        self.assertEqual(mp4.parent, self.out)
+        self.assertFalse((self.out / "simple-plus-a-a.mp4").exists())
+
+    def test_versao_v1_nao_duplica_no_nome(self):
+        mp4, md = render.promoted_paths(self.out, RECEITA, "v1")
+        self.assertEqual(mp4.name, "simple-plus-v1.mp4")
+        self.assertEqual(md.name, "simple-plus-v1.md")
+
+    def test_detecta_versao_anterior_sem_versao_no_regex(self):
+        (self.out / "simple-plus-a.mp4").write_bytes(b"a")
+        self.assertEqual(render.previous_version_in(self.out, RECEITA), "a")
+        # A versão atual já está na raiz quando a promoção roda: não pode ser rebaixada.
+        self.assertEqual(render.previous_version_in(self.out, RECEITA, skip="a"), "")
+
+    def test_detecta_versao_numerica_anterior(self):
+        (self.out / "simple-plus-v1.mp4").write_bytes(b"v1")
+        self.assertEqual(render.previous_version_in(self.out, RECEITA), "v1")
+
+    def test_render_b_rebaixa_a_para_fontes(self):
+        (self.out / "simple-plus-a.mp4").write_bytes(b"a")
+        (self.out / "simple-plus-a.md").write_text("# a", encoding="utf-8")
+        (self.out / "simple-plus-b.mp4").write_bytes(b"b")      # o que o ffmpeg acabou de gravar
+
+        anterior = render.previous_version_in(self.out, RECEITA, skip="b")
+        self.assertEqual(anterior, "a")
+        render.demote_previous(self.out, RECEITA, anterior)
+
+        vdir_a = render.version_dir(self.out, "a")
+        self.assertTrue((vdir_a / "simple-plus-a.mp4").exists())
+        self.assertTrue((vdir_a / "simple-plus-a.md").exists())
+        self.assertFalse((self.out / "simple-plus-a.mp4").exists())
+        self.assertFalse((self.out / "simple-plus-a.md").exists())
+
+        # Promoção da versão b vai para a raiz.
+        promovido, md_b = render.promoted_paths(self.out, RECEITA, "b")
+        self.assertEqual(promovido.name, "simple-plus-b.mp4")
+        self.assertTrue(promovido.exists())
+        self.assertFalse((self.out / "simple-plus-b-b.mp4").exists())
+        self.assertFalse(md_b.exists())                          # .md é gerado pelo render
+
+    def test_versao_numerica_rebaixada_para_fontes(self):
+        (self.out / "simple-plus-v1.mp4").write_bytes(b"v1")
+        anterior = render.previous_version_in(self.out, RECEITA, skip="a")
+        self.assertEqual(anterior, "v1")
+        render.demote_previous(self.out, RECEITA, anterior)
+        self.assertTrue((render.version_dir(self.out, "v1") / "simple-plus-v1.mp4").exists())
+        self.assertFalse((self.out / "simple-plus-v1.mp4").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

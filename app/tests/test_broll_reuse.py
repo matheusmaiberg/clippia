@@ -31,7 +31,7 @@ def _lib(root: Path):
             (br / nome).write_bytes(b"x")
         itens[sha] = {"arquivo": nome, "sha1": sha, "dur_s": dur, "note": acao}
         meta = {"schema": "video-meta/1", "tecnico": {"sha1": sha, "dur_s": dur}, "defaults": {"ia_gerado": nome == "ia.mp4"},
-                "visual": {"acao": acao, "tags": tags, "logos": None}}
+                "visual": {"acao": acao, "tags": tags}}
         (mf / f"{nome}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
     (mf / "manifesto.json").write_text(json.dumps({"schema": "episode-assets/1", "episode": "ep1", "itens": itens}), encoding="utf-8")
 
@@ -106,6 +106,56 @@ class TermosDoMeta(unittest.TestCase):
         from factories.edit.broll_reuse import _termos_do_meta
         self.assertNotIn("golovkin", _termos_do_meta({"visual": {"pessoas": 3, "tags": ["gym"]}}, []))
         self.assertEqual(_termos_do_meta({"visual": {"pessoas": ["Gennady Golovkin"]}}, [])["golovkin"], 2.0)
+
+
+def _lib_dominios(root: Path):
+    """Biblioteca falsa com `domains`/`not_for` no visual: canelo (combat-sports, not_for business),
+    money (finance), geral (sem domains = serve pra tudo)."""
+    br, mf = root / "assets" / "ep1" / "broll", root / "assets" / "ep1" / "_manifest"
+    br.mkdir(parents=True)
+    mf.mkdir(parents=True)
+    specs = {"canelo.mp4": (6.0, ["canelo", "ring"], "Canelo entering the ring", ["combat-sports"], ["business"]),
+             "money.mp4": (4.0, ["money", "cash"], "cash on a table", ["finance"], []),
+             "geral.mp4": (5.0, ["crowd", "event"], "event crowd", [], [])}
+    itens = {}
+    for nome, (dur, tags, acao, domains, not_for) in specs.items():
+        sha = _sha(nome)
+        (br / nome).write_bytes(b"x")
+        itens[sha] = {"arquivo": nome, "sha1": sha, "dur_s": dur, "note": acao}
+        meta = {"schema": "video-meta/1", "tecnico": {"sha1": sha, "dur_s": dur}, "defaults": {"ia_gerado": False},
+                "visual": {"acao": acao, "tags": tags, "domains": domains, "not_for": not_for}}
+        (mf / f"{nome}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    (mf / "manifesto.json").write_text(json.dumps({"schema": "episode-assets/1", "episode": "ep1", "itens": itens}), encoding="utf-8")
+
+
+class ReusoFiltroDominio(unittest.TestCase):
+    """F3 do PRD asset-library-catalog: build_index aplica o filtro de domínio (campanha do contexto do clipe;
+    default 'general' = sem filtro). Asset com not_for no domínio ativo é descartado; sem domains serve pra tudo."""
+
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.root = Path(self._t.name)
+        _lib_dominios(self.root)
+
+    def tearDown(self):
+        self._t.cleanup()
+
+    def test_dominio_business_exclui_combat_e_finance(self):
+        idx = RU.build_index(self.root, domain="business")
+        self.assertEqual([i["nome"] for i in idx], ["geral.mp4"])
+
+    def test_dominio_combat_sports_inclui_canelo_e_geral(self):
+        idx = RU.build_index(self.root, domain="combat-sports")
+        self.assertEqual(sorted(i["nome"] for i in idx), ["canelo.mp4", "geral.mp4"])
+
+    def test_default_sem_campanha_general_sem_filtro(self):
+        idx = RU.build_index(self.root)          # raiz tmp fora das raízes configuradas -> general
+        self.assertEqual(sorted(i["nome"] for i in idx), ["canelo.mp4", "geral.mp4", "money.mp4"])
+
+    def test_rank_respeita_o_indice_filtrado(self):
+        idx = RU.build_index(self.root, domain="business")
+        self.assertEqual(RU.rank(_pt("Canelo", busca="Canelo ring"), idx), [])   # canelo fora do índice
+        self.assertEqual(RU.rank(_pt("crowd", busca="event crowd"), idx)[0]["nome"], "geral.mp4")
 
 
 if __name__ == "__main__":

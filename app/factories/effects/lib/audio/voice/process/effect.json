@@ -1,0 +1,101 @@
+{
+  "schema": "effect/1",
+  "id": "audio.voice.process@1",
+  "version": "1.0.0",
+  "slot": "A15",
+  "domain": "pre",
+  "title": "Voice Processing (HPF, EQ, Compressor)",
+  "description": "Processamento de voz: high-pass filter, EQ (low boost + presence boost) e compressor. Slot A5 entre A10 concat_atempo e A20 sfx. Dominio PRE (tempo pre-speed, audio ja tem atempo aplicado se speed!=1).",
+  "params": {
+    "highpass_hz": {
+      "type": "float",
+      "minimum": 20,
+      "maximum": 200,
+      "default": 80,
+      "x-fmt": "g",
+      "description": "Frequencia do high-pass filter (Hz)"
+    },
+    "low_boost_hz": {
+      "type": "float",
+      "minimum": 50,
+      "maximum": 300,
+      "default": 120,
+      "x-fmt": "g",
+      "description": "Frequencia central do boost de graves (Hz)"
+    },
+    "low_boost_db": {
+      "type": "float",
+      "minimum": -12,
+      "maximum": 12,
+      "default": 3,
+      "x-fmt": "g",
+      "description": "Ganho do boost de graves (dB)"
+    },
+    "presence_boost_hz": {
+      "type": "float",
+      "minimum": 2000,
+      "maximum": 8000,
+      "default": 4000,
+      "x-fmt": "g",
+      "description": "Frequencia central do boost de presenca (Hz)"
+    },
+    "presence_boost_db": {
+      "type": "float",
+      "minimum": -12,
+      "maximum": 12,
+      "default": 2,
+      "x-fmt": "g",
+      "description": "Ganho do boost de presenca (dB)"
+    },
+    "compressor_ratio": {
+      "type": "float",
+      "minimum": 1,
+      "maximum": 10,
+      "default": 3,
+      "x-fmt": "g",
+      "description": "Ratio do compressor (ex.: 3 = 3:1)"
+    },
+    "compressor_threshold_db": {
+      "type": "float",
+      "minimum": -40,
+      "maximum": 0,
+      "default": -18,
+      "x-fmt": "g",
+      "description": "Threshold do compressor (dB)"
+    },
+    "compressor_attack_ms": {
+      "type": "float",
+      "minimum": 1,
+      "maximum": 100,
+      "default": 10,
+      "x-fmt": "g",
+      "description": "Ataque do compressor (ms)"
+    },
+    "compressor_release_ms": {
+      "type": "float",
+      "minimum": 10,
+      "maximum": 1000,
+      "default": 100,
+      "x-fmt": "g",
+      "description": "Release do compressor (ms)"
+    },
+    "compressor_makeup_db": {
+      "type": "float",
+      "minimum": -12,
+      "maximum": 12,
+      "default": 0,
+      "x-fmt": "g",
+      "description": "Makeup gain do compressor (dB)"
+    }
+  },
+  "inputs": {},
+  "assets": [],
+  "requires_layout": [
+    "standard",
+    "split",
+    "split-video",
+    "split-cards",
+    "split-stage"
+  ],
+  "build": "factories.effects.lib.audio.voice.process.build.build"
+}

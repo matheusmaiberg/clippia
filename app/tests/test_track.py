@@ -86,6 +86,15 @@ class Blocos(unittest.TestCase):
         self.assertTrue(all(abs(k[1] - 1300) < 1 for k in r["chaves"]))
         self.assertTrue(any("(da câmera)" in a for a in r["avisos"]))
 
+    def test_multirosto_e_por_bloco_plano_fechado_no_mesmo_trecho_segue_o_rosto(self):
+        """Trecho com plano aberto (2 rostos) e depois fechado (1 rosto): só o aberto vai para a câmera; o fechado segue o rosto."""
+        ts = [round(10.0 + i / FPS, 4) for i in range(96)]
+        faces = [[{"score": 0.9, "nx": 400.0, "w": 120.0}, {"score": 0.9, "nx": 1660.0, "w": 114.0}] for _ in range(48)] +                 [[{"score": 0.9, "nx": 1172.0, "w": 354.0}] for _ in range(48)]
+        cams = T.cameras_to_pre([[10.0, 14.0, 1664.0]], [(10.0, 14.0)], [0.0])
+        r = T.compute_keys([{"t": ts, "faces": faces}], [(10.0, 14.0)], [0.0], FPS, 1920.0, 607.5, 960.0, P, [[10.0 + 48 / FPS]], cameras_pre=cams)
+        self.assertEqual([b["origem"] for b in r["blocos"]], ["camera", "rosto"])
+        self.assertTrue(any(abs(k[1] - 1172) < 5 for k in r["chaves"] if k[0] > 2.1))
+
     def test_cameras_to_pre_converte_para_a_linha_concatenada(self):
         out = T.cameras_to_pre([[20.0, 24.0, 1000.0]], [(10.0, 14.0), (20.0, 26.0)], [0.0, 4.0])
         self.assertEqual(out, [(4.0, 8.0, 1000.0)])

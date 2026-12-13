@@ -90,6 +90,47 @@ def default_describer(frames_file: Path) -> tuple[dict | None, str | None]:
     return bloco, err
 
 
+def _video_id_da_url(url: str) -> str:
+    m = re.search(r"(?:v=|shorts/|youtu\.be/|embed/)([A-Za-z0-9_-]{6,20})", url or "")
+    return m.group(1) if m else ""
+
+
+def _asset_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: float) -> dict | None:
+    """Item já baixado neste episódio com a mesma fonte+trecho (±0,2 s) e `visual.read_by` preenchido, ou None.
+
+    Evita novo `yt-dlp` + nova descrição por visão para o mesmo trecho (o C003 baixou 1,8 s e 2,0 s do mesmo final).
+    Sem `read_by` não reutiliza: a descrição vazia pioraria o ranking de `broll_reuse`."""
+    vid = _video_id_da_url(url)
+    try:
+        itens = load_episode_manifest(c.root, episode).get("items") or {}
+    except Exception:
+        return None
+    broll_dir = episode_assets_dir(c.root, episode)
+    man_dir = episode_manifest_dir(c.root, episode)
+    for sha, it in itens.items():
+        it = it or {}
+        mesmo = (vid and str(it.get("video_id") or "") == vid) or (url and str(it.get("url") or "") == url)
+        if not mesmo:
+            continue
+        req = ((it.get("clip") or {}).get("requested") or {})
+        s0 = req.get("start_s", it.get("src_start"))
+        d0 = req.get("dur_s")
+        if s0 is None or d0 is None:
+            continue
+        if abs(float(s0) - float(start)) > 0.05 or abs(float(d0) - float(dur)) > 0.2:
+            continue
+        visual = it.get("visual") or {}
+        if not str(visual.get("read_by") or "").strip():
+            continue
+        arquivo = it.get("file") or ""
+        final = broll_dir / arquivo
+        if not arquivo or not final.is_file():
+            continue
+        return {"sha1": str(sha), "arquivo": final, "item": it,
+                "sheet": man_dir / str(it.get("frames") or f"{arquivo}.frames.jpg"),
+                "dur_s": it.get("duration_s")}
+
+
 def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, note: str = "", dl: Downloader | None = None,
                    runner: Callable = subprocess.run, describer: Callable | None = None, describe: bool = True) -> dict:
     """
@@ -146,6 +187,23 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     if not episode:
         raise SystemExit("não foi possível determinar o episódio do clipe (clip.json sem episode)")
     
+    # Deduplicação: mesmo fonte+trecho já descrito neste episódio -> reutiliza sem baixar nem redescrever.
+    achado = _asset_reutilizavel(c, episode, url, start, dur)
+    if achado:
+        register_asset_use(c.root, episode, achado["sha1"], cr.folder.name)
+        return {
+            "arquivo": achado["arquivo"],
+            "dur_s": achado["dur_s"],
+            "sheet": achado["sheet"],
+            "manifest": episode_manifest_dir(c.root, episode) / "manifesto.json",
+            "sha1": achado["sha1"],
+            "episode": episode,
+            "asset_id": f"asset:{achado['sha1'][:12]}",
+            "descrito": True,
+            "reutilizado": True,
+            "aviso": "",
+        }
+
     # Destino: assets/<ep>/broll/
     broll_dir = episode_assets_dir(c.root, episode)
     broll_dir.mkdir(parents=True, exist_ok=True)
@@ -239,6 +297,7 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
         "episode": episode,
         "asset_id": asset_id,
         "descrito": bool(visual),
+        "reutilizado": False,
         "aviso": aviso,
     }
 

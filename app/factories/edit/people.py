@@ -1,7 +1,7 @@
 """Regra: quando um famoso é NOMEADO pela primeira vez no vídeo, a foto dele desliza para a tela (o pop da receita).
 
 Tudo determinístico: busca as frases de `content/assets/imagens/pessoas/_pessoas.json` nas palavras que REALMENTE tocam, na ordem de
-reprodução; pega a 1ª ocorrência de cada pessoa; escolhe o melhor recorte PNG liberado pelo manifesto (licença/IA/logo/sensível);
+reprodução; pega a 1ª ocorrência de cada pessoa; escolhe o melhor recorte PNG liberado pelo manifesto (licença/IA/sensível);
 evita pops sobrepostos (adia até `max_shift_s` ou descarta com aviso). Famoso sem foto só gera aviso ("lista de compras").
 """
 from __future__ import annotations
@@ -9,11 +9,45 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from factories.assets import manifest as AM, meta as AMeta
 from core.atomicio import read_json
 from core.paths import ASSETS_ROOT
+from core.settings import domain_da_campanha
+from factories.assets import api
+
+# Nomes patcháveis pelos testes legados: a importação continua pela PORTA (api), e os módulos saem dela.
+AS = api.schema  # people.AS == core.asset_schema (sai inteiro pela porta)
+AM = api         # people.AM.load == api.load (manifest.load)
+AMeta = api.meta  # people.AMeta.load == meta.load
 
 REGISTRY = ASSETS_ROOT / "imagens" / "pessoas" / "_pessoas.json"
+
+
+def dominio_da_campanha(c) -> str:
+    """Domínio ativo da campanha do contexto do clipe (settings/campaigns.yaml `domains:`); sem campanha
+    declarada = 'general' = sem filtro (Q5). Usado no filtro de domínio do pick de fotos/pops do split."""
+    try:
+        return domain_da_campanha(c.root)
+    except (AttributeError, TypeError):
+        return "general"
+
+
+def filtrar_itens_dominio(itens: dict[str, dict], root: Path = ASSETS_ROOT, domain: str = "general") -> dict[str, dict]:
+    """Filtra os itens do manifesto pelo domínio ativo (PRD asset-library-catalog F3): usa o índice do
+    catálogo (sha1 -> domains/not_for, sem abrir sidecar) quando válido e `root` é a biblioteca global;
+    item fora do índice cai no sidecar. `domain` ''/'general' = sem filtro (devolve `itens` sem copiar)."""
+    if not domain or domain == "general":
+        return itens
+    index = api.catalog.load_index() if Path(root) == Path(api.catalog.ASSETS_ROOT) else None
+    idx = api.catalog.itens_biblioteca(index) if index is not None else {}
+    out: dict[str, dict] = {}
+    for sha, it in itens.items():
+        rec = idx.get(str(sha))
+        if rec is None:
+            m = AMeta.load(root / it["path"]) if it.get("path") else None
+            rec = {**it, "visual": (m or {}).get("visual")}
+        if AS.domain_ok(rec, domain):
+            out[sha] = it
+    return out
 
 
 def tok(s: str) -> list[str]:
@@ -40,17 +74,20 @@ def registro_efetivo(c) -> tuple[dict[str, dict], list[dict] | None]:
     return (filtrar_registro_por_pessoas(base, pessoas_campanha) if pessoas_campanha else base), pessoas_campanha
 
 
-def pop_image(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT) -> str | None:
-    """Caminho relativo (a content/assets/) do recorte liberado da pessoa; None se não houver."""
+def pop_image(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT, domain: str = "general") -> str | None:
+    """Caminho relativo (a content/assets/) do recorte liberado da pessoa; None se não houver.
+    `domain`: filtro de domínio (''/'general' = sem filtro): asset com `not_for` no domínio ativo é descartado."""
     if not person.get("pasta"):
         return None
     prefix = person["pasta"].rstrip("/") + "/recortes/"
     cands = []
     for it in itens.values():
-        if it["tipo"] != "imagens" or not it["path"].startswith(prefix) or AM.usable(it):
+        if AS.type_of(it) != "image" or not it["path"].startswith(prefix) or AM.usable(it):
             continue
         m = AMeta.load(root / it["path"])
-        if m and (m.get("visual") or {}).get("sensivel"):
+        if m and AS.normalize_visual((m.get("visual") or {})).get("sensitive"):
+            continue
+        if domain and not AS.domain_ok({**it, "visual": (m or {}).get("visual")}, domain):
             continue
         cands.append(it["path"])
     return sorted(cands)[0] if cands else None
@@ -132,10 +169,11 @@ def all_mentions(words: list[dict], segments: list[tuple[float, float]], registr
 
 def plan_pops(words: list[dict], tl, registry: dict[str, dict], itens: dict[str, dict], pop_cfg: dict,
               skip_files: set[str] = frozenset(), busy: list[tuple[float, float]] = (), max_shift_s: float = 1.0,
-              overlay: list[str] = (), pessoas_campanha: list[dict] | None = None) -> tuple[list[dict], list[str]]:
+              overlay: list[str] = (), pessoas_campanha: list[dict] | None = None, domain: str = "general") -> tuple[list[dict], list[str]]:
     """Pops automáticos (tempos em segundos do vídeo FINAL) e avisos. `skip_files`: arquivos que já têm pop manual;
     `busy`: janelas (início, fim) já ocupadas por pops manuais.
-    `pessoas_campanha`: nomes/declarações de pessoas dos gatilhos da campanha (sem arquivo -> AVISO, sem pop novo)."""
+    `pessoas_campanha`: nomes/declarações de pessoas dos gatilhos da campanha (sem arquivo -> AVISO, sem pop novo).
+    `domain`: filtro de domínio do pick (''/'general' = sem filtro)."""
     pops, warns = [], []
     taken = list(busy)
     if pessoas_campanha is not None:
@@ -148,7 +186,7 @@ def plan_pops(words: list[dict], tl, registry: dict[str, dict], itens: dict[str,
     events += [(fin, pid, name) for src_t, pid, name in first_mentions(words, tl.segments, registry)
                if pid not in {p for p, _ in ov} and (fin := tl.to_final(src_t)) is not None]
     for fin, pid, name in events:
-        rel = pop_image(registry[pid], itens)
+        rel = pop_image(registry[pid], itens, domain=domain)
         if rel is None:
             warns.append(f"famoso '{name}' ({pid}) citado em {fin:.1f}s sem foto liberada: sem pop (baixar/recortar uma)")
             continue
@@ -169,15 +207,21 @@ def plan_pops(words: list[dict], tl, registry: dict[str, dict], itens: dict[str,
 
 def plan_pops_da_campanha(c, words: list[dict], tl, pop_cfg: dict, skip_files: set[str] = frozenset(),
                           busy: list[tuple[float, float]] = (), overlay: list[str] = ()) -> tuple[list[dict], list[str]]:
-    """`plan_pops` com o registro e as pessoas da campanha (mesma fonte do pré-voo). Usado pelo render."""
+    """`plan_pops` com o registro e as pessoas da campanha (mesma fonte do pré-voo), com os itens do
+    manifesto já filtrados pelo domínio da campanha do contexto do clipe. Usado pelo render."""
     reg, pc = registro_efetivo(c)
-    return plan_pops(words, tl, reg, AM.load(ASSETS_ROOT), pop_cfg, skip_files, busy, overlay=overlay, pessoas_campanha=pc)
+    dom = dominio_da_campanha(c)
+    itens = filtrar_itens_dominio(AM.load(ASSETS_ROOT), ASSETS_ROOT, dom)
+    return plan_pops(words, tl, reg, itens, pop_cfg, skip_files, busy, overlay=overlay, pessoas_campanha=pc)
 
 
 def plan_photos_da_campanha(c, words: list[dict], tl, layout: dict, overlay: list[str] = ()) -> tuple[list[dict], list[str]]:
-    """`plan_photos` com o registro e as pessoas da campanha. Usado pelo pré-voo E pelo render (mesmo plano)."""
+    """`plan_photos` com o registro e as pessoas da campanha, com os itens do manifesto já filtrados pelo
+    domínio da campanha do contexto do clipe. Usado pelo pré-voo E pelo render (mesmo plano)."""
     reg, pc = registro_efetivo(c)
-    return plan_photos(words, tl, reg, AM.load(ASSETS_ROOT), layout, overlay, pessoas_campanha=pc)
+    dom = dominio_da_campanha(c)
+    itens = filtrar_itens_dominio(AM.load(ASSETS_ROOT), ASSETS_ROOT, dom)
+    return plan_photos(words, tl, reg, itens, layout, overlay, root=ASSETS_ROOT, pessoas_campanha=pc)
 
 
 def famosos_nao_declarados(c, words: list[dict], tl, overlay: list[str] = ()) -> list[str]:
@@ -192,36 +236,40 @@ def famosos_nao_declarados(c, words: list[dict], tl, overlay: list[str] = ()) ->
     return sorted(citados - set(efetivo))
 
 
-def cover_images(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT) -> list[str]:
+def cover_images(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT, domain: str = "general") -> list[str]:
     """Fotos inteiras (não recortes) liberadas da pessoa para a metade de baixo do split, melhores primeiro:
-    manifesto visual preenchido, sem logo/sensível, <= 2 pessoas, sem multidão; retrato/rosto antes de cena."""
+    manifesto visual preenchido, sem sensível, <= 2 pessoas, sem multidão; retrato/rosto antes de cena.
+    `domain`: filtro de domínio (''/'general' = sem filtro)."""
     if not person.get("pasta"):
         return []
     prefix = person["pasta"].rstrip("/") + "/"
     scored = []
     for it in itens.values():
-        if it["tipo"] != "imagens" or not it["path"].startswith(prefix) or "/recortes/" in it["path"] or AM.usable(it):
+        if AS.type_of(it) != "image" or not it["path"].startswith(prefix) or "/recortes/" in it["path"] or AM.usable(it):
             continue
         m = AMeta.load(root / it["path"])
-        v = (m or {}).get("visual")
-        if not v or v.get("sensivel") or v.get("pessoas", 9) > 2 or {"crowd", "group", "drawing"} & set(v.get("tags", [])):
+        v = AS.normalize_visual((m or {}).get("visual")) if m else {}
+        if not v or v.get("sensitive") or (v.get("people_count") if isinstance(v.get("people_count"), int) else 9) > 2 or {"crowd", "group", "drawing"} & set(v.get("tags", [])):
             continue
-        rank = (0 if "portrait" in v["tags"] else 1, 0 if v.get("pessoas") == 1 else 1, it["path"])
+        if domain and not AS.domain_ok({**it, "visual": v}, domain):
+            continue
+        rank = (0 if "portrait" in v["tags"] else 1, 0 if v.get("people_count") == 1 else 1, it["path"])
         scored.append((rank, it["path"]))
     return [p for _, p in sorted(scored)]
 
 
 def _entry(rel: str, root: Path, start: float, end: float, person: str, why: str) -> dict:
-    v = AMeta.load(root / rel)["visual"]
-    return {"file": "{assets}/" + rel, "fit": "cover", "focus_x": v["foco"]["x"], "focus_y": v["foco"]["y"],
+    v = AS.normalize_visual(AMeta.load(root / rel)["visual"])
+    return {"file": "{assets}/" + rel, "fit": "cover", "focus_x": v["focus"]["x"], "focus_y": v["focus"]["y"],
             "start": round(start, 3), "end": round(end, 3), "person": person, "why": why}
 
 
 def plan_photos(words: list[dict], tl, registry: dict[str, dict], itens: dict[str, dict], layout: dict, overlay: list[str] = (),
-                root: Path = ASSETS_ROOT, pessoas_campanha: list[dict] | None = None) -> tuple[list[dict], list[str]]:
+                root: Path = ASSETS_ROOT, pessoas_campanha: list[dict] | None = None, domain: str = "general") -> tuple[list[dict], list[str]]:
     """Fotos da metade de baixo do split, determinístico: a foto de cada famoso entra quando ele é NOMEADO (texto de tela = desde o 0 s),
     a 1ª ocupa o início, cada foto fica >= min_hold_s e, se passar de max_hold_s, troca por outra foto da mesma pessoa.
     `pessoas_campanha`: nomes das pessoas dos gatilhos da campanha (sem arquivo -> AVISO, sem foto nova).
+    `domain`: filtro de domínio do pick (''/'general' = sem filtro).
     Sem famoso com foto: foto genérica de boxe (tags de `fallback_q`) com aviso. Devolve (entradas em segundos FINAIS, avisos)."""
     warns: list[str] = []
     if pessoas_campanha is not None:
@@ -243,7 +291,7 @@ def plan_photos(words: list[dict], tl, registry: dict[str, dict], itens: dict[st
     usable_ev = []
     warned: set[str] = set()
     for fin, pid, n in events:
-        imgs = cover_images(registry[pid], itens, root)
+        imgs = cover_images(registry[pid], itens, root, domain=domain)
         if imgs:
             usable_ev.append((fin, pid, imgs))
         elif pid not in warned:
@@ -255,7 +303,7 @@ def plan_photos(words: list[dict], tl, registry: dict[str, dict], itens: dict[st
         q = AMeta.terms(" ".join(layout.get("fallback_q", ["fight", "ring"])))
         max_hold = layout.get("max_hold_s", 8.0)
         n = max(1, int(-(-dur // max_hold)))
-        res = [r for r in AMeta.find(root, itens, q, folder="imagens/pessoas", exclude=set(), limit=n) if r[0] > 0]
+        res = [r for r in AMeta.find(root, itens, q, folder="imagens/pessoas", exclude=set(), limit=n, domain=domain) if r[0] > 0]
         if not res:
             return [], warns + ["nenhum famoso com foto e nenhuma foto genérica de boxe: use a receita standard"]
         warns.append(f"nenhum famoso citado com foto: {len(res)} foto(s) GENÉRICA(S) de boxe; relevância fraca")

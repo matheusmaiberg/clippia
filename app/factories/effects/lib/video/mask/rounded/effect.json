@@ -1,0 +1,38 @@
+{
+  "schema": "effect/1",
+  "id": "video.mask.rounded@1",
+  "version": "1.0.0",
+  "status": "stable",
+  "kind": "layer",
+  "slot": "V10",
+  "chain_rank": 10,
+  "domain": "pre",
+  "title": "Moldura 4:5 com cantos arredondados",
+  "description": "Centra a janela já recortada (entra [mv]) num canvas preto, com cantos arredondados e abertura opcional 16:9 -> 4:5 por barras deslizantes (ease-out). Sai [bg]. Sem input extra e sem PNG externo: a máscara é um quadro gerado por geq e repetido por loop.",
+  "cardinality": "single",
+  "owner": "effects",
+  "requires": [{"recipe_layout": ["standard"], "nivel": "ERRO"}],
+  "conflicts": [],
+  "inputs": {},
+  "host": {"family": "video.mask.rounded", "accepts": []},
+  "backends": {"ffmpeg": {"entry": "build.py:build"}},
+  "build": "factories.effects.lib.video.mask.rounded.build.build",
+  "params": {
+    "target_width": {"type": "int", "minimum": 2, "maximum": 1920, "default": 1080, "x-fmt": "g", "description": "Largura da janela (px)"},
+    "target_height": {"type": "int", "minimum": 2, "maximum": 1920, "default": 1350, "x-fmt": "g", "description": "Altura da janela 4:5 (px)"},
+    "corner_radius": {"type": "int", "minimum": 0, "maximum": 200, "default": 42, "x-fmt": "g", "description": "Raio dos cantos (px)"},
+    "enabled_open": {"type": "bool", "default": false, "description": "Liga a abertura animada"},
+    "start_height": {"type": "int", "minimum": 2, "maximum": 1920, "default": 608, "x-fmt": "g", "description": "Altura visível no primeiro quadro (16:9 = 608)"},
+    "anim_duration": {"type": "float", "minimum": 0.05, "maximum": 3, "default": 0.5, "x-fmt": ".3f", "description": "Duração da abertura (s)"}
+  },
+  "cost": {"render": "low", "eval_frame": false, "extra_overlays": 1, "notes": "geq roda em 1 quadro; overlays de barras só nos primeiros 0,5 s (enable)"},
+  "compliance": {"screen_text_lang": "en", "brand_check": false, "campaign_scoped": false},
+  "ai_selectable": false,
+  "semantics": {
+    "intent": "Janela 4:5 arredondada sobre preto, com abertura opcional, para o estilo Dark Motivation.",
+    "llm_summary": "moldura 4:5 rounded + abertura",
+    "use_when": ["receita com framing.mask.enabled=true"],
+    "avoid_when": ["layout split"]
+  },
+  "legacy": {"recipe_path": "framing.mask", "map": {"corner_radius": "corner_radius"}}
+}

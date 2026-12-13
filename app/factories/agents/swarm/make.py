@@ -466,7 +466,10 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
                 spec_p.parent.mkdir(parents=True, exist_ok=True)
                 write_json(spec_p, spec, indent=1)
                 res["motivos"] += [f"aviso: {w}" for w in warns[:4]]
-            write_json(stf, {"cid": cid, "folder": str(folder), "version": versao, "episode": ep}, indent=1)
+            # F4: cache no-op — mesmo spec+receita+versão reutiliza MP4/score da execução anterior.
+            render_key = sha1_json({"spec": spec, "recipe": recipe_nome, "version": versao})
+            st.update({"cid": cid, "folder": str(folder), "version": versao, "episode": ep, "render_key": render_key})
+            write_json(stf, st, indent=1)
             md = artifact(folder, cid, versao, "broll.md")
             pb = BP.montar_plano_broll(c, lambda pts: BP.textos_do_plano(ctx_for(ep, run).ask, pts), spec, recipe, words, md, cid=cid, mid=mid, titulo=titulo, versao=versao, numero=num, receita=recipe_nome, indice=indice)
             res["passos"]["broll_plan"] = {"ok": True, **pb}
@@ -481,16 +484,29 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
             else:
                 res["status"] = "aprovado_no_preflight"
                 if getattr(a, "render", False):
-                    rd = render_fn(c, spec_p, recipe_nome, versao, cid)
-                    res["passos"]["render"] = rd
-                    if not rd.get("ok"):
-                        res["status"], res["motivos"] = "falhou_no_render", res["motivos"] + [rd.get("falha", "")[-300:]]
-                    else:
+                    cached_rd = st.get("render") or {}
+                    if (cached_rd.get("ok") and cached_rd.get("mp4") and Path(cached_rd["mp4"]).is_file()
+                            and st.get("render_key") == render_key):
+                        rd = {**cached_rd, "cache": True}
+                        res["passos"]["render"] = rd
                         res["status"], res["mp4"], res["md"] = "renderizado", rd["mp4"], rd.get("md")
-                        sc = score_fn(c, cid, rd["rn"])
-                        res["passos"]["score"] = sc
+                        sc = st.get("score") or score_fn(c, cid, rd["rn"])
+                        res["passos"]["score"] = {**sc, "cache": bool(st.get("score"))}
                         if sc.get("ok") and sc.get("fora_da_meta"):
                             res["motivos"] += [f"score: {x}" for x in sc["fora_da_meta"]]
+                    else:
+                        rd = render_fn(c, spec_p, recipe_nome, versao, cid)
+                        res["passos"]["render"] = rd
+                        if not rd.get("ok"):
+                            res["status"], res["motivos"] = "falhou_no_render", res["motivos"] + [rd.get("falha", "")[-300:]]
+                        else:
+                            res["status"], res["mp4"], res["md"] = "renderizado", rd["mp4"], rd.get("md")
+                            sc = score_fn(c, cid, rd["rn"])
+                            res["passos"]["score"] = sc
+                            if sc.get("ok") and sc.get("fora_da_meta"):
+                                res["motivos"] += [f"score: {x}" for x in sc["fora_da_meta"]]
+                            st.update({"render": rd, "score": sc})
+                            write_json(stf, st, indent=1)
         except SystemExit as e:
             res["status"], res["motivos"] = "falhou", res["motivos"] + [f"SystemExit: {str(e)[:300]}"]
         except Exception as e:

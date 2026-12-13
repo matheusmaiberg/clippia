@@ -30,6 +30,7 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     start = float(params["start"])      # domínio final (pós-speed), já convertido
     end = float(params["end"])          # domínio final (pós-speed), já convertido
     src_start = float(params.get("src_start", 0.0))   # domínio asset
+    speed = float(params.get("speed", 1.0))           # aceleracao da reproducao da fonte
 
     # Parâmetros de transição (opcionais, defaults desligados = corte seco)
     in_s = float(params.get("in_s", 0.0))
@@ -90,7 +91,7 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
         f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,"
         f"crop={W}:{H},setsar=1,"
         f"fps={fps_f},"
-        f"setpts=PTS-STARTPTS+{start_f}/TB"
+        f"setpts={'(PTS-STARTPTS)/%g' % speed if speed != 1 else 'PTS-STARTPTS'}+{start_f}/TB"
     )
 
     # Assentamento de escala: comeca ampliado e converge para 1.0
@@ -132,6 +133,6 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
 
     return FxOut(
         filters=[chain, overlay],
-        inputs=[["-ss", src_start_f, "-t", format(end - start + 0.3, ".3f"), "-i", asset_path.as_posix()]],
+        inputs=[["-ss", src_start_f, "-t", format((end - start) * speed + 0.3, ".3f"), "-i", asset_path.as_posix()]],
         out="[br]",
     )

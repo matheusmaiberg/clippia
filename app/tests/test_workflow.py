@@ -25,7 +25,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         r = Path(self.tmp.name)
-        self.c = SimpleNamespace(**{p: r / p for p in ("bruto", "transcricao", "documentos", "runs", "cortes")})
+        self.c = SimpleNamespace(**{p: r / p for p in ("bruto", "transcricao", "documentos", "runs", "cortes", "cache")})
         for p in vars(self.c).values():
             p.mkdir()
         self._camp, self._exec = W._campanha, W.EXEC
@@ -72,9 +72,21 @@ class TestWorkflow(Base):
         estados = {l["fase"]: l["estado"] for l in r["fases"]}
         self.assertEqual(estados["download"], "pronta")
         self.assertEqual(estados["transcribe"], "pronta")
-        self.assertEqual(estados["units"], "falta")          # não detectável: conservador
+        self.assertEqual(estados["units"], "falta")          # sem cache/units/*.json: conservador
         self.assertEqual(estados["gatilhos"], "manual")
         self.assertIn("próximo: clippia units --campaign camp --episode ep1", out)
+
+    def test_units_pronta_com_cache_mais_novo_que_a_transcricao(self):
+        self.touch("transcricao/ep1.json", time.time() - 500)
+        self.touch("cache/units/deadbeefcafe.json", time.time() - 100)      # estágio roda para c.cache/stages/units/
+        r, _ = self.rodar(W.cmd_status, self.args())
+        self.assertEqual({l["fase"]: l["estado"] for l in r["fases"]}["units"], "pronta")
+
+    def test_units_desatualizada_com_cache_velho(self):
+        self.touch("transcricao/ep1.json", time.time() - 100)
+        self.touch("cache/units/deadbeefcafe.json", time.time() - 500)
+        r, _ = self.rodar(W.cmd_status, self.args())
+        self.assertEqual({l["fase"]: l["estado"] for l in r["fases"]}["units"], "falta")
 
     def test_g91_cobre_fases_do_mapa(self):
         nomes = [f["nome"] for f in W._fases()]

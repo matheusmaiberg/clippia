@@ -1,0 +1,166 @@
+{
+  "schema": "recipe/1",
+  "name": "podcasts/simple/plus-hasta",
+  "extends": "podcasts/simple",
+  "version": 1,
+  "descricao": "Variante de simple (LAB) com musica hasta.mp3 - C02 How Sean O'Malley prepare for a fight. TTS preroll, B-roll com entrada deslizante + swoosh, trilha com ducking, face tracking preset agil, legenda limpa.",
+  "canvas": {
+    "w": 1080,
+    "h": 1920,
+    "fps": 30,
+    "source_w": 1920
+  },
+  "speed": 1.0,
+  "zoom": {
+    "amount": 0,
+    "duration": 0
+  },
+  "framing": {
+    "default_cx": 960
+  },
+  "hook": {
+    "enabled": false,
+    "size": 77,
+    "bottom_y": 400,
+    "start_s": 0.1,
+    "duration_s": 2.6,
+    "font": "Arial",
+    "fade_in_ms": 200,
+    "fade_out_ms": 300
+  },
+  "progress_bar": {
+    "enabled": false
+  },
+  "watermark": {
+    "file": "{identity}/logo-alpha.png",
+    "crop_alpha": true,
+    "margin_bottom": 160,
+    "position": "bottom-center",
+    "width": 318
+  },
+  "sfx": [
+    {
+      "at_s": 0,
+      "file": "{assets}/sons/riser/u_1pruylktlg-riser-7-130957.mp3",
+      "role": "riser",
+      "skip_s": 1.0,
+      "volume": 0.6
+    }
+  ],
+  "pop": {
+    "enabled": false
+  },
+  "cut_rules": {
+    "pad_start_s": 0.08,
+    "pad_end_s": 0.15,
+    "neighbor_gap_s": 0.02,
+    "filler_max_words": 5,
+    "filler_regex": [
+      "^(you know what i'?m saying)\\??$",
+      "^(you know)\\??$",
+      "^(right)\\??$",
+      "^(yeah)\\.?$",
+      "^(man)\\.?$",
+      "^(uh+|um+)\\.?$"
+    ],
+    "min_total_s": 25,
+    "max_total_s": 60,
+    "lead_trim_max_words": 3,
+    "lead_trim_regex": [
+      "^(let's go|all right|alright|okay|ok|yeah|yes|so|well|man|look|listen|oh|wow|damn)$"
+    ],
+    "lead_trim_words": [
+      "so",
+      "well"
+    ]
+  },
+  "audio": {
+    "edge_fade_s": 0.015,
+    "loudnorm": {
+      "I": -14,
+      "TP": -1.5,
+      "LRA": 11
+    }
+  },
+  "encode": {
+    "preset": "veryfast",
+    "crf": 20,
+    "audio_bitrate": "160k"
+  },
+  "post": {
+    "title_max": 100,
+    "base_tags": []
+  },
+  "layout": {
+    "type": "standard"
+  },
+  "effects": [
+    {
+      "id": "broll-smooth",
+      "use": "video.broll.fullscreen@1"
+    }
+  ],
+  "broll": {
+    "enabled": true,
+    "in_s": 0.12,
+    "in_curve": 3,
+    "blur_sigma": 28,
+    "settle_scale": 1.04,
+    "settle_s": 0.4,
+    "alpha_in_s": 0.06,
+    "swoosh": "{assets}/sons/whoosh/dragon-studio-simple-whoosh-382724.mp3",
+    "swoosh_lead_s": 0.15,
+    "swoosh_volume": 0.7,
+    "cada_s": 5.0,
+    "max_s": 2.0,
+    "spacing_s": 3.0,
+    "density_cap_s": 5.0
+  },
+  "captions": {
+    "font": "Montserrat-Alt1 SemBd",
+    "size": 86,
+    "margin_v": 712,
+    "outline": 4,
+    "shadow": 1,
+    "words_per_group": 1,
+    "max_chars": 24,
+    "highlight": false,
+    "min_event_s": 0.08,
+    "hold_after_s": 0.35,
+    "case": "lower",
+    "color_cycle": [
+      "FFFFFF",
+      "2EE86B",
+      "7CD4FF",
+      "FFE600"
+    ],
+    "enabled": true,
+    "preset": "limpa-1p"
+  },
+  "music": {
+    "enabled": true,
+    "file": "C:/Users/mathe/Music/Music for Shorts/Songs/Songs/hasta.mp3",
+    "fade_s": 1.5,
+    "start_s": 0,
+    "volume": 0.2
+  },
+  "tracking": {
+    "suavizacao": {
+      "tipo": "gauss",
+      "sigma_s": 0.08
+    },
+    "vmax_px_s": 400,
+    "zona_morta_px": 0,
+    "enabled": true,
+    "preset": "agil"
+  },
+  "tts_preroll": {
+    "enabled": true,
+    "video": "asset:458460da40ded5",
+    "voice": "",
+    "dur_s": 3.0,
+    "start_s": 0.0,
+    "volume": 1.0,
+    "voice_ia": true
+  }
+}

@@ -361,6 +361,11 @@
    ],
    "additionalProperties": false
   },
+  "preroll": {
+    "type": "object",
+    "description": "Pré-roll opcional: vídeo de fundo + voz que toca ANTES do conteúdo do episódio (opcional no simple-plus). `says` pode ser composto a partir de `guest` + `topic`.",
+    "additionalProperties": true
+  },
   "interludes": {
    "type": "object",
    "properties": {},

@@ -11,5 +11,12 @@
     "words_per_group": 1, "max_chars": 24, "highlight": false, "min_event_s": 0.08, "hold_after_s": 0.35,
     "case": "lower",
     "color_cycle": ["FFFFFF", "2EE86B", "7CD4FF", "FFE600"]
+  },
+  "dark-motivation": {
+    "descricao": "Dark Motivation: palavra a palavra, cor em rodízio, Montserrat ExtraBold 65 MAIÚSCULAS, sombra preta ~90% (curta), sem animação de entrada.",
+    "font": "Montserrat ExtraBold", "size": 65, "margin_v": 600, "outline": 0, "shadow": 3, "back_alpha": "1A",
+    "words_per_group": 1, "max_chars": 24, "highlight": false, "min_event_s": 0.08, "hold_after_s": 0.35,
+    "case": "upper",
+    "color_cycle": ["FFFFFF", "FFB000", "2EE6D6", "FFFFFF", "FF6A3D"]
   }
 }

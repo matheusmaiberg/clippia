@@ -48,9 +48,10 @@
   },
   "music": {
     "enabled": true,
+    "file": "C:/Users/mathe/Music/Musiques/Musiques générales/j cole - she knows (slowed + reverb + bass).mp3",
     "fade_s": 1.5,
     "start_s": 0,
-    "volume": 0.18
+    "volume": 0.22
   },
   "post": {
     "base_tags": []
@@ -74,5 +75,14 @@
     "margin_bottom": 160,
     "position": "bottom-center",
     "width": 318
+  },
+  "tts_preroll": {
+    "enabled": true,
+    "video": "asset:17b42e367cb9",
+    "voice": "",
+    "dur_s": 3.0,
+    "start_s": 0.0,
+    "volume": 1.0,
+    "voice_ia": true
   }
 }
