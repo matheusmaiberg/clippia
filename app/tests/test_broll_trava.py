@@ -118,6 +118,7 @@ class BrollFonte(unittest.TestCase):
         v.write_bytes(b"v")
         self.d = ep
         self.man = ep / "_manifest"
+        (self.man / "manifesto.json").write_text(json.dumps({"schema": "episode-assets/2", "episode": "ep1", "items": {}}), encoding="utf-8")
         self.res = lambda n: ep / "broll" / n
         self._meta(visual={"read_by": "ia 2026-01-01"}, defaults={"ai_generated": False})
         got = [(x["nivel"], x["codigo"]) for x in preflight.broll_source_findings({"broll": [{"file": "x.mp4", "start": 3}]}, self.res)]

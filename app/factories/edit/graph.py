@@ -431,7 +431,7 @@ def _broll_inline(recipe: dict, tl: Timeline, b: dict, input_index: int, W: int,
     T = float(br.get("in_s", 0.0)) * speed
     curve = int(br.get("in_curve", 2))
     sigma, settle, ain = float(br.get("blur_sigma", 0)), float(br.get("settle_scale", 1.0)), float(br.get("alpha_in_s", 0)) * speed
-    chain = f"[{input_index}:v]trim=duration={e - s:.4f},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1,fps={fps_out / b_speed:.6f},setpts=PTS-STARTPTS/{b_speed:g}+{s:.4f}/TB"
+    chain = f"[{input_index}:v]trim=duration={e - s:.4f},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1,fps={fps_out / b_speed:.6f},setpts={'(PTS-STARTPTS)/%g' % b_speed if b_speed != 1 else 'PTS-STARTPTS'}+{s:.4f}/TB"
     if settle > 1.0:
         Z = float(br.get("settle_s", 0.4)) * speed
         chain += f",scale=w='trunc({W}*(1+{settle - 1:.4f}*pow(1-clip((t-{s:.4f})/{Z:.4f},0,1),3))/2)*2':h=-2:eval=frame:flags=bicubic,crop={W}:{H}"

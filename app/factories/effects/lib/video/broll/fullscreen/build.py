@@ -91,7 +91,7 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
         f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,"
         f"crop={W}:{H},setsar=1,"
         f"fps={fps_f},"
-        f"setpts=PTS-STARTPTS/{speed:g}+{start_f}/TB"
+        f"setpts={'(PTS-STARTPTS)/%g' % speed if speed != 1 else 'PTS-STARTPTS'}+{start_f}/TB"
     )
 
     # Assentamento de escala: comeca ampliado e converge para 1.0
