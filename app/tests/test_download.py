@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -134,31 +136,32 @@ class Asset(unittest.TestCase):
         self.assertTrue(r["arquivo"].relative_to(c.root).parts[0] == "assets")
         self.assertTrue(r["arquivo"].relative_to(c.root).parts[1] == "ep1")
         self.assertTrue(r["arquivo"].relative_to(c.root).parts[2] == "broll")
-        self.assertTrue(r["sidecar"].relative_to(c.root).parts[0] == "assets")
-        self.assertTrue(r["sidecar"].relative_to(c.root).parts[1] == "ep1")
-        self.assertTrue(r["sidecar"].relative_to(c.root).parts[2] == "_manifest")
+        self.assertTrue(r["manifest"].relative_to(c.root).parts[0] == "assets")
+        self.assertTrue(r["manifest"].relative_to(c.root).parts[1] == "ep1")
+        self.assertTrue(r["manifest"].relative_to(c.root).parts[2] == "_manifest")
         self.assertTrue(r["sheet"].relative_to(c.root).parts[0] == "assets")
         self.assertTrue(r["sheet"].relative_to(c.root).parts[1] == "ep1")
         self.assertTrue(r["sheet"].relative_to(c.root).parts[2] == "_manifest")
         
-        # Verificar sidecar
-        m = json.loads(r["sidecar"].read_text(encoding="utf-8"))
-        self.assertEqual((m["schema"], m["defaults"]["licenca"], m["fonte"]["canal"]), ("video-meta/1", "terceiros", "Canal"))
-        self.assertIsNone(m["visual"]["logos"])
-        self.assertIsNone(m["defaults"]["ia_gerado"])
-        self.assertEqual(m["visual"]["lido_por"], "")
-        self.assertEqual(len(m["tecnico"]["sha1"]), 40)
-        
-        # Verificar manifesto do episódio
+        # Verificar metadados no item do manifesto (video-meta/2, chaves em inglês; sem sidecar)
+        manifesto = json.loads((r["manifest"]).read_text(encoding="utf-8"))
+        item = manifesto["items"][r["sha1"]]
+        self.assertEqual((manifesto["schema"], item["defaults"]["license"], item["source"]["channel"]), ("episode-assets/2", "third-party", "Canal"))
+        self.assertNotIn("logos", item["visual"])
+        self.assertEqual(item["defaults"]["ai_generated"], False)
+        self.assertEqual(item["visual"]["read_by"], "")
+        self.assertEqual(len(item["technical"]["sha1"]), 40)
+
+        # Verificar manifesto do episódio (episode-assets/2, chaves em inglês)
         manifest_dir = r["sidecar"].parent
         manifesto_path = manifest_dir / "manifesto.json"
         self.assertTrue(manifesto_path.exists())
         manifesto = json.loads(manifesto_path.read_text(encoding="utf-8"))
         self.assertEqual(manifesto["episode"], "ep1")
-        self.assertIn(r["sha1"], manifesto["itens"])
-        item = manifesto["itens"][r["sha1"]]
-        self.assertEqual(item["arquivo"], r["arquivo"].name)
-        self.assertEqual(item["usado_em"], ["001 Teste"])  # clip_ref registrado
+        self.assertIn(r["sha1"], manifesto["items"])
+        item = manifesto["items"][r["sha1"]]
+        self.assertEqual(item["file"], r["arquivo"].name)
+        self.assertEqual(item["used_in"], ["001 Teste"])  # clip_ref registrado
         
         # Mesmo asset de novo: não sobrescreve
         with self.assertRaises(SystemExit):
@@ -173,6 +176,222 @@ class Episodio(unittest.TestCase):
         c = FakeCampaign(Path(tempfile.mkdtemp()))
         r = episode.download_episode(c, "u", "live2.mp4", dl=ytdlp.YtDlp(fake_runner([])))
         self.assertEqual(r["arquivo"], c.bruto / "live2.mp4")
+
+
+FOLHA = b"\xff\xd8\xff" + b"\x33" * 64
+
+
+def fake_runner_com_folha(calls, folha=FOLHA):
+    """yt-dlp fake + ffmpeg fake que grava a folha de quadros com bytes fixos (mesmo sha1 entre downloads)."""
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[0] == "yt-dlp":
+            out = Path(cmd[cmd.index("-o") + 1])
+            d = out.parent
+            (d / "dl.mp4").write_bytes(b"video")
+            (d / "dl.info.json").write_text(json.dumps({"title": "Cejudo Sparring!", "id": "abc123", "channel": "Canal",
+                                                         "webpage_url": "https://y/abc123", "extractor_key": "Youtube"}), encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if cmd[0] == "ffmpeg":
+            Path(str(cmd[-1])).write_bytes(folha)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        return SimpleNamespace(returncode=1, stdout="", stderr="sem comando no teste")
+    return run
+
+
+def add_clip(c, ref: str, episode: str):
+    """Cria o clipe `ref` na campanha fake com clip.json apontando para `episode`."""
+    clip_folder = clip_dir(c, ref)
+    metadados = settings().naming.clipes["metadados"]
+    meta_dir = clip_folder / metadados
+    meta_dir.mkdir(parents=True)
+    (meta_dir / "clip.json").write_text(json.dumps({
+        "schema": "clip/1", "id": "C01", "episode": episode, "recipe": "simple", "segments": [[0, 10]],
+    }), encoding="utf-8")
+    return clip_folder
+
+
+def campanha_com_clip(root: Path, ref="1 Teste", episode="ep1"):
+    """Campanha fake com um clipe pronto para download-asset."""
+    c = FakeCampaign(root)
+    add_clip(c, ref, episode)
+    return c
+
+
+VISUAL = {
+    "description": "Fighter holding the belts inside the ring",
+    "how_to_use": "Victory b-roll for a championship moment",
+    "do_not_use": "",
+    "pairs_with": ["crowd"],
+    "hook_lines": ["NEW CHAMPION"],
+    "objects": ["belts", "gloves"],
+    "tags": ["victory", "belts", "champion", "ring"],
+    "scene": "ring",
+    "framing": "half-body",
+    "people": ["The Fighter"],
+    "people_count": 1,
+    "focus": {"x": 0.5, "y": 0.4},
+    "text_in_image": [],
+    "energy": "high",
+    "tone": ["intense"],
+    "color": "color",
+    "sensitive": "",
+    "read_by": "",
+}
+
+
+def fake_describer(chamadas, bloco=None, err=None, exc=None):
+    """Describer fake no protocolo `folha -> (bloco visual v2, erro)`; registra as folhas chamadas."""
+    def d(folha):
+        chamadas.append(folha)
+        if exc is not None:
+            raise exc
+        return (dict(VISUAL, read_by="fake-vision 2026-12-12") if bloco is None else bloco), err
+    return d
+
+
+class DescribeVisao(unittest.TestCase):
+    """download-asset descreve a folha de quadros por visão e grava `visual` no sidecar video-meta/2 (não bloqueante)."""
+
+    def test_describe_ligado_grava_visual_e_preserva_blocos(self):
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        chamadas = []
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota do usuario",
+                                 dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                 describer=fake_describer(chamadas))
+        self.assertEqual(chamadas, [r["sheet"]])
+        self.assertTrue(r["descrito"])
+        self.assertEqual(r["aviso"], "")
+        manifesto = json.loads(r["manifest"].read_text(encoding="utf-8"))
+        item = manifesto["items"][r["sha1"]]
+        self.assertEqual(item["schema"] if "schema" in item else manifesto["schema"], "episode-assets/2")
+        v = item["visual"]
+        self.assertEqual(v["description"], "Fighter holding the belts inside the ring")
+        self.assertIn("victory", v["tags"])
+        self.assertEqual(v["scene"], "ring")
+        self.assertEqual(v["read_by"], "fake-vision 2026-12-12")
+        # merge preserva source/clip/technical/defaults/credit; ai_generated agora é False (download = footage real)
+        self.assertEqual(item["source"]["channel"], "Canal")
+        self.assertEqual(item["source"]["page"], "https://y/abc123")
+        self.assertEqual(item["clip"]["requested"], {"start_s": 20, "dur_s": 4})
+        self.assertEqual(item["technical"]["sha1"], r["sha1"])
+        self.assertEqual(item["defaults"], {"license": "third-party", "ai_generated": False})
+        self.assertIn("Cejudo Sparring", item["credit"])
+
+    def test_falha_da_visao_vira_aviso_e_sidecar_segue_vazio(self):
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        chamadas = []
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            r1 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
+                                      dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                      describer=fake_describer(chamadas, exc=RuntimeError("rede caiu com nvapi-" + "k" * 40)))
+            r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 40, 4,
+                                      dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                      describer=fake_describer(chamadas, err="resposta sem JSON válido"))
+        self.assertEqual(len(chamadas), 2)
+        for r in (r1, r2):
+            self.assertTrue(r["arquivo"].exists())          # download seguiu normalmente
+            self.assertFalse(r["descrito"])
+            self.assertIn("visão não descreveu:", r["aviso"])
+            self.assertIn("item fica com visual vazio", r["aviso"])
+            manifesto = json.loads(r["manifest"].read_text(encoding="utf-8"))
+            item = manifesto["items"][r["sha1"]]
+            self.assertEqual(item["schema"] if "schema" in item else manifesto["schema"], "episode-assets/2")
+            self.assertEqual(item["visual"]["read_by"], "")
+            self.assertEqual(item["visual"]["tags"], [])
+            self.assertEqual(item["defaults"]["ai_generated"], False)
+            self.assertEqual(item["technical"]["sha1"], r["sha1"])
+        self.assertIn("rede caiu", r1["aviso"])
+        self.assertNotIn("nvapi-" + "k" * 40, r1["aviso"])  # mask() limpou a chave do aviso
+        self.assertIn("***", r1["aviso"])
+        self.assertIn("sem JSON", r2["aviso"])
+        self.assertIn("visão não descreveu:", buf.getvalue())   # aviso também impresso
+
+    def test_describe_false_nao_chama_describer(self):
+        """--no-describe: a folha existe mas o describer nem é chamado; sidecar fica com visual vazio."""
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        chamadas = []
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
+                                 dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                 describer=fake_describer(chamadas), describe=False)
+        self.assertEqual(chamadas, [])
+        self.assertTrue(r["sheet"].exists())
+        self.assertFalse(r["descrito"])
+        self.assertEqual(r["aviso"], "")
+        manifesto = json.loads(r["manifest"].read_text(encoding="utf-8"))
+        item = manifesto["items"][r["sha1"]]
+        self.assertEqual(item["visual"]["read_by"], "")
+
+    def test_parser_tem_flag_no_describe(self):
+        import argparse
+        from factories.download import cli as download_cli
+        p = argparse.ArgumentParser()
+        sub = p.add_subparsers(dest="cmd")
+        download_cli.register(sub)
+        base = ["download-asset", "--campaign", "x", "--clip", "1", "--url", "u", "--start", "0", "--dur", "2"]
+        self.assertFalse(p.parse_args(base).no_describe)     # padrão = describer ligado
+        self.assertTrue(p.parse_args(base + ["--no-describe"]).no_describe)
+
+    def test_sem_folha_pula_describe_sem_aviso(self):
+        """Sheet falhou (ffmpeg returncode != 0): pula a descrição sem erro nem aviso."""
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        chamadas = []
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
+                                 dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner([]),   # ffmpeg falha
+                                 describer=fake_describer(chamadas))
+        self.assertEqual(chamadas, [])
+        self.assertFalse(r["sheet"].exists())
+        self.assertFalse(r["descrito"])
+        self.assertEqual(r["aviso"], "")
+        manifesto = json.loads(r["manifest"].read_text(encoding="utf-8"))
+        item = manifesto["items"][r["sha1"]]
+        self.assertEqual(item["visual"]["read_by"], "")
+
+    def test_cache_por_sha1_da_folha_gasta_uma_rede_so(self):
+        """Cache real (LLMClient com transport fake): mesma folha (sha1 igual) no 2º download = 0 requisições novas."""
+        from core import prompt_store
+        from core.llm_budget import Budget
+        from core.llm_client import LLMClient
+        from factories.assets import describe as D
+        root = Path(tempfile.mkdtemp())
+        c = campanha_com_clip(root)
+        add_clip(c, "2 Outro", "ep2")     # outro episódio: mesmo url/start -> mesmo nome de folha e mesmos bytes
+        cache = root / "llm"
+        modelo = D.DEFAULT_MODEL
+        catalog = {modelo: {"id": modelo, "pricing": {"prompt": 0.0001, "completion": 0.0001},
+                            "input_modalities": ["text", "image"], "output_modalities": ["text"], "supported_parameters": []}}
+        chamadas = {"n": 0}
+
+        def transport(method, url, headers, body, timeout):
+            chamadas["n"] += 1
+            doc = {"choices": [{"message": {"content": json.dumps(VISUAL)}, "finish_reason": "stop"}], "model": modelo,
+                   "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30}}
+            return 200, {}, json.dumps(doc).encode()
+
+        client = LLMClient(cache, catalog, api_key="nvapi-" + "x" * 40, base_url="https://integrate.api.nvidia.com/v1",
+                           transport=transport, budget=Budget(cache, session_limit=50, rpm=1000),
+                           sleep=lambda s: None, only_free=False, provider="nvidia", max_retries=0)
+        prompt = prompt_store.load(D.PROMPT_ID)
+        rede = {"n": 0}
+
+        def describer(folha):
+            bloco, err, reqs = D.describe_image(client, folha, model=modelo, prompt=prompt, today="2026-12-12")
+            rede["n"] += reqs
+            return bloco, err
+
+        runner = fake_runner_com_folha([])     # bytes fixos -> mesma folha (mesmo nome e sha1) nos dois downloads
+        r1 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, dl=ytdlp.YtDlp(fake_runner([])), runner=runner, describer=describer)
+        r2 = asset.download_asset(c, "2 Outro", "https://y/abc123", 20, 4, dl=ytdlp.YtDlp(fake_runner([])), runner=runner, describer=describer)
+        self.assertEqual(r1["sheet"].name, r2["sheet"].name)
+        self.assertEqual(chamadas["n"], 1)     # 2ª folha idêntica (sha1 em params image_sha1) bate no cache L1: transport nem foi chamado
+        self.assertEqual(rede["n"], 1)
+        for r in (r1, r2):
+            self.assertTrue(r["descrito"])
+            manifesto = json.loads(r["manifest"].read_text(encoding="utf-8"))
+            item = manifesto["items"][r["sha1"]]
+            self.assertEqual(item["visual"]["scene"], "ring")
+            self.assertEqual(item["visual"]["read_by"], f"{modelo} 2026-12-12")
 
 
 if __name__ == "__main__":

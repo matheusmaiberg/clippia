@@ -25,7 +25,7 @@ class ResolveBrollFile(unittest.TestCase):
         self.f = d / "vaca-xyz-3s.mp4"
         self.f.write_bytes(b"v")
         m = load_episode_manifest(self.root, "ep1")
-        m["itens"][SHA] = {"arquivo": self.f.name, "sha1": SHA}
+        m["items"][SHA] = {"file": self.f.name, "sha1": SHA}
         save_episode_manifest(self.root, "ep1", m)
         self.clip = self.root / "cortes" / "001 Teste"
         self.clip.mkdir()

@@ -1,15 +1,17 @@
 """Biblioteca de elementos (músicas, sons, GIFs, imagens): pastas legíveis no PC + manifesto por conteúdo.
 
-Layout local (livre para o usuário reorganizar):  content/assets/<tipo>/<categoria>/<arquivo>
-Identidade = sha1 do conteúdo. Mover ou renomear arquivo não perde metadados; o `scan` reencontra pelo hash.
-A chave futura no S3 é DERIVADA (`s3_key`), então subir para a nuvem não exige renomear nada:
-    <tipo>/<sha1[:2]>/<sha1><ext>      +  manifesto.json na raiz do prefixo.
+Layout local (livre para o usuário reorganizar):  content/assets/<pasta>/<categoria>/<arquivo>, com as pastas
+`imagens/ sons/ musicas/ gifs/` legadas; no manifesto v2 (`assets/2`, chaves em inglês — ver `schema.py`) o tipo é
+`image | sfx | music | gif`. Identidade = sha1 do conteúdo. Mover ou renomear arquivo não perde metadados; o `scan`
+reencontra pelo hash. A chave futura no S3 é DERIVADA (`s3_key`), então subir para a nuvem não exige renomear nada:
+    <pasta>/<sha1[:2]>/<sha1><ext>      +  manifesto.json na raiz do prefixo.
 
 `_entrada/` é a caixa de entrada: o scan só avisa o que está lá; o item entra no manifesto depois de movido
 para uma pasta de tipo.
 
-Cada item carrega proveniência (licença, IA, logo) porque a campanha proíbe vídeo gerado por IA e logos que não
-sejam o logo da campanha. 'desconhecida'/None bloqueia o uso em clipe até alguém classificar (ver `usable`).
+Cada item carrega proveniência (license e ai_generated) porque a campanha proíbe vídeo gerado por IA.
+`unknown`/None bloqueia o uso em clipe até alguém classificar (ver `usable`). Manifestos v1 (chaves em
+português) ainda são lidos — `schema.normalize_item` converte na carga.
 """
 from __future__ import annotations
 
@@ -22,20 +24,23 @@ from typing import Any
 from core.atomicio import read_json, write_json
 from core.hashing import sha1_file
 from . import meta as imgmeta
+from . import schema as S
 
-TYPES: dict[str, set[str]] = {
+# pasta legada no disco -> tipo v2 no manifesto
+FOLDERS: dict[str, set[str]] = {
     "musicas": {".mp3", ".wav", ".m4a", ".ogg", ".flac"},
     "sons": {".mp3", ".wav", ".m4a", ".ogg", ".flac"},
     "gifs": {".gif", ".webm", ".mp4"},
     "imagens": {".png", ".jpg", ".jpeg", ".webp"},
 }
-LICENCAS = ("propria", "livre", "licenciada", "campanha", "desconhecida")
+TYPES = FOLDERS  # apelido legado
+LICENCAS = ("own", "free", "licensed", "campaign", "unknown")
 INBOX = "_entrada"
 MANIFEST = "manifesto.json"
 
 
-def s3_key(tipo: str, sha1: str, ext: str) -> str:
-    return f"{tipo}/{sha1[:2]}/{sha1}{ext}"
+def s3_key(folder: str, sha1: str, ext: str) -> str:
+    return f"{folder}/{sha1[:2]}/{sha1}{ext}"
 
 
 def probe(path: Path) -> dict[str, Any]:
@@ -49,32 +54,36 @@ def probe(path: Path) -> dict[str, Any]:
     out: dict[str, Any] = {}
     dur = d.get("format", {}).get("duration")
     if dur and float(dur) > 0:
-        out["duracao_s"] = round(float(dur), 3)
+        out["duration_s"] = round(float(dur), 3)
     v = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"), None)
     if v and v.get("width"):
-        out["largura"], out["altura"] = v["width"], v["height"]
+        out["width"], out["height"] = v["width"], v["height"]
     return out
 
 
 def load(root: Path) -> dict[str, dict]:
+    """Itens do manifesto normalizados para assets/2 (v1 é convertido aqui)."""
     f = root / MANIFEST
-    return read_json(f)["itens"] if f.exists() else {}
+    if not f.exists():
+        return {}
+    raw = read_json(f)
+    return {sha: S.normalize_item(it) for sha, it in (raw.get("items") or raw.get("itens") or {}).items()}
 
 
 def save(root: Path, itens: dict[str, dict]) -> None:
-    write_json(root / MANIFEST, {"schema": "assets/1", "atualizado": datetime.now().isoformat(timespec="seconds"),
-                                 "itens": itens}, indent=1)
+    write_json(root / MANIFEST, {"schema": S.ASSETS, "updated": datetime.now().isoformat(timespec="seconds"),
+                                 "items": {sha: S.normalize_item(it) for sha, it in itens.items()}}, indent=1)
 
 
 def scan(root: Path, do_probe: bool = True) -> dict[str, Any]:
     """Atualiza o manifesto: novos arquivos, arquivos movidos, ausentes, duplicados. Nunca apaga item nem arquivo."""
     itens = load(root)
-    by_path = {it["path"]: k for k, it in itens.items() if not it.get("ausente")}
+    by_path = {it["path"]: k for k, it in itens.items() if not it.get("missing")}
     seen: dict[str, str] = {}
     rep = {"novos": [], "movidos": [], "duplicados": [], "ausentes": [], "ignorados": [], "na_entrada": [], "total": 0}
     rep["na_entrada"] = [f.relative_to(root).as_posix() for f in sorted((root / INBOX).rglob("*")) if f.is_file()]
-    for tipo, exts in TYPES.items():
-        for f in sorted((root / tipo).rglob("*")):
+    for folder, exts in FOLDERS.items():
+        for f in sorted((root / folder).rglob("*")):
             if not f.is_file():
                 continue
             rel = f.relative_to(root).as_posix()
@@ -98,50 +107,48 @@ def scan(root: Path, do_probe: bool = True) -> dict[str, Any]:
             parts = Path(rel).parts[1:-1]
             it = itens.get(sha)
             if it is None:
-                it = {"id": sha, "tipo": tipo, "tags": list(parts), "licenca": "desconhecida", "ia_gerado": None,
-                      "contem_logo": None, "fonte": "", "notas": "", "adicionado": datetime.now().isoformat(timespec="seconds")}
+                it = {"id": sha, "type": S.TYPE.get(folder, folder), "tags": list(parts), "license": "unknown", "ai_generated": None,
+                      "source": "", "notes": "", "added": datetime.now().isoformat(timespec="seconds")}
                 if do_probe:
                     it.update(probe(f))
                 rep["novos"].append(rel)
             elif it.get("path") != rel:
                 rep["movidos"].append((it.get("path"), rel))
                 it["tags"] = sorted(set(it.get("tags", [])) | set(parts))
-            it.update({"path": rel, "nome": f.name, "ext": f.suffix.lower(), "bytes": st.st_size, "mtime_ns": st.st_mtime_ns,
-                       "s3_key": s3_key(tipo, sha, f.suffix.lower()), "ausente": False})
-            sc = imgmeta.load(f) if tipo == "imagens" else None
-            if sc:                                   # o manifesto visual da imagem é a fonte de licença/logo/tags
+            it.update({"path": rel, "name": f.name, "ext": f.suffix.lower(), "bytes": st.st_size, "mtime_ns": st.st_mtime_ns,
+                       "s3_key": s3_key(folder, sha, f.suffix.lower()), "missing": False})
+            sc = imgmeta.load(f) if S.type_of(it) == "image" else None
+            if sc:                                   # o manifesto visual da imagem é a fonte de license/tags
                 d = sc.get("defaults", {})
-                if it.get("licenca") == "desconhecida" and d.get("licenca"):
-                    it["licenca"] = d["licenca"]
-                if it.get("ia_gerado") is None and "ia_gerado" in d:
-                    it["ia_gerado"] = d["ia_gerado"]
-                if not it.get("fonte") and sc.get("fonte"):
-                    it["fonte"] = sc["fonte"].get("pagina", "")
+                if it.get("license") == "unknown" and d.get("license"):
+                    it["license"] = d["license"]
+                if it.get("ai_generated") is None and "ai_generated" in d:
+                    it["ai_generated"] = d["ai_generated"]
+                if not it.get("source") and sc.get("source"):
+                    it["source"] = sc["source"].get("page", "")
                 v = sc.get("visual")
                 if v and not imgmeta.validate_visual(v):
-                    it["contem_logo"] = bool(v["logos"])
                     it["tags"] = sorted(set(it.get("tags", [])) | set(v["tags"]))
             itens[sha] = it
     for sha, it in itens.items():
-        if sha not in seen and not it.get("ausente"):
-            it["ausente"] = True
+        if sha not in seen and not it.get("missing"):
+            it["missing"] = True
             rep["ausentes"].append(it["path"])
-    rep["total"] = sum(not it.get("ausente") for it in itens.values())
+    rep["total"] = sum(not it.get("missing") for it in itens.values())
     save(root, itens)
     return rep
 
 
 def usable(it: dict) -> list[str]:
-    """Motivos pelos quais o item NÃO pode entrar em clipe; lista vazia = liberado."""
+    """Motivos pelos quais o item NÃO pode entrar em clipe; lista vazia = liberado. Aceita item v1 ou v2."""
+    it = S.normalize_item(it)
     why = []
-    if it.get("ausente"):
+    if it.get("missing"):
         why.append("arquivo ausente")
-    if it.get("licenca") in (None, "desconhecida"):
+    if it.get("license") in (None, "unknown"):
         why.append("licença desconhecida")
-    if it.get("ia_gerado") is not False:
-        why.append("não confirmado como não-IA" if it.get("ia_gerado") is None else "gerado por IA (proibido)")
-    if it["tipo"] in ("gifs", "imagens") and it.get("contem_logo") is not False:
-        why.append("logo não verificado" if it.get("contem_logo") is None else "contém logo (só o logo da campanha/`CampaignPolicy` é permitido)")
+    if it.get("ai_generated") is not False:
+        why.append("não confirmado como não-IA" if it.get("ai_generated") is None else "gerado por IA (proibido)")
     return why
 
 
@@ -178,21 +185,20 @@ def scan_media_use_sounds(media_use_root: Path) -> list[dict]:
         sha1 = sha1_file(abs_path)
         items.append({
             "id": sha1,
-            "tipo": "sons",
+            "type": "sfx",
             "tags": ["media-use", "pixabay", s.get("name", "")],
-            "licenca": "livre",
-            "ia_gerado": None,  # bloqueia até revisão manual via assets-check
-            "contem_logo": False,
-            "fonte": "media-use/Pixabay",
-            "notas": s.get("description", ""),
-            "adicionado": datetime.now().isoformat(timespec="seconds"),
+            "license": "free",
+            "ai_generated": None,  # bloqueia até revisão manual via assets-check
+            "source": "media-use/Pixabay",
+            "notes": s.get("description", ""),
+            "added": datetime.now().isoformat(timespec="seconds"),
             "path": f"sons/media-use/{abs_path.name}",
-            "nome": abs_path.name,
+            "name": abs_path.name,
             "ext": abs_path.suffix.lower(),
             "bytes": abs_path.stat().st_size,
             "mtime_ns": abs_path.stat().st_mtime_ns,
             "s3_key": s3_key("sons", sha1, abs_path.suffix.lower()),
-            "ausente": False,
+            "missing": False,
         })
     return items
 
@@ -215,21 +221,20 @@ def scan_synthesized_sounds(sfx_bus_module) -> list[dict]:
             sha1 = sha1_file(f)
             items.append({
                 "id": sha1,
-                "tipo": "sons",
+                "type": "sfx",
                 "tags": ["sintetizado", "ffmpeg", name],
-                "licenca": "propria",
-                "ia_gerado": False,
-                "contem_logo": False,
-                "fonte": f"synth:{name}",
-                "notas": f"Som sintetizado via ffmpeg lavfi: {sfx_bus_module.LIB[name]}",
-                "adicionado": datetime.now().isoformat(timespec="seconds"),
+                "license": "own",
+                "ai_generated": False,
+                "source": f"synth:{name}",
+                "notes": f"Som sintetizado via ffmpeg lavfi: {sfx_bus_module.LIB[name]}",
+                "added": datetime.now().isoformat(timespec="seconds"),
                 "path": f"sons/sintetizados/{name}.wav",
-                "nome": f"{name}.wav",
+                "name": f"{name}.wav",
                 "ext": ".wav",
                 "bytes": f.stat().st_size,
                 "mtime_ns": f.stat().st_mtime_ns,
                 "s3_key": s3_key("sons", sha1, ".wav"),
-                "ausente": False,
+                "missing": False,
             })
         return items
 
@@ -258,12 +263,12 @@ def assets_index(campaign_root: Path) -> dict:
         
         if manifest_path.exists():
             import json
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest = S.normalize_episode_manifest(json.loads(manifest_path.read_text(encoding="utf-8")))
         else:
-            manifest = {"schema": "episode-assets/1", "episode": episode, "itens": {}}
-        
+            manifest = {"schema": S.EPISODE_ASSETS, "episode": episode, "items": {}}
+
         # Indexar por SHA1
-        for sha1, item in manifest.get("itens", {}).items():
+        for sha1, item in manifest.get("items", {}).items():
             if sha1 not in sha1_to_eps:
                 sha1_to_eps[sha1] = []
             sha1_to_eps[sha1].append(episode)

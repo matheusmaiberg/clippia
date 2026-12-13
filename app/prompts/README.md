@@ -2,7 +2,7 @@
 
 Prompts versionados e centralizados (um arquivo por prompt e versão: `<nome>_v<N>.md`). Prompt novo = arquivo novo aqui, nunca string inline no código.
 Carga única por `core/prompt_store.py`: `load(id)` devolve texto + sha1 da **maior versão** (`load(id, N)` pede uma específica); `render(VAR=...)` troca `{VAR}`.
-Frontmatter simples no topo (`---` / `id`, `version`, `task`, `inputs` separados por vírgula, `output_schema` / `---`); `moments_v1.md` não pode mudar um byte, então os metadados dele moram em `index.json`.
+Frontmatter simples no topo (`---` / `id`, `version`, `task`, `inputs` separados por vírgula, `output_schema` / `---`); `moments_v1.md` e `moments_v2.md` não podem mudar um byte (v1 está congelado; o v2 é o leitor atual), então os metadados deles moram em `index.json`.
 `clippia prompts-check` valida frontmatter, placeholders e prompt embutido em código. Versão antiga sem leitor vai para `_archive/` (histórico; `prompts-check` não a lê).
 
 **Variáveis globais:** `{DUR_MIN}`, `{DUR_MAX}`, `{HOOK_MAX}` e `{DUR_RULE}` valem em qualquer prompt sem constar em `inputs`; vêm de `core/contracts.py` via `prompt_store` (nunca hardcode de duração nos `.md`).
@@ -24,8 +24,9 @@ Frontmatter simples no topo (`---` / `id`, `version`, `task`, `inputs` separados
 | `visual_check_v1` | `vision_check` | `swarm visual`, `swarm make --visual` | ~10 quadros JPEG de um clipe renderizado a um modelo com visão |
 | `fx_selector_v1` | (cliente direto) | `clippia swarm-fx` (camada de intenção de efeitos) | escolhe efeitos por clipe |
 | `dur_rule_v2` | (trecho compartilhado) | `prompt_store` | regra de duração única (`{DUR_RULE}`) |
-| `moments_v1` | (método LLM manual) | `clippia llm-prepare` (`factories/moments/llm.py`) | seleção de momentos fora do swarm; placeholder `{T_MIN}` |
+| `moments_v2` | (método LLM manual) | `clippia llm-prepare` (`factories/moments/llm.py`) | seleção de momentos fora do swarm; placeholders `{T_MIN}` + a banda da campanha (`{DUR_MIN}`/`{DUR_MAX}`/`{DUR_RULE}`/`{HOOK_MAX}`) — o v1 tinha "25 a 45 s" fixo no texto e o ingest descartava o que não coubesse na banda |
 | `ping_v1`, `smoke_v1` | `ping`, `smoke` | `llm-ping`, `llm-task-smoke` | verificações de conexão e de modelo |
 
 Regra de saída: a IA devolve IDs de unidade e frases `say` literais, nunca segundos; o código resolve os tempos e valida tudo.
 `_archive/`: `episode_map_v1/v2/v3` (v3 = chamada única mapa + fichas, substituída na rev. 6), `moment_finder_v1/v2/v3`, `critic_v1/v2/v3`, `arbiter_v1/v2/v3`, `creator_v1/v2`, `dur_rule_v1` (substituídos ou sem leitor depois do swarm v4).
+`moments_v1.md` continua **na pasta** (congelado, ainda carregável por `load("moments", 1)` para ler runs antigos); o leitor atual é o `moments_v2`.

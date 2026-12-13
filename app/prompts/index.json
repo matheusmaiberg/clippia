@@ -2,6 +2,7 @@
   "schema": "prompts_index/1",
   "nota": "Metadados dos prompts antigos que NAO podem ganhar frontmatter (sha1 preservado). Prompts novos usam frontmatter no proprio arquivo.",
   "prompts": {
-    "moments_v1": {"id": "moments", "version": "1", "task": "moments_discover", "inputs": ["T_MIN"], "output_schema": "moments/1 (parts hook/setup/tension/payoff; ver core/contracts.py)"}
+    "moments_v1": {"id": "moments", "version": "1", "task": "moments_discover", "inputs": ["T_MIN"], "output_schema": "moments/1 (parts hook/setup/tension/payoff; ver core/contracts.py)"},
+    "moments_v2": {"id": "moments", "version": "2", "task": "moments_discover", "inputs": ["T_MIN"], "output_schema": "moments/1 (parts hook/setup/tension/payoff; ver core/contracts.py)", "sha1": "28a31d165854b1cb8db663d7896de23890c0a358", "sha1_nota": "sha1 do corpo (arquivo inteiro, sem frontmatter) com quebras de linha normalizadas (LF)"}
   }
 }

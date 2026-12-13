@@ -1,10 +1,14 @@
-"""Comandos da factory assets: assets-scan, assets-check, assets-find, assets-fetch, assets-index, assets-migrate."""
+"""Comandos da factory assets: assets-scan, assets-check, assets-find, assets-fetch, assets-index, assets-migrate, assets-migrate-schema, assets-catalog."""
 from __future__ import annotations
 
 from pathlib import Path
 
+from core.asset_schema import DOMAINS
 from core.paths import ASSETS_ROOT, PROJECT_ROOT
+from core.settings import campaign_domain
 from core.settings import load as settings
+from . import catalog as assets_catalog
+from . import describe as assets_describe
 from . import manifest as assets_manifest
 from . import meta as assets_meta
 from . import migrate as assets_migrate
@@ -48,29 +52,42 @@ def cmd_assets_scan(a) -> None:
                 if s["id"] not in itens:
                     itens[s["id"]] = s
                     added += 1
-                    print(f"  + {s['nome']} (sha1: {s['id'][:12]})")
+                    print(f"  + {s['name']} (sha1: {s['id'][:12]})")
             assets_manifest.save(ASSETS_ROOT, itens)
-            print(f"  {added} sons novos adicionados (licenca=livre, ia_gerado=null até revisão)")
+            print(f"  {added} sons novos adicionados (license=free, ai_generated=null até revisão)")
     
     # Importar sons sintetizados se solicitado
     if a.import_synth:
         print("\n--- Importando sons sintetizados (sfx_bus) ---")
-        from factories.edit import sfx_bus
-        synth_sounds = assets_manifest.scan_synthesized_sounds(sfx_bus)
+        from factories.edit import api as edit_api          # porta do edit (review #1: nada de módulo interno)
+        synth_sounds = assets_manifest.scan_synthesized_sounds(edit_api)
         itens = assets_manifest.load(ASSETS_ROOT)
         added = 0
         for s in synth_sounds:
             if s["id"] not in itens:
                 itens[s["id"]] = s
                 added += 1
-                print(f"  + {s['nome']} (sha1: {s['id'][:12]}, fonte: {s['fonte']})")
+                print(f"  + {s['name']} (sha1: {s['id'][:12]}, source: {s['source']})")
         assets_manifest.save(ASSETS_ROOT, itens)
-        print(f"  {added} sons sintetizados adicionados (licenca=propria, ia_gerado=false)")
+        print(f"  {added} sons sintetizados adicionados (license=own, ai_generated=false)")
+
+
+def _dominio_ativo(a) -> str:
+    """Domínio ativo do filtro de domínio (Q5): --all-domains ou 'general' = sem filtro; --domain vence;
+    com --campaign usa o domínio declarado em settings/campaigns.yaml (domains:); senão 'general'."""
+    if getattr(a, "all_domains", False):
+        return "general"
+    if getattr(a, "domain", ""):
+        return a.domain
+    if getattr(a, "campaign", ""):
+        return campaign_domain(a.campaign)
+    return "general"
 
 
 def cmd_assets_check(a) -> None:
     root = ASSETS_ROOT
-    itens = assets_manifest.load(root)
+    idx = assets_catalog.load_index()
+    itens = assets_catalog.itens_biblioteca(idx) if idx is not None else assets_manifest.load(root)
     ok = 0
     for it in sorted(itens.values(), key=lambda x: x["path"]):
         why = assets_manifest.usable(it)
@@ -79,20 +96,25 @@ def cmd_assets_check(a) -> None:
             print(f"  BLOQUEADO {it['path']}: {'; '.join(why)}")
         elif not why and a.only_ok:
             print(f"  ok {it['path']}")
-    print(f"{ok}/{len(itens)} liberados para uso")
-    for rel in assets_manifest.imgmeta.pending(root, itens):
+    print(f"{ok}/{len(itens)} liberados para uso" + ("  [via _catalogo/index.json]" if idx is not None else ""))
+    for rel in assets_meta.pending(root, itens, index=idx):
         print(f"  SEM MANIFESTO VISUAL (ler a imagem e preencher 'visual'): {rel}")
 
 
 def cmd_assets_find(a) -> None:
-    """Busca determinística por palavra-chave nos manifestos visuais (só imagens liberadas, a menos que --blocked)."""
+    """Busca determinística por palavra-chave nos manifestos visuais (só imagens liberadas, a menos que --blocked).
+
+    Lê `_catalogo/index.json` quando presente e válido (0 aberturas de sidecar); senão, manifesto + sidecars.
+    Filtro de domínio (Q5): --domain X filtra; com --campaign usa o domínio da campanha (campaigns.yaml);
+    sem os dois = general = sem filtro; --all-domains ignora o filtro."""
     itens = assets_manifest.load(ASSETS_ROOT)
-    res = assets_meta.find(ASSETS_ROOT, itens, assets_meta.terms(" ".join(a.q)), folder=a.folder, allow_blocked=a.blocked, limit=a.limit)
+    dom = _dominio_ativo(a)
+    res = assets_meta.find(ASSETS_ROOT, itens, assets_meta.terms(" ".join(a.q)), folder=a.folder, allow_blocked=a.blocked, limit=a.limit, domain=dom)
     for sc, rel, m in res:
         v = m["visual"]
-        print(f"  {sc:4.1f}  {rel}\n        {v['acao']}  [{', '.join(v['tags'][:6])}] foco=({v['foco']['x']},{v['foco']['y']})"
-              + (f" logos={v['logos']}" if v["logos"] else ""))
-    print(f"{len(res)} resultado(s)")
+        print(f"  {sc:4.1f}  {rel}\n        {v.get('description') or ''}  [{', '.join(v['tags'][:6])}] focus=({v['focus']['x']},{v['focus']['y']})")
+    rotulo = f" | domínio {dom}" if dom and dom != "general" else ""
+    print(f"{len(res)} resultado(s){rotulo}")
 
 
 def cmd_assets_fetch(a) -> None:
@@ -123,7 +145,7 @@ def cmd_assets_index(a) -> None:
     print(f"Campanha: {c_root}")
     print(f"Episódios com manifesto: {len(result['episodios'])}")
     for ep, manifest in result['episodios'].items():
-        count = len(manifest.get('itens', {}))
+        count = len(manifest.get('items', {}))
         print(f"  {ep}: {count} assets")
     
     if result['duplicatas']:
@@ -134,6 +156,17 @@ def cmd_assets_index(a) -> None:
         print("\nNenhuma duplicata encontrada.")
     
     return result
+
+
+def cmd_assets_describe(a) -> None:
+    """Descreve imagens de content/assets/imagens/ com modelo de visão e grava o bloco `visual` (v2) no sidecar."""
+    client, _catalog, _key = assets_describe.make_client(a.model)
+    print(f"modelo {a.model} | provedor nvidia | cache {client.cache_llm} | "
+          f"requisições hoje {client.budget.used_today()}/{client.budget.daily_limit}")
+    res = assets_describe.run(root=ASSETS_ROOT, folder=a.folder, pending_only=a.pending, force=a.force,
+                              limit=a.limit, model=a.model, client=client)
+    if res["erros"]:
+        print(f"PARCIAL: {len(res['erros'])} imagem(ns) falharam (detalhe acima); rode de novo com --pending para tentar só elas")
 
 
 def _validate_full_sha1_cli(sha1: str) -> str:
@@ -263,21 +296,157 @@ def cmd_assets_migrate(a) -> None:
         raise SystemExit("VALIDAÇÃO FALHOU: existem fx_asset_ausente")
 
 
+def cmd_assets_migrate_schema(a) -> None:
+    """Reescreve os sidecars `*.meta.json` da biblioteca de image-meta/1 (pt) para image-meta/2 (inglês).
+
+    Dry-run por padrão (só lista); `--apply` grava. O manifesto global vira v2 no próximo `assets-scan`.
+    Nada é apagado: `logos` do v1 é descartado e os valores (cena/energia/cor/licença) viram inglês.
+    """
+    import json
+    from core.atomicio import write_json
+    from . import schema as S
+    IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+    mudados, iguais, pulados = [], 0, 0
+    for f in sorted(ASSETS_ROOT.rglob("*.meta.json")):
+        # só sidecar de IMAGEM (image-meta): sidecar de som (sons/sintetizados/*.wav.meta.json) tem formato flat próprio e não entra
+        img = f.with_name(f.name[:-len(".meta.json")])
+        if img.suffix.lower() not in IMG_EXTS:
+            pulados += 1
+            continue
+        raw = json.loads(f.read_text(encoding="utf-8-sig"))
+        novo = S.normalize_image_meta(raw)
+        if json.dumps(novo, sort_keys=True, ensure_ascii=False) == json.dumps(raw, sort_keys=True, ensure_ascii=False):
+            iguais += 1
+            continue
+        mudados.append(f.relative_to(ASSETS_ROOT).as_posix())
+        if a.apply:
+            write_json(f, novo, indent=1)
+    for rel in mudados[:40]:
+        print(f"  {'reescrito' if a.apply else 'reescreveria'}: {rel}")
+    if len(mudados) > 40:
+        print(f"  ... e mais {len(mudados) - 40}")
+    print(f"{len(mudados)} sidecar(s) de imagem para v2, {iguais} já estavam em v2, {pulados} de som ignorados"
+          + ("" if a.apply else "  (dry-run: use --apply para gravar)"))
+
+
+def cmd_assets_catalog_build(a) -> None:
+    """Gera/atualiza _catalogo/<sha1[:2]>/<sha1>.json + index.json a partir dos manifestos + sidecars (fonte)."""
+    r = assets_catalog.build()
+    print(f"catálogo: {r['itens']} asset(s) em {r['catalogo']} | índice {r['index']} | fontes {r['fontes']}")
+
+
+def cmd_assets_catalog_check(a) -> None:
+    """Valida o catálogo contra o disco: entradas, sha1, órfãos, sidecars pendentes de domains."""
+    problemas = assets_catalog.check()
+    for p in problemas:
+        print(f"  {p}")
+    erros = [p for p in problemas if p.startswith("ERRO")]
+    pend = len(problemas) - len(erros)
+    print(f"{len(problemas)} problema(s): {len(erros)} erro(s), {pend} pendente(s)")
+    if erros:
+        raise SystemExit(1)
+
+
+def cmd_assets_catalog_export(a) -> None:
+    """Regenera assets/<ep>/_manifest/manifesto.json (episode-assets/2) da campanha a partir do catálogo + used_in."""
+    r = assets_catalog.export(a.campaign)
+    print(f"campanha {r['campaign']}: manifesto(s) de {len(r['episodios'])} episódio(s) regenerado(s) do catálogo")
+    for ep, n in r["episodios"].items():
+        print(f"  {ep}: {n} asset(s)")
+    if r.get("journal"):
+        print(f"  journal (backup dos originais): {r['journal']}")
+
+
+def cmd_assets_catalog_migrate(a) -> None:
+    """Migração dos manifestos legados/por episódio para o catálogo (regra de migração de dados do usuário).
+
+    Dry-run imprime o plano + sha1 e NÃO escreve nada; ``--apply --confirm <sha1 do plano>`` aplica
+    (backup + journal + verificação por sha1); ``--rollback <journal>`` restaura byte a byte.
+    """
+    if a.rollback:
+        r = assets_catalog.migrate_rollback(a.rollback)
+        print(f"rollback de {r['journal']}: {r['restaurados']} arquivo(s) restaurado(s) do backup, "
+              f"{r['removidos']} criado(s) pelo apply removido(s), {len(r['erros'])} erro(s)")
+        for e in r["erros"]:
+            print(f"  ERRO: {e}")
+        if r["erros"]:
+            raise SystemExit(1)
+        return
+    plan = assets_catalog.migrate_plan()
+    sha = assets_catalog.plan_sha1(plan)
+    ent = plan["entradas"]
+    criar = sum(1 for e in ent if e["acao"] == "criar")
+    print(f"plano de migração (dry-run): {len(ent)} entrada(s) no catálogo ({criar} criar, "
+          f"{len(ent) - criar} atualizar), {len(plan['exports'])} _manifest viram export")
+    for e in plan["exports"]:
+        print(f"  export: {e['manifesto']}  (escopo {e['escopo'] or '-'}, {e['itens']} item(ns))")
+    for e in ent[:20]:
+        print(f"  entrada {e['sha1'][:12]}: {e['acao']} used_in={e['used_in']}")
+    if len(ent) > 20:
+        print(f"  ... e mais {len(ent) - 20} entrada(s)")
+    print(f"sha1 do plano: {sha}")
+    if not a.apply:
+        print("DRY-RUN: nada foi escrito.")
+        print(f"para aplicar: clippia assets-catalog migrate --apply --confirm {sha}")
+        return
+    confirm = _validate_full_sha1_cli(a.confirm)
+    if confirm != sha:
+        raise SystemExit(f"--confirm errado: esperado {sha} (rode o dry-run de novo); nada foi escrito")
+    r = assets_catalog.migrate_apply(confirm)
+    v = r["verificacao"]
+    print(f"apply concluído: {r['entradas']} entrada(s), {r['exports']} export(s), "
+          f"{r['arquivos']} arquivo(s) no journal")
+    print(f"  journal: {r['journal']}")
+    print(f"  verificação: {len(v['falhas'])} falha(s) de sha1, {len(v['check_erros'])} ERRO(s) no check")
+    for x in v["falhas"] + v["check_erros"]:
+        print(f"    {x}")
+    if v["falhas"] or v["check_erros"]:
+        print(f"  para desfazer: clippia assets-catalog migrate --rollback {r['journal']}")
+        raise SystemExit(1)
+
+
 def register(sub) -> None:
+    sp = sub.add_parser("assets-catalog", help="catálogo único da biblioteca por sha1 (em roots.biblioteca): build | check | export --campaign C | migrate")
+    ac = sp.add_subparsers(dest="acmd", required=True)
+    b = ac.add_parser("build", help="gera _catalogo/<sha1[:2]>/<sha1>.json + index.json a partir de manifestos+sidecars (determinístico)")
+    b.set_defaults(fn=cmd_assets_catalog_build)
+    c = ac.add_parser("check", help="valida o catálogo contra o disco (entradas, sha1, órfãos, pendentes de domains)")
+    c.set_defaults(fn=cmd_assets_catalog_check)
+    e = ac.add_parser("export", help="regenera assets/<ep>/_manifest/manifesto.json (episode-assets/2) do catálogo + used_in")
+    e.add_argument("--campaign", required=True, help="apelido da campanha (settings/campaigns.yaml)")
+    e.set_defaults(fn=cmd_assets_catalog_export)
+    m = ac.add_parser("migrate", help="migra manifestos legados/por episódio para o catálogo: dry-run imprime plano+sha1; --apply --confirm <sha1> aplica (journal+backup+verificação); --rollback <journal> restaura")
+    m.add_argument("--apply", action="store_true", help="aplica o plano (exige --confirm <sha1 do plano>)")
+    m.add_argument("--confirm", default="", help="SHA1 completo (40 hex) do plano do dry-run")
+    m.add_argument("--rollback", default="", help="caminho do journal (em _catalogo/) para restaurar byte a byte")
+    m.set_defaults(fn=cmd_assets_catalog_migrate)
     sp = sub.add_parser("assets-scan"); sp.set_defaults(fn=cmd_assets_scan)
     sp.add_argument("--no-probe", action="store_true")
     sp.add_argument("--import-media-use", action="store_true", help="importa 19 sons do media-use (Pixabay) para content/assets/sons/")
     sp.add_argument("--import-synth", action="store_true", help="importa sons sintetizados do sfx_bus (synth:<nome>) para content/assets/sons/")
     sp = sub.add_parser("assets-check"); sp.set_defaults(fn=cmd_assets_check)
     sp.add_argument("--only-ok", action="store_true")
+    sp = sub.add_parser("assets-describe", help="descreve imagens de content/assets/imagens/ com modelo de visão (NVIDIA) e grava o bloco visual v2 no sidecar .meta.json")
+    sp.add_argument("--folder", default="", help="subpasta de imagens/ (filtro por prefixo de path, ex.: pessoas/mike-tyson)")
+    sp.add_argument("--pending", action="store_true", help="só imagens cujo visual está ausente/inválido no sidecar")
+    sp.add_argument("--force", action="store_true", help="re-descreve mesmo as que já têm visual válido (cache: 0 requisição nova)")
+    sp.add_argument("--limit", type=int, default=0, help="máx. de imagens processadas (0 = todas)")
+    sp.add_argument("--model", default=assets_describe.DEFAULT_MODEL, help="modelo vision-language do catálogo NVIDIA")
+    sp.set_defaults(fn=cmd_assets_describe)
     sp = sub.add_parser("assets-find"); sp.set_defaults(fn=cmd_assets_find)
     sp.add_argument("q", nargs="+"); sp.add_argument("--folder", default=""); sp.add_argument("--blocked", action="store_true"); sp.add_argument("--limit", type=int, default=8)
+    sp.add_argument("--campaign", default="", help="apelido da campanha (settings/campaigns.yaml): usa o domínio declarado em domains: por padrão")
+    sp.add_argument("--domain", default="", choices=DOMAINS, help="domínio ativo do filtro (enum DOMAINS); default = domínio da campanha com --campaign, senão general (sem filtro)")
+    sp.add_argument("--all-domains", action="store_true", help="ignora o filtro de domínio (mostra assets de todos os domínios)")
     sp = sub.add_parser("assets-fetch"); sp.set_defaults(fn=cmd_assets_fetch)
     sp.add_argument("--q", action="append", required=True, help="busca no Commons (repetível)")
     sp.add_argument("--dest", required=True, help="pasta relativa a content/assets/, ex.: imagens/pessoas/mike-tyson")
     sp.add_argument("--max", type=int, default=12); sp.add_argument("--must", default="", help="texto que o título do arquivo precisa conter")
     sp.add_argument("--min-w", type=int, default=700)
     sp.add_argument("--allow-cc-by", action="store_true", help="aceita CC BY (o crédito entra automático no .md do post)")
+    sp = sub.add_parser("assets-migrate-schema", help="reescreve sidecars .meta.json de image-meta/1 (pt) para image-meta/2 (inglês); dry-run, --apply grava")
+    sp.add_argument("--apply", action="store_true", help="grava os sidecars convertidos (sem isso só lista)")
+    sp.set_defaults(fn=cmd_assets_migrate_schema)
     sp = sub.add_parser("assets-index", help="gera/atualiza manifesto.json por episódio e lista duplicatas")
     sp.add_argument("--campaign-root", default="", help="raiz da campanha (padrão: settings/paths.yaml saida)")
     sp.set_defaults(fn=cmd_assets_index)

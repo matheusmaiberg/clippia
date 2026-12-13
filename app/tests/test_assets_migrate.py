@@ -218,27 +218,27 @@ class AssetsMigrateTests(unittest.TestCase):
         
         # Inicialmente vazio
         manifest = load_episode_manifest(self.campaign_root, episode)
-        self.assertEqual(manifest["schema"], "episode-assets/1")
+        self.assertEqual(manifest["schema"], "episode-assets/2")
         self.assertEqual(manifest["episode"], episode)
-        self.assertEqual(manifest["itens"], {})
-        
+        self.assertEqual(manifest["items"], {})
+
         # Adicionar asset
         sha1 = "a" * 40
         register_asset_use(self.campaign_root, episode, sha1, "001 Test Clip")
-        
+
         manifest = load_episode_manifest(self.campaign_root, episode)
-        self.assertIn(sha1, manifest["itens"])
-        self.assertEqual(manifest["itens"][sha1]["usado_em"], ["001 Test Clip"])
-        
+        self.assertIn(sha1, manifest["items"])
+        self.assertEqual(manifest["items"][sha1]["used_in"], ["001 Test Clip"])
+
         # Registrar uso novamente (não deve duplicar)
         register_asset_use(self.campaign_root, episode, sha1, "001 Test Clip")
         manifest = load_episode_manifest(self.campaign_root, episode)
-        self.assertEqual(manifest["itens"][sha1]["usado_em"], ["001 Test Clip"])
-        
+        self.assertEqual(manifest["items"][sha1]["used_in"], ["001 Test Clip"])
+
         # Registrar outro clipe
         register_asset_use(self.campaign_root, episode, sha1, "002 Another Clip")
         manifest = load_episode_manifest(self.campaign_root, episode)
-        self.assertEqual(set(manifest["itens"][sha1]["usado_em"]), {"001 Test Clip", "002 Another Clip"})
+        self.assertEqual(set(manifest["items"][sha1]["used_in"]), {"001 Test Clip", "002 Another Clip"})
     
     def test_apply_migration_moves_files(self):
         """apply_migration move arquivos para destino correto."""
@@ -271,10 +271,10 @@ class AssetsMigrateTests(unittest.TestCase):
         
         # Verificar manifesto
         manifest = load_episode_manifest(self.campaign_root, "ep1")
-        self.assertEqual(len(manifest["itens"]), 2)
-        for sha1, item in manifest["itens"].items():
-            self.assertIn("usado_em", item)
-            self.assertIn("001 Test Clip", item["usado_em"])
+        self.assertEqual(len(manifest["items"]), 2)
+        for sha1, item in manifest["items"].items():
+            self.assertIn("used_in", item)
+            self.assertIn("001 Test Clip", item["used_in"])
         
         # Verificar legado.json
         legado_path = episode_manifest_dir(self.campaign_root, "ep1") / "legado.json"
@@ -550,7 +550,7 @@ class AssetsMigrateTests(unittest.TestCase):
         
         # Obter SHA1 do asset migrado
         manifest = load_episode_manifest(self.campaign_root, "ep1")
-        asset_sha1 = list(manifest["itens"].keys())[0]
+        asset_sha1 = list(manifest["items"].keys())[0]
         
         # Atualizar clip.json com referência asset:<sha1>
         fontes_dir = clip_folder / "_fontes" / "a"
@@ -589,10 +589,10 @@ class AssetsMigrateTests(unittest.TestCase):
         
         # Verificar manifesto
         manifest = load_episode_manifest(self.campaign_root, "ep1")
-        self.assertEqual(len(manifest["itens"]), 1)  # 1 entrada única
-        
-        sha1 = list(manifest["itens"].keys())[0]
-        usado_em = manifest["itens"][sha1]["usado_em"]
+        self.assertEqual(len(manifest["items"]), 1)  # 1 entrada única
+
+        sha1 = list(manifest["items"].keys())[0]
+        usado_em = manifest["items"][sha1]["used_in"]
         self.assertEqual(len(usado_em), 2)
         self.assertIn("001 Clip One", usado_em)
         self.assertIn("002 Clip Two", usado_em)

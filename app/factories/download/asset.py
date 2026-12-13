@@ -1,11 +1,14 @@
 """Download de asset (B-roll) por episódio: `<campanha>/assets/<ep>/broll/<slug>-<id>-<t0>s.<ext>`;
-sidecar `video-meta/1` e folha de quadros em `<campanha>/assets/<ep>/_manifest/`;
-manifesto por episódio em `<campanha>/assets/<ep>/_manifest/manifesto.json` com `usado_em: [clip_refs]`.
+metadados embutidos no manifesto do episódio (`episode-assets/2`, chaves em inglês, ver `assets/schema.py`) e folha de quadros
+em `<campanha>/assets/<ep>/_manifest/`. NÃO existe sidecar `.meta.json`.
 
-Usa a mesma porta do episódio (`ytdlp.Downloader`). O sidecar reaproveita os blocos `fonte`/`defaults`/`visual` de `assets/meta.py`:
-`visual.logos`/`ia_gerado` nascem NULOS (ninguém olhou ainda) e `lido_por` vazio: o pré-voo avisa `broll_nao_revisado` até alguém ler a folha de
-quadros (`_manifest/<arquivo>.frames.jpg`) e preencher. Não existe detector automático de logo. Só vídeo (sem áudio): o render descarta o áudio do B-roll.
-Ordem de escrita: baixa em tmp -> ffprobe + sha1 -> vídeo -> folha de quadros -> sidecar por último -> atualiza manifesto do episódio (sidecar ausente = pré-voo pega).
+Usa a mesma porta do episódio (`ytdlp.Downloader`). Depois da folha de quadros (`_manifest/<arquivo>.frames.jpg`),
+a visão (modelo NVIDIA, `factories.assets.describe`) lê a FOLHA e preenche `visual` (em inglês) com
+`read_by = "<modelo> <data>"` — falha de visão (sem chave, rede, parse) vira aviso e o item segue com visual
+vazio. `ai_generated` nasce FALSE (download é sempre footage real, nunca gerado por IA); o humano revisa
+`visual.sensitive`/`read_by`. Não existe detector automático de logo. Só vídeo (sem áudio): o render descarta o áudio do B-roll.
+Ordem de escrita: baixa em tmp -> ffprobe + sha1 -> vídeo -> folha de quadros -> descrição por visão da folha (não bloqueante)
+-> grava o manifesto do episódio com os metadados no item.
 """
 from __future__ import annotations
 
@@ -15,7 +18,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from core.atomicio import write_json
 from core.hashing import sha1_file
 from core.paths import Campaign
 from core.settings import load as settings
@@ -24,11 +26,11 @@ from core.cliplayout import (
     asset_file_name, load_episode_manifest, save_episode_manifest, register_asset_use
 )
 
-from ..assets import manifest as AM
+from ..assets import api
 from .ytdlp import Downloader, Request, YtDlp
 
 DUR_MAX_S = 20.0            # teto do trecho baixado (o uso no clipe é ainda menor: ver preflight.BROLL_MAX_S)
-SCHEMA = "video-meta/1"
+SCHEMA = "video-meta/2"
 
 
 def validar_clip(valor: str) -> str:
@@ -51,7 +53,7 @@ def sheet_grid(dur_s: float | None, max_cols: int = 6) -> tuple[int, int, int]:
 
 
 def sheet(video: Path, out: Path, runner: Callable = subprocess.run, dur_s: float | None = None) -> bool:
-    """Folha de quadros (1/s) para quem revisa ler o que aparece e se há logo, com a grade do tamanho do trecho (sem faixa preta). Altura 400 px por quadro
+    """Folha de quadros (1/s) para quem revisa ler o que aparece, com a grade do tamanho do trecho (sem faixa preta). Altura 400 px por quadro
     (legível em vertical). Falha = sem folha, não derruba o download."""
     cols, rows, n = sheet_grid(dur_s)
     r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", f"fps=1,scale=-2:400,tile={cols}x{rows}", "-frames:v", "1", str(out)],
@@ -60,22 +62,36 @@ def sheet(video: Path, out: Path, runner: Callable = subprocess.run, dur_s: floa
 
 
 def build_meta(url: str, info: dict, start: float, dur: float, real: dict, sha1: str, note: str) -> dict:
+    """Blocos de metadados (video-meta/2) para embutir no item do manifesto. O `visual` nasce vazio (só a nota como rascunho de `description`, em inglês)."""
     canal = info.get("channel") or info.get("uploader", "")
-    return {
+    m = {
         "schema": SCHEMA,
-        "fonte": {"site": info.get("extractor_key") or info.get("extractor", ""), "pagina": info.get("webpage_url") or url, "titulo": info.get("title", ""),
-                  "canal": canal, "data_upload": info.get("upload_date", ""), "baixado_em": datetime.now().isoformat(timespec="seconds")},
-        "trecho": {"pedido": {"start_s": start, "dur_s": dur}, "real": {"dur_s": real.get("duracao_s")}},
-        "tecnico": {"dur_s": real.get("duracao_s"), "w": real.get("largura"), "h": real.get("altura"), "sha1": sha1},
-        "defaults": {"licenca": "terceiros", "ia_gerado": None},
-        "credito": f"{canal} — {info.get('title', '')} ({info.get('webpage_url') or url})".strip(" —"),
-        "visual": {"acao": note, "tags": [], "cena": "", "enquadramento": "", "pessoas": None, "foco": {"x": 0.5, "y": 0.5}, "logos": None,
-                   "textos": "", "energia": "", "tom": [], "cor": "", "sensivel": "", "lido_por": ""},
+        "source": {"site": info.get("extractor_key") or info.get("extractor", ""), "page": info.get("webpage_url") or url, "title": info.get("title", ""),
+                   "channel": canal, "upload_date": info.get("upload_date", ""), "downloaded_at": datetime.now().isoformat(timespec="seconds")},
+        "clip": {"requested": {"start_s": start, "dur_s": dur}, "actual": {"duration_s": real.get("duration_s")}},
+        "technical": {"duration_s": real.get("duration_s"), "width": real.get("width"), "height": real.get("height"), "sha1": sha1},
+        "defaults": {"license": "third-party", "ai_generated": False},
+        "credit": f"{canal} — {info.get('title', '')} ({info.get('webpage_url') or url})".strip(" —"),
+        "visual": {"description": note, "tags": []},
     }
+    return api.schema.normalize_video_meta(m)
+
+
+def default_describer(frames_file: Path) -> tuple[dict | None, str | None]:
+    """Folha de quadros -> (bloco `visual` v2 em inglês com `read_by`, mensagem de erro) via modelo de visão NVIDIA
+    (`factories.assets.describe.describe_image`; cache L1 por sha1 da folha em params image_sha1).
+    Levanta exceção de chave/rede/cliente — quem chama trata como aviso não bloqueante."""
+    from datetime import date
+    from core import prompt_store
+    from ..assets import api
+    prompt = prompt_store.load(api.describe.PROMPT_ID)
+    client, _catalogo, _chave = api.describe.make_client(api.describe.DEFAULT_MODEL)
+    bloco, err, _reqs = api.describe.describe_image(client, frames_file, model=api.describe.DEFAULT_MODEL, prompt=prompt, today=date.today().isoformat())
+    return bloco, err
 
 
 def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, note: str = "", dl: Downloader | None = None,
-                   runner: Callable = subprocess.run) -> dict:
+                   runner: Callable = subprocess.run, describer: Callable | None = None, describe: bool = True) -> dict:
     """
     Baixa asset para o episódio do clipe.
     
@@ -85,12 +101,15 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
         url: URL do vídeo fonte
         start: Início do trecho em segundos
         dur: Duração do trecho em segundos
-        note: Nota sobre o que aparece no trecho (rascunho para visual.acao)
+        note: Nota sobre o que aparece no trecho (rascunho para visual.description, em inglês)
         dl: Downloader customizado (para testes)
         runner: Função para rodar comandos (para testes)
-    
+        describer: Callable injetável `folha -> (bloco visual v2, erro)` (para testes; None = `default_describer`,
+            factories.assets.describe — nunca cai na rede em teste)
+        describe: False pula a descrição por visão da folha (--no-describe)
+
     Returns:
-        Dict com arquivo, dur_s, sheet, sidecar, sha1, episode
+        Dict com arquivo, dur_s, sheet, sidecar, sha1, episode, asset_id, descrito, aviso
     """
     if not (0 < dur <= DUR_MAX_S):
         raise SystemExit(f"--dur {dur} fora de (0, {DUR_MAX_S:g}] s: baixe só o trecho que vai usar")
@@ -151,7 +170,7 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     res.file.rename(final)
     
     # Probe e SHA1
-    real = AM.probe(final)
+    real = api.manifest.probe(final)
     sha1 = sha1_file(final)
     
     # Manifesto do episódio
@@ -160,29 +179,50 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     
     # Folha de quadros
     frames_file = manifest_dir / f"{final.name}.frames.jpg"
-    sheet(final, frames_file, runner, real.get("duracao_s"))
-    
-    # Sidecar
-    sidecar_file = manifest_dir / f"{final.name}.meta.json"
-    write_json(sidecar_file, build_meta(url, res.info, start, dur, real, sha1, note), indent=1)
-    
-    # Atualizar manifesto do episódio com o novo asset
+    sheet_ok = sheet(final, frames_file, runner, real.get("duration_s"))
+
+    # Descrição por visão DA FOLHA (não bloqueante; sem folha ou describe=False pula sem erro)
+    visual = None
+    aviso = ""
+    if describe and sheet_ok and frames_file.exists():
+        try:
+            bloco, err = (describer or default_describer)(frames_file)
+            if err or not bloco:
+                raise RuntimeError(err or "describer não devolveu bloco visual")
+            visual = bloco
+        except (Exception, SystemExit) as e:              # sem chave, rede, parse: aviso e segue
+            from core.llm_client import mask
+            aviso = f"visão não descreveu: {mask(str(e))[:200]}; item fica com visual vazio"
+            print(aviso)
+
+    # Metadados embutidos no item do manifesto (sem sidecar)
+    meta = build_meta(url, res.info, start, dur, real, sha1, note)
+    if visual:
+        meta["visual"] = visual                            # bloco já normalizado (visual v2) com read_by = "<modelo> <data>"
+    meta = api.schema.normalize_video_meta(meta)
+
+    # Atualizar manifesto do episódio com o novo asset (metadados no próprio item)
     ep_manifest = load_episode_manifest(c.root, episode)
     asset_id = f"asset:{sha1[:12]}"
-    ep_manifest["itens"][sha1] = {
-        "arquivo": final.name,
+    ep_manifest["items"][sha1] = {
+        "file": final.name,
         "sha1": sha1,
-        "dur_s": real.get("duracao_s"),
-        "w": real.get("largura"),
-        "h": real.get("altura"),
-        "sidecar": sidecar_file.name,
+        "duration_s": real.get("duration_s"),
+        "width": real.get("width"),
+        "height": real.get("height"),
         "frames": frames_file.name,
-        "usado_em": [],
-        "baixado_em": datetime.now().isoformat(timespec="seconds"),
+        "used_in": [],
+        "downloaded_at": datetime.now().isoformat(timespec="seconds"),
         "note": note,
         "url": url,
         "video_id": res.info.get('id', ''),
         "title": res.info.get('title', ''),
+        "source": meta["source"],
+        "clip": meta["clip"],
+        "technical": meta["technical"],
+        "defaults": meta["defaults"],
+        "credit": meta["credit"],
+        "visual": meta["visual"],
     }
     save_episode_manifest(c.root, episode, ep_manifest)
     
@@ -192,12 +232,14 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     
     return {
         "arquivo": final,
-        "dur_s": real.get("duracao_s"),
+        "dur_s": real.get("duration_s"),
         "sheet": frames_file,
-        "sidecar": sidecar_file,
+        "manifest": manifest_dir / "manifesto.json",
         "sha1": sha1,
         "episode": episode,
-        "asset_id": asset_id
+        "asset_id": asset_id,
+        "descrito": bool(visual),
+        "aviso": aviso,
     }
 
 
