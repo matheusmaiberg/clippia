@@ -8,7 +8,7 @@
 [cv]scale=w='trunc(1920*1920/1080*1/2)*2':h='trunc(1920*1/2)*2':eval=frame,crop=1080:1920:x='clip((if(between(t,17.500,25.500),860,if(between(t,6.000,17.500),1000,if(between(t,0.000,6.000),900,960))))*iw/1920-540,0,iw-1080)':y='(ih-1920)/2',setsar=1[bg];
 [4:v]trim=duration=2.3000,scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1,fps=26.086957,setpts=PTS-STARTPTS+2.3000/TB,scale=w='trunc(1080*(1+0.0400*pow(1-clip((t-2.3000)/0.4600,0,1),3))/2)*2':h=-2:eval=frame:flags=bicubic,crop=1080:1920,format=yuva420p,gblur=sigma=28:sigmaV=0:steps=2:enable='between(t,2.3000,2.3828)',fade=t=in:st=2.3000:d=0.0690:alpha=1[br0];
 [bg][br0]overlay=x='W*pow(1-clip((t-2.3000)/0.1380,0,1),3)':y=0:enable='between(t,2.3000,4.6000)':eof_action=pass:format=auto[bo0];
-[3:v]scale=318:-1,format=rgba[wm];
+[3:v]scale=286:-1,format=rgba[wm];
 [bo0][wm]overlay=x='(main_w-overlay_w)/2':y='main_h-overlay_h-160':format=auto[o1];
 [o1]ass=x.ass[vo];
 [vo]setpts=PTS/1.15[v];

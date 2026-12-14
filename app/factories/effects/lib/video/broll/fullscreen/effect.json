@@ -22,7 +22,8 @@
     "target_w": {"type": "int", "minimum": 0, "default": 0, "description": "Largura-alvo do recorte (janela emoldurada do host); 0 = largura do canvas"},
     "target_h": {"type": "int", "minimum": 0, "default": 0, "description": "Altura-alvo do recorte (janela emoldurada do host); 0 = altura do canvas"},
     "x0": {"type": "int", "minimum": 0, "default": 0, "description": "Deslocamento x final do overlay no canvas (canto da janela-alvo)"},
-    "y0": {"type": "int", "minimum": 0, "default": 0, "description": "Deslocamento y final do overlay no canvas (canto da janela-alvo)"}
+    "y0": {"type": "int", "minimum": 0, "default": 0, "description": "Deslocamento y final do overlay no canvas (canto da janela-alvo)"},
+    "fit": {"type": "string", "enum": ["fill", "fit"], "default": "fill", "description": "fill = recorta o asset para encher a caixa-alvo (default); fit = asset inteiro dentro da caixa, centrado sobre preto, sem crop"}
   },
   "anchor": {"type": "word", "lead_s": 0.2, "align": "start", "dur_s": [1.2, 2.0]},
   "cardinality": {"min": 0, "max": 12},

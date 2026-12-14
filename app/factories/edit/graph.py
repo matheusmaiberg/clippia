@@ -367,7 +367,7 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
     _mask_cfg = (recipe.get("framing") or {}).get("mask") or {}
     box = _mask_box(recipe) if _mask_cfg.get("enabled") else None
     bx0 = (W - box[0]) // 2 if box else 0
-    by0 = (H - box[1]) // 2 if box else 0
+    by0 = ((H - box[1]) // 2 + int(_mask_cfg.get("offset_y", 0))) if box else 0
 
     broll_inputs: list[list[str]] = []
     br = recipe.get("broll", {})
@@ -392,6 +392,8 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
             }
             if box:
                 params.update({"target_w": box[0], "target_h": box[1], "x0": bx0, "y0": by0})
+            if br.get("fit"):
+                params["fit"] = br["fit"]
             if "speed" in b:
                 params["speed"] = b_speed
             if T > 0:
@@ -442,7 +444,13 @@ def _broll_inline(recipe: dict, tl: Timeline, b: dict, input_index: int, W: int,
     curve = int(br.get("in_curve", 2))
     sigma, settle, ain = float(br.get("blur_sigma", 0)), float(br.get("settle_scale", 1.0)), float(br.get("alpha_in_s", 0)) * speed
     TW, TH = box if box else (W, H)
-    chain = f"[{input_index}:v]trim=duration={e - s:.4f},scale={TW}:{TH}:force_original_aspect_ratio=increase:flags=lanczos,crop={TW}:{TH},setsar=1,fps={fps_out / b_speed:.6f},setpts={'(PTS-STARTPTS)/%g' % b_speed if b_speed != 1 else 'PTS-STARTPTS'}+{s:.4f}/TB"
+    if str(br.get("fit") or "fill") == "fit":
+        fit_chain = (f"scale={TW}:{TH}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                     f"pad={TW}:{TH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1")
+    else:
+        fit_chain = (f"scale={TW}:{TH}:force_original_aspect_ratio=increase:flags=lanczos,"
+                     f"crop={TW}:{TH},setsar=1")
+    chain = f"[{input_index}:v]trim=duration={e - s:.4f},{fit_chain},fps={fps_out / b_speed:.6f},setpts={'(PTS-STARTPTS)/%g' % b_speed if b_speed != 1 else 'PTS-STARTPTS'}+{s:.4f}/TB"
     if settle > 1.0:
         Z = float(br.get("settle_s", 0.4)) * speed
         chain += f",scale=w='trunc({TW}*(1+{settle - 1:.4f}*pow(1-clip((t-{s:.4f})/{Z:.4f},0,1),3))/2)*2':h=-2:eval=frame:flags=bicubic,crop={TW}:{TH}"
@@ -817,7 +825,7 @@ def _mask_frame_lines(recipe: dict, tl: Timeline, assets: AssetView | None) -> l
               "corner_radius": int(cfg.get("corner_radius", 42)),
               "enabled_open": bool(ao.get("enabled", False)),
               "anim_duration": float(ao.get("duration_s", 0.5)),
-              "bars_top": False}   # barras de abertura reaplicadas por cima da grade/moldura (_curtain_lines)
+              "bars_top": False, "offset_y": int(cfg.get("offset_y", 0))}   # barras de abertura reaplicadas por cima da grade/moldura (_curtain_lines)
     params["start_height"] = int(ao.get("start_height", round(box_w * 9 / 16 / 2) * 2))   # 16:9 da largura da janela
     out = ef.build(params, _efx_ctx(recipe, tl, "V10", "pre", {}, assets))
     for f in out.findings or []:
@@ -834,7 +842,7 @@ def _frame_overlay_lines(recipe: dict, tl: Timeline) -> list[str]:
     W, H = int(cv["w"]), int(cv["h"])
     fps = cv.get("fps", FPS_OUT)
     bw, bh = _mask_box(recipe)
-    x0, y0 = (W - bw) // 2, (H - bh) // 2
+    x0, y0 = (W - bw) // 2, (H - bh) // 2 + int(((recipe.get("framing") or {}).get("mask") or {}).get("offset_y", 0))
     r = int(((recipe.get("framing") or {}).get("mask") or {}).get("corner_radius", 42))
     dist = (f"hypot(max(max({r}-(X-{x0})-0.5,X+0.5-({x0 + bw - r})),0),"
             f"max(max({r}-(Y-{y0})-0.5,Y+0.5-({y0 + bh - r})),0))")
@@ -850,9 +858,11 @@ def _curtain_lines(recipe: dict, tl: Timeline) -> list[str]:
     W, H = int(cv["w"]), int(cv["h"])
     fps = cv.get("fps", FPS_OUT)
     bw, bh = _mask_box(recipe)
-    x0, y0 = (W - bw) // 2, (H - bh) // 2
     cfg = (recipe.get("framing") or {}).get("mask") or {}
+    x0, y0 = (W - bw) // 2, (H - bh) // 2 + int(cfg.get("offset_y", 0))
     ao = cfg.get("animate_open") or {}
+    if not ao.get("enabled", False):
+        return []
     d = float(ao.get("duration_s", 0.5))
     start_h = int(ao.get("start_height", round(bw * 9 / 16 / 2) * 2))
     bar = (bh - start_h) // 2
@@ -1006,17 +1016,20 @@ def _pipe_video_slots(fg: list[str], inputs: list[list[str]], last: str, idx: in
     # V30 overlay (fg apenas; entrada -i adicionada abaixo)
     ov_fg, last = _pipe_overlay(recipe, tl, overlay, speed, len(tl.segments), watermark, len(photo_inputs), len(br_inputs), last)
     fg += ov_fg
-    # V40 marca d'água
+    # V40 marca d'água — fator global 0.9 sobre o tamanho da receita (ponto único de dimensionamento)
     if watermark:
         inputs.append(["-i", str(watermark)])
         wmc = recipe.get("watermark", {})
-        if wmc.get("position") == "bottom-center":
+        if wmc.get("position") in ("bottom-center", "top-center"):
             op = float(wmc.get("opacity", 1.0))
-            fg.append(f"[{idx}:v]scale={int(wmc['width'])}:-1,format=rgba" + (f",colorchannelmixer=aa={op:.2f}" if op < 1 else "") + "[wm]")
-            fg.append(f"[{last}][wm]overlay=x='(main_w-overlay_w)/2':y='main_h-overlay_h-{int(wmc.get('margin_bottom', 0))}':format=auto[o1]")
+            fg.append(f"[{idx}:v]scale={int(int(wmc['width']) * 0.9)}:-1,format=rgba" + (f",colorchannelmixer=aa={op:.2f}" if op < 1 else "") + "[wm]")
+            if wmc.get("position") == "top-center":
+                fg.append(f"[{last}][wm]overlay=x='(main_w-overlay_w)/2':y={int(wmc.get('margin_top', 0))}:format=auto[o1]")
+            else:
+                fg.append(f"[{last}][wm]overlay=x='(main_w-overlay_w)/2':y='main_h-overlay_h-{int(wmc.get('margin_bottom', 0))}':format=auto[o1]")
         else:
-            fg.append(f"[{idx}:v]scale={W}:{H},format=rgba[wm]")
-            fg.append(f"[{last}][wm]overlay=0:0:format=auto[o1]")
+            fg.append(f"[{idx}:v]scale={int(W * 0.9)}:{int(H * 0.9)},format=rgba[wm]")
+            fg.append(f"[{last}][wm]overlay=x='(main_w-overlay_w)/2':y='(main_h-overlay_h)/2':format=auto[o1]")
         last, idx = "o1", idx + 1
     inputs += photo_inputs + br_inputs
     idx += len(photo_inputs) + len(br_inputs)
