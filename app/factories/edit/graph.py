@@ -838,7 +838,7 @@ def _frame_overlay_lines(recipe: dict, tl: Timeline) -> list[str]:
     dist = (f"hypot(max(max({r}-(X-{x0})-0.5,X+0.5-({x0 + bw - r})),0),"
             f"max(max({r}-(Y-{y0})-0.5,Y+0.5-({y0 + bh - r})),0))")
     return [f"color=c=black:s={W}x{H}:r={fps}:d=0.04,format=yuva420p,"
-            f"geq=lum='16':cb='128':cr='128':a='255*gt({dist},0)',loop=loop=-1:size=1:start=0[frk]"]
+            f"geq=lum='16':cb='128':cr='128':a='255*gt({dist},{r})',loop=loop=-1:size=1:start=0[frk]"]
 
 
 def _framed_window(recipe: dict, tl: Timeline, cx: str, sw: int, sh: int, zoom_factor_expr: str,
