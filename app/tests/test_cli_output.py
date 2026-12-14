@@ -113,6 +113,26 @@ class TestExecutar(unittest.TestCase):
             output.executar("test", fn, None)
         self.assertIn("test: ok", buf.getvalue())
 
+    def test_json_preserva_dados_mesmo_com_exit_nao_zero(self):
+        """Comando com resultado parcial (ex.: contentrewards com pendente) levanta
+        SystemExit(1) com `.dados` anexado: o --json mantém `dados` e o exit."""
+        def fn(_a):
+            print("parcial coletado")
+            print("ERRO: pendente: tiktok")
+            e = SystemExit(1)
+            e.dados = {"links": {"youtube": "https://www.youtube.com/shorts/x"}, "pendentes": {"tiktok": "ERROR"}}
+            raise e
+
+        output.set_modo("json")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as cm:
+            output.executar("contentrewards", fn, None)
+        self.assertEqual(cm.exception.code, 1)
+        objeto = json.loads(buf.getvalue())
+        self.assertEqual(objeto["status"], "erro")
+        self.assertEqual(objeto["dados"]["pendentes"], {"tiktok": "ERROR"})
+        self.assertEqual(objeto["dados"]["links"]["youtube"], "https://www.youtube.com/shorts/x")
+
     def test_systemexit_com_motivo_aparece_no_json(self):
         def fn(_a):
             raise SystemExit("spec não encontrado: layout versionado")

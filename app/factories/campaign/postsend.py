@@ -1,5 +1,7 @@
 """`clippia post-send`: agenda um clipe no Postiz via CLI `postiz`. Sem --confirm é DRY-RUN (nada de upload nem posts:create).
 `clippia postiz-accounts`: inventário SOMENTE LEITURA dos grupos/contas do Postiz (geral ou por campanha).
+`clippia contentrewards`: coletor SOMENTE LEITURA dos links públicos pós-envio (posts:list) para o cadastro
+no Content Rewards até envio+30min — a submissão em si é no navegador logado do criador (ver skill `clippia`).
 
 Grupo da campanha: `postiz.group` (id ou nome) em campanha.json; sem ele, casa pelo nome do influenciador.
 Plataformas: --platforms, ou `postiz.platforms` em campanha.json, ou vazio = todas as suportadas e conectadas no grupo.
@@ -267,6 +269,262 @@ def cmd_post_send(a, campanha=None) -> None:
         print(f"agendado {pl} -> {reg_p}")
 
 
+CR_PRAZO_MIN = 30                 # regra do usuário: clipe cadastrado no Content Rewards até envio+30min
+CR_ESPERA_PADRAO_S = 180          # --wait padrão do coletor (polling curto, nunca infinito)
+CR_INTERVALO_PADRAO_S = 15
+CR_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{6,}$")
+
+
+def _cr_dt(raw):
+    """ISO do registro/lista -> datetime ciente em UTC (None se vazio/inválido)."""
+    if not raw:
+        return None
+    try:
+        d = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+
+
+def _cr_deadline(raw) -> dict:
+    """Envio (posts[].data do post-send) + 30min, em UTC (Z) e horário local (com offset)."""
+    d = _cr_dt(raw)
+    if d is None:
+        return {}
+    fim = d + timedelta(minutes=CR_PRAZO_MIN)
+    return {"envio_utc": d.strftime("%Y-%m-%dT%H:%M:%SZ"), "envio_local": d.astimezone().isoformat(timespec="seconds"),
+            "deadline_utc": fim.strftime("%Y-%m-%dT%H:%M:%SZ"), "deadline_local": fim.astimezone().isoformat(timespec="seconds")}
+
+
+def _cr_post_id(entry: dict) -> str:
+    """postId gravado pelo post-send em posts[].resposta ([{postId, integration}] ou {id})."""
+    r = entry.get("resposta")
+    itens = r if isinstance(r, list) else [r] if isinstance(r, dict) else []
+    for it in itens:
+        if isinstance(it, dict) and (it.get("integration") in (None, entry.get("integracao"))):
+            pid = str(it.get("postId") or it.get("id") or "")
+            if pid:
+                return pid
+    for it in itens:
+        if isinstance(it, dict):
+            pid = str(it.get("postId") or it.get("id") or "")
+            if pid:
+                return pid
+    return ""
+
+
+def _cr_url(pl: str, item: dict) -> tuple:
+    """(url pública|None, fonte) de um item PUBLISHED do posts:list. Só monta URL canônica
+    quando o releaseId mapeia inequivocamente (YouTube Shorts/Facebook reel); Instagram
+    (releaseId numérico != shortcode) e TikTok/X (precisam de username) viram pendente."""
+    rel_url = str(item.get("releaseURL") or "")
+    rid = str(item.get("releaseId") or "")
+    if pl == "youtube" and CR_VIDEO_ID.match(rid):
+        return f"https://www.youtube.com/shorts/{rid}", "canônica youtube.com/shorts/<releaseId>"
+    if rel_url:
+        return rel_url, "releaseURL do Postiz (posts:list)"
+    if pl == "facebook" and rid.isdigit():
+        return f"https://www.facebook.com/reel/{rid}", "canônica facebook.com/reel/<releaseId>"
+    return None, ""
+
+
+def _cr_missing_url(post_id: str):
+    """Fallback somente-leitura: `posts:missing` (conteúdo do provedor para post sem
+    release ID). Devolve a 1ª URL http encontrada na resposta, ou None."""
+    if not post_id:
+        return None
+    try:
+        p = _postiz("posts:missing", post_id)
+        if p.returncode != 0:
+            return None
+        achados = _json(p.stdout or "")
+    except (SystemExit, ValueError):
+        return None
+
+    def busca(x):
+        if isinstance(x, dict):
+            for k in ("releaseURL", "url", "link", "permalink", "href"):
+                v = x.get(k)
+                if isinstance(v, str) and v.startswith("http"):
+                    return v
+            for v in x.values():
+                r = busca(v)
+                if r:
+                    return r
+        elif isinstance(x, list):
+            for v in x:
+                r = busca(v)
+                if r:
+                    return r
+        return None
+
+    return busca(achados)
+
+
+def _cr_plataforma(entry: dict, item, tiktok_url: str = "", erro_consulta: str = "") -> dict:
+    """Estado de UMA plataforma: link público (com fonte) ou pendência com motivo.
+    `item` é o post do posts:list (match por postId; fallback integração+data)."""
+    pl = str(entry.get("plataforma") or "?")
+    out = {"plataforma": pl, "integracao": entry.get("integracao", ""), "post_id": _cr_post_id(entry),
+           "state": "", "url": "", "release_id": "", "release_url": "", "fonte": "",
+           "published_at": str(entry.get("data") or ""), "erro_postiz": "", "terminal": False, **_cr_deadline(entry.get("data"))}
+    item = item if isinstance(item, dict) else None
+    if item is not None:
+        out["state"] = str(item.get("state") or "")
+        out["release_id"] = str(item.get("releaseId") or "")
+        out["release_url"] = str(item.get("releaseURL") or "")
+        out["erro_postiz"] = str(item.get("error") or "")
+        if item.get("publishDate"):
+            out["published_at"] = str(item["publishDate"])
+    if pl == "tiktok" and tiktok_url:      # TikTok manual (TikTok Studio) enquanto o app não é aprovado no Postiz
+        out.update(url=tiktok_url, fonte="manual (--tiktok-url)", status="publicado")
+        return out
+    estado = out["state"].upper()
+    if item is None:
+        out.update(status="pendente", motivo=erro_consulta or f"post {out['post_id'] or '?'} ausente no posts:list")
+        return out
+    if estado == "ERROR":
+        out.update(status="pendente", terminal=True,
+                   motivo=f"{pl}: ERROR {out['erro_postiz']}".strip() if out["erro_postiz"] else f"{pl}: ERROR")
+        return out
+    if estado != "PUBLISHED":
+        out.update(status="pendente", motivo=f"{pl}: state={out['state'] or '?'} (aguardando publicar; publishDate={entry.get('data')})")
+        return out
+    url, fonte = _cr_url(pl, item)
+    if url:
+        out.update(url=url, fonte=fonte, status="publicado")
+        return out
+    out.update(status="pendente",
+               motivo=(f"{pl}: PUBLISHED sem releaseURL/link resolvível (releaseId={out['release_id']!r}); "
+                       "link pendente de resolução — não montar URL no chute"))
+    return out
+
+
+def _cr_listar(reg_posts: list) -> list:
+    """posts:list (somente leitura) na janela do envio gravado (+-2 dias); sem data, janela padrão do CLI."""
+    datas = [d for d in (_cr_dt(p.get("data")) for p in reg_posts) if d is not None]
+    args = ["posts:list"]
+    if datas:
+        fmt = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731
+        args += ["--startDate", fmt(min(datas) - timedelta(days=2)), "--endDate", fmt(max(datas) + timedelta(days=2))]
+    p = _postiz(*args)
+    if p.returncode != 0:
+        raise RuntimeError((p.stderr or p.stdout or "posts:list falhou")[-300:])
+    data = _json(p.stdout or "")
+    if isinstance(data, dict):
+        return [i for i in (data.get("posts") or []) if isinstance(i, dict)]
+    return [i for i in (data or []) if isinstance(i, dict)]
+
+
+def _cr_item(items: list, entry: dict):
+    pid = _cr_post_id(entry)
+    for it in items:
+        if pid and str(it.get("id") or "") == pid:
+            return it
+    for it in items:      # sem postId no registro: casa integração + publishDate = data do envio
+        integ = it.get("integration") or {}
+        if str(integ.get("id") or "") == str(entry.get("integracao") or "") and str(it.get("publishDate") or "") == str(entry.get("data") or ""):
+            return it
+    return None
+
+
+def _cr_coletar(reg_posts: list, wait_s: int, intervalo_s: int, tiktok_url: str) -> tuple:
+    """Polling curto até publicar ou --wait acabar (nunca infinito); ERROR é terminal e não queima o wait.
+    -> (plataformas {pl: dict}, pendentes {pl: motivo})."""
+    plataformas, pendentes, tentativas_missing = {}, {}, set()
+    fim = time.monotonic() + max(0, wait_s)
+    n = 0
+    while True:
+        n += 1
+        erro = ""
+        try:
+            items = _cr_listar(reg_posts)
+        except (Exception, SystemExit) as e:  # consulta falhou (_json levanta SystemExit): pendência narrável, retenta até o wait
+            items, erro = [], f"consulta ao Postiz falhou: {e}"
+        plataformas, pendentes = {}, {}
+        for entry in reg_posts:
+            pl = str(entry.get("plataforma") or "?")
+            st = _cr_plataforma(entry, _cr_item(items, entry), tiktok_url, erro)
+            if st["status"] == "pendente" and st["state"].upper() == "PUBLISHED" and st["post_id"] and st["post_id"] not in tentativas_missing:
+                tentativas_missing.add(st["post_id"])
+                url = _cr_missing_url(st["post_id"])
+                if url:
+                    st.update(url=url, fonte="posts:missing (posts:list sem releaseURL)", status="publicado")
+                    st.pop("motivo", None)
+            plataformas[pl] = st
+            if st["status"] == "pendente":
+                pendentes[pl] = st["motivo"]
+        print(f"[contentrewards] tentativa {n}: publicados={sorted(p for p, s in plataformas.items() if s['status'] == 'publicado')} pendentes={sorted(pendentes)}")
+        if not pendentes or all(plataformas[p].get("terminal") for p in pendentes):
+            break
+        restante = fim - time.monotonic()
+        if restante <= 0:
+            break
+        SLEEP(min(max(1, intervalo_s), restante))
+    return plataformas, pendentes
+
+
+def cmd_contentrewards(a, campanha=None) -> dict:
+    """Coletor SOMENTE LEITURA dos links públicos pós-post-send, para cadastrar no Content Rewards
+    até envio+30min. Exit !=0 se restar pendente (links parciais impressos e em `dados`)."""
+    from core.cliplayout import parse_clip_ref
+    if campanha is None:
+        from core.paths import Campaign
+        campanha = Campaign.find(a.campaign)
+    c = campanha
+    wait_s = int(getattr(a, "wait", CR_ESPERA_PADRAO_S) or 0)
+    intervalo_s = int(getattr(a, "interval", CR_INTERVALO_PADRAO_S) or 1)
+    if wait_s < 0 or intervalo_s < 1:
+        raise SystemExit("--wait/--interval: use --wait >=0 e --interval >=1 (segundos)")
+    try:
+        numero = parse_clip_ref(c.root, a.clip).number
+        clip_id = f"C{numero:03d}"
+    except SystemExit as e:
+        if "clipe_ambiguo" in str(e):
+            raise
+        clip_id = str(a.clip).upper()
+    reg_p = c.interno / "postiz" / f"{clip_id}.json"
+    legado = c.interno / "postiz" / f"{str(a.clip).upper()}.json"
+    if not reg_p.exists() and legado.exists():
+        reg_p = legado
+    if not reg_p.exists():
+        raise SystemExit(f"sem registro post-send em {reg_p} (rode `clippia post-send --confirm` antes)")
+    try:
+        reg = json.loads(reg_p.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as e:
+        raise SystemExit(f"registro post-send inválido em {reg_p}: {e}")
+    reg_posts = [p for p in (reg.get("posts") or []) if isinstance(p, dict) and p.get("plataforma")]
+    if not reg_posts:
+        raise SystemExit(f"registro {reg_p} sem posts (nada para coletar)")
+    tiktok_url = str(getattr(a, "tiktok_url", "") or "")
+    plataformas, pendentes = _cr_coletar(reg_posts, wait_s, intervalo_s, tiktok_url)
+    links = {p: s["url"] for p, s in plataformas.items() if s.get("url")}
+    datas = [d for d in (_cr_dt(p.get("data")) for p in reg_posts) if d is not None]
+    prazo = _cr_deadline(min(datas).isoformat() if datas else "")
+    dados = {"schema": "contentrewards/1", "clip": clip_id, "campanha": str(getattr(c, "name", "") or ""),
+             "registro": str(reg_p), **prazo, "deadline": prazo.get("deadline_utc", ""),
+             "plataformas": plataformas, "links": links, "pendentes": pendentes,
+             "estado": {p: s.get("status", "") for p, s in plataformas.items()}}
+    print(f"contentrewards {clip_id}: envio={prazo.get('envio_local', '?')} deadline(envio+30min)={prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
+    for pl in sorted(plataformas):
+        s = plataformas[pl]
+        if s.get("url"):
+            print(f"  {pl}: {s['url']}")
+        else:
+            print(f"  {pl}: PENDENTE {pendentes.get(pl, '')}")
+    if links:
+        print("links para colar no Content Rewards:")
+        for pl in sorted(links):
+            print(f"  {pl} {links[pl]}")
+    if pendentes:
+        print(f"ERRO: pendente(s) ao fim do wait: {', '.join(sorted(pendentes))} — cadastre os links acima até {prazo.get('deadline_local', '?')} e trate o restante (--tiktok-url para TikTok manual)")
+        e = SystemExit(1)
+        e.dados = dados  # cli/output.py preserva em `dados` mesmo com exit !=0
+        raise e
+    print(f"OK: todos os links coletados; cadastre no Content Rewards até {prazo.get('deadline_local', '?')}")
+    return dados
+
+
 def _linha_integracao(i: dict) -> str:
     estado = "off" if i.get("disabled") else "on "
     return f"    [{estado}] {str(i.get('identifier', '?')):10} {i.get('name', '')} <{i.get('profile', '')}> id={i.get('id')}"
@@ -312,3 +570,11 @@ def add_parser(sub) -> None:
     q = sub.add_parser("postiz-accounts", help="lista grupos e contas conectadas do Postiz (somente leitura)")
     q.add_argument("--campaign", default="", help="com campanha: resolve o grupo dela e lista as contas; sem: lista todos os grupos")
     q.set_defaults(fn=cmd_postiz_accounts)
+    for nome_cr in ("contentrewards-links", "contentrewards"):
+        r = sub.add_parser(nome_cr, help="coleta os links públicos pós-envio (somente leitura) para cadastrar no Content Rewards em até 30min")
+        r.add_argument("--campaign", required=True)
+        r.add_argument("--clip", required=True, help="ex.: C005, 005 ou 5 (lê .clippia/postiz/C##.json da campanha)")
+        r.add_argument("--wait", type=int, default=CR_ESPERA_PADRAO_S, help=f"segundos de polling até publicar (padrão {CR_ESPERA_PADRAO_S}; 0 = uma consulta)")
+        r.add_argument("--interval", type=int, default=CR_INTERVALO_PADRAO_S, help=f"intervalo do polling em segundos (padrão {CR_INTERVALO_PADRAO_S})")
+        r.add_argument("--tiktok-url", default="", help="link manual do TikTok publicado fora do Postiz (TikTok Studio) — resolve a pendência tiktok")
+        r.set_defaults(fn=cmd_contentrewards)
