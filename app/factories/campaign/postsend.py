@@ -1,7 +1,8 @@
 """`clippia post-send`: agenda um clipe no Postiz via CLI `postiz`. Sem --confirm é DRY-RUN (nada de upload nem posts:create).
 `clippia postiz-accounts`: inventário SOMENTE LEITURA dos grupos/contas do Postiz (geral ou por campanha).
-`clippia contentrewards`: coletor SOMENTE LEITURA dos links públicos pós-envio (posts:list) para o cadastro
-no Content Rewards até envio+30min — a submissão em si é no navegador logado do criador (ver skill `clippia`).
+`clippia contentrewards`: coletor dos links públicos pós-envio (posts:list) para o cadastro
+no Content Rewards até envio+30min; com --submit submete via API dentro da página logada
+(factories/campaign/crsubmit.py, perfil Edge dedicado; login único manual com --login).
 
 Grupo da campanha: `postiz.group` (id ou nome) em campanha.json; sem ele, casa pelo nome do influenciador.
 Plataformas: --platforms, ou `postiz.platforms` em campanha.json, ou vazio = todas as suportadas e conectadas no grupo.
@@ -273,6 +274,51 @@ CR_PRAZO_MIN = 30                 # regra do usuário: clipe cadastrado no Conte
 CR_ESPERA_PADRAO_S = 180          # --wait padrão do coletor (polling curto, nunca infinito)
 CR_INTERVALO_PADRAO_S = 15
 CR_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{6,}$")
+CR_SUBMIT = None   # seam de teste: callable(cid, itens, **kw) -> {plano, resultados}; None = crsubmit real
+CR_LOGIN = None    # seam de teste: callable(cid, **kw) -> bool
+
+
+def _cr_submeter_real(cid, itens, **kw):
+    from factories.campaign import crsubmit
+    return crsubmit.submeter(cid, itens, **kw)
+
+
+def _cr_login_real(cid, **kw):
+    from factories.campaign import crsubmit
+    return crsubmit.garantir_login(cid, **kw)
+
+
+def _cr_perfil(a) -> Path:
+    """Perfil persistente do Edge dedicado ao Content Rewards (login único do usuário)."""
+    override = str(getattr(a, "cr_profile", "") or "")
+    if override:
+        return Path(override)
+    return Path(__file__).resolve().parents[3] / ".clippia" / "edge-cr-profile"
+
+
+def _cr_campaign_id(a, c) -> str:
+    """UUID da campanha no Content Rewards: --campaign-id ou contentrewards.* em campanha.json."""
+    flag = str(getattr(a, "campaign_id", "") or "").strip()
+    if flag:
+        return flag
+    from core.atomicio import read_json
+    get = getattr(c, "config", None)
+    cfg = {}
+    if callable(get):
+        p = get("campanha.json")
+        cfg = read_json(p) if p.exists() else {}
+    cr = cfg.get("contentrewards") if isinstance(cfg, dict) else None
+    cr = cr if isinstance(cr, dict) else {}
+    uuid_re = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+    for k in ("campaign_id", "campaignId", "id", "url"):
+        v = str(cr.get(k) or "").strip()
+        m = uuid_re.search(v)
+        if m:
+            return m.group(0)
+        if v and k != "url":
+            return v
+    raise SystemExit("submissão automática exige o id da campanha do Content Rewards: "
+                       "--campaign-id <uuid> ou contentrewards.campaign_id (ou .url) em campanha.json")
 
 
 def _cr_dt(raw):
@@ -496,6 +542,21 @@ def cmd_contentrewards(a, campanha=None) -> dict:
     reg_posts = [p for p in (reg.get("posts") or []) if isinstance(p, dict) and p.get("plataforma")]
     if not reg_posts:
         raise SystemExit(f"registro {reg_p} sem posts (nada para coletar)")
+    if getattr(a, "login", False):
+        cid_login = _cr_campaign_id(a, c)
+        fn_login = CR_LOGIN or _cr_login_real
+        ok_login = bool(fn_login(cid_login, perfil=_cr_perfil(a),
+                                   timeout_s=float(getattr(a, "login_timeout", 180) or 180)))
+        dados_login = {"schema": "contentrewards/1", "clip": str(a.clip).upper(), "login": ok_login,
+                       "campaign_id": cid_login, "perfil": str(_cr_perfil(a))}
+        if ok_login:
+            print(f"OK: sessão do Content Rewards logada no perfil {_cr_perfil(a)} (campanha {cid_login}); "
+                  "a submissão automática (--submit) está liberada")
+            return dados_login
+        print("ERRO: login não concluído dentro do prazo; refaça --login e entre com e-mail/código ou Google no navegador que abriu")
+        e = SystemExit(1)
+        e.dados = dados_login
+        raise e
     tiktok_url = str(getattr(a, "tiktok_url", "") or "")
     plataformas, pendentes = _cr_coletar(reg_posts, wait_s, intervalo_s, tiktok_url)
     links = {p: s["url"] for p, s in plataformas.items() if s.get("url")}
@@ -516,12 +577,77 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         print("links para colar no Content Rewards:")
         for pl in sorted(links):
             print(f"  {pl} {links[pl]}")
+    submit = bool(getattr(a, "submit", False) or getattr(a, "dry_run", False))
+    falhas_submit = []
+    if submit:
+        from factories.campaign import crsubmit
+        cid = _cr_campaign_id(a, c)
+        dados["campaign_id"] = cid
+        ledger = reg.get("contentrewards_submissoes") or []
+        ledger_norm = {crsubmit.normalizar_url(x.get("url", "")) for x in ledger
+                       if isinstance(x, dict) and x.get("ok") and x.get("url")}
+        itens = [(p, plataformas[p]["url"]) for p in plataformas if plataformas[p].get("url")]
+        if getattr(a, "dry_run", False):
+            plano = crsubmit.planejar(itens, cid, ledger_norm=ledger_norm)
+            dados["modo_submissao"] = "dry-run"
+            dados["submissoes"] = [{**{k: i[k] for k in ("plataforma", "url", "acao", "motivo")}, "corpo": i["corpo"]} for i in plano]
+            for i in plano:
+                if i["acao"] == "submeter":
+                    print(f"[DRY-RUN submit] POST {crsubmit.ORIGEM}{crsubmit.API_SUBMISSOES} {json.dumps(i['corpo'], ensure_ascii=False)} ({i['plataforma']})")
+                else:
+                    print(f"[DRY-RUN submit] PULAR ja_cadastrado {i['plataforma']} {i['url']}")
+            print("DRY-RUN: nada enviado (submissão real só sem --dry-run).")
+        else:
+            dados["modo_submissao"] = "submit"
+            fn_submit = CR_SUBMIT or _cr_submeter_real
+            try:
+                saida = fn_submit(cid, itens, perfil=_cr_perfil(a),
+                                  headless=bool(getattr(a, "headless", False)), ledger_norm=ledger_norm)
+            except Exception as exc:
+                eh_login = type(exc).__name__ == "LoginNecessario" or getattr(exc, "codigo", "") == "login_necessario"
+                dados["submissoes"] = []
+                dados["erro_submissao"] = "login_necessario" if eh_login else str(exc)[:300]
+                print(f"ERRO submissão: {exc}" + (" Rode `clippia contentrewards-links --campaign <c> --clip <C##> --login` uma vez e tente de novo." if eh_login else ""))
+                e = SystemExit(1)
+                e.dados = dados
+                raise e
+            submissoes = saida.get("resultados") or []
+            dados["submissoes"] = submissoes
+            for r in submissoes:
+                if r.get("acao") == "pular":
+                    print(f"  submit PULAR ja_cadastrado {r['plataforma']}: {r['url']}")
+                elif r.get("ok"):
+                    print(f"  submit OK {r['plataforma']}: id={r.get('submission_id') or '?'} http={r.get('http')} {r['url']}")
+                else:
+                    print(f"  submit FALHOU {r['plataforma']}: http={r.get('http')} erro={r.get('erro', '')} {r['url']}")
+                    falhas_submit.append(r)
+            ja_ledger = {(x.get("plataforma"), x.get("url")) for x in ledger if isinstance(x, dict)}
+            n_ledger = len(ledger)
+            for r in submissoes:
+                if r.get("ok") and r.get("acao") == "submeter" and (r["plataforma"], r["url"]) not in ja_ledger:
+                    ledger.append({"plataforma": r["plataforma"], "url": r["url"], "ok": True,
+                                   "submission_id": r.get("submission_id", ""), "http": r.get("http", 0),
+                                   "campaign_id": cid, "em": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            if len(ledger) != n_ledger:
+                reg["contentrewards_submissoes"] = ledger
+                from core import atomicio
+                atomicio.write_json(reg_p, reg, indent=2)
+    if falhas_submit:
+        print(f"ERRO: submissão falhou em {', '.join(r['plataforma'] for r in falhas_submit)} (comprovantes em dados.submissoes)")
+        e = SystemExit(1)
+        e.dados = dados
+        raise e
     if pendentes:
         print(f"ERRO: pendente(s) ao fim do wait: {', '.join(sorted(pendentes))} — cadastre os links acima até {prazo.get('deadline_local', '?')} e trate o restante (--tiktok-url para TikTok manual)")
         e = SystemExit(1)
         e.dados = dados  # cli/output.py preserva em `dados` mesmo com exit !=0
         raise e
-    print(f"OK: todos os links coletados; cadastre no Content Rewards até {prazo.get('deadline_local', '?')}")
+    if submit and not getattr(a, "dry_run", False):
+        print(f"OK: links coletados e submetidos ao Content Rewards (comprovantes em dados.submissoes); deadline era {prazo.get('deadline_local', '?')}")
+    elif submit:
+        print(f"OK: dry-run montou as submissões; rode sem --dry-run até {prazo.get('deadline_local', '?')}")
+    else:
+        print(f"OK: todos os links coletados; cadastre no Content Rewards até {prazo.get('deadline_local', '?')} (ou rode com --submit)")
     return dados
 
 
@@ -577,4 +703,11 @@ def add_parser(sub) -> None:
         r.add_argument("--wait", type=int, default=CR_ESPERA_PADRAO_S, help=f"segundos de polling até publicar (padrão {CR_ESPERA_PADRAO_S}; 0 = uma consulta)")
         r.add_argument("--interval", type=int, default=CR_INTERVALO_PADRAO_S, help=f"intervalo do polling em segundos (padrão {CR_INTERVALO_PADRAO_S})")
         r.add_argument("--tiktok-url", default="", help="link manual do TikTok publicado fora do Postiz (TikTok Studio) — resolve a pendência tiktok")
+        r.add_argument("--submit", action="store_true", help="após coletar, submete cada link publicado no Content Rewards pela API dentro da página logada (perfil Edge dedicado; sem IA no loop)")
+        r.add_argument("--dry-run", action="store_true", help="com --submit (ou sozinho): só monta e imprime os POSTs que seriam enviados, sem submeter")
+        r.add_argument("--campaign-id", default="", help="UUID da campanha no Content Rewards (ou contentrewards.campaign_id/.url em campanha.json)")
+        r.add_argument("--login", action="store_true", help="login ÚNICO manual: abre o perfil Edge dedicado na campanha e espera você entrar (e-mail/Google) até --login-timeout")
+        r.add_argument("--login-timeout", type=int, default=180, help="segundos esperando o login manual (padrão 180)")
+        r.add_argument("--headless", action="store_true", help="submissão sem janela visível (exige login já feito no perfil)")
+        r.add_argument("--cr-profile", default="", help="perfil do navegador dedicado (padrão: .clippia/edge-cr-profile do repo)")
         r.set_defaults(fn=cmd_contentrewards)
