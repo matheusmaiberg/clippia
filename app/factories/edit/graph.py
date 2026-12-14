@@ -916,18 +916,21 @@ def _pipe_video_slots(fg: list[str], inputs: list[list[str]], last: str, idx: in
     # V10 layout
     grade = _color_grade_filter(recipe, tl, assets)
     frame = _mask_frame_lines(recipe, tl, assets)
-    lay_fg, photo_inputs = _pipe_layout(recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, grade, frame)
+    # grade NÃO entra no layout (antes: dentro da janela 4:5 ou logo após o layout, sempre antes do broll):
+    # aplicada uma vez só DEPOIS dos inserts, para a grade ficar por cima do conteúdo e do broll.
+    lay_fg, photo_inputs = _pipe_layout(recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, None, frame)
     fg += lay_fg
-
-    # V5 color_grade: com moldura 4:5 a cor já entrou DENTRO da janela (vinheta nas bordas do quadro, não do canvas)
-    if grade and not frame:
-        fg.append(f"[{last}]{grade}[v5]")
-        last = "v5"
 
     # V20 broll
     broll = broll or []
     br_fg, br_inputs, last = _pipe_broll(recipe, tl, broll, len(tl.segments), watermark, len(photo_inputs), last)
     fg += br_fg
+
+    # V5 color_grade por cima de tudo que é conteúdo (podcast + broll); marca d'água, overlay,
+    # pops e legenda vêm depois e ficam limpos. Sem broll, a cadeia é idêntica à anterior.
+    if grade:
+        fg.append(f"[{last}]{grade}[v5]")
+        last = "v5"
     # V30 overlay (fg apenas; entrada -i adicionada abaixo)
     ov_fg, last = _pipe_overlay(recipe, tl, overlay, speed, len(tl.segments), watermark, len(photo_inputs), len(br_inputs), last)
     fg += ov_fg
