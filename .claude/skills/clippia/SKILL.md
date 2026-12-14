@@ -20,7 +20,7 @@ Se você escreveu `py -3.12` numa chamada, **pare e reescreva com `clippia`**. A
 - `clippia <comando> --help` — opções de um comando específico; use antes de chutar flags.
 - `clippia --version` — conferir instalação.
 - `clippia test` — suíte inteira.
-- `clippia --compact <comando> ...` — resumo curto; a íntegra fica em `.cache/clippia/<comando>-<timestamp>.log`.
+- `clippia --compact <comando> ...` — resumo curto; a íntegra vai para o único log rolante `.cache/clippia/ultimas-1000.log` (UTF-8 com BOM, no máximo as últimas 1000 linhas entre comandos; o campo `log` do resumo aponta para ele).
 - `clippia --json <comando> ...` — um objeto com `comando`, `status`, `linhas`, `resumo`, `log`, `log_jsonl` e, quando o comando fornece, `dados` estruturados (`mp4`, `dur_s`, `momentos`, `unidades`, `fases`...). Prefira isto a ler saída verbosa.
 - **Logger centralizado:** todo comando grava `.cache/clippia/<comando>-<timestamp>.jsonl` com eventos `STEP/INFO/WARN/ERROR/ARQUIVO/METRICA/FIM` (tempo decorrido, contexto e caminhos; segredos mascarados). Em `--compact`, a última linha mostra `-> log: ... · eventos: ...jsonl`. Factories podem chamar `from core import log as logevt; logevt.step(...)` sem receber logger. Leia o `.jsonl` quando precisar saber **o que** o comando fez, não só o resumo.
 - `--compact` e `--json` funcionam antes ou depois do comando.
@@ -75,6 +75,8 @@ Para qualquer flag que não souber, `clippia <comando> --help` — não abra o `
 - Validação de interlúdios tem uma porta única (`validate_interludes`): o mesmo spec dá o mesmo resultado no pré-voo e no render. Se um render ainda barrar depois de pré-voo limpo, isso é bug — reporte, não contorne.
 - Corte estendido (≥4 trechos **e** ≥40 s) sem `phases` no `clip.json` agora dá ERRO `fases_obrigatorias`.
 - `sem_janela_camera` é AVISO quando um trecho tocado não tem janela em `cameras.json` (camera.plan não aplicado).
+- **Tempo morto (`dead_air` na receita, ex.: `dark-motivation`):** na montagem do spec, silêncios entre falas maiores que `min_gap_s` (0,45 s) encolhem para `keep_s` (0,25 s) com bordas no vale de áudio; o que saiu fica em `dead_air_report` e `parts_map`/`phases` já nascem pós-corte. Sem a chave na receita, desligado.
+- **Câmera em receita com tracking:** bloco wide com 2+ rostos não segue rosto — usa `spec.cameras` (`[de, ate, cx]` da origem) ou cai no `default_cx` central. Wide de podcast pede janela explícita com o cx (medido no frame) de quem fala; `tracking_sem_rosto_ok` só libera o crop central e já entregou falante fora do quadro — conferir frames do MP4 final antes de entregar.
 
 ## Regras duras do projeto (valem mais que a conveniência)
 

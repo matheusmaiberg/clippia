@@ -79,6 +79,22 @@
    ],
    "additionalProperties": false
   },
+  "dead_air": {
+   "type": "object",
+   "description": "Corte seco do tempo morto dentro dos trechos na montagem do spec (seams.trim_dead_air): silêncios entre falas maiores que min_gap_s encolhem para keep_s. Sem a chave, desligado.",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "keep_s": {
+     "type": "number"
+    },
+    "min_gap_s": {
+     "type": "number"
+    }
+   },
+   "additionalProperties": false
+  },
   "encode": {
    "type": "object",
    "properties": {

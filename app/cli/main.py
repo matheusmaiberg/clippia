@@ -56,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--version", action="version", version=f"clippia {_versao()}")
-    p.add_argument("--compact", action="store_true", help="resumo curto; íntegra em .cache/clippia/<comando>.log")
+    p.add_argument("--compact", action="store_true", help="resumo curto; íntegra no log rolante .cache/clippia/ultimas-1000.log (últimas 1000 linhas)")
     p.add_argument("--json", action="store_true", help="um objeto JSON (com dados estruturados quando o comando os tem)")
     sub = p.add_subparsers(dest="cmd", required=True, help=argparse.SUPPRESS)
     registry.register_all(sub, dict(NUCLEO))

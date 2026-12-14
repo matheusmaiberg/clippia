@@ -160,12 +160,24 @@ def montar_spec(c, a, momento: dict | None = None):
                                         face_offset_y=fr.get("face_offset_y", 0.0), face_detect=detect,
                                         tracking=bool(recipe.get("tracking", {}).get("enabled")))
     snap_report = []
+    dead_air_report = []
+    segs_orig = [list(s) for s in segs]
     wav = c.transcricao / "audio" / f"{a.episode}.wav"
+    da_cfg = recipe.get("dead_air") or {}
     if wav.exists() and not a.no_snap:
         from factories.edit import seams
-        segs_orig = [list(s) for s in segs]
-        segs, snap_report = seams.snap_segments(seams.Audio(wav), words, [tuple(s) for s in segs], units=idx.units)
+        au = seams.Audio(wav)
+        segs, snap_report = seams.snap_segments(au, words, [tuple(s) for s in segs], units=idx.units)
         warns += [f"emenda {r['emenda'] + 1}: fala dos dois lados ({r['depois_db'][0]:.0f}/{r['depois_db'][1]:.0f} dB), sem ponto melhor" for r in snap_report if r["ruim_depois"]]
+    else:
+        au = None
+    if da_cfg.get("enabled"):            # corte seco do tempo morto dentro dos trechos (receita pode desligar)
+        from factories.edit import seams
+        segs, dead_air_report = seams.trim_dead_air(words, [tuple(s) for s in segs], au=au,
+                                                    keep_s=float(da_cfg.get("keep_s", 0.25)),
+                                                    min_gap_s=float(da_cfg.get("min_gap_s", 0.45)))
+        if dead_air_report:
+            warns.append(f"tempo morto cortado: {sum(r['removido_s'] for r in dead_air_report):.1f}s em {len(dead_air_report)} silêncio(s)")
     triggers = []
     for t in a.say:
         phrase, _, fpath = t.partition("=")
@@ -224,4 +236,7 @@ def montar_spec(c, a, momento: dict | None = None):
                 source=spec.get("source", "") or None)
     if snap_report:
         spec["segments_origem"], spec["snap_report"] = segs_orig, snap_report
+    if dead_air_report:
+        spec.setdefault("segments_origem", segs_orig)
+        spec["dead_air_report"] = dead_air_report
     return spec, recipe, words, warns

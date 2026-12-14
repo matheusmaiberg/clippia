@@ -322,8 +322,9 @@ def categoria(codigo: str) -> str:
     return "factual"
 
 
-def parts_map_markdown(spec: dict) -> str:
-    """Resumo do `parts_map` no preflight.md: trecho de origem/unidades -> faixa na ordem final."""
+def parts_map_markdown(spec: dict, silences: list[dict] | None = None) -> str:
+    """Resumo do `parts_map` no preflight.md: trecho de origem/unidades -> faixa na ordem final.
+    `silences` (opcional): silêncios ainda embutidos nos trechos, por faixa FINAL — cortar pela faixa final, sem adivinhar segundos brutos."""
     pm = spec.get("parts_map") or {}
     segs = pm.get("segments") or []
     if not segs:
@@ -333,6 +334,9 @@ def parts_map_markdown(spec: dict) -> str:
         unis = s.get("unidades") or []
         rotulo_unis = f"{unis[0]}..{unis[-1]} ({len(unis)})" if unis else "(sem unidade)"
         rows.append(f"- trecho {s.get('ordem', '?') + 1}: origem {s['origem_s'][0]:.1f}-{s['origem_s'][1]:.1f}s -> final {s['final_s'][0]:.1f}-{s['final_s'][1]:.1f}s · unidades {rotulo_unis}")
+        for g in (silences or []):
+            if g.get("trecho") == s.get("ordem"):
+                rows.append(f"  - silêncio removível: final {g['final_s'][0]:.1f}-{g['final_s'][1]:.1f}s (origem {g['de']:.1f}-{g['ate']:.1f}s, ~{g['dur_s']:.1f}s)")
     for p in pm.get("partes") or []:
         rows.append(f"- parte {p.get('role') or '?'} ({p.get('u_start')}..{p.get('u_end')}): final {p['final_s'][0]:.1f}-{p['final_s'][1]:.1f}s")
     return "\n## Mapa de trechos (parts_map: origem -> ordem final; truncar pela FAIXA FINAL/unidade)\n" + "\n".join(rows) + "\n"
@@ -340,10 +344,10 @@ def parts_map_markdown(spec: dict) -> str:
 
 def to_markdown(spec: dict, script: list[dict], fs: list[dict], pops: list[dict], final_dur: float, photos: list[dict] | None = None,
                 changes: list[dict] | None = None, vclips: list[dict] | None = None, cards: list[dict] | None = None, regras: str = "",
-                nao_verificado: list[str] | None = None) -> str:
+                nao_verificado: list[str] | None = None, silences: list[dict] | None = None) -> str:
     rows = "\n".join(f"| {l['t']:>5.1f} | {l['speaker']} | {l['text']} |" for l in script)
     fl = "\n".join(f"- **{f['nivel']}** `{f['codigo']}`" + (f" [{f['categoria']}]" if f.get("categoria") else "") + f" ({f['t']:.1f}s): {f['msg']}" for f in fs) or "- nenhum achado determinístico"
-    pmap = parts_map_markdown(spec)
+    pmap = parts_map_markdown(spec, silences)
     pp = "\n".join(f"- {p.get('said', '?')} -> {Path(p['file']).name} em {p['at']:.1f}s" for p in pops) or "- nenhum"
     ch = ""
     if changes:

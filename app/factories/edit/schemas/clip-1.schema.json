@@ -384,6 +384,19 @@
   },
   "ai_draft": {},
   "snap_report": {},
+  "dead_air_report": {
+   "type": "array",
+   "description": "Silêncios removidos na montagem (seams.trim_dead_air): [{de, ate, removido_s}] em segundos da origem; os trechos tocados reais são `segments` (parts_map é calculado depois do corte).",
+   "items": {
+    "type": "object",
+    "properties": {
+     "de": {"type": "number"},
+     "ate": {"type": "number"},
+     "removido_s": {"type": "number"}
+    },
+    "additionalProperties": false
+   }
+  },
   "people_warnings": {},
   "split_auto_warnings": {},
   "tracking": {},

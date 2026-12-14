@@ -99,6 +99,68 @@ def relocate(au: Audio, words: list[dict], units: list, segs: list[list[float]],
     return None
 
 
+def dead_air_gaps(words: list[dict], segs: list[tuple[float, float]], min_gap_s: float = 0.45) -> list[dict]:
+    """Silêncios embutidos nos trechos: intervalos sem palavra (cabeça, entre falas e cauda de cada trecho)
+    maiores que `min_gap_s`, por palavra do alinhamento/transcrição. Só leitura — quem corta é `trim_dead_air`.
+    -> [{trecho, de, ate, dur_s}] em segundos da ORIGEM."""
+    out = []
+    for i, (a, b) in enumerate(segs):
+        ws = sorted((w for w in words if w["e"] > a and w["s"] < b), key=lambda w: w["s"])
+        bounds = [(a, ws[0]["s"])] if ws else []
+        bounds += [(p["e"], n["s"]) for p, n in zip(ws, ws[1:])]
+        if ws:
+            bounds.append((ws[-1]["e"], b))
+        for g0, g1 in bounds:
+            if g1 - g0 > min_gap_s:
+                out.append({"trecho": i, "de": round(float(g0), 3), "ate": round(float(g1), 3),
+                            "dur_s": round(float(g1 - g0), 3)})
+    return out
+
+
+def trim_dead_air(words: list[dict], segs: list[tuple[float, float]], au: Audio | None = None,
+                  keep_s: float = 0.25, min_gap_s: float = 0.45) -> tuple[list[list[float]], list[dict]]:
+    """Corte seco do tempo morto DENTRO dos trechos: cada silêncio maior que `min_gap_s` entre falas
+    (e nas cabeças/caudas do trecho) encolhe para `keep_s` no total, meio a meio dos dois lados.
+    Com `au` (wav do episódio), cada borda nova é levada ao vale de silêncio com `snap`; sem vale, o
+    silêncio fica inteiro (nunca corta palavra no escuro). -> (novos trechos, relatório do que saiu)."""
+    out: list[list[float]] = []
+    report: list[dict] = []
+    for (a, b) in segs:
+        gaps = dead_air_gaps(words, [(a, b)], min_gap_s)
+        cuts = []          # (fim da peça mantida, início da próxima)
+        for g in gaps:
+            lo, hi = g["de"], g["ate"]
+            left = lo + keep_s / 2 if lo > a else lo
+            right = hi - keep_s / 2 if hi < b else hi
+            if au is not None:
+                win = max(0.05, (hi - lo - keep_s) / 2)
+                if lo > a:
+                    nt, found, _ = snap(au, words, left, "end", window_s=win)
+                    if not found:
+                        continue
+                    left = nt
+                if hi < b:
+                    nt, found, _ = snap(au, words, right, "start", window_s=win)
+                    if not found:
+                        continue
+                    right = nt
+            if right - left <= 0.05:
+                continue
+            cuts.append((left, right))
+        cur = a
+        pieces = []
+        for left, right in cuts:
+            if left > cur:
+                pieces.append([round(cur, 3), round(left, 3)])
+            report.append({"de": round(float(left), 3), "ate": round(float(right), 3),
+                           "removido_s": round(float(right - left), 3)})
+            cur = right
+        if b > cur:
+            pieces.append([round(cur, 3), round(float(b), 3)])
+        out += [p for p in pieces if p[1] - p[0] >= 0.3]
+    return out, report
+
+
 def seam_levels(au: Audio, segs: list[tuple[float, float]]) -> list[dict]:
     """Por emenda interna: energia do fim mantido de A (`fim_db`) e do começo mantido de B (`inicio_db`). Emenda ruim = os dois acima do limiar."""
     out = []

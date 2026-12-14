@@ -253,9 +253,17 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         fs += preflight.video_findings(vclips, vsrc, recipe["layout"])
     for f in fs:                                    # categoria = metadado do relatório (não rebaixa nem libera nada)
         f.setdefault("categoria", preflight.categoria(f["codigo"]))
+    from factories.edit import seams as _seams
+    _da = recipe.get("dead_air") or {}
+    silences = []
+    for g in _seams.dead_air_gaps(words, segs_t, float(_da.get("min_gap_s", 0.45))):
+        f0, f1 = tl.to_final(g["de"]), tl.to_final(g["ate"])
+        if f0 is not None and f1 is not None:
+            silences.append({**g, "final_s": [round(f0, 3), round(f1, 3)]})
     meta = settings().naming.clipes["metadados"]
     write_text(out_dir / meta / "preflight.md", preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs, regras=policy.regras_text,
-                                                                          nao_verificado=None if cams.exists() else preflight.NAO_VERIFICADO_SEM_CAMERAS))
+                                                                          nao_verificado=None if cams.exists() else preflight.NAO_VERIFICADO_SEM_CAMERAS,
+                                                                          silences=silences))
     for f in fs:
         print(f"  pré-voo {f['nivel']} [{f['codigo']}] {f['t']:.1f}s: {f['msg']}")
     print(f"  roteiro e perguntas para a revisão: {out_dir / meta / 'preflight.md'}")

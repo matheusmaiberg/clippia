@@ -76,9 +76,9 @@ class TestExecutar(unittest.TestCase):
         self.assertIn("clip: ok", texto)
         self.assertIn("ERRO: exemplo", texto)
         self.assertLess(len(texto), 1200)
-        logs = list(Path(self.tmp.name).glob("clip-*.log"))
-        self.assertEqual(len(logs), 1)
-        self.assertIn("linha de progresso 19", logs[0].read_text(encoding="utf-8"))
+        logs = list(Path(self.tmp.name).glob("*.log"))
+        self.assertEqual([p.name for p in logs], ["ultimas-1000.log"])
+        self.assertIn("linha de progresso 19", logs[0].read_text(encoding="utf-8-sig"))
 
     def test_json_e_um_objeto(self):
         output.set_modo("json")
@@ -126,8 +126,10 @@ class TestExecutar(unittest.TestCase):
         self.assertIn("spec não encontrado: layout versionado", objeto["resumo"])
         self.assertNotEqual(objeto["resumo"], ["ERRO: sem saída de texto"])
 
-    def test_caminhos_de_log_nao_colidem_no_mesmo_segundo(self):
-        self.assertNotEqual(output.caminho_log("clip"), output.caminho_log("clip"))
+    def test_caminhos_de_jsonl_nao_colidem_no_mesmo_segundo(self):
+        # O log legível é um só (rolante); o .jsonl por comando continua único.
+        self.assertNotEqual(output.caminho_jsonl("clip"), output.caminho_jsonl("clip"))
+        self.assertEqual(output.caminho_log("clip"), output.caminho_rolling())
 
     def test_modo_normal_nao_captura(self):
         output.set_modo("normal")

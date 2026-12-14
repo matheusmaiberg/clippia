@@ -1,7 +1,8 @@
 """Logger centralizado do Clippia — eventos estruturados por comando.
 
 Todo comando executado por `cli.output.executar` abre um `.jsonl` em
-`.cache/clippia/<comando>-<timestamp>.jsonl`, irmão do `.log` de stdout. As factories
+`.cache/clippia/<comando>-<timestamp>.jsonl`; o stdout legível por humanos vai
+para o único log rolante `.cache/clippia/ultimas-1000.log` (ver `cli/output.py`). As factories
 podem chamar `log.step/info/warn/error/artifact/metric` sem receber nada: o contexto é
 um ContextVar, então não é preciso passar logger por todas as assinaturas.
 
