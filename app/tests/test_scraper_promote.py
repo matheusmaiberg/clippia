@@ -151,6 +151,31 @@ class PromoteTests(unittest.TestCase):
         self.assertEqual(arvore_hash(self.saida), antes_saida)
         self.assertFalse(self.dest.exists())
 
+    def test_plano_exclui_lock_e_tmp_e_apply_nao_copia(self):
+        # Minor final: lock/tmp transitórios do vault fora do plano e do apply.
+        from scraper.writers.promote import apply_promotion
+
+        pasta = semear(self.shelf, self.ext, decidido_status="aprovada", destino=DESTINO,
+                       extras={".clippia/scraper/historico.jsonl.lock": "lock\n",
+                               "x.tmp": "tmp\n",
+                               ".tmp-deadbeef": "tmp2\n"})
+        plano = self.plano()
+        origens = {e.origem for e in plano.entries}
+        self.assertNotIn(".clippia/scraper/historico.jsonl.lock", origens)
+        self.assertNotIn("x.tmp", origens)
+        self.assertNotIn(".tmp-deadbeef", origens)
+        self.assertIn(".clippia/scraper/historico.jsonl", origens)
+        resultado = apply_promotion(self.shelf, self.ext, self.dest,
+                                    confirm_sha1=plano.plan_sha1, clock=relogio_fixo)
+        self.assertEqual(resultado.plan_sha1, plano.plan_sha1)
+        nomes_dest = {p.relative_to(self.dest).as_posix()
+                      for p in self.dest.rglob("*") if p.is_file()}
+        self.assertNotIn(".clippia/scraper/historico.jsonl.lock", nomes_dest)
+        self.assertNotIn("x.tmp", nomes_dest)
+        self.assertNotIn(".tmp-deadbeef", nomes_dest)
+        self.assertTrue((self.dest / ".clippia" / "scraper" / "historico.jsonl").is_file())
+        self.assertFalse(pasta.exists())
+
     def test_confirm_errado_recusa_zero_escrita(self):
         from scraper.writers.promote import PromoteError, apply_promotion
 

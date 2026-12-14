@@ -395,10 +395,10 @@ Comando `clippia scraper promote <external_id>` (F11), seguindo o protocolo de f
 |---|---|
 | `campanha.yaml` (projeção) | `documentos/campanha.yaml` (+ bloco `shelf_decision` com origem/datas) |
 | `.clippia/scraper/` (`atual.json`, `snapshots/`, `historico.jsonl`) | `.clippia/scraper/` (mesmo lugar, sem transformação) |
-| `brief.txt` | `.clippia/scraper/snapshots/brief.txt` |
+| `brief.txt` | `brief.txt` (raiz do destino, verbatim); o brief da coleta também vive em `snapshot.briefs` nos snapshots de `.clippia/scraper/snapshots/` (verbatim) |
 | `capa.jpg` | `identidade/capa.<ext-real>` |
 | `decisao.yaml` | `.clippia/scraper/decisao.yaml` (arquivo da decisão) |
-| (writers F3 existentes) | `documentos/fontes.yaml`, `REGRAS.md`, `.clippia/campanha.json` projetados do canônico |
+| (writers F3 existentes) | não projetados na promoção; `documentos/fontes.yaml`, `documentos/REGRAS.md` e `.clippia/campanha.json` nascem no `scraper project` pós-promoção, do snapshot copiado verbatim |
 
 A pasta da prateleira sai do disco **só depois** da verificação pós-move (sha1 de cada arquivo conferido); em falha, o diário desfaz pro estado anterior. No sucesso, o promote anexa a linha em `promovidas.jsonl` (`{external_id, destino_relativo, ts, run_id}` — é o que impede a descoberta de recriar a pasta) e regenera o `index.yaml` na hora (operação local, não depende de sessão/tick).
 

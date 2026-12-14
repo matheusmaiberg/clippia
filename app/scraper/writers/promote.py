@@ -19,6 +19,11 @@ Mapa de transformação (adaptado ao layout REAL que a F10 grava na pasta):
 - todo o resto da pasta (``brief.txt``, extras do usuário) -> verbatim
   p/ o mesmo caminho relativo na raiz do destino.
 
+Arquivos transitórios nunca entram no plano (nem no backup/rollback):
+locks do vault (``*.lock``, ex. ``historico.jsonl.lock`` do
+``append_jsonl_atomic``) e temporários de escrita atômica
+(``<nome>.<pid>.<uuid>.tmp`` do ``_atomic_write``; padrão ``.tmp-<rand>``).
+
 Journal: ``shelf_root/runs/promote-<run_id>/`` com backup dos bytes-fonte
 (espelho em ``backup/<origem>``) + ``manifesto.json``, gravados ANTES de
 qualquer escrita no destino. Sucesso só remove a pasta da prateleira após
@@ -149,6 +154,20 @@ class RollbackResult:
                 "warnings": list(self.warnings)}
 
 
+def _eh_transitorio(rel: str) -> bool:
+    """Lock/tmp do vault nunca vira entrada de promoção (plano/backup/rollback).
+
+    Espelha os padrões reais do código: ``vault._atomic_write`` grava
+    ``<nome>.<pid>.<uuid>.tmp`` (sufixo ``.tmp``) e ``append_jsonl_atomic``
+    trava em ``<nome>.lock``; o padrão ``.tmp-<rand>`` (dir de download) é
+    excluído por componente. Qualquer componente temporário exclui o arquivo.
+    """
+    for parte in rel.split("/"):
+        if parte.endswith((".lock", ".tmp")) or ".tmp-" in parte:
+            return True
+    return False
+
+
 def _destino_de(rel: str) -> tuple[str, str]:
     """(destino, kind) de um caminho relativo posix da pasta da prateleira."""
     if rel == "campanha.yaml":
@@ -255,6 +274,8 @@ def plan_promotion(shelf_root: Path | str, external_id: str,
     for arquivo in sorted((p for p in pasta.rglob("*") if p.is_file()),
                           key=lambda p: _rel_posix(p, pasta)):
         rel = _rel_posix(arquivo, pasta)
+        if _eh_transitorio(rel):
+            continue
         destino, kind = _destino_de(rel)
         if destino in vistos_destino:
             raise PromoteError(

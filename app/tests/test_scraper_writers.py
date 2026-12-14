@@ -220,15 +220,16 @@ class FontesTests(unittest.TestCase):
         self.assertEqual(dados["schema"], "clippia/fontes/1")
         self.assertEqual(dados["nota"], "mantida")
         self.assertEqual(dados["fontes"]["ep1"]["arquivo"], "raw.mp4")
+        # C1: ep2+ sem `tipo` (loader enforçaria raw.mp4 se download presente).
         self.assertEqual(
             dados["fontes"]["ep2"],
             {
                 "arquivo": "abcDEF12345.mp4",
                 "offset_s": 0,
-                "tipo": "download",
                 "video_id": "abcDEF12345",
             },
         )
+        self.assertNotIn("tipo", dados["fontes"]["ep2"])
 
     def test_arquivo_ausente_cria_com_raw_no_primeiro(self):
         episodios = [
@@ -241,7 +242,35 @@ class FontesTests(unittest.TestCase):
         dados = self._load(res.path)
         self.assertEqual(dados["schema"], "clippia/fontes/1")
         self.assertEqual(dados["fontes"]["ep1"]["arquivo"], "raw.mp4")
+        self.assertEqual(dados["fontes"]["ep1"]["tipo"], "download")
         self.assertEqual(dados["fontes"]["ep2"]["arquivo"], "driveFileId02.mp4")
+        self.assertNotIn("tipo", dados["fontes"]["ep2"])  # C1
+
+    def test_c1_dois_episodios_aceitos_pelo_loader_core(self):
+        # C1 (final review): merge multi-episódio não pode gerar fontes.yaml
+        # que o core.sources.load rejeita (ep2 download -> raw.mp4). O import
+        # de core é só no teste; o pacote scraper segue sem importar core.
+        from core.paths import Campaign as CoreCampaign
+        from core.sources import load as load_fontes_core
+
+        (self.root / "bruto").mkdir(exist_ok=True)
+        episodios = [
+            Episode(kind="youtube", video_id="primeiroId01"),
+            Episode(kind="youtube", video_id="segundoId02"),
+        ]
+        res = self.merge_fontes(self.root, episodios)
+        self.assertEqual(res.added, {"ep1": "primeiroId01", "ep2": "segundoId02"})
+        dados = self._load(res.path)
+        self.assertEqual(dados["fontes"]["ep1"]["tipo"], "download")
+        self.assertNotIn("tipo", dados["fontes"]["ep2"])
+        fontes = load_fontes_core(CoreCampaign(self.root))
+        self.assertEqual(
+            [(f.id, f.arquivo.name, f.offset_s, f.tipo) for f in fontes],
+            [
+                ("ep1", "raw.mp4", 0.0, "download"),
+                ("ep2", "segundoId02.mp4", 0.0, ""),
+            ],
+        )
 
     def test_dropbox_entra_como_episodio_mesclavel(self):
         # Fix round 1 (I3b): kind dropbox mescla com o mesmo naming/tipo da F3.

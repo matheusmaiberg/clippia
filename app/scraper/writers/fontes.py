@@ -3,8 +3,10 @@
 Episódio existente fica intacto; episódio novo (``kind`` youtube, drive ou dropbox — fix round 1/I3b)
 entra como próximo ``epN`` (max+1) com ``raw.mp4`` para o primeiro da
 campanha e ``<video_id>.mp4`` para os seguintes, ``offset_s: 0``,
-``tipo: download`` e o ``video_id`` gravado na entrada — o loader de fontes
-(``core/sources.load``) lê só ``arquivo``/``offset_s``/``tipo`` por episódio,
+``tipo: download`` só no ``raw.mp4`` (ep1; ep2+ sem ``tipo`` — o loader
+``core/sources.load`` só enforça o canônico de ``settings/naming.yaml``
+quando ``tipo`` casa um nome canônico) e o ``video_id`` gravado na
+entrada — o loader lê só ``arquivo``/``offset_s``/``tipo`` por episódio,
 então a chave extra é tolerada e é o sinal que deduplica na 2ª execução
 (``Episode.file=""`` não basta: foi o Critical do fix round 1 da F3).
 
@@ -209,12 +211,12 @@ def merge_fontes(
         proximo += 1
         primeiro_da_campanha = not tinha_fontes and not added
         arquivo = _arquivo_planejado(episode.video_id, primeiro=primeiro_da_campanha)
-        entry = {
-            "arquivo": arquivo,
-            "offset_s": 0,
-            "tipo": "download",
-            "video_id": episode.video_id,
-        }
+        # C1: tipo=download só no raw.mp4 canônico (ep1); ep2+ sem a chave
+        # (ausente = loader não enforça canônico; presente enforçaria raw.mp4).
+        entry: dict = {"arquivo": arquivo, "offset_s": 0}
+        if primeiro_da_campanha:
+            entry["tipo"] = "download"
+        entry["video_id"] = episode.video_id
         fontes[ep_id] = entry
         novos.append((ep_id, entry))
         added[ep_id] = episode.video_id

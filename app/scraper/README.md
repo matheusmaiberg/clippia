@@ -168,6 +168,13 @@ Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
   nada apagado), manifesto pré-delete em `runs/purge-<run_id>.json` e
   tombstone em `descartadas.jsonl`. Aprovada nunca é expurgada; expurgo é
   irreversível por desenho (D12), sem rollback.
+  **Pós-promoção (passo obrigatório):** a promoção **não** projeta
+  `documentos/fontes.yaml`, `documentos/REGRAS.md` nem `.clippia/campanha.json`
+  — ela só copia verbatim o vault (incl. os snapshots em
+  `.clippia/scraper/snapshots/`). Para gerar os três arquivos, rode em seguida
+  `clippia scraper project --campaign <alias> --snapshot <campanha promovida>/.clippia/scraper/snapshots/<último snapshot>.json`
+  (o snapshot que a própria promoção copiou verbatim); sem esse passo a
+  campanha promovida fica sem fontes/REGRAS/campanha.json.
 - Não há adaptador browse/Edge concreto ainda (fases próprias F6+; o
   adaptador browse é do harness principal, atrás da mesma porta). A forma
   por URL do comando `scraper` (RF12) depende desse adaptador live e ficou
