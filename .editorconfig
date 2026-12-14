@@ -1,0 +1,31 @@
+# EditorConfig — https://editorconfig.org
+# Applies to editors that support EditorConfig; harmless otherwise.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+
+[*.{md,markdown}]
+# Trailing spaces are significant in Markdown (hard line breaks).
+trim_trailing_whitespace = false
+indent_size = 2
+
+[*.{yml,yaml,json}]
+indent_size = 2
+
+[*.{toml,cfg,ini}]
+indent_size = 2
+
+[*.ps1]
+end_of_line = crlf
+
+[*.bat]
+end_of_line = crlf
+
+[*.{txt,cff}]
+insert_final_newline = true

@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use Clippia in your work, please cite it using the metadata below."
+title: Clippia
+abstract: "An open-source, CPU-only command-line tool that finds moments, transcribes and assembles vertical clips (Shorts/Reels/TikTok) from podcasts and interviews using FFmpeg and Whisper."
+type: software
+authors:
+  - family-names: Maiberg
+    given-names: Matheus
+    alias: matheusmaiberg
+    website: "https://github.com/matheusmaiberg"
+repository-code: "https://github.com/matheusmaiberg/clippia"
+url: "https://github.com/matheusmaiberg/clippia"
+license: MIT
+version: 0.1.0
+date-released: "2026-12-13"
+keywords:
+  - clipping
+  - podcast
+  - ffmpeg
+  - whisper
+  - shorts
+  - video
+  - vertical-video
+  - python
