@@ -132,6 +132,113 @@ class T(unittest.TestCase):
         self.assertEqual(self.chamadas, [])               # nada de rede/Postiz
 
 
+class Submit(unittest.TestCase):
+    """--dry-run/--submit/--login com CR_SUBMIT/CR_LOGIN falsos (sem navegador/rede reais)."""
+    CID = "4ea59b0e-dce1-4e30-bec6-f80164410c89"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name) / "podcast" / "double-coverage" / "sean-omalley"
+        (root / "cortes" / "005 Teste").mkdir(parents=True)
+        (root / ".clippia" / "postiz").mkdir(parents=True)
+        (root / ".clippia" / "postiz" / "C005.json").write_text(json.dumps(REG), encoding="utf-8")
+        self.reg_p = root / ".clippia" / "postiz" / "C005.json"
+        self.c = Campaign(root)
+        self._run, self._sleep = PS.RUN, PS.SLEEP
+        self.def_run()
+        PS.SLEEP = lambda s: None
+        self._cmd = PS._comando
+        PS._comando = lambda exe: [exe]
+        self._sub, self._login = PS.CR_SUBMIT, PS.CR_LOGIN
+        PS.CR_SUBMIT = self._proibido
+
+    def tearDown(self):
+        PS.RUN, PS.SLEEP, PS._comando, PS.CR_SUBMIT, PS.CR_LOGIN = self._run, self._sleep, self._cmd, self._sub, self._login
+        self.tmp.cleanup()
+
+    def def_run(self):
+        def fake(cmd, **kw):
+            ok = lambda out, rc=0: SimpleNamespace(returncode=rc, stdout=out, stderr="")  # noqa: E731
+            if cmd[1] == "posts:list":
+                return ok("📋 posts\n" + json.dumps({"posts": ITENS}))
+            if cmd[1] == "posts:missing":
+                return ok("[]")
+            return ok("", 1)
+        PS.RUN = fake
+
+    def _proibido(self, *a, **kw):
+        raise AssertionError("CR_SUBMIT não deveria ser chamado neste modo")
+
+    def args(self, **kw):
+        base = dict(campaign="sean-omalley", clip="C005", wait=0, interval=15, tiktok_url="",
+                    submit=False, dry_run=False, campaign_id=self.CID, login=False,
+                    login_timeout=5, headless=False, cr_profile="")
+        return Namespace(**{**base, **kw})
+
+    def test_dry_run_monta_posts_sem_chamar_submit(self):
+        with contextlib.redirect_stdout(io.StringIO()) as o, self.assertRaises(SystemExit) as cm:
+            PS.cmd_contentrewards(self.args(dry_run=True), self.c)   # tiktok pendente -> exit 1
+        saida = o.getvalue()
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("[DRY-RUN submit] POST https://contentrewards.com/api/submission/submissions", saida)
+        self.assertIn('"campaignId": "%s"' % self.CID, saida)
+        self.assertIn("shorts/fRUKgpnpzoU", saida)
+        dados = cm.exception.dados
+        self.assertEqual(dados["modo_submissao"], "dry-run")
+        self.assertEqual({s["plataforma"] for s in dados["submissoes"]}, {"youtube", "instagram", "facebook"})
+
+    def test_submit_ok_imprime_comprovante_e_grava_ledger(self):
+        chamadas = []
+
+        def fake_submit(cid, itens, **kw):
+            chamadas.append((cid, itens))
+            plano = [{"plataforma": p, "url": u, "acao": "submeter", "motivo": "", "corpo": {"campaignId": cid, "url": u}} for p, u in itens]
+            return {"plano": plano, "resultados": [
+                {"plataforma": p, "url": u, "acao": "submeter", "ok": True, "http": 201,
+                 "submission_id": f"sub-{p}", "erro": ""} for p, u in itens]}
+
+        PS.CR_SUBMIT = fake_submit
+        with contextlib.redirect_stdout(io.StringIO()) as o:
+            dados = PS.cmd_contentrewards(self.args(submit=True, tiktok_url="https://www.tiktok.com/@casts/video/123"), self.c)
+        self.assertEqual(chamadas[0][0], self.CID)
+        self.assertEqual({p for p, _u in chamadas[0][1]}, {"youtube", "instagram", "facebook", "tiktok"})
+        self.assertIn("submit OK youtube: id=sub-youtube", o.getvalue())
+        reg = json.loads(self.reg_p.read_text(encoding="utf-8"))
+        self.assertEqual({x["plataforma"] for x in reg["contentrewards_submissoes"]},
+                         {"youtube", "instagram", "facebook", "tiktok"})
+
+    def test_submit_ledger_pula_na_segunda_vez_dry_run(self):
+        reg = json.loads(self.reg_p.read_text(encoding="utf-8"))
+        reg["contentrewards_submissoes"] = [{"plataforma": "youtube", "url": f"https://www.youtube.com/shorts/{YT_ID}",
+                                             "ok": True, "submission_id": "sub-youtube", "http": 201}]
+        self.reg_p.write_text(json.dumps(reg), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as o, self.assertRaises(SystemExit) as cm:
+            PS.cmd_contentrewards(self.args(dry_run=True), self.c)
+        self.assertIn("PULAR ja_cadastrado youtube", o.getvalue())
+        corpo_yt = [s for s in cm.exception.dados["submissoes"] if s["plataforma"] == "youtube"][0]
+        self.assertEqual(corpo_yt["acao"], "pular")
+
+    def test_submit_login_expirado_exit1_nomeado(self):
+        from factories.campaign import crsubmit
+        def fake_login(cid, itens, **kw):
+            raise crsubmit.LoginNecessario("sessão não logada")
+        PS.CR_SUBMIT = fake_login
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            PS.cmd_contentrewards(self.args(submit=True), self.c)
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(cm.exception.dados["erro_submissao"], "login_necessario")
+
+    def test_login_ok_e_falha(self):
+        PS.CR_LOGIN = lambda cid, **kw: True
+        with contextlib.redirect_stdout(io.StringIO()):
+            dados = PS.cmd_contentrewards(self.args(login=True), self.c)
+        self.assertTrue(dados["login"])
+        PS.CR_LOGIN = lambda cid, **kw: False
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as cm:
+            PS.cmd_contentrewards(self.args(login=True), self.c)
+        self.assertFalse(cm.exception.dados["login"])
+
+
 class Helpers(unittest.TestCase):
     def test_deadline_30min_utc_e_local(self):
         d = PS._cr_deadline(DATA)

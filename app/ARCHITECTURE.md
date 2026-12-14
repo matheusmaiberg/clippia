@@ -313,10 +313,22 @@ cortar no tempo dele deixava a emenda em cima de fala (10 de 22 bordas dos C01/C
   `deadline_local` com offset; derivado deterministicamente do registro — não é gravado em arquivo
   novo). Exit ≠0 se restar pendente, com os links parciais em `dados` (`cli/output.py` preserva
   `dados` anexado ao `SystemExit`).
-- **Submissão:** não há API inventada — é no navegador logado do criador (campanha Double Coverage
-  x Sean O'Malley: `https://contentrewards.com/c/campaigns/4ea59b0e-dce1-4e30-bec6-f80164410c89`),
-  plataforma a plataforma, com confirmação por snapshot, **dentro do deadline**. Login expirado →
-  fallback: entregar ao usuário os links prontos + deadline exato para colar em <1 min.
+- **Submissão automática determinística (`--submit`, sem IA no loop):** após coletar, o mesmo comando
+  submete cada link publicado via `POST /api/submission/submissions` `{campaignId, url}` (payload
+  observado no bundle da própria página; a abertura do diálogo usa
+  `GET /api/submission/submissions/candidate-videos?campaignId=<uuid>`) executado **dentro da página
+  logada** por `factories/campaign/crsubmit.py`: Edge com perfil persistente dedicado
+  (`.clippia/edge-cr-profile`, CDP na porta de depuração local, WS mínimo stdlib) faz o fetch
+  same-origin com o cookie da sessão — nenhum cookie/token é lido, impresso ou gravado. Login é
+  único/manual pelo usuário (`--login` abre o perfil e espera entrar; sem sessão o `--submit` sai
+  ≠0 `login_necessario` sem tentar POST). Dedupe: `candidate-videos` (`state=submitted_here`
+  pula) + ledger `contentrewards_submissoes` no registro do clipe; duplicata residual recebe
+  rejeição do servidor. `--dry-run` imprime os POSTs montados sem enviar. Comprovantes em
+  `dados.submissoes` (id/erro por plataforma); falha numa plataforma não impede as outras.
+- **Fallback manual:** navegador logado do criador (campanha Double Coverage x Sean O'Malley:
+  `https://contentrewards.com/c/campaigns/4ea59b0e-dce1-4e30-bec6-f80164410c89`), plataforma a
+  plataforma, **dentro do deadline**. Login expirado → entregar ao usuário os links prontos +
+  deadline exato para colar em <1 min.
 - **Provado no C005 (sean-omalley, somente leitura):** YouTube `youtube.com/shorts/fRUKgpnpzoU`,
   Instagram `instagram.com/reel/Dg8C9I7ytra` (mesmo shortcode do `/p/` manual), Facebook
   `facebook.com/reel/1783176099447233`, TikTok pendente-ERROR com exit 1 e `dados` completo.
