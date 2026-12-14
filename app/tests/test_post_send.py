@@ -300,6 +300,7 @@ class TPostizV2(unittest.TestCase):
         self.assertIn("Games", out)
 
 
+@unittest.skipUnless(sys.platform == "win32", "shim .cmd só existe no Windows")
 class ComandoWindows(unittest.TestCase):
     def test_shim_cmd_vira_node_direto(self):
         import shutil

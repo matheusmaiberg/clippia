@@ -87,7 +87,10 @@ class AssetsMigrateTests(unittest.TestCase):
     """Testes para migração de assets (P4)."""
     
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        # .resolve(): no Windows do CI, mkdtemp() devolve o caminho curto 8.3
+        # (C:\...\RUNNER~1\...); o código de produção resolve, então o teste precisa
+        # partir da mesma forma longa.
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.campaign_root = self.tmp / "test-campaign"
         self.campaign_root.mkdir(parents=True)
         
@@ -762,7 +765,10 @@ class AssetsMigrateIntegrationTests(unittest.TestCase):
     """Testes de integração com estrutura real copiada."""
     
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        # .resolve(): no Windows do CI, mkdtemp() devolve o caminho curto 8.3
+        # (C:\...\RUNNER~1\...); o código de produção resolve, então o teste precisa
+        # partir da mesma forma longa.
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
     
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)

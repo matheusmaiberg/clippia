@@ -133,7 +133,9 @@ class PostPolicyTests(unittest.TestCase):
 class SourceTests(unittest.TestCase):
     def test_source_relativo_e_absoluto(self):
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+            # .resolve(): o Windows do CI cria tmp em caminho curto 8.3 (RUNNER~1);
+            # find_source devolve o caminho longo, então comparamos no mesmo formato.
+            root = Path(td).resolve()
             c = Campaign(root=root)
             rel = f"{c.bruto.name}/emiru_2944650569_20042-27560.mp4"
             self.assertEqual(edit_render.find_source(c, {"source": rel}), c.bruto / "emiru_2944650569_20042-27560.mp4")

@@ -195,8 +195,13 @@ class PromptNotaV2Tests(unittest.TestCase):
         self.assertIn("escala inteira", p.text.lower())
 
     def test_o_v1_continua_intacto(self):
+        import hashlib
         v1 = prompt_store.load("nota", 1)
-        self.assertEqual(v1.sha1, "147ffc5d557ef150fdd7f5febba5bf9c4ae44d3e")
+        # O hash cru depende das quebras de linha do checkout (CRLF no Windows, LF no
+        # CI), então normalizamos antes de comparar: o contrato é o TEXTO do v1.
+        norm = v1.text.replace("\r\n", "\n")
+        self.assertEqual(hashlib.sha1(norm.encode("utf-8")).hexdigest(),
+                         "bc162f6fc8238cc7690f6f53eb34ef36c71eb2da")
 
 
 if __name__ == "__main__":

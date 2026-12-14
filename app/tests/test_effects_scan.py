@@ -61,7 +61,9 @@ class TestScanSonsEmClipes(unittest.TestCase):
     """Varredura de sons nos clipes de uma campanha (fixture tmp)."""
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="scan_sons_"))
+        # .resolve(): caminho curto 8.3 no Windows do CI (RUNNER~1) x caminho longo
+        # devolvido pelo scan.
+        self.tmp = Path(tempfile.mkdtemp(prefix="scan_sons_")).resolve()
         self.campaign_root = self.tmp / "campanha"
         self.cortes = self.campaign_root / "cortes"
         self.cortes.mkdir(parents=True)

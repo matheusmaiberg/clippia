@@ -138,7 +138,7 @@ class RelativePathTests(unittest.TestCase):
         from factories.agents.swarm.make import resolve_path
         from core.cliplayout import clip_dir
         with tempfile.TemporaryDirectory() as td_a, tempfile.TemporaryDirectory() as td_b:
-            a = campanha(td_a)
+            a = campanha(Path(td_a).resolve())   # caminho longo (evita 8.3 no Windows do CI)
             clip_folder = clip_dir(a, "1 Teste")  # novo layout: 001 Teste
             alvo = clip_folder / S.naming.clipes["metadados"] / "clip-ai-draft.json"
             alvo.parent.mkdir(parents=True)
@@ -146,7 +146,7 @@ class RelativePathTests(unittest.TestCase):
             self.assertEqual(resolve_path(a, "cortes/001 Teste/" + S.naming.clipes["metadados"] + "/clip-ai-draft.json"), alvo)
             self.assertEqual(resolve_path(a, str(alvo)), alvo)
             # campanha mudou de lugar: o absoluto antigo não existe, mas o sufixo a partir de cortes/ sim
-            b = campanha(td_b)
+            b = campanha(Path(td_b).resolve())
             shutil.move(str(a.cortes), str(b.cortes))
             b_clip_folder = clip_dir(b, "1 Teste")
             achado = resolve_path(b, str(alvo))
