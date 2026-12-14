@@ -18,7 +18,7 @@ COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind
                     "transcribe", "track", "validate", "recipe", "cutout", "words", "signals", "download-episode", "download-asset",
                     "llm-models-refresh", "llm-ping", "prompts-check", "llm-budget", "llm-task-smoke",
                     "doctor", "status", "runs", "clip-audit", "faces", "post-seo", "clip-rename", "cortes-migrate",
-                    "campaign-init", "campaign-tracking", "post-send", "postiz-accounts", "swarm",
+                    "campaign-init", "campaign-tracking", "post-send", "postiz-accounts", "contentrewards-links", "contentrewards", "swarm",
                     "list", "show", "validate-effect", "index", "explain-order", "eval-effect", "scan-sounds",
                     "clip-review",
                     # F9: camada de intencao e gatilhos por campanha

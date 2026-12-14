@@ -293,6 +293,34 @@ cortar no tempo dele deixava a emenda em cima de fala (10 de 22 bordas dos C01/C
 - **Nota (regra 12, campanha Briggs):** o que a campanha não quer é ANÚNCIO do patrocinador no Short (trechos/cartelas), não a camiseta; as caixas de logo do Briggs foram removidas do `cameras.json`. A receita `split` recorta o vídeo acima desse
   logo (janela da fonte y 0–800). Conferir sempre os frames antes de postar.
 
+## Content Rewards: cadastro do clipe em até 30 min após o envio (obrigatório)
+
+- **Regra do usuário:** sempre 30 minutos após o envio/postagem, o clipe precisa estar cadastrado no
+  Content Rewards. `clippia post-send --confirm` (grava `.clippia/postiz/C##.json` com `integracao`,
+  `plataforma`, `data`, `resposta[].postId`) é seguido **obrigatoriamente** pelo coletor de links e
+  pela submissão; detalhe operacional na skill `clippia`, seção "Content Rewards".
+- **Coletor determinístico `clippia contentrewards-links --campaign <c> --clip C## [--wait <s>] [--interval <s>]` (alias `contentrewards`)
+  [--tiktok-url <url>]`** (`factories/campaign/postsend.py`, somente leitura): polling curto (padrão
+  `--wait 180`, `--interval 15`; nunca infinito) sobre `postiz posts:list` casado pelo `postId` do
+  registro, com fallback `posts:missing` quando publicado sem URL. Fontes do link por plataforma:
+  YouTube = canônica `youtube.com/shorts/<releaseId>` (`releaseURL` cru preservado em `release_url`);
+  Instagram/Facebook/TikTok/X = `releaseURL` do Postiz quando presente (Instagram: o `releaseId` é id
+  numérico de mídia, **não** shortcode — sem `releaseURL` vira "link pendente de resolução", nunca URL
+  chutada; TikTok/X idem sem username). `state=ERROR` é terminal e não queima o `--wait`
+  (TikTok hoje: `ERROR App not approved for public posting` → pendente, resolvido com `--tiktok-url`
+  do post manual no TikTok Studio). Saída em `dados` (`contentrewards/1`): `links`, `pendentes` com
+  motivo, `published_at` por plataforma e o **deadline = `posts[].data` + 30 min** (`deadline_utc` +
+  `deadline_local` com offset; derivado deterministicamente do registro — não é gravado em arquivo
+  novo). Exit ≠0 se restar pendente, com os links parciais em `dados` (`cli/output.py` preserva
+  `dados` anexado ao `SystemExit`).
+- **Submissão:** não há API inventada — é no navegador logado do criador (campanha Double Coverage
+  x Sean O'Malley: `https://contentrewards.com/c/campaigns/4ea59b0e-dce1-4e30-bec6-f80164410c89`),
+  plataforma a plataforma, com confirmação por snapshot, **dentro do deadline**. Login expirado →
+  fallback: entregar ao usuário os links prontos + deadline exato para colar em <1 min.
+- **Provado no C005 (sean-omalley, somente leitura):** YouTube `youtube.com/shorts/fRUKgpnpzoU`,
+  Instagram `instagram.com/reel/Dg8C9I7ytra` (mesmo shortcode do `/p/` manual), Facebook
+  `facebook.com/reel/1783176099447233`, TikTok pendente-ERROR com exit 1 e `dados` completo.
+
 ## Fluxo de edição assistida: scorecard, cartões e guardas (elicitação de 2026-11-30)
 Origem: os vídeos de @matheusgobb1 em `content/referencias/` + `docs/planejamento/00_contexto/elicitacao-fluxo-video.md` (plano 80/20). Implementado e provado no C14.
 - **`clip-score`** (`factories/edit/scorecard.py`, `app/run.py clip-score --clip C## [--recipe split-video-a] [--all]`): mede o clipe PRONTO e grava `_fontes/<receita>.score.json` (`clipscore/1`).

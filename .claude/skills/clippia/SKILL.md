@@ -50,13 +50,23 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 | Baixar o episódio | `clippia download-episode --campaign <c> --url <link>` → `bruto/` (só por pedido explícito do usuário) |
 | Referências de estilo | `clippia ref-add <url> --slug x` · `ref-analyze x` · `ref-style` |
 | IA (NVIDIA direto, qualquer modelo) | `clippia llm-ping` · `clippia llm-models-refresh` · `clippia swarm run --campaign <c> [--episode <id> ou all]` · `clippia swarm metrics` (gera `documentos/moments.md`, só nota, sem portão) |
-| Produção em massa / post | `clippia swarm make --campaign <c> --ids m001,m002 [--render] [--no-camera]` (receita `simple-plus` + `broll.md`; `--no-camera` grava a decisão no spec e libera render sem refs de câmera; falha em qualquer id = exit≠0, estado gravado antes do spec reutiliza o mesmo id) · `clippia swarm post --campaign <c> --clip C##` |
+| Produção em massa / post | `clippia swarm make --campaign <c> --ids m001,m002 [--render] [--no-camera]` (receita `simple-plus` + `broll.md`; `--no-camera` grava a decisão no spec e libera render sem refs de câmera; falha em qualquer id = exit≠0, estado gravado antes do spec reutiliza o mesmo id) · `clippia swarm post --campaign <c> --clip C##` · **pós-envio obrigatório:** `clippia --json contentrewards-links --campaign <c> --clip C##` (links públicos; ver seção abaixo; `contentrewards` é alias) |
 
 Campanha `fortnite-creative`: use `--recipe gaming/split-uefn` (webcam em cima, gameplay embaixo, título via HyperFrames,
 sem logo). `--hook "LINHA 1|LINHA 2"` em inglês com EXTRAEMILY/EMIRU e ≤24 caracteres por linha. Legenda desligada por
 padrão; para ligar, coloque `"overrides": {"captions": {"enabled": true}}` no `clip.json`. As lives ficam em `bruto/` e são
 declaradas em `documentos/fontes.yaml` (`raw.mp4` = download da live, `edited.mp4` = exportado). Com 2+ lives, `--episode`
 é obrigatório; os tempos dos momentos são relativos ao arquivo escolhido (offset em `fontes.yaml`).
+
+## Content Rewards — passo obrigatório pós-envio (regra dos 30 min)
+
+Regra do usuário: **sempre 30 minutos após o envio/postagem, o clipe precisa estar cadastrado no Content Rewards**. Todo `clippia post-send --confirm` termina assim, sem pular etapa:
+
+1. `clippia --json contentrewards-links --campaign <c> --clip C##` (somente leitura; `--wait 180` padrão, `--wait 0` = uma consulta; alias `contentrewards`). Ele lê `.clippia/postiz/C##.json`, consulta o `posts:list` do Postiz e devolve em `dados`: `links` prontos por plataforma, `estado`/`published_at` por plataforma, `deadline` (= `deadline_utc`; envio gravado no registro + 30 min, com `deadline_local`) e `pendentes` com motivo. **Exit ≠0 = restou pendente** (links parciais vêm em `dados.links` mesmo assim).
+2. O agente submete **cada link, plataforma a plataforma, dentro do `deadline_local`**, na campanha do Content Rewards pelo **navegador logado do criador** (Double Coverage/Sean O'Malley: `https://contentrewards.com/c/campaigns/4ea59b0e-dce1-4e30-bec6-f80164410c89`), confirmando cada cadastro por snapshot. Login (e-mail+código ou Google) é do usuário: código/2FA = handoff, nunca inventar chamada de API ao contentrewards.com.
+3. **TikTok:** enquanto o app do Postiz não for aprovado (`ERROR App not approved for public posting`), o TikTok é manual via TikTok Studio; com o link em mãos, feche a pendência rodando o coletor com `--tiktok-url <url>`.
+4. **Fallback (login expirado):** entregue ao usuário os `dados.links` prontos + o `deadline_local` exato, para colar em <1 min, e reporte isso como pendente — nunca diga que cadastrou sem comprovante.
+5. Reporte ao fim: links cadastrados por plataforma + comprovante (snapshot) ou o fallback acionado.
 
 Para qualquer flag que não souber, `clippia <comando> --help` — não abra o `.py` para adivinhar.
 

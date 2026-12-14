@@ -160,6 +160,7 @@ def executar(cmd: str, fn: Callable[[Any], Any], args: Any) -> None:
         except SystemExit as e:
             codigo = e.code if isinstance(e.code, int) else (0 if e.code in (None, 0, "") else 1)
             status = "ok" if codigo == 0 else "erro"
+            dados = getattr(e, "dados", None) if isinstance(getattr(e, "dados", None), dict) else dados
             # SystemExit("motivo") não passa por print: preserva o diagnóstico no JSON/log.
             if codigo and not isinstance(e.code, int) and str(e) and str(e) not in cap.getvalue():
                 print(str(e))
