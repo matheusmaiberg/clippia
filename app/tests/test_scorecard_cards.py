@@ -116,7 +116,7 @@ class CardsContract(unittest.TestCase):
         self.assertEqual(plan.audio_label, "[aln]")
 
     def test_loudnorm_in_all_recipes(self):
-        for name in ("standard", "split", "split-video", "split-cards"):
+        for name in ("standard", "split", "split-video", "split-cards", "dark-motivation"):
             self.assertEqual(R.load(f"podcasts/{name}")["audio"]["loudnorm"]["I"], -14)
 
 
