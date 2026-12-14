@@ -77,6 +77,12 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     cv = ctx.canvas
     W = cv["w"]
     H = cv["h"]
+    # Janela-alvo opcional (moldura 4:5 do host): o broll é recortado para target_w x target_h
+    # e pousa em (x0, y0) no canvas, em vez de encher a tela. Sem os params, tela cheia (default).
+    TW = int(params.get("target_w") or W)
+    TH = int(params.get("target_h") or H)
+    X0 = int(params.get("x0") or 0)
+    Y0 = int(params.get("y0") or 0)
     fps = cv["fps"]   # ja convertido pelo graph.py (pre/speed), sem speed aqui (GG5)
 
     # Cadeia de vídeo do B-roll (sem label de entrada; o graph.py adiciona [{i}:v])
@@ -88,8 +94,8 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
 
     chain = (
         f"trim=duration={dur_f},"
-        f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,"
-        f"crop={W}:{H},setsar=1,"
+        f"scale={TW}:{TH}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={TW}:{TH},setsar=1,"
         f"fps={fps_f},"
         f"setpts={'(PTS-STARTPTS)/%g' % speed if speed != 1 else 'PTS-STARTPTS'}+{start_f}/TB"
     )
@@ -100,9 +106,9 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
         settle_s_f = _fmt(ctx, "settle_s", settle_s)
         settle_diff_f = _fmt(ctx, "settle_scale", settle_minus_1)
         chain += (
-            f",scale=w='trunc({W}*(1+{settle_diff_f}"
+            f",scale=w='trunc({TW}*(1+{settle_diff_f}"
             f"*pow(1-clip((t-{start_f})/{settle_s_f},0,1),3))/2)*2'"
-            f":h=-2:eval=frame:flags=bicubic,crop={W}:{H}"
+            f":h=-2:eval=frame:flags=bicubic,crop={TW}:{TH}"
         )
 
     # Desfoque horizontal so durante o deslize + fade-in de alfa
@@ -122,11 +128,11 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     # Filtro de overlay (sem prefixo de entrada; o graph.py adiciona [last][brN])
     if in_s > 0:
         in_s_f = _fmt(ctx, "in_s", in_s)
-        x = f"W*pow(1-clip((t-{start_f})/{in_s_f},0,1),{in_curve})"
+        x = f"{X0}+(W-{X0})*pow(1-clip((t-{start_f})/{in_s_f},0,1),{in_curve})" if X0 else f"W*pow(1-clip((t-{start_f})/{in_s_f},0,1),{in_curve})"
     else:
-        x = "0"
+        x = f"{X0}" if X0 else "0"
     overlay = (
-        f"overlay=x='{x}':y=0:"
+        f"overlay=x='{x}':y={Y0}:"
         f"enable='between(t,{start_f},{end_f})':"
         f"eof_action=pass:format=auto"
     )
