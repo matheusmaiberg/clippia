@@ -63,6 +63,7 @@ class PathsCfg:
     # Prateleira do scraper (F10): opcional como biblioteca — ausente = default
     # data/campaigns resolvido em core.paths.prateleira_root().
     prateleira: Path | None = None
+    cache_render_dias: int = 14
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,7 @@ def load() -> Settings:
         internas=_mapa(paths, "internas", ("runs", "avaliacao", "cameras", "identidade", "cache")),
         biblioteca=_absoluto(bib) if bib else None,
         prateleira=_absoluto(pra) if pra else None,
+        cache_render_dias=_cache_render_dias(paths),
     )
     n = NamingCfg(
         fontes=_mapa(naming, "fontes", ("download", "exportado")),
@@ -116,6 +118,21 @@ def load() -> Settings:
     )
     c = CampaignsCfg(aliases=_mapa(campaigns, "aliases", ()), domains=_domains_campanhas(campaigns))
     return Settings(paths=p, naming=n, campaigns=c)
+
+
+def _cache_render_dias(paths: dict[str, Any]) -> int:
+    """TTL (dias) do cache efêmero de render; `retencao:` ausente = default do código (14)."""
+    ret = paths.get("retencao")
+    if ret is None:
+        return 14
+    if not isinstance(ret, dict):
+        raise SystemExit("settings: retencao deve ser mapa")
+    if "cache_render_dias" not in ret:
+        return 14
+    valor = ret["cache_render_dias"]
+    if isinstance(valor, bool) or not isinstance(valor, int) or valor < 0:
+        raise SystemExit("settings: retencao.cache_render_dias deve ser inteiro >= 0")
+    return valor
 
 
 def _domains_campanhas(campaigns: dict[str, Any]) -> dict[str, str]:

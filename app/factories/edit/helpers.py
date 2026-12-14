@@ -70,10 +70,12 @@ def _ids_referentes(refs: list[str], registro: dict[str, dict], policy=None) -> 
     return sorted(out) or None
 
 
-def _persistir_spec(c: Campaign, spec: dict, out_dir: Path, version: str = "") -> Path:
+def _persistir_spec(c: Campaign, spec: dict, out_dir: Path, version: str = "", recipe_name: str = "", recipe_version: object = "") -> Path:
     """Grava o spec em `_fontes/<v>/clip.json` (atômico .tmp+rename via write_json) ANTES do
     pré-voo — inclusive com `--preflight-only`, que continua sem renderizar. Versão -a/-b...:
-    nunca sobrescreve spec de versão já ENTREGUE (mp4 `*-<v>.mp4` na raiz do clipe)."""
+    nunca sobrescreve spec de versão já ENTREGUE (mp4 `*-<v>.mp4` na raiz do clipe nem pasta
+    `_fontes/<v>/` existente). Guarda de identidade (B-lite): spec idêntico a versão existente
+    (mesmo content_hash) NÃO ganha letra nova — para nomeando a versão já feita e o mp4 dela."""
     from core.cliplayout import version_dir, next_version, layout_of
     novo = layout_of(out_dir) == "novo"
     v = str(version or "")
@@ -81,7 +83,7 @@ def _persistir_spec(c: Campaign, spec: dict, out_dir: Path, version: str = "") -
         if not v:
             v = next_version(out_dir, "clip")
         def entregue(vv: str) -> bool:
-            return any(out_dir.glob(f"*-{vv}.mp4"))
+            return any(out_dir.glob(f"*-{vv}.mp4")) or version_dir(out_dir, vv).exists()
         letras = "abcdefghijklmnopqrstuvwxyz"
         guard = 0
         while entregue(v) and guard < 30:
@@ -94,6 +96,20 @@ def _persistir_spec(c: Campaign, spec: dict, out_dir: Path, version: str = "") -
             else:
                 v = f"v{guard + 2}"
             guard += 1
+        # Guarda de identidade (B-lite): não aloca letra nova para conteúdo já feito.
+        # Nota honesta: aqui o spec ainda é o da montagem; o render re-checa com o spec
+        # efetivo (pós-congelamentos) antes de encodar — as duas guardas são complementares.
+        from core.cliplayout import asset_digests, content_hash, find_identical_version
+        from factories.edit import render as _RDg
+        def _resolve(ref: str):
+            return _RDg.resolve_broll_file(ref, c, _RDg.output_root(out_dir), spec.get("episode", ""))
+        novo_hash = content_hash(spec, recipe_name or str(spec.get("recipe") or ""), recipe_version,
+                                 asset_digests(spec, _resolve))
+        hit = find_identical_version(out_dir, novo_hash, _resolve)
+        if hit:
+            hv, hmp4 = hit
+            raise SystemExit(f"versão idêntica já existe: {out_dir.name} {hv} ({hmp4}) — mesmo spec+receita+assets "
+                             f"(content_hash). Reaproveite essa versão; nenhuma letra nova foi criada.")
         destino = version_dir(out_dir, v) / "clip.json"
     else:
         destino = out_dir / settings().naming.clipes["metadados"]
@@ -119,7 +135,7 @@ def _pronoun_referents(entries: list[dict], registro: dict[str, dict], policy=No
     return out
 
 
-def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir: Path, a, *, policy=None, broll_md: Path | None = None) -> None:
+def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir: Path, a, *, policy=None, broll_md: Path | None = None, spec_dir: Path | None = None) -> None:
     """Pré-voo: roteiro como espectador frio + achados determinísticos. ERRO bloqueia, a menos que --ignore-preflight.
     `broll_md`: plano de B-roll da versão (`_fontes/<v>/broll.md`), lido em memória quando o clip.json não traz `broll`."""
     # `spec` = clip.json; `spec_b` (com o plano de B-roll, só em memória) alimenta conflitos e B-roll
@@ -261,12 +277,20 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         if f0 is not None and f1 is not None:
             silences.append({**g, "final_s": [round(f0, 3), round(f1, 3)]})
     meta = settings().naming.clipes["metadados"]
-    write_text(out_dir / meta / "preflight.md", preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs, regras=policy.regras_text,
+    # Durável por versão: `_fontes/<v>/preflight.md` (ao lado do clip.json persistido);
+    # sem spec_dir (fluxos antigos) ou layout legado, fica o flat legado em `_fontes/`.
+    from core.cliplayout import layout_of as _layout_of
+    if spec_dir is not None and _layout_of(out_dir) == "novo":
+        pf_path = Path(spec_dir) / "preflight.md"
+    else:
+        pf_path = out_dir / meta / "preflight.md"
+    pf_path.parent.mkdir(parents=True, exist_ok=True)
+    write_text(pf_path, preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs, regras=policy.regras_text,
                                                                           nao_verificado=None if cams.exists() else preflight.NAO_VERIFICADO_SEM_CAMERAS,
                                                                           silences=silences))
     for f in fs:
         print(f"  pré-voo {f['nivel']} [{f['codigo']}] {f['t']:.1f}s: {f['msg']}")
-    print(f"  roteiro e perguntas para a revisão: {out_dir / meta / 'preflight.md'}")
+    print(f"  roteiro e perguntas para a revisão: {pf_path}")
     erros = [f for f in fs if f["nivel"] == "ERRO"]
     if getattr(a, "preflight_only", False):
         if erros and getattr(a, "strict", False):
@@ -292,6 +316,16 @@ def achar_recipe(fonts: Path, rn: str) -> Path:
     return next((x for x in cands if x.exists()), cands[0])
 
 
+def _ephem_json(c: Campaign, clip_dir: Path, ver: str, name: str, fonts: Path) -> Path:
+    """Intermediário efêmero da versão (cache de render) com fallback para o flat legado em `_fontes/`."""
+    from core.cliplayout import layout_of as _lo_e, render_cache_dir as _rcd_e
+    if ver and _lo_e(clip_dir) == "novo":
+        cand = _rcd_e(c.root, clip_dir, ver) / name
+        if cand.exists():
+            return cand
+    return fonts / name
+
+
 def _score_clip(c: Campaign, clip_dir: Path, rn: str, metas: dict) -> dict:
     """Mede um clipe pronto (rn = nome do arquivo sem .mp4, ex.: split-video-a) e grava <metadados>/<rn>.score.json."""
     from factories.edit import people, render as RD, resolve as RS, scorecard
@@ -308,15 +342,16 @@ def _score_clip(c: Campaign, clip_dir: Path, rn: str, metas: dict) -> dict:
     extra: list[tuple[float, str]] = []
     if ctype == "split-video":
         extra += [(v["start"], "video") for v in RD.resolve_video_clips(spec, recipe, words, tl, c)[0]]
-    elif (fonts / f"{rn}.motion.json").exists():                      # nível avançado: ritmo visual vem do plano de movimento
-        mo = read_json(fonts / f"{rn}.motion.json")
+    elif _ephem_json(c, clip_dir, ver, f"{rn}.motion.json", fonts).exists():  # nível avançado: ritmo visual do plano (efêmero novo ou flat legado)
+        mo = read_json(_ephem_json(c, clip_dir, ver, f"{rn}.motion.json", fonts))
         extra += [(i["t_in"], "elemento") for i in mo["items"] if i["el"] != "mesa_papel"] + [(m["t"], "cena") for m in mo.get("moves", [])]
     elif RD.cards_cfg(recipe)[0] and spec.get("split_cards"):
         extra += [(x["start"], "cartao") for x in RD.resolve_cards(spec, recipe, words, tl)[0]]
     elif ctype == "split":
         extra += [(x["start"], "foto") for x in RD.resolve_photos(spec, recipe, words, tl, c)[0]]
-    if (fonts / f"{rn}.interludes.json").exists():                    # interlúdios de motion contam como evento visual (entrada de cada janela)
-        extra += [(w["t0"], "interludio") for w in read_json(fonts / f"{rn}.interludes.json").get("janelas", [])]
+    _int_p = _ephem_json(c, clip_dir, ver, f"{rn}.interludes.json", fonts)
+    if _int_p.exists():                    # interlúdios de motion contam como evento visual (entrada de cada janela); efêmero novo ou flat legado
+        extra += [(w["t0"], "interludio") for w in read_json(_int_p).get("janelas", [])]
     if recipe.get("broll", {}).get("enabled"):                         # B-roll é evento visual; o plano mora em `_fontes/<v>/broll.md` (clip.json não traz `broll`)
         md = fonts / ver / "broll.md" if ver else None
         brs = RD.resolve_extras(spec, recipe, tl, c, clip_dir, md if md is not None and md.is_file() else None)[0]
@@ -335,5 +370,13 @@ def _score_clip(c: Campaign, clip_dir: Path, rn: str, metas: dict) -> dict:
     m["visual_events"] = ev
     res = {"schema": "clipscore/1", "clip": clip_dir.name, "receita": rn, "mp4_bytes": mp4.stat().st_size, **m,
            "metas_sha1": sha1_file(Path(metas["_path"])), "resultado": scorecard.grade(m, metas["metas"])}
-    write_json(fonts / f"{rn}.score.json", res, indent=1)
+    # Efêmero de trabalho: `score.json` mora no cache de render da versão (com TTL);
+    # leitores aceitam o flat legado em `_fontes/` como fallback. Sem versão no stem, legado flat.
+    from core.cliplayout import layout_of as _lo_score, render_cache_dir as _rcd_score
+    if ver and _lo_score(clip_dir) == "novo":
+        score_path = _rcd_score(c.root, clip_dir, ver) / f"{rn}.score.json"
+    else:
+        score_path = fonts / f"{rn}.score.json"
+    write_json(score_path, res, indent=1)
+    res["_score_path"] = str(score_path)
     return res
