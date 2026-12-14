@@ -7,7 +7,7 @@
 ## Digests (arquivos > 40 KB — nunca ler inteiros)
 | Original | Leia antes |
 |---|---|
-| `app/ARCHITECTURE.md` (9,5 KB, **legado em uso** — só ponteiros; corpos em `arquitetura/` 22 docs) | `arquitetura/README.md` (seção → doc NN) + `00_contexto/mapa-arquitetura.md` (seção → lar novo) + `00_contexto/architecture.indice.md` (seção → linhas do ponteiro) |
+| `docs/planejamento/_legacy/ARCHITECTURE.md` (9,5 KB, **legado** — só ponteiros, movido na F7) | `arquitetura/README.md` (seção → doc NN) + `00_contexto/mapa-arquitetura.md` (seção → lar novo) + `00_contexto/architecture.indice.md` (seção → linhas do ponteiro) |
 | `06_swarm/plano-openrouter-multifase.md` (96 KB) | `06_swarm/plano-openrouter-multifase.resumo.md` |
 | `07_avancado/plano-avancado-clipe.md` (71 KB) | `07_avancado/plano-avancado-clipe.resumo.md` |
 | `04_edicao/processo-replicavel-A.md` / `-B.md` (46/41 KB) | `04_edicao/processo-replicavel-A.resumo.md` / `-B.resumo.md` |

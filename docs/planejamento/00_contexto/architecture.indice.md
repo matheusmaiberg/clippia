@@ -1,4 +1,4 @@
-# Índice de `app/ARCHITECTURE.md` (9,5 KB, 107 linhas, ~2k tokens) — LEGADO EM USO
+# Índice de `docs/planejamento/_legacy/ARCHITECTURE.md` (9,5 KB, 107 linhas, ~2k tokens) — LEGADO (move físico da F7)
 
 Não leia o original inteiro. Ache a seção aqui: o corpo mora em `../arquitetura/NN-*.md` (mapa em `mapa-arquitetura.md`); o monolito guarda título + ponteiro de 1 linha.
 Linhas regeneradas em 2026-12-14 (Trilha B F7 completa: todas as seções restantes foram movidas para `../arquitetura/NN-*.md` e o monolito ficou só com título/banner + ponteiros com o mesmo título; mapa em `mapa-arquitetura.md`). Checagem: `python -I docs/planejamento/_tools/indice_check.py` (falha se as faixas não batem com os cabeçalhos e imprime as faixas atuais). Editou o original → rode o check no mesmo passo. Número de linha do original só existe aqui; os outros docs citam a seção pelo nome.

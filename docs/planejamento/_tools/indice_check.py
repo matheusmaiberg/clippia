@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Confere se `00_contexto/architecture.indice.md` bate com os cabeçalhos de `app/ARCHITECTURE.md`.
+"""Confere se `00_contexto/architecture.indice.md` bate com os cabeçalhos de `docs/planejamento/_legacy/ARCHITECTURE.md`.
 
 Uso (da raiz do repo): python -I docs/planejamento/_tools/indice_check.py
 Sai 0 se tudo bate; 1 com a lista de problemas + os cabeçalhos atuais (linha, KB) para regenerar o índice.
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-ARCH = REPO / "app" / "ARCHITECTURE.md"
+ARCH = REPO / "docs" / "planejamento" / "_legacy" / "ARCHITECTURE.md"
 INDICE = REPO / "docs" / "planejamento" / "00_contexto" / "architecture.indice.md"
 
 ROW_RE = re.compile(r"^\|\s*(\d+)-(\d+)\s*\|")
@@ -68,7 +68,7 @@ def main() -> int:
                     errs.append(f"'Leitura por tarefa' cita {a}-{b}, fora dos limites das faixas")
 
     if not errs:
-        print(f"OK: {len(rows)} faixas batem com {total} linhas de app/ARCHITECTURE.md")
+        print(f"OK: {len(rows)} faixas batem com {total} linhas de docs/planejamento/_legacy/ARCHITECTURE.md")
         return 0
     print("FALHA: architecture.indice.md desatualizado", file=sys.stderr)
     for e in errs:

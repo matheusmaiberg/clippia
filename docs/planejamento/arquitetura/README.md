@@ -1,6 +1,6 @@
 # Arquitetura — documentos por tema (destino do monolito)
 
-Lar canônico da arquitetura do `app/`, um documento por tema (~22). Cada documento nasce aqui; a seção correspondente em `app/ARCHITECTURE.md` (legado em uso) vira ponteiro com o mesmo título. Mapa de migração e status: [`../00_contexto/mapa-arquitetura.md`](../00_contexto/mapa-arquitetura.md) · índice de linhas do monolito: [`../00_contexto/architecture.indice.md`](../00_contexto/architecture.indice.md) · PRD da Trilha B: [`../../prds/scraper-campanhas/prd.md`](../../prds/scraper-campanhas/prd.md) §7.11.
+Lar canônico da arquitetura do `app/`, um documento por tema (~22). Cada documento nasce aqui; a seção correspondente no monolito legado (`docs/planejamento/_legacy/ARCHITECTURE.md`, movido na F7) é ponteiro com o mesmo título. Mapa de migração e status: [`../00_contexto/mapa-arquitetura.md`](../00_contexto/mapa-arquitetura.md) · índice de linhas do monolito: [`../00_contexto/architecture.indice.md`](../00_contexto/architecture.indice.md) · PRD da Trilha B: [`../../prds/scraper-campanhas/prd.md`](../../prds/scraper-campanhas/prd.md) §7.11.
 
 | # | Documento | Conteúdo (seções do índice atual) | Status |
 |---|---|---|---|
