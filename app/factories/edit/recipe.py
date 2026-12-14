@@ -5,6 +5,7 @@ import copy
 from pathlib import Path
 from typing import Any
 
+from core import yamlstrict as YS
 from core.atomicio import read_json
 from core.paths import ASSETS_ROOT, Campaign
 
@@ -38,11 +39,36 @@ def apply_presets(recipe: dict) -> dict:
     return recipe
 
 
+# Chaves de overrides que são do SPEC, não da receita (não entram na receita resolvida).
+SPEC_ONLY_OVERRIDES = {"tracking_sem_rosto_ok"}
+
+
+def _strict_validate(data: dict, path: Path, partial: bool) -> None:
+    from factories.edit import validar as V
+    erros = [f for f in V.validate_recipe_strict(data, partial=partial) if f["nivel"] == "ERRO"]
+    if erros:
+        raise SystemExit(f"{path}: " + "; ".join(f["msg"] for f in erros))
+
+
+def recipe_file(name: str) -> Path:
+    """`recipe.yaml` (preferencial) ou `recipe.json` legado da receita `name`."""
+    for fname in ("recipe.yaml", "recipe.json"):
+        p = RECIPES_ROOT / name / fname
+        if p.exists():
+            return p
+    raise SystemExit(f"receita '{name}' não encontrada em {RECIPES_ROOT}")
+
+
 def _read(name: str) -> dict:
-    path = RECIPES_ROOT / name / "recipe.json"
-    if not path.exists():
-        raise SystemExit(f"receita '{name}' não encontrada em {RECIPES_ROOT}")
-    return read_json(path)
+    path = recipe_file(name)
+    try:
+        data = YS.load_file(path)
+    except YS.StrictYamlError as e:
+        raise SystemExit(str(e)) from e
+    if not isinstance(data, dict):
+        raise SystemExit(f"{path}: $: receita precisa ser um objeto, veio {type(data).__name__}")
+    _strict_validate(data, path, partial="extends" in data)
+    return data
 
 
 def _drop(d: dict, dotted: str) -> None:
@@ -74,7 +100,14 @@ def load(name: str, overrides: dict[str, Any] | None = None) -> dict:
             _drop(base, k)
         r = deep_merge(base, r)
     r["name"] = name
-    r = apply_presets(deep_merge(r, overrides or {}))
+    ov = {k: v for k, v in (overrides or {}).items() if k not in SPEC_ONLY_OVERRIDES}
+    if ov:
+        from factories.edit import validar as V
+        erros = [f for f in V.validate_recipe_strict(ov, partial=True, path="$.overrides") if f["nivel"] == "ERRO"]
+        if erros:
+            raise SystemExit(f"receita '{name}': overrides inválidos: " + "; ".join(f["msg"] for f in erros))
+    r = apply_presets(deep_merge(r, ov))
+    _strict_validate(r, RECIPES_ROOT / name, partial=False)
 
     # --- D14: overlay duplo = ERRO imediato no recipe.load (sem junção) ---
     overlay = r.get("overlay") or {}

@@ -39,6 +39,22 @@ def validate_recipe(recipe: dict, overrides: dict | None = None) -> list[dict]:
     return out
 
 
+def validate_recipe_strict(recipe: dict, partial: bool = False, path: str = "$") -> list[dict]:
+    """Validação estrita da carga (PRD receitas-yaml-camadas §7.2.4): campo desconhecido é ERRO.
+    `partial=True` (variante/overrides): sem exigir obrigatórios, mas desconhecido/tipo errado seguem ERRO."""
+    schema = _without_required(_schema("recipe-1")) if partial else _schema("recipe-1")
+    return JL.validate(recipe, schema, path=path, unknown_level="ERRO")
+
+
+def validate_clip_strict(spec: dict) -> list[dict]:
+    """Clip/1 estrito para a montagem de spec novo: desconhecido = ERRO (mesma régua da receita)."""
+    out = JL.validate(spec, _schema("clip-1"), path="$", unknown_level="ERRO")
+    if isinstance(spec.get("overrides"), dict):
+        ov = {k: v for k, v in spec["overrides"].items() if k != "tracking_sem_rosto_ok"}
+        out += JL.validate(ov, _without_required(_schema("recipe-1")), path="$.overrides", unknown_level="ERRO")
+    return out
+
+
 def validate_clip(spec: dict) -> list[dict]:
     out = JL.validate(spec, _schema("clip-1"), path="$")
     if isinstance(spec.get("overrides"), dict):

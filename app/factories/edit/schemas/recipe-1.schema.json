@@ -10,6 +10,17 @@
   "name": {
    "type": "string"
   },
+  "extends": {
+   "type": "string",
+   "description": "variante: receita-raiz da qual herda (só podcasts/<raiz>/<variante>); resolvido some do resultado"
+  },
+  "remove": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "chaves (com ponto) removidas da mãe antes do merge; resolvido some do resultado"
+  },
   "campanha": {
    "type": "string",
    "description": "Apelido de settings/campaigns.yaml. Ausente = receita genérica, sem dado de campanha."
@@ -902,6 +913,34 @@
   "steps": {
    "deprecated": true,
    "description": "sem leitor no código"
+  },
+  "layers": {
+   "type": "array",
+   "description": "Pilha visual declarada (F1 do PRD receitas-yaml-camadas): ids em ordem layout<broll<grade<overlays<texto<marca (+audio/encode fora da pilha visual). Sem a chave, vale a pilha default atual (compat).",
+   "items": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "enum": [
+       "layout",
+       "broll",
+       "grade",
+       "overlays",
+       "texto",
+       "marca",
+       "audio",
+       "encode"
+      ]
+     },
+     "params": {
+      "type": "object"
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "additionalProperties": false
+   }
   }
  },
  "required": [
