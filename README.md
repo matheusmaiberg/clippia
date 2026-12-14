@@ -1,49 +1,92 @@
-# Clippia — Open Source CLI clipping tool
+# Clippia
 
 [![CI](https://github.com/matheusmaiberg/clippia/actions/workflows/ci.yml/badge.svg)](https://github.com/matheusmaiberg/clippia/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](#requirements)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-A command-line tool that **finds moments, transcribes and assembles vertical clips** (YouTube Shorts / Reels / TikTok) from podcasts and interviews. It runs on CPU — no GPU — with FFmpeg + Whisper, plus an optional LLM-agent pipeline.
+**Turn podcasts and interviews into publish-ready vertical clips — on CPU, offline, and reproducibly.**
 
-> Português? Veja o [`README.pt-BR.md`](README.pt-BR.md). Internal code comments and the deep architecture notes stay in Brazilian Portuguese by design; everything aimed at outside contributors is in English.
+Clippia is a command-line tool that finds moments in long-form audio/video, transcribes them,
+and assembles vertical clips (YouTube Shorts / Reels / TikTok) from declarative recipes.
+It runs on CPU — no GPU and no cloud account — using FFmpeg + Whisper, with an optional
+LLM-agent pipeline for moment discovery and scoring.
+
+> Português? Veja o [`README.pt-BR.md`](README.pt-BR.md). Code comments and the deep
+> architecture notes stay in Brazilian Portuguese by design; everything aimed at outside
+> contributors is in English.
+
+---
+
+## Why this exists
+
+Turning a two-hour podcast into ten good vertical clips is still surprisingly painful:
+
+- **Cloud editors charge by the minute** and want your raw footage uploaded to someone else's server.
+- **"AI clipping" tools are black boxes** — you get a clip, not a recipe you can inspect, version and fix.
+- **Most pipelines assume a GPU**, which rules out laptops and cheap CI runners.
+
+Clippia takes the opposite position. The whole pipeline is local, deterministic and auditable:
+transcription runs on CPU, clips are produced by declarative FFmpeg recipes you can read and
+edit, and every clip has to pass a **cold-viewer pre-flight** before it is allowed to render.
+
+That makes it useful for the creator long tail — solo podcasters, small editors and community
+channels — who need reproducible output without a per-minute bill or a GPU.
+
+## How it works
+
+```
+download ──► transcribe ──► units ──► find moments ──► clip spec ──► pre-flight ──► render
+ (yt-dlp)     (Whisper,     (timed    (heuristic or     (clip.json)   (cold-viewer   (FFmpeg
+               CPU)         segments)  LLM agents)                     check)        recipe)
+```
+
+Every stage is a separate, cacheable command, so you can re-run one step without redoing the
+whole pipeline.
 
 ## Highlights
 
-- **CPU only.** No GPU, no cloud service required for the core pipeline.
-- **Resumable stages.** Transcription, unit building, moment search and render are separate, cacheable commands.
-- **Mandatory pre-flight.** Every clip passes a "cold viewer" check before it can be rendered (see [Pre-flight](#pre-flight-is-mandatory)).
-- **Factory architecture.** Commands are discovered automatically from `app/factories/<name>/` — there is no manual command list to maintain.
-- **Extensible editing.** Declarative recipes (`app/factories/edit/recipes/`) turn a `clip.json` spec into an FFmpeg graph.
-- **Optional agents.** A swarm of LLM agents can propose and score moments; it is off by default and never required.
+- **CPU only.** No GPU and no cloud service required for the core pipeline.
+- **Privacy-preserving by default.** Audio is transcribed locally; only text ever reaches a model,
+  and the agent layer is entirely optional.
+- **Reproducible.** A `clip.json` spec plus a recipe produces the same clip on any machine.
+- **Declarative editing.** Recipes (`app/factories/edit/recipes/`) describe the FFmpeg graph —
+  they are data, not code, so they can be contributed, versioned and diffed.
+- **A quality gate, not just a renderer.** The mandatory pre-flight reads the script as a cold
+  viewer and flags pronoun references with no referent, mid-conversation starts, sponsor patch
+  leftovers and more.
+- **Extensible by construction.** Commands are discovered automatically from
+  `app/factories/<name>/`; there is no central command registry to keep in sync.
+- **Offline-friendly tests.** The suite is pure Python and skips cleanly when `ffmpeg`, media
+  files or the network are unavailable — so CI is reproducible on a fresh checkout.
 
 ## Requirements
 
 - **Python 3.12+**
 - `ffmpeg` and `ffprobe` on `PATH`
-- `yt-dlp` on `PATH` (only to download episodes)
+- `yt-dlp` on `PATH` (only needed to download episodes)
 
 ## Installation
 
-```powershell
-py -3.12 -m pip install -e .
+```bash
+python -m pip install -e .
 clippia --help
 ```
 
-The `clippia` entry point is put on `PATH`. Optional features are installed on demand:
+Optional features are installed on demand:
 
-```powershell
-py -3.12 -m pip install -e ".[transcribe]"   # faster-whisper, ctranslate2, av
-py -3.12 -m pip install -e ".[cutout]"       # rembg, Pillow
-py -3.12 -m pip install -e ".[dev]"          # pytest + lint
+```bash
+python -m pip install -e ".[transcribe]"   # faster-whisper, ctranslate2, av
+python -m pip install -e ".[cutout]"       # rembg, Pillow
+python -m pip install -e ".[dev]"          # pytest + lint
 ```
 
 ## Quick start
 
-Commands are discovered automatically from `app/factories/<name>/` — nothing is registered by hand.
+Commands are discovered from `app/factories/<name>/` — nothing is registered by hand.
 
-```powershell
+```bash
 clippia --help                      # every command
 clippia transcribe --help           # help for one command
 clippia test                        # the test suite
@@ -51,7 +94,7 @@ clippia test                        # the test suite
 
 A typical run (non-versioned data lives in a local `content/` tree — campaigns, `assets/` and `referencias/`):
 
-```powershell
+```bash
 clippia transcribe --campaign <campaign>
 clippia units      --campaign <campaign>
 clippia find       --method heuristic --campaign <campaign>
@@ -60,51 +103,76 @@ clippia render     --campaign <campaign> --spec <clip.json> --recipe podcasts/st
 clippia render     --campaign <campaign> --spec <clip.json> --recipe podcasts/standard
 ```
 
-### Pre-flight is mandatory
+### The pre-flight gate is mandatory
 
-Before rendering any clip, run with `--preflight-only`. The pre-flight reads the script **as a cold viewer** and flags pronouns with no referent, ambiguous referents, a clip that starts mid-conversation, sponsor patches, and more. An `ERROR` blocks the render; `--ignore-preflight` requires an explicit human decision. See `.claude/skills/clip-preflight/SKILL.md`.
+Before rendering, run with `--preflight-only`. The pre-flight reads the script **as a cold viewer**
+and flags pronouns with no referent, ambiguous referents, clips that start mid-conversation,
+leftover sponsor reads and similar mistakes. An `ERROR` blocks the render; `--ignore-preflight`
+requires an explicit human decision. See `.claude/skills/clip-preflight/SKILL.md`.
 
 ### Optional: LLM agents
 
-The swarm uses an API key from the environment (`.env`, never versioned) and defaults to free/allow-listed models:
+The agent swarm proposes and scores moments. It is off by default and never required. It reads an
+API key from the environment or a local `.env` file (never committed) and defaults to
+free/allow-listed models:
 
-```powershell
+```bash
 clippia llm-models-refresh
 clippia llm-ping
 clippia swarm-run  --campaign <campaign> --until critic
 clippia swarm-make --campaign <campaign> --clips C01,C02 --recipes standard,standard-interludes --render --post
 ```
 
-Secrets are read from the environment or a local `.env` file only; they are never printed or committed. See [`SECURITY.md`](SECURITY.md).
+Secrets are read from the environment only, never printed and never committed. See [`SECURITY.md`](SECURITY.md).
 
-## How it fits together
+## Architecture
 
 ```
-app/          all the code (cli -> factories -> core), prompts and tests
-  run.py           the single entry point (also reached through `clippia`)
-  ARCHITECTURE.md  contracts, recipes and architecture decisions (pt-BR)
-content/      LOCAL DATA — gitignored: campaigns/, assets/ and referencias/
-docs/         plans and process documentation
-.claude/skills/  project skills (clip-preflight, estudo-de-referencia, ...)
-settings/     locked output paths and naming (settings/*.yaml)
+app/              all the code (cli -> factories -> core), prompts and tests
+  run.py            the single entry point (also reached through `clippia`)
+  ARCHITECTURE.md   contracts, recipes and architecture decisions (pt-BR)
+content/          LOCAL DATA — gitignored: campaigns/, assets/ and referencias/
+docs/             plans and process documentation
+  architecture/     contributor-oriented overview (English)
+settings/         locked output paths and naming (settings/*.yaml)
+.claude/skills/   project skills (clip-preflight, estudo-de-referencia, ...)
 ```
 
-Rendered output goes to `C:\Users\mathe\Videos\Cortes\<type>\<creator>\<campaign>\` with `bruto/`, `cortes/C##/<recipe>.mp4`, `transcricao/` and `documentos/`. **No CLI flag changes the output directory** — paths are locked in `settings/*.yaml`; edit the YAML, never pass `--out`/`--dir`.
+Output roots and naming are declared in `settings/*.yaml` — **no CLI flag changes the output
+directory**. Edit the YAML; do not pass `--out`/`--dir`. This is deliberate: it keeps renders
+reproducible and prevents campaigns from being written to unexpected places.
 
-Read [`app/README.md`](app/README.md) for the command list and [`app/ARCHITECTURE.md`](app/ARCHITECTURE.md) for contracts, recipes and decisions (pt-BR). A contributor-oriented English overview lives in [`docs/architecture/overview.md`](docs/architecture/overview.md).
+For the command list see [`app/README.md`](app/README.md); for contracts, recipes and decisions
+see [`app/ARCHITECTURE.md`](app/ARCHITECTURE.md) (pt-BR); for an English contributor overview see
+[`docs/architecture/overview.md`](docs/architecture/overview.md).
 
-## Tests
+## Testing and quality
 
-```powershell
-clippia test            # unittest discovery (what CI's merge gate runs)
-py -3.12 -m pytest -q   # same suite through pytest
+```bash
+clippia test            # unittest discovery (what the merge gate runs)
+python -m pytest -q     # same suite through pytest
 ```
 
-Tests are pure-Python and offline by default. Anything that needs `ffmpeg`, a campaign on disk, or the network is skipped cleanly when the dependency is missing.
+The suite is pure-Python and offline by default. Anything that needs `ffmpeg`, a campaign on disk
+or the network is skipped cleanly when the dependency is missing, so a fresh checkout is green on
+both Ubuntu and Windows CI.
+
+## Status and roadmap
+
+Clippia is **pre-1.0** and under active development. Priorities are tracked in
+[`ROADMAP.md`](ROADMAP.md) and notable changes in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Contributing
 
-Contributions are welcome. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md); the project follows the [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Security issues go through [`SECURITY.md`](SECURITY.md). For everything else, see [`SUPPORT.md`](SUPPORT.md).
+Contributions are welcome — recipes, tests, docs and bug reports are all valuable.
+
+- Start with [`CONTRIBUTING.md`](CONTRIBUTING.md) for setup and the PR flow.
+- The project follows the [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+- Report security issues privately via [`SECURITY.md`](SECURITY.md).
+- Questions and help requests: [`SUPPORT.md`](SUPPORT.md).
+
+If you add an editing recipe, it is just data — open a PR with the recipe and a short note on what
+it produces; see `app/factories/edit/recipes/` for examples.
 
 ## License
 
