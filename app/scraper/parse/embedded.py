@@ -549,17 +549,17 @@ def _payout(
     ]
 
 
-def parse_payload(
-    document: str,
+def normalize_queries(
+    queries: Mapping[str, list[Any]],
     *,
-    max_window_chars: int = _DEFAULT_WINDOW_CHARS,
+    warnings: list[str] | None = None,
 ) -> ParsedPayload:
-    """Normaliza budget/payout/métricas sem inventar campos ausentes.
+    """Normaliza queries já extraídas (mesma semântica de ``parse_payload``).
 
-    O detalhe tem precedência sobre o discover-card. Os valores monetários são
-    derivados diretamente dos centavos inteiros; nunca passam por float.
+    Permite ao parser de campanha reutilizar budget/payout/métricas sem
+    duplicar as regras nem re-serializar os payloads em HTML sintético.
     """
-    queries, warnings = _extract(document, ALLOWED_QUERY_KEYS, max_window_chars)
+    warnings = list(warnings) if warnings is not None else []
     detail = _first_mapping(queries, "campaigns/detail")
     if not detail:
         detail = _first_mapping(queries, "campaigns/discover-card")
@@ -567,9 +567,23 @@ def parse_payload(
             warnings.append("campaign_detail_ausente_usando_discover_card")
     terms = _first_mapping(queries, "payout-terms/mine")
     return ParsedPayload(
-        queries=queries,
+        queries=dict(queries),
         budget=_budget(detail, warnings),
         payout=_payout(detail, terms, warnings),
         metrics=_metric_values(detail),
         warnings=warnings,
     )
+
+
+def parse_payload(
+    document: str,
+    *,
+    max_window_chars: int = _DEFAULT_WINDOW_CHARS,
+) -> ParsedPayload:
+    """Extrai as queries do documento e normaliza budget/payout/métricas.
+
+    O detalhe tem precedência sobre o discover-card. Os valores monetários são
+    derivados diretamente dos centavos inteiros; nunca passam por float.
+    """
+    queries, warnings = _extract(document, ALLOWED_QUERY_KEYS, max_window_chars)
+    return normalize_queries(queries, warnings=warnings)

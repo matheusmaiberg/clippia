@@ -1,0 +1,140 @@
+# Campanha — snapshot do scraper (seed manual da coleta de 2026-12-14, padrao F0/F2 do PRD scraper-campanhas)
+# Fontes: pagina Content Rewards (browse/Edge logado) + pagina de regras reachclipping.com/SeanOMalley.
+# Valores volateis (orcamento/views) valem na data de captured_at; o bruto fica em .clippia/scraper/.
+schema: clippia/scraper/campaign/1
+
+source: contentrewards
+external_id: 4ea59b0e-dce1-4e30-bec6-f80164410c89
+url: https://contentrewards.com/c/campaigns/4ea59b0e-dce1-4e30-bec6-f80164410c89
+captured_at: "2026-12-14T04:05:46-03:00"
+locale: pt-BR
+
+title: $5,000 Double Coverage x Sean O'Malley
+description: Content must be from the Double Coverage x Sean O'Malley Podcast.
+status_text: Participando
+launched_text: Lançada anteontem
+category: Podcasts
+participants: 13
+
+agency:
+  name: Reach
+  slug: reach
+  url: https://contentrewards.com/reach
+  campaigns_launched: 125
+  verified: true
+
+payout:
+  - {platform: tiktok, cpm_usd: 0.75, rate_cents: 75, min_clip_usd: 7.50, max_clip_usd: 250.00}
+  - {platform: instagram, cpm_usd: 0.75, rate_cents: 75, min_clip_usd: 7.50, max_clip_usd: 250.00}
+  - {platform: youtube, cpm_usd: 0.75, rate_cents: 75, min_clip_usd: 7.50, max_clip_usd: 250.00}
+  - {platform: x, cpm_usd: 0.75, rate_cents: 75, min_clip_usd: 7.50, max_clip_usd: 250.00}
+
+budget:
+  spent_usd: 542.05
+  total_usd: 5000
+  remaining_usd: 4457.95
+
+briefing:
+  caption_hashtags: [DoubleCoverage]
+  rules_url: https://reachclipping.com/SeanOMalley
+
+photos:
+  cover:
+    id: adc319ba-166c-4b49-96d0-c95b543bd678
+    url: https://crusercontent.com/fe520411-733d-5812-a383-b56f9575d049/campaigns/thumbnails/adc319ba-166c-4b49-96d0-c95b543bd678.webp
+    local_path: identidade/capa.webp
+  organization_logo:
+    url: https://crusercontent.com/organizations/fe520411-733d-5812-a383-b56f9575d049/logo/fe520411-733d-5812-a383-b56f9575d049.05c048630f.png
+
+materials:
+  - type: image
+    title: DC PNG.png
+    url: https://crusercontent.com/organizations/fe520411-733d-5812-a383-b56f9575d049/campaigns/references/images/9d44d651-ceef-40e7-996e-755a39229e61.webp
+  - type: external
+    title: Rules & Requirements (Reach)
+    url: https://reachclipping.com/SeanOMalley
+  - type: external
+    title: YouTube / Content (canal Double Coverage)
+    url: https://www.youtube.com/@DOUBLECOVERAGE
+
+episode:
+  origin: reach_rules
+  note: "Episodio/fonte linkado na secao Resources da pagina de regras (ancora Content/Footage); URL direta nao extraida nesta coleta — ver documentos/fontes.yaml existente."
+
+brief_rules:
+  mvr_min_views: 10000
+  requirements:
+    - Content must be sourced from the Double Coverage x Sean O'Malley Podcast (episode linked under resources).
+    - Only TikTok, Instagram Reels, YouTube Shorts and X.
+    - Double Coverage podcast watermark clearly visible on all submissions (file under resources).
+    - Audience at least 50% native English-speaking countries (USA, CA, AU, UK, NZ).
+    - Audience in similar niche (Sports, Podcasts, Entertainment, Celebrity); off-branded accounts subject to rejection.
+    - Every clip must feature podcast host Mystic Zach.
+    - Caption must use #DoubleCoverage.
+    - Payouts start at MVR 10,000 views + approval.
+    - Cannot portray Sean O'Malley, hosts, guests or podcast in a negative light.
+    - No manipulated views/engagement (botting, reposts, collab posts, duplicate URLs).
+    - No AI-generated videos. No logos except the Double Coverage logo.
+    - No repetitive/non-matching thumbnails, no Japanese captions/descriptions, no hate farming.
+  topics_that_work:
+    - Sean O'Malley's best stories: fights, training, title runs, life outside the octagon
+    - Hot takes and predictions on UFC, upcoming fights and other fighters
+    - Funny moments and banter between Sean O'Malley and Mystic Zach
+  submit_within_minutes: 30
+  payout_flow: Whop Content Rewards (verify Whop account/socials, submit links, MVR + approval queues payout)
+  strike_rule: One strike and you're out; botting/AI/gaming removes from every Reach campaign permanently.
+
+posting_channels:
+  paid_platforms: [tiktok, instagram, youtube, x]
+  confirmed: null
+
+campaign_metrics:
+  total_views_text: 670.7K
+  approved_submissions: 21
+
+payload_exact:
+  origin: cr-rsc-embedded-json
+  created_at: "2026-12-10T19:27:18.000Z"
+  launch_date: "2026-12-11T17:04:41.000Z"
+  status: active
+  status_reason: funded
+  metrics:
+    approved_submission_count: 21
+    budget_progress_bps: 1084
+    budget_spent_cents: 54205
+    creator_count: 13
+    paid_out_cents: 0
+    total_views: 670713
+  payout_model:
+    type: cpm
+    terms_cents:
+      - {platform: tiktok, rate_cents: 75, min_payout_cents: 750, max_payout_cents: 25000}
+      - {platform: instagram, rate_cents: 75, min_payout_cents: 750, max_payout_cents: 25000}
+      - {platform: youtube, rate_cents: 75, min_payout_cents: 750, max_payout_cents: 25000}
+      - {platform: x, rate_cents: 75, min_payout_cents: 750, max_payout_cents: 25000}
+  timing:
+    accrual: {duration: {value: 7, unit: days}, starts_at: round_armed}
+    hold: {duration: {value: 3, unit: days}, starts_at: accrual_end}
+    rounds: {kind: recurring, paid_views: {duration: {value: 30, unit: days}, starts_at: payout_threshold_reached}, tracking: {duration: {value: 30, unit: days}, starts_at: submission}}
+  review_hours: 72
+  top_clips:
+    - {rank: 1, platform: instagram, user: jackcollings, views: 136047, post: "https://www.instagram.com/reel/Dg0e5mhhl2m/", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/4d715e58-eba8-4ba3-a550-b01ae260651d/instagram_Dg0e5mhhl2m.mp4", local_file: "referencias/top-clips/01_jackcollings.mp4"}
+    - {rank: 2, platform: youtube, user: loworbit28, views: 62011, post: "https://www.youtube.com/watch?v=lN00JTQIFj0", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/90950ca8-423a-4ec8-960b-3ab73650dee0/youtube_lN00JTQIFj0.mp4", local_file: "referencias/top-clips/02_loworbit28.mp4"}
+    - {rank: 3, platform: youtube, user: adamsambaer, views: 40574, post: "https://www.youtube.com/watch?v=nsUDcu8flwY", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/7657de24-13ed-4710-a1d0-5562e0269423/youtube_nsUDcu8flwY.mp4", local_file: "referencias/top-clips/03_adamsambaer.mp4"}
+    - {rank: 4, platform: youtube, user: mjlmptc, views: 32210, post: "https://www.youtube.com/watch?v=xpzQQaCBbv8", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/f8493c1b-d84c-4387-90af-4e1436571ab4/youtube_xpzQQaCBbv8.mp4", local_file: "referencias/top-clips/04_mjlmptc.mp4"}
+    - {rank: 5, platform: youtube, user: mihailk221, views: 31513, post: "https://www.youtube.com/watch?v=6vkJB8P8lec", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/906b14a0-5744-4e6b-b77f-7b7f68a20212/youtube_6vkJB8P8lec.mp4", local_file: "referencias/top-clips/05_mihailk221.mp4"}
+    - {rank: 6, platform: youtube, user: patttkl, views: 29315, post: "https://www.youtube.com/watch?v=xb1oMnU_YzE", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/7243a540-7eb1-4b0b-a411-2aab868adfea/youtube_xb1oMnU_YzE.mp4", local_file: "referencias/top-clips/06_patttkl.mp4"}
+    - {rank: 7, platform: youtube, user: muggybirth97, views: 26854, post: "https://www.youtube.com/watch?v=4IyODW2mYls", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/57107aad-0a66-439a-96ea-233a54dbf332/youtube_4IyODW2mYls.mp4", local_file: "referencias/top-clips/07_muggybirth97.mp4"}
+  leaderboard_earnings:
+    - {rank: 1, user: jackcollings, earned_usd: 121.24}
+    - {rank: 2, user: adamsambaer, earned_usd: 101.90}
+    - {rank: 3, user: loworbit28, earned_usd: 57.75}
+  submissions_summary_mine:
+    submission_count: 7
+    approved_count: 0
+    non_rejected_count: 7
+
+snapshot_ref: .clippia/scraper/snapshots/2026-12-14T040546_queries.json
+brief_ref: .clippia/scraper/snapshots/2026-12-14_sean-regras-bruto.txt
+warnings:
+  - top_clips_payload_so_traz_7_itens_top10_ainda_indisponivel

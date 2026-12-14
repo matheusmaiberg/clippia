@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping, Protocol
+from typing import TYPE_CHECKING, Any, Mapping, Protocol, Sequence
 
 if TYPE_CHECKING:
     from .models import Campaign
@@ -26,6 +26,20 @@ class BrowserProvider(Protocol):
 
     def wait_for(self, selector: str, *, timeout_ms: int = 30_000) -> None:
         """Espera por condição, nunca por retry cego em loop."""
+        ...
+
+    def html(self, selector: str = "body") -> str:
+        """Devolve o HTML renderizado do seletor (inclui RSC/React Query embutido)."""
+        ...
+
+    def wait_for_text(self, text: str | Sequence[str], *, timeout_ms: int = 30_000) -> None:
+        """Espera um texto ficar visível; sequência = qualquer um satisfaz.
+
+        Fix round 1 (Important 3): ``str`` continua aceito (compatível);
+        sequência permite condição bilíngue (ex.: ``("Orçamento", "Budget")``)
+        sem queimar o timeout inteiro na página no outro locale. No timeout
+        o adaptador levanta ``TimeoutError``.
+        """
         ...
 
 

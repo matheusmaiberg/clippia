@@ -1,5 +1,47 @@
 """Parsers puros e offline do scraper."""
 
-from .embedded import ALLOWED_QUERY_KEYS, ParsedPayload, extract_queries, parse_payload
+from .campaign import (
+    ParsedCampaign,
+    SubmissionsSummary,
+    cpm_max_rate_cents,
+    detect_locale,
+    map_status,
+    parse_campaign,
+)
+from .embedded import (
+    ALLOWED_QUERY_KEYS,
+    ParsedPayload,
+    extract_queries,
+    normalize_queries,
+    parse_payload,
+)
+from .numbers import (
+    MoneyParseError,
+    MoneyRange,
+    MoneyValue,
+    find_money_values,
+    parse_money,
+    parse_money_detailed,
+    parse_money_range,
+)
 
-__all__ = ["ALLOWED_QUERY_KEYS", "ParsedPayload", "extract_queries", "parse_payload"]
+__all__ = [
+    "ALLOWED_QUERY_KEYS",
+    "MoneyParseError",
+    "MoneyRange",
+    "MoneyValue",
+    "ParsedCampaign",
+    "ParsedPayload",
+    "SubmissionsSummary",
+    "cpm_max_rate_cents",
+    "detect_locale",
+    "extract_queries",
+    "find_money_values",
+    "map_status",
+    "normalize_queries",
+    "parse_campaign",
+    "parse_money",
+    "parse_money_detailed",
+    "parse_money_range",
+    "parse_payload",
+]

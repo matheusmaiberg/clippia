@@ -1,4 +1,4 @@
-# Scraper desacoplado — esqueleto F0 parcial + F1
+# Scraper desacoplado — F0 parcial + F1 + F2 (collector/parser CR)
 
 Decisão D1 do PRD `docs/prds/scraper-campanhas/prd.md`: este pacote fica em
 `app/scraper/`, fora de `factories/`, e depende de portas injetadas. Não importa
@@ -11,7 +11,7 @@ não enumera nem reprova pacotes top-level; suas regras de imports percorrem
 `core/` e `factories/`. Portanto nenhuma exceção no guarda foi necessária ainda.
 Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
 
-## Limites desta entrega
+## O que é cada peça
 
 - `models.py`: contrato `clippia/scraper/campaign/1`, dinheiro em centavos
   inteiros (`*_cents`) e JSON canônico (chaves ordenadas, sem espaços, UTF-8,
@@ -22,9 +22,99 @@ Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
 - `parse/embedded.py`: extração offline de queries por âncora + brace-balance em
   janela limitada, com allowlist. Normaliza budget/payout/métricas dos formatos
   sintéticos do YAML e dos formatos reais (`configuration.budget`,
-  `configuration.payoutModel`, `geoRates` e `terms`).
-- Não há coletor ao vivo, adaptador browse, download, writers, CLI, Postiz ou
-  Bitwarden concreto.
+  `configuration.payoutModel`, `geoRates` e `terms`). Desde a F2 expõe também
+  `normalize_queries(queries, *, warnings=None)` para reuso sobre queries já
+  extraídas (mesma semântica de `parse_payload`).
+- `parse/numbers.py`: parser puro de texto monetário pt-BR/en (detalhes abaixo).
+- `parse/campaign.py`: normaliza queries extraídas + innerText/links para
+  `models.Campaign` (`campaign/1`) com warnings nomeados.
+- `sources/contentrewards.py`: `ContentRewardsCollector` sobre o
+  `BrowserProvider` — monta a URL canônica por id, espera a condição, lê
+  HTML/texto/links, extrai as queries, grava snapshot + `atual.json` +
+  histórico no `SnapshotStore` injetado e devolve o resultado normalizado.
+  Também lê a listagem discover em cards leves (sem criar `Campaign`).
+- Não há adaptador browse/Edge concreto, download, writers, CLI, Postiz ou
+  Bitwarden ainda (fases próprias F3+; o adaptador browse é do harness
+  principal, atrás da mesma porta).
+
+## Porta `BrowserProvider` (F2)
+
+A porta ganhou dois métodos na F2 (registrado no relatório da fase):
+
+- `html(selector: str = "body") -> str` — HTML renderizado, incluindo o
+  payload RSC/React Query embutido (o `inner_text` não alcança scripts).
+- `wait_for_text(text: str | Sequence[str], *, timeout_ms: int = 30_000) -> None`
+  — espera o texto ficar visível levantando `TimeoutError` no timeout (o
+  `wait_for` por seletor CSS não expressa "Orçamento no texto"). Sequência =
+  qualquer um satisfaz (fix round 1: condição bilíngue
+  `("Orçamento", "Budget")` sem queimar o timeout no outro locale); `str`
+  continua aceito.
+
+## Uso da F2
+
+```python
+from scraper.sources.contentrewards import ContentRewardsCollector
+from scraper.vault import SnapshotVault  # ou qualquer SnapshotStore
+
+collector = ContentRewardsCollector(browser, store)  # browser = adaptador da porta
+result = collector.collect("ryan-serhant", "https://contentrewards.com/c/campaigns/<uuid>")
+# result.campaign        -> Campaign (campaign/1), já com raw_ref do snapshot
+# result.snapshot_ref    -> ".clippia/scraper/snapshots/<ts>_<id8>.json"
+# result.snapshot_path   -> Path gravado pelo store
+# result.warnings        -> mesmos códigos de result.campaign.warnings
+# result.budget_progress_bps / result.cpm_max_rate_cents / result.submissions_summary
+
+cards = collector.collect_discover("https://contentrewards.com/discover?search=podcast")
+# DiscoverCard(external_id, url, title, grouped, match_id) — identidade = UUID do
+# caminho; `match` ignorado no dedupe, grouped=True com match_id guardado.
+```
+
+Semântica canônica (PRD §7.12.2): dinheiro em centavos dos payloads; CPM de
+referência = `cpmMaxRateCents` ou máximo dos terms (fallback: máximo do payout
+já normalizado); restante = total − gasto; progresso = bps do payload ou
+`gasto * 10000 // total` (total ausente/zero = `budget_missing`, nunca 0);
+status mapeado do raw (`active`→`active`; `paused|pause|suspended|hold|on_hold`
+→`paused`; `ended|completed|closed|finished|expired|inactive|cancelled`→`ended`;
+demais/ausente→`unknown` + warning). Material com URL relativa ganha host
+`https://crusercontent.com/`. Hashtags vêm de `rules.caption.hashtags` com
+fallback para as hashtags do `guidelines`. `detail` ausente cai para o
+discover-card da mesma página com warning `detail_missing` (a listagem discover
+nunca cria `Campaign`).
+
+Warnings principais: `group_match_divergente` (URL com `group`/`match`),
+`locale_ptbr` (texto pt-BR parseado), `detail_missing`, `budget_missing`,
+`budget_spent_missing`, `budget_from_text`, `status_missing`, `status_unknown`,
+`category_missing`, `participants_missing`, `agency_missing`, `title_missing`,
+`description_missing`, `hashtags_missing`, `materials_missing`, `cover_missing`,
+`payout_missing`, além dos propagados de `embedded.py` (ex.:
+`campaign_detail_ausente_usando_discover_card`, `budget_incompleto`,
+`payout_ausente`). Campo sem fonte fica vazio/zero no modelo **com** warning —
+nunca valor fictício.
+
+Falhas nomeadas do collector (nada é gravado): `CollectionError` com
+`code="target_invalido"` (target sem UUID), `code="condicao_nao_atingida"`
+(sem "Orçamento" no texto nem budget no HTML — ex.: sessão caída/bot-check) e
+`code="payload_ausente"` (nenhum `campaigns/detail`/`discover-card` extraível
+do HTML; um `atual.json` bom anterior continua válido). Links têm o parâmetro
+`ouid` removido antes de snapshot/parse.
+
+## `parse/numbers.py`
+
+- `parse_money(text, *, locale=None) -> int` — centavos.
+- `parse_money_detailed(...) -> MoneyValue(cents, raw, locale, mode)` —
+  `mode` é `"ate"` para `Até $…`/`Up to $…`, senão `"exact"`.
+- `parse_money_range(...) -> MoneyRange(min_cents, max_cents, mode, raw)` —
+  faixa (`$0,75–$2`, `$0,75-$2,00`, `$0,75 a $2,00`) → `mode="range"`;
+  `Até $1,25` → `(None, 125, "ate")`.
+- `find_money_values(text, *, locale=None) -> list[MoneyValue]` — todos os
+  valores monetários do texto, em ordem.
+- Inválido levanta `MoneyParseError` (com `.code`: `money_invalid`,
+  `money_cent_exato`, `money_range_invertido`) — nunca chute/arredondamento.
+- Separador único com 1–2 dígitos depois é decimal (`$1,25`/`$1.25` = 125);
+  com 3 dígitos é milhar (pt-BR ponto: `$3.352` = 335200; en vírgula:
+  `$5,000` = 500000), salvo `locale` explícito. Com os dois separadores, o
+  último é o decimal. Sufixo `K`/`M` multiplica em dólares (`$10,1K` =
+  US$ 10.100 = 1010000 centavos; ver Ruling no relatório da F2).
 
 ## Fixtures
 
@@ -38,3 +128,8 @@ golden corrige só esses fechamentos, normaliza a chave extraída
 `payout-terms/mine2` para a allowlist `payout-terms/mine` e foi validada com
 `json.loads`. O HTML completo da campanha não foi salvo; os testes envolvem os
 dados reais dessa fixture em objetos React Query mínimos.
+
+Na F2 entraram as cópias do Sean (`sean-2026-12-14T040546_queries.json` e
+`sean-campanha.yaml`) vindas de
+`Cortes/podcast/double-coverage/sean-omalley/` (queries + campanha.yaml, sem
+`ouid`/segredos, conferido com grep=0).
