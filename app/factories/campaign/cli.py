@@ -94,7 +94,13 @@ def cmd_init_campaign(a) -> dict:
     from core.settings import load as settings
 
     s = settings()
-    raw = str(a.campaign).strip().replace("\\", "/").strip("/")
+    entrada = str(a.campaign).strip()
+    # Valida a entrada ANTES de remover as barras: `.strip("/")` transformava
+    # "/tmp/.../campanha" (absoluto) em relativo e deixava passar no POSIX.
+    cru = Path(entrada.replace("\\", "/"))
+    if not entrada.strip("/") or cru.is_absolute() or cru.drive or ".." in cru.parts:
+        raise SystemExit(f"--campaign inválido (absoluto, com '..' ou vazio): {a.campaign!r}")
+    raw = entrada.replace("\\", "/").strip("/")
     rel = s.campaigns.aliases.get(raw.lower(), raw).replace("\\", "/").strip("/")
     p = Path(rel)
     if p.is_absolute() or p.drive or ".." in p.parts or not rel:

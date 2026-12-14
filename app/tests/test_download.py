@@ -170,7 +170,12 @@ class Asset(unittest.TestCase):
 
 class Episodio(unittest.TestCase):
     def test_nome_so_arquivo_e_vai_para_bruto(self):
-        for ruim in ("../x.mp4", "a/b.mp4", "C:\\x.mp4"):
+        ruins = ["../x.mp4", "a/b.mp4"]
+        if sys.platform == "win32":
+            # Letra de unidade só é inválida no Windows; no POSIX "C:\x.mp4"
+            # é um nome de arquivo comum e não deve ser rejeitado.
+            ruins.append("C:\\x.mp4")
+        for ruim in ruins:
             with self.assertRaises(SystemExit):
                 episode.validar_arquivo(ruim)
         c = FakeCampaign(Path(tempfile.mkdtemp()))
