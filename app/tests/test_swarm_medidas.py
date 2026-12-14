@@ -14,6 +14,7 @@ sys.path.insert(0, str(APP))
 from core import prompt_store  # noqa: E402
 from core.atomicio import read_json  # noqa: E402
 from core.contracts import Unit, UnitIndex  # noqa: E402
+from core.paths import ASSETS_ROOT  # noqa: E402
 from factories.agents.models import router  # noqa: E402
 from factories.agents.swarm import dimensionamento as dm, replay, runner  # noqa: E402
 from factories.agents.swarm.agentes import evidence, medidas, moments_md, nota  # noqa: E402
@@ -145,6 +146,8 @@ class FaseEGolden(unittest.TestCase):
         p = {**replay._params(runner.load_graph(), "nota", c), **(params_extra or {})}
         return c, Ctx(c, self.idx, "replay", replay.EPISODE, None, replay._catalog({"llm": {("x", MODELO): 1}}), router.load_routing(), p, inputs=inputs)
 
+    # Lê a biblioteca legada de assets (content/assets), dado local não versionado: em checkout limpo (CI) é pulado.
+    @unittest.skipUnless(ASSETS_ROOT.is_dir(), "assets locais ausentes (content/assets)")
     def test_golden_loop_no_replay_do_benavidez(self):
         got = {c["id"]: loop.resumo(loop.medir(self.idx, c["moment"])) for c in self.pool["candidates"]}
         self.assertEqual(got, GOLDEN_LOOP)

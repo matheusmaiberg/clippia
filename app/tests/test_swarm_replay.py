@@ -12,6 +12,7 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
+from core.paths import ASSETS_ROOT  # noqa: E402
 from factories.agents.swarm import replay  # noqa: E402
 
 
@@ -25,6 +26,9 @@ class ReplayGoldenTests(unittest.TestCase):
         self.assertTrue(replay.GOLDEN_DIR.is_dir())
         self.assertLess(total, 400 * 1024, f"fixtures do replay com {total / 1024:.0f} KB")
 
+    # O funil lê a biblioteca legada de assets (content/assets), que é dado local não versionado:
+    # sem ela, um lote da nota não casa e o golden diverge. Em checkout limpo (CI) o teste é pulado.
+    @unittest.skipUnless(ASSETS_ROOT.is_dir(), "assets locais ausentes (content/assets)")
     def test_replay_funnel_golden(self):
         d = self.doc
         self.assertEqual(d["schema"], replay.SCHEMA)

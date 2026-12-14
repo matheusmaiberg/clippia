@@ -15,6 +15,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
 from core.cliplayout import clip_dir  # noqa: E402
+from core.paths import ASSETS_ROOT  # noqa: E402
 from factories.agents.swarm import make, replay  # noqa: E402
 from factories.edit import broll_plan as BP, recipe as R, render as RD, validar  # noqa: E402
 from factories.edit.timeline import Timeline  # noqa: E402
@@ -77,6 +78,10 @@ class MakeIdsReal(unittest.TestCase):
         self.assertEqual(self.pre, [Path(r["spec"])])
         self.assertEqual((self.rend, self.sc), ([], []))                                  # sem --render: nada renderizado
 
+    # A receita aponta para um whoosh da biblioteca legada de assets (content/assets), dado local
+    # não versionado: sem o arquivo, `resolve_extras` levanta SystemExit. Em checkout limpo (CI) é pulado.
+    @unittest.skipUnless((ASSETS_ROOT / "sons" / "whoosh" / "dragon-studio-simple-whoosh-382724.mp3").is_file(),
+                         "assets locais ausentes (content/assets)")
     def test_g62_plano_carregar_e_resolve_extras_so_ok(self):
         r, ctx = self.rodar()
         self.assertEqual(ctx.calls, ["broll_plan"])
