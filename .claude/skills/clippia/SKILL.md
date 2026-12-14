@@ -40,7 +40,7 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 | Preparar/ingerir momento por LLM | `clippia llm-prepare --campaign <c> [--batch-min 20]` → `clippia llm-ingest --campaign <c> --run <id>` |
 | Comparar métodos / julgamento cego | `clippia eval ...` · `clippia blind ...` · `clippia score --blind <pasta>` |
 | Montar clipe C## | `clippia clip --campaign <c> --id C## --name "..." (--units uA-uB | --moment m### --run <id> | --segs a-b,c-d) --hook "L1|L2" --title "..." --recipe podcasts/split` |
-| Pré-voo obrigatório | mesmo `clip`/`render` com `--preflight-only` **antes** de renderizar (o `clip --preflight-only` agora também persiste o spec em `_fontes/<v>/clip.json`, sem renderizar). Próximo: ler `cortes/C##/_fontes/preflight.md`. `--id` aceita `005`/`5` e normaliza para `C005` |
+| Pré-voo obrigatório | mesmo `clip`/`render` com `--preflight-only` **antes** de renderizar (o `clip --preflight-only` agora também persiste o spec em `_fontes/<v>/clip.json`, sem renderizar). Próximo: ler `cortes/C##/_fontes/<v>/preflight.md` (durável da versão; legado pode estar no flat `_fontes/preflight.md`). `--id` aceita `005`/`5` e normaliza para `C005` |
 | Renderizar spec existente | `clippia render --campaign <c> --spec <clip.json> --recipe <receita> [--version a]` → depois `clip-score` |
 | Medir clipe pronto | `clippia clip-score --campaign <c> --clip C## [--all]` → depois pedir avaliação do usuário |
 | Ajustar emendas | `clippia seams --campaign <c> --clip C##` |
@@ -65,7 +65,7 @@ Para qualquer flag que não souber, `clippia <comando> --help` — não abra o `
 1. Comece com `clippia --compact ...` ou `clippia --json ...`. Só abra o log completo se o resumo for insuficiente.
 2. Em `--json`, leia `dados` antes de `resumo`: são campos reais, não texto.
 3. Para inspecionar um clipe, use `clippia words`/`clip-score` em vez de `Get-Content` de transcrição inteira.
-4. Para pré-voo, leia **só** `cortes/C##/_fontes/preflight.md` (ou o resumo do `--json`), não o `.mp4`, não o episódio inteiro.
+4. Para pré-voo, leia **só** `cortes/C##/_fontes/<v>/preflight.md` (ou o resumo do `--json`), não o `.mp4`, não o episódio inteiro.
 5. Nunca faça echo/print de `.env`, `OPENROUTER_API_KEY` ou outras chaves.
 
 ## Pré-voo: promessa e limites

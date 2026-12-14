@@ -8,8 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
+import hashlib
 import json
 import re
+import shutil
+import time
 import warnings
 
 from core.paths import ASSETS_ROOT, Campaign
@@ -260,12 +264,212 @@ def artifact(clip_folder: Path, ref: str, version: str, name: str) -> Path:
     return clip_folder / metadados / name
 
 
+def campaign_root_of(clip_folder: Path) -> Path:
+    """Raiz da campanha de uma pasta de clipe: sobe até o ancestral `cortes/` (settings) e volta um nível."""
+    clip_folder = Path(clip_folder)
+    cortes = _settings().paths.pastas["cortes"]
+    for anc in [clip_folder, *clip_folder.parents]:
+        if anc.name == cortes:
+            return anc.parent
+    return clip_folder.parent.parent
+
+
+def interno_dir(campaign_root: Path) -> Path:
+    """`<campanha>/.clippia/` (nome vem de settings/paths.yaml: `interno`)."""
+    return Path(campaign_root) / _settings().paths.interno
+
+
+def mp4_cache_dir(campaign_root: Path) -> Path:
+    """Onde moram MP4s rebaixados recuperáveis por sha1: `<campanha>/.clippia/cache/mp4/` (sem TTL)."""
+    return interno_dir(campaign_root) / _settings().paths.internas["cache"] / "mp4"
+
+
+def render_cache_dir(campaign_root: Path, clip_folder: Path, version: str) -> Path:
+    """Intermediários efêmeros de UMA versão: `<campanha>/.clippia/cache/render/<clipe>/<v>/` (com TTL)."""
+    return interno_dir(campaign_root) / _settings().paths.internas["cache"] / "render" / Path(clip_folder).name / (version or "a")
+
+
+def move_mp4_to_cache(src: Path, campaign_root: Path) -> tuple[str, str]:
+    """Move (não copia) `src` para `mp4_cache_dir/<sha1>.mp4`; devolve (sha1, caminho relativo à campanha).
+
+    Se o destino já existe (mesmo sha1 = mesmo conteúdo), só apaga a origem (dedupe).
+    Fallback entre volumes: cópia + unlink.
+    """
+    from core.hashing import sha1_file
+    src = Path(src)
+    sha1 = sha1_file(src)
+    dst_dir = mp4_cache_dir(campaign_root)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst = dst_dir / f"{sha1}.mp4"
+    if dst.exists():
+        src.unlink()
+    else:
+        try:
+            shutil.move(str(src), str(dst))
+        except OSError:
+            shutil.copy2(str(src), str(dst))
+            src.unlink()
+    return sha1, dst.relative_to(Path(campaign_root)).as_posix()
+
+
+def collect_asset_refs(spec: dict) -> list[str]:
+    """Refs de assets referenciados no spec (broll/fotos/música/preroll/pops...), na ordem em que aparecem."""
+    refs: list[str] = []
+
+    def add(v: object) -> None:
+        if isinstance(v, str) and v and v not in refs:
+            refs.append(v)
+
+    def walk(x: object) -> None:
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k in ("file", "video", "voice") and isinstance(v, str):
+                    add(v)
+                elif k == "pick" and isinstance(v, dict) and v.get("q"):
+                    add("pick:" + str(v["q"]))
+                else:
+                    walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    walk(spec)
+    return refs
+
+
+def asset_digests(spec: dict, resolve: Callable[[str], Path | None] | None = None) -> list[str]:
+    """Sha1 de cada asset referenciado no spec; ref não resolvível entra como `ref:<texto>` (identidade honesta)."""
+    from core.hashing import sha1_file
+    out: list[str] = []
+    for ref in collect_asset_refs(spec):
+        p = None
+        if resolve is not None:
+            try:
+                p = resolve(ref)
+            except (Exception, SystemExit):
+                p = None
+        if p is not None and Path(p).is_file():
+            out.append(f"{ref}={sha1_file(Path(p))}")
+        else:
+            out.append(f"ref:{ref}")
+    return sorted(out)
+
+
+def content_hash(spec: dict, recipe_name: str, recipe_version: object, digests: list[str]) -> str:
+    """Chave de identidade (B-lite): hash canônico do spec efetivo + receita (nome/versão) + digests dos assets."""
+    material = {
+        "spec": spec,
+        "recipe": [str(recipe_name or ""), str(recipe_version if recipe_version is not None else "")],
+        "assets": list(digests),
+    }
+    blob = json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def find_identical_version(clip_folder: Path, novo_hash: str, resolve: Callable[[str], Path | None] | None = None) -> tuple[str, str] | None:
+    """Versão existente com o mesmo `content_hash` (guardado no saida.json ou recomputado do legado).
+
+    Devolve (versão, caminho do MP4 dela para a mensagem) ou None. Legado sem `content_hash`
+    no saida é recomputado de `_fontes/<v>/clip.json` + receita congelada (`<rn>.recipe.json`) + assets.
+    """
+    if layout_of(clip_folder) != "novo":
+        return None
+    fontes = clip_folder / _settings().naming.clipes["metadados"]
+    if not fontes.is_dir():
+        return None
+    for vdir in sorted((p for p in fontes.iterdir() if p.is_dir()), key=lambda p: p.name):
+        saida_path = vdir / "saida.json"
+        saida: dict = {}
+        if saida_path.is_file():
+            try:
+                saida = json.loads(saida_path.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                saida = {}
+        h = str(saida.get("content_hash") or "")
+        if not h:
+            cj = vdir / "clip.json"
+            if not cj.is_file():
+                continue
+            try:
+                spec_old = json.loads(cj.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                continue
+            rec_name, rec_ver = str(saida.get("recipe") or spec_old.get("recipe") or ""), ""
+            for rp in sorted(vdir.glob("*.recipe.json")):
+                try:
+                    rec = json.loads(rp.read_text(encoding="utf-8-sig"))
+                except (OSError, ValueError):
+                    continue
+                rec_name, rec_ver = str(rec.get("name") or rec_name), rec.get("version")
+                break
+            h = content_hash(spec_old, rec_name, rec_ver, asset_digests(spec_old, resolve))
+        if h != novo_hash:
+            continue
+        mp4_disp = ""
+        raw = Path(str(saida.get("mp4") or ""))
+        if raw.is_file():
+            mp4_disp = str(raw)
+        if not mp4_disp:
+            cands = sorted(vdir.glob("*.mp4")) + sorted(clip_folder.glob(f"*{vdir.name}*.mp4"))
+            mp4_disp = str(cands[0]) if cands else str(vdir)
+        return vdir.name, mp4_disp
+    return None
+
+
+def limpar_cache_render(campaign_root: Path, dias: int | None = None) -> int:
+    """TTL SÓ do cache efêmero de render (`.clippia/cache/render/<clipe>/<v>/`): apaga versões velhas por mtime.
+
+    Varredura barata e tolerante a falha (nunca levanta). Devolve quantas versões foram removidas.
+    NUNCA toca `cortes/` nem o cache de MP4s rebaixados.
+    """
+    try:
+        if dias is None:
+            dias = int(_settings().paths.cache_render_dias)
+        base = interno_dir(campaign_root) / _settings().paths.internas["cache"] / "render"
+        if not base.is_dir() or dias < 0:
+            return 0
+        corte = time.time() - dias * 86400
+        removidos = 0
+        for clip_d in base.iterdir():
+            if not clip_d.is_dir():
+                continue
+            for v_d in list(clip_d.iterdir()):
+                try:
+                    if not v_d.is_dir():
+                        continue
+                    mt = v_d.stat().st_mtime
+                    for f in v_d.iterdir():
+                        try:
+                            mt = max(mt, f.stat().st_mtime)
+                        except OSError:
+                            pass
+                    if mt < corte:
+                        shutil.rmtree(v_d, ignore_errors=True)
+                        if not v_d.exists():
+                            removidos += 1
+                except OSError:
+                    continue
+            try:
+                if clip_d.exists() and not any(clip_d.iterdir()):
+                    clip_d.rmdir()
+            except OSError:
+                pass
+        return removidos
+    except Exception:
+        return 0
+
+
 def next_version(clip_folder: Path, recipe_stem: str) -> str:
-    """Letra única por CLIPE (não por receita). Layout novo: a, b, c...; legado: mantém letra por receita para compat."""
+    """Letra única por CLIPE (não por receita). Layout novo: a, b, c...; legado: mantém letra por receita para compat.
+
+    Layout novo conta também os diretórios `_fontes/<v>/` existentes: reutilizar letra que já tem
+    pasta é proibido (spec persistido sem render ainda não tem mp4/md na raiz).
+    """
     layout = layout_of(clip_folder)
     if layout == "novo":
         # Procura todas as versões existentes no clipe (qualquer receita)
         used = set()
+        used_v = set()
         for f in clip_folder.glob("*-*.mp4"):
             m = re.fullmatch(r".+-([a-z])\.mp4", f.name)
             if m:
@@ -274,13 +478,24 @@ def next_version(clip_folder: Path, recipe_stem: str) -> str:
             m = re.fullmatch(r".+-([a-z])\.md", f.name)
             if m:
                 used.add(m.group(1))
+        fontes = clip_folder / _settings().naming.clipes["metadados"]
+        if fontes.is_dir():
+            for d in fontes.iterdir():
+                if not d.is_dir():
+                    continue
+                if re.fullmatch(r"[a-z]", d.name):
+                    used.add(d.name)
+                else:
+                    m = re.fullmatch(r"v(\d+)", d.name)
+                    if m:
+                        used_v.add(int(m.group(1)))
         for ch in "abcdefghijklmnopqrstuvwxyz":
             if ch not in used:
                 return ch
         # Fallback: v1, v2...
         n = 1
         while True:
-            if not any(f.name.endswith(f"-v{n}.mp4") or f.name.endswith(f"-v{n}.md") for f in clip_folder.glob("*-v*.mp4")):
+            if n not in used_v and not any(f.name.endswith(f"-v{n}.mp4") or f.name.endswith(f"-v{n}.md") for f in clip_folder.glob("*-v*.mp4")):
                 return f"v{n}"
             n += 1
 

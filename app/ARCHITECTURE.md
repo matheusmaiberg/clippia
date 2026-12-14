@@ -402,6 +402,16 @@ para ele). Os `.jsonl` por comando continuam como artefato de máquina.
 
 Chamadas LLM (rev. 7): `LLMClient.complete` emite UM evento `llm_call` por chamada (`model`, `prompt_id`, `prompt_tokens`/`completion_tokens`/`total_tokens`, `latency_s`, `cache_hit`, `tentativa` na cadeia de modelos, `fase`; na falha `ERROR` com `erro`/`timeout`). O `ContextVar` não passa para threads sozinho: submissões paralelas usam `core.log.submit(ex, fn, ...)` e o runner marca a fase com `log.fase(pid)`. O `FIM` traz totais (`llm_chamadas`, `llm_total_tokens`...) e há um `INFO llm resumo <fase> / <modelo>` por par fase/modelo.
 
+## Retenção de versões e partição durável/efêmero (2026-12-14)
+
+Só a versão **promovida** fica visível na raiz do clipe (`promoted_clip` em `core/cliplayout.py` continua a fonte única).
+**Duráveis** ficam em `_fontes/<v>/`: `clip.json`, `<receita>-<v>.recipe.json` congelada, `saida.json`, `review.json`, loudnorm final e `preflight.md` (agora versionado, ao lado do spec; leitores aceitam o flat legado `_fontes/preflight.md` como fallback).
+**Efêmeros** de trabalho (`.ass`, `.filter.txt` uma vez só, `.filter.final.txt`, `.loudnorm-analise.filter.txt`, `.logo.png`, `.track.json`, `.corpo.mp4`, `score.json`, overlays) vivem em `.clippia/cache/render/<clipe>/<v>/` — cwd do ffmpeg no render, com fallback de leitura para o flat legado.
+MP4 rebaixado na promoção vai para `.clippia/cache/mp4/<mp4_sha1>.mp4` (mover, dedupe por sha1, **sem TTL**), com `previous_version`/`previous_mp4_sha1`/`previous_mp4_cache` no `saida.json` da promovente; o `.md` rebaixado volta para `_fontes/<v>/` com guarda `.anterior` (nunca sobrescreve em silêncio — vale também para `review._promover`).
+**Guarda de identidade (B-lite):** `content_hash` (spec efetivo canônico + receita nome/versão + sha dos assets do spec) gravado no `saida.json` novo; antes de alocar letra (`_persistir_spec` e render), hit idêntico para com mensagem nomeando versão+mp4 — sem letra nova, sem re-encode. Sem `content_hash` (legado), o hash é recomputado de `clip.json`+receita congelada.
+`next_version` conta também os diretórios `_fontes/<v>/` existentes (letra com pasta nunca é reutilizada).
+**TTL só do cache efêmero** (`retencao.cache_render_dias` em `settings/paths.yaml`, default 14): varredura por mtime no início de render/`swarm make`, tolerante a falha, logada em 1 linha. Nada disso toca `cortes/` nem o cache de MP4s: arquivo legado existente (corpo órfão, plano flat, MP4 antigo) **não** é movido/apagado automaticamente — só inventariado.
+
 ## Layout padrão da campanha (padronizado em 2026-11-30)
 > **LEGADO** (layout de `content/`, só leitura). Vigente: `cortes/C##/` + `.clippia/`, ver "Reorganização de pastas" abaixo e `settings/paths.yaml`.
 ```

@@ -74,21 +74,31 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint
     if recipe_path is None or not Path(recipe_path).exists():
         recipe_path = R.RECIPES_ROOT / str(spec.get("recipe", "")) / "recipe.json"
     version_preflight = spec_hint.parent / "preflight.md" if spec_hint else None
-    default_preflight = fonts / "preflight.md" if (fonts / "preflight.md").exists() else (version_preflight or fonts / "preflight.md")
+    # Primário: versionado em `_fontes/<v>/` (durável novo); fallback: flat legado em `_fontes/`.
+    default_preflight = version_preflight if (version_preflight and version_preflight.exists()) else fonts / "preflight.md"
     preflight_path = _input(c, a.preflight, "--preflight") or default_preflight
-    scores = sorted({s for base in recipe_dirs + [fonts] for s in base.glob("*.score.json")})
+    _score_bases = list(recipe_dirs) + [fonts]
+    try:
+        from core.cliplayout import render_cache_dir as _rcd_audit
+        _clip_fold = spec_hint.parent.parent.parent if spec_hint and spec_hint.parent.parent.name == fonts.name and spec_hint.parent.name != fonts.name else None
+        _ver_audit = spec_hint.parent.name if spec_hint and spec_hint.parent.parent.name == fonts.name and spec_hint.parent.name != fonts.name else ""
+        if _clip_fold and _ver_audit:
+            _score_bases.append(_rcd_audit(c.root, _clip_fold, _ver_audit))
+    except Exception:
+        pass
+    scores = sorted({s for base in _score_bases for s in base.glob("*.score.json")})
     score_path = _input(c, a.score, "--score") or next((s for s in scores if rn and s.name.startswith(rn)), None)
     return spec_path, Path(recipe_path), preflight_path, score_path if score_path else "", rn
 
 
-def _refresh_preflight(c: Campaign, spec: dict[str, Any], recipe: dict[str, Any], clip_dir: Path, policy) -> None:
+def _refresh_preflight(c: Campaign, spec: dict[str, Any], recipe: dict[str, Any], clip_dir: Path, policy, spec_dir: Path | None = None) -> None:
     """Opcional: roda o MESMO pré-voo do `render --preflight-only` (não renderiza nada)."""
     from factories.edit import helpers as EH, resolve as RS
 
     words = RS.load_words(c, spec.get("episode", "episodio"))
     args = SimpleNamespace(preflight_only=True, strict=False, ignore_preflight=False)
     try:
-        EH._preflight(c, spec, recipe, words, clip_dir, args, policy=policy)
+        EH._preflight(c, spec, recipe, words, clip_dir, args, policy=policy, spec_dir=spec_dir)
     except SystemExit as e:
         if e.code not in (None, 0):
             raise
@@ -119,7 +129,9 @@ def cmd_clip_audit(a) -> None:
     policy = FilePolicy().load(c)
     cfg = _cfg(c)
     if getattr(a, "refresh_preflight", False):
-        _refresh_preflight(c, spec, recipe, clip_dir, policy)
+        _refresh_preflight(c, spec, recipe, clip_dir, policy, spec_dir=spec_p.parent)
+        if not preflight_p.exists() and (spec_p.parent / "preflight.md").exists():
+            preflight_p = spec_p.parent / "preflight.md"   # refresh gravou versionado; leitura relê da versão
     if not preflight_p.exists():
         raise SystemExit(f"pré-voo ausente: {preflight_p}\nrode primeiro: clippia render --spec {spec_p} --recipe {recipe.get('name')} --preflight-only")
     score = read_json(score_p) if score_p and Path(score_p).exists() else {}

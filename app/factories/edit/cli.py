@@ -73,11 +73,14 @@ def cmd_clip(a) -> None:
     # Spec SEMPRE persistido antes do pré-voo (_fontes/<v>/clip.json, -a/-b sem sobrescrever
     # entregue) — inclusive com --preflight-only, que continua sem renderizar.
     from .helpers import _persistir_spec
-    spec_p = _persistir_spec(c, spec, out_dir, getattr(a, "version", ""))
+    spec_p = _persistir_spec(c, spec, out_dir, getattr(a, "version", ""),
+                             recipe_name=recipe.get("name", ""), recipe_version=recipe.get("version", ""))
     print(f"  spec: {spec_p}")
     bmd = _broll_md(out_dir, getattr(a, "version", ""), spec_p.parent)
-    _preflight(c, spec, recipe, words, out_dir, a, broll_md=bmd)
-    info = RD.render(c, spec, out_dir, dry=a.spec_only, version=getattr(a, "version", ""), broll_md=bmd)
+    _preflight(c, spec, recipe, words, out_dir, a, broll_md=bmd, spec_dir=spec_p.parent)
+    from core.cliplayout import layout_of as _lo_cli
+    versao_render = spec_p.parent.name if _lo_cli(out_dir) == "novo" else getattr(a, "version", "")  # não realocar: a letra já foi alocada no _persistir_spec
+    info = RD.render(c, spec, out_dir, dry=a.spec_only, version=versao_render, broll_md=bmd)
     for w in warns + info["warnings"]:
         print("  aviso:", w)
         logevt.warn(w)
@@ -133,7 +136,7 @@ def cmd_render(a) -> None:
         spec["segments_origem"], spec["segments"], spec["snap_report"] = spec["segments"], [list(s) for s in new], rep
         print("  emendas ajustadas ao vale de silêncio:", sum(1 for r in rep if r["acao"] != "-"), "emenda(s) mexida(s);", sum(1 for r in rep if r["ruim_depois"]), "com fala dos dois lados")
     bmd = _broll_md(out_dir, getattr(a, "version", ""), spec_path.parent)
-    _preflight(c, spec, rec, words, out_dir, a, broll_md=bmd)
+    _preflight(c, spec, rec, words, out_dir, a, broll_md=bmd, spec_dir=spec_path.parent)
     prova = bool(getattr(a, "contact_sheet", False))
     info = None
     if prova:

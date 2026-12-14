@@ -28,3 +28,8 @@ internas:
   cameras: "cameras"
   identidade: "identidade"
   cache: "cache"
+
+# Retenção: TTL vale SÓ para o cache efêmero de render (.clippia/cache/render/);
+# nunca para cortes/ nem para o cache de MP4s rebaixados (.clippia/cache/mp4/).
+retencao:
+  cache_render_dias: 14

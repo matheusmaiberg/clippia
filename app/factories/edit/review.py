@@ -305,9 +305,16 @@ def gravar_revisoes(c: Campaign) -> str:
 # ──────────────────────────────────────────────────────────────────────────────
 
 def _promover(c: Campaign, cr: Any, dados: dict[str, Any]) -> None:
-    """Aprovar promove a versão para a raiz (GR.6): MP4 da versão -> <receita>.mp4."""
+    """Aprovar promove a versão para a raiz (GR.6): MP4 da versão -> <receita>.mp4.
+
+    Promoção ÚNICA (mesmo caminho do render): a anterior rebaixada sai da raiz para o cache
+    recuperável por sha1 (`.clippia/cache/mp4/<sha>.mp4`, sem TTL) e o .md volta para
+    `_fontes/<v_ant>/` — com guarda anti-sobrescrita `.anterior`, NUNCA `replace` silencioso
+    sobre arquivo existente. O registro (previous_version/sha/cache) vai no saida.json da promovente.
+    """
     if cr.layout != "novo":
         return
+    from core.cliplayout import move_mp4_to_cache
     clip_folder = cr.folder
     saida = dados["saida"]
     version = dados["versao"]
@@ -321,8 +328,12 @@ def _promover(c: Campaign, cr: Any, dados: dict[str, Any]) -> None:
     raiz_mp4 = clip_folder / f"{saida}.mp4"
     raiz_md = clip_folder / f"{saida}.md"
 
-    # Se já existe promovida na raiz (outra versão), move a anterior de volta p/ _fontes/<v_ant>/
-    if raiz_mp4.exists():
+    # Dono atual da raiz: saida promovida da mesma receita OU saida cujo mp4 aponta para a raiz
+    # (o render não marca `promovida`; considerar só a flag deixaria a anterior ser sobrescrita).
+    prev_version, prev_sha1, prev_cache = "", "", ""
+    if raiz_mp4.exists() and not (mp4_versao.exists() and mp4_versao.resolve() == raiz_mp4.resolve()):
+        owner_sj: Path | None = None
+        owner_sd: dict = {}
         fontes = clip_folder / "_fontes"
         if fontes.exists():
             for vd in sorted([d for d in fontes.iterdir() if d.is_dir()]):
@@ -333,31 +344,50 @@ def _promover(c: Campaign, cr: Any, dados: dict[str, Any]) -> None:
                     sd = read_json(sj)
                 except Exception:
                     continue
-                if sd.get("promovida") and sd.get("recipe") == saida:
-                    v_ant = sd.get("version", version)
-                    if v_ant != version:
-                        vdir_ant = version_dir(clip_folder, v_ant)
-                        vdir_ant.mkdir(parents=True, exist_ok=True)
-                        mp4_ant = vdir_ant / f"{saida}-{v_ant}.mp4"
-                        # Sempre move o MP4 da raiz de volta para _fontes/<v_ant>/ (sobrescreve)
-                        raiz_mp4.replace(mp4_ant)
-                        md_ant = vdir_ant / f"{saida}-{v_ant}.md"
-                        if raiz_md.exists() and not md_ant.exists():
-                            raiz_md.replace(md_ant)
-                        sd["promovida"] = False
-                        sd["mp4"] = str(mp4_ant)
-                        write_json(sj, sd, indent=1)
+                rec = str(sd.get("recipe") or "")
+                if rec != saida and not rec.startswith(saida + "-"):
+                    continue
+                if sd.get("promovida") or Path(str(sd.get("mp4") or "")).resolve() == raiz_mp4.resolve():
+                    owner_sj, owner_sd = sj, sd
+                    prev_version = str(sd.get("version") or vd.name)
                     break
+        # Rebaixa a anterior pelo caminho único de demote/cache (mesmo destino do render).
+        prev_sha1, prev_rel = move_mp4_to_cache(raiz_mp4, c.root)
+        prev_cache = prev_rel
+        if owner_sj is not None:
+            if not prev_version:
+                prev_version = str(owner_sd.get("version") or "")
+            cache_abs = c.root / prev_rel
+            # .md da anterior volta para a sua pasta durável, com guarda .anterior (nunca sobrescreve)
+            if prev_version and prev_version != version:
+                vdir_ant = version_dir(clip_folder, prev_version)
+                vdir_ant.mkdir(parents=True, exist_ok=True)
+                md_ant = vdir_ant / f"{saida}-{prev_version}.md"
+                if raiz_md.exists():
+                    if md_ant.exists():
+                        md_ant = vdir_ant / f"{saida}-{prev_version}.anterior.md"
+                    raiz_md.replace(md_ant)
+            owner_sd["promovida"] = False
+            owner_sd["mp4"] = str(cache_abs)
+            owner_sd["mp4_cache"] = prev_rel
+            write_json(owner_sj, owner_sd, indent=1)
 
-    # Promover nova versão para raiz (sobrescreve se ainda existir)
-    if mp4_versao.exists():
+    # Promover nova versão para raiz (a anterior já saiu: replace aqui não apaga nada vivo)
+    if mp4_versao.exists() and mp4_versao.resolve() != raiz_mp4.resolve():
+        if raiz_mp4.exists():                      # defensivo: nunca sobrescrever em silêncio
+            _s, _r = move_mp4_to_cache(raiz_mp4, c.root)
+            prev_sha1, prev_cache = prev_sha1 or _s, prev_cache or _r
         mp4_versao.replace(raiz_mp4)
-    # saida.json: marcar promovida
+    # saida.json: marcar promovida + registro da anterior rebaixada
     sj = vdir / "saida.json"
     if sj.exists():
         sd = read_json(sj)
         sd["promovida"] = True
         sd["mp4"] = str(raiz_mp4)
+        if prev_sha1 or prev_cache or prev_version:
+            sd["previous_version"] = prev_version
+            sd["previous_mp4_sha1"] = prev_sha1
+            sd["previous_mp4_cache"] = prev_cache
         write_json(sj, sd, indent=1)
 
 

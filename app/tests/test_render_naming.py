@@ -54,10 +54,13 @@ class RenderNamingTests(unittest.TestCase):
 
         anterior = render.previous_version_in(self.out, RECEITA, skip="b")
         self.assertEqual(anterior, "a")
-        render.demote_previous(self.out, RECEITA, anterior)
+        info = render.demote_previous(self.out, RECEITA, anterior, campaign_root=Path(self.tmp.name))
 
         vdir_a = render.version_dir(self.out, "a")
-        self.assertTrue((vdir_a / "simple-plus-a.mp4").exists())
+        # E-lite: MP4 rebaixado sai da raiz para o cache por sha1 (não mais _fontes/<v>/); .md segue durável em _fontes/<v>/
+        self.assertFalse((vdir_a / "simple-plus-a.mp4").exists())
+        self.assertTrue((Path(self.tmp.name) / info["previous_mp4_cache"]).exists())
+        self.assertEqual(info["previous_mp4_cache"], f".clippia/cache/mp4/{info['previous_mp4_sha1']}.mp4")
         self.assertTrue((vdir_a / "simple-plus-a.md").exists())
         self.assertFalse((self.out / "simple-plus-a.mp4").exists())
         self.assertFalse((self.out / "simple-plus-a.md").exists())
@@ -69,12 +72,13 @@ class RenderNamingTests(unittest.TestCase):
         self.assertFalse((self.out / "simple-plus-b-b.mp4").exists())
         self.assertFalse(md_b.exists())                          # .md é gerado pelo render
 
-    def test_versao_numerica_rebaixada_para_fontes(self):
+    def test_versao_numerica_rebaixada_para_cache_mp4(self):
         (self.out / "simple-plus-v1.mp4").write_bytes(b"v1")
         anterior = render.previous_version_in(self.out, RECEITA, skip="a")
         self.assertEqual(anterior, "v1")
-        render.demote_previous(self.out, RECEITA, anterior)
-        self.assertTrue((render.version_dir(self.out, "v1") / "simple-plus-v1.mp4").exists())
+        info = render.demote_previous(self.out, RECEITA, anterior, campaign_root=Path(self.tmp.name))
+        self.assertFalse((render.version_dir(self.out, "v1") / "simple-plus-v1.mp4").exists())
+        self.assertTrue((Path(self.tmp.name) / info["previous_mp4_cache"]).is_file())
         self.assertFalse((self.out / "simple-plus-v1.mp4").exists())
 
 
