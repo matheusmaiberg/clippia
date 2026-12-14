@@ -125,8 +125,9 @@ Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
   `writers/index.py` (F10, RF17–RF23/§7.12): a prateleira multi-campanhas em
   `roots.prateleira` (`settings/paths.yaml`, default `data/campaigns`,
   gitignored) com 1 pasta por campanha — `campanha.yaml` (projeção derivada
-  `Gerado:`), `decisao.yaml` (do usuário; o tick nunca sobrescreve e nesta
-  fatia aprovada/rejeitada só sai da fila de refresh — mover/apagar é F11),
+  `Gerado:`), `decisao.yaml` (do usuário; o tick nunca sobrescreve,
+  aprovada sai da fila de refresh e rejeitada é expurgada no tick seguinte —
+  ver F11 abaixo),
   `capa.<ext-do-magic>`, `brief.txt` e `.clippia/scraper/` do vault. A lista
   discover (`/c/discover?q=<term>`) casa TODOS os `campaigns/discover-card`
   com os links (identidade/grouped do link); card agrupado nunca é filtrado
@@ -147,6 +148,26 @@ Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
   *Diariamente, repetir a cada 1 hora* e ação *Iniciar um programa*
   `clippia` com argumentos `scraper tick`, começando na raiz do repo
   (ex.: `schtasks /Create /TN ClippiaScraperTick /SC HOURLY /TR "clippia scraper tick"`).
+- `writers/promote.py` + `writers/purge.py` (F11, RF22/§7.12.4–5): ciclo de
+  vida das pastas. Promoção é passo explícito separado —
+  `clippia scraper promote <external_id>` imprime o plano + `plan_sha1`
+  (sha1 do JSON canônico das entradas origem→destino+sha1 dos bytes) com
+  zero escrita; `--confirm <plan_sha1>` move a pasta aprovada p/
+  `roots.saida/<tipo>/<influenciador>/<campanha>` (do `decisao.yaml`) com
+  journal em `runs/promote-<run_id>/` (backup dos bytes-fonte antes de
+  mover; `--rollback <run_id>` restaura byte a byte e remove o destino
+  criado). Mapa: `.clippia/scraper/**` verbatim, `campanha.yaml` →
+  `documentos/campanha.yaml` (+ bloco `shelf_decision`), `capa.<ext>` →
+  `identidade/`, `decisao.yaml` → `.clippia/scraper/decisao.yaml`,
+  `metrics.yaml` → `.clippia/scraper/metrics.yaml`, resto verbatim na raiz.
+  A pasta da prateleira só sai após verificar o sha1 de cada destino;
+  sucesso anexa `promovidas.jsonl` e regenera o índice. Expurgo (no tick,
+  manutenção local, respeitando `--dry-run`): `rejeitada` do usuário ou
+  encerrada em 2 observações consecutivas (atual + histórico) — validado
+  por completo antes do 1º delete (divergência = `purge_refused` nomeado,
+  nada apagado), manifesto pré-delete em `runs/purge-<run_id>.json` e
+  tombstone em `descartadas.jsonl`. Aprovada nunca é expurgada; expurgo é
+  irreversível por desenho (D12), sem rollback.
 - Não há adaptador browse/Edge concreto ainda (fases próprias F6+; o
   adaptador browse é do harness principal, atrás da mesma porta). A forma
   por URL do comando `scraper` (RF12) depende desse adaptador live e ficou

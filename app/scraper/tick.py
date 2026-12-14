@@ -3,9 +3,11 @@ refresh de candidatas, descoberta+filtro RF20+criação, índice e log do run.
 
 Ordem de cada run: (1) cadeado em ``runs/.tick.lock`` (token do run; velho
 pelo teto configurado é assumido); (2) manutenção local SEMPRE — valida as
-pastas e regenera o índice se mudou, mesmo sem sessão (expurgo/promoção são
-F11: aqui pasta aprovada/rejeitada só sai da fila de refresh, nada se move
-ou apaga); (3) sem provider navegável, pula só a coleta
+pastas, aplica o expurgo F11 das decididas (rejeitada do usuário e
+encerrada em 2 observações; pasta aprovada nunca é expurgada) e regenera o
+índice se mudou, mesmo sem sessão; promoção continua passo explícito
+separado (§7.12.4), nunca automática no tick; (3) sem provider navegável,
+pula só a coleta
 (``skipped_browser_unavailable`` nos contadores, sai 0); (4) refresh das
 candidatas, a mais stale primeiro, teto próprio; (5) descoberta por termo,
 dedupe nos 3 registros (pastas vivas, ``descartadas.jsonl`` tombstone,
@@ -45,6 +47,7 @@ from .sources.contentrewards import ContentRewardsCollector, CollectResult, cano
 from .sources.discover import DiscoverCard, coletar_discover
 from .vault import SnapshotVault, _atomic_write
 from .writers.index import write_index
+from .writers.purge import purge_decided
 
 _SCHEMA_RUN = "clippia/scraper/tick-run/1"
 
@@ -56,6 +59,7 @@ CONTADORES_INICIAIS = (
     "group_match_divergente",
     "cpm_abaixo_piso", "orcamento_restante_baixo", "progresso_alto",
     "status_inativo", "budget_missing",
+    "purged", "purge_refused", "purge_falhou",
     "skipped_locked", "skipped_browser_unavailable",
 )
 
@@ -68,6 +72,7 @@ class TickResult:
     warnings: list[str] = field(default_factory=list)
     created: list[str] = field(default_factory=list)
     refreshed: list[str] = field(default_factory=list)
+    purged: list[str] = field(default_factory=list)
     index_changed: bool = False
     lock_takeover: bool = False
     dry_run: bool = False
@@ -81,6 +86,7 @@ class TickResult:
             "warnings": list(self.warnings),
             "created": list(self.created),
             "refreshed": list(self.refreshed),
+            "purged": list(self.purged),
             "index_changed": self.index_changed,
             "lock_takeover": self.lock_takeover,
             "dry_run": self.dry_run,
@@ -557,6 +563,46 @@ class _Tick:
             campanha={}, decisao={"status": "candidata"},
             campaign=coleta.resultado.campaign)
 
+    # -- expurgo F11 (manutenção local) ---------------------------------------
+    def _expurgar(self, folders: list[ShelfFolder]) -> list[ShelfFolder]:
+        """Purge das decididas antes do índice; dry-run só relata (zero escrita).
+
+        Roda na manutenção local (passo 2): a rejeitada do usuário nunca
+        espera sessão, e a encerrada lê observações já persistidas pelo
+        vault. Expurgada (ou planejada, em dry-run) sai das listas do run —
+        sem isso a manutenção da projeção recriaria a pasta apagada.
+        """
+        try:
+            resultado = purge_decided(self.root, dry_run=self.dry_run, clock=self.clock)
+        except Exception as exc:
+            self.result.warnings.append(f"purge_falhou:{_codigo(exc)}")
+            return folders
+        self.result.warnings.extend(resultado.recusadas)
+        self.result.warnings.extend(resultado.falhas)
+        self.result.counters["purge_falhou"] += len(resultado.falhas)
+        # Tombstone deste run entra no dict em memória: sem isso a descoberta
+        # do MESMO tick recriaria a pasta recém-expurgada como candidata.
+        for tombstone in resultado.tombstones:
+            external_id = tombstone.get("external_id")
+            if isinstance(external_id, str) and external_id.strip():
+                self.tombstones[external_id.strip()] = dict(tombstone)
+        self.result.counters["purged"] += len(resultado.removidas)
+        self.result.counters["purge_refused"] += len(resultado.recusadas)
+        self.result.purged.extend(resultado.removidas)
+        if self.dry_run:
+            if not resultado.removidas:
+                return folders
+            purgadas = set(resultado.removidas)
+            return [f for f in folders if f.external_id not in purgadas]
+        # Re-deriva do disco: pasta purgada (ou parcial de um purge que
+        # falhou) nunca volta pela lista velha — sem isto a manutenção de
+        # projeções recriaria a pasta só com campanha.yaml (zombie).
+        novas, avisos = ler_pastas(self.root)
+        for aviso in avisos:
+            if aviso not in self.result.warnings:
+                self.result.warnings.append(aviso)
+        return novas
+
     # -- manutenção da projeção ----------------------------------------------
     def _manutencao_projecoes(self, folders: list[ShelfFolder]) -> None:
         """Regenera `campanha.yaml` a partir do atual quando ausente/divergente.
@@ -621,6 +667,8 @@ class _Tick:
             self.result.warnings.extend(avisos)
             self.vivas = {f.external_id: f for f in folders}
             self._carregar_registros()
+            folders = self._expurgar(folders)
+            self.vivas = {f.external_id: f for f in folders}
             self._manutencao_projecoes(folders)
             if self.provider is None:
                 self.result.status = "dry_run" if self.dry_run else "skipped_browser_unavailable"

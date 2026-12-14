@@ -35,6 +35,12 @@ vem de ``--campaign-id`` ou do ``external_id`` de
 F10: ``tick`` roda a manutenção local da prateleira (``roots.prateleira``)
 sempre e, com provider injetável, refresh+descoberta+filtro; sem provider
 live só a parte local roda (``skipped_browser_unavailable``).
+
+F11: ``promote <external_id>`` move a pasta aprovada da prateleira p/
+``roots.saida/<tipo>/<influenciador>/<campanha>`` (destino do
+``decisao.yaml``) com plano+``--confirm <plan_sha1>`` e journal/rollback;
+sem ``--confirm`` só imprime o plano. O ``tick`` passa a expurgar as
+pastas decididas na manutenção local (``--dry-run`` só relata).
 """
 from __future__ import annotations
 
@@ -751,12 +757,149 @@ def cmd_tick(a, *, provider=None, fetcher=None, clock=None, shelf_root=None, con
     ]
     for nome in motivos:
         print(f"  {prefixo}{nome}={c[nome]}")
+    if c.get("purged"):
+        print(f"  {prefixo}expurgos={c['purged']} ({', '.join(resultado.purged)})")
     if resultado.index_changed:
         rotulo_indice = "mudaria" if dry_run else "regenerado"
         print(f"  {prefixo}index.yaml {rotulo_indice}")
     for aviso in resultado.warnings:
         print(f"  AVISO: {aviso}")
     return {"prateleira": str(raiz), **resultado.to_dict()}
+
+
+def _segmento_destino(destino: dict, campo: str) -> str:
+    """Segmento de caminho do destino: texto sem separador/``..``, senão erro nomeado."""
+    valor = destino.get(campo)
+    if not isinstance(valor, str) or not valor.strip():
+        raise SystemExit(
+            f"scraper promote: decisao.destino.{campo} é obrigatório "
+            "(tipo/influenciador/campanha); nada foi escrito"
+        )
+    limpo = valor.strip()
+    if limpo in {".", ".."} or any(c in limpo for c in '/\\:*?"<>|'):
+        raise SystemExit(
+            f"scraper promote: decisao.destino.{campo} inválido: {valor!r}; nada foi escrito"
+        )
+    return limpo
+
+
+def cmd_promote(a, *, shelf_root=None, saida_root=None, clock=None) -> dict:
+    """F11: promove a pasta aprovada da prateleira p/ campanha real (§7.12.4).
+
+    O destino vem do ``decisao.yaml`` da pasta (``status: aprovada`` +
+    ``destino.{tipo,influenciador,campanha}`` obrigatórios — ausente é erro
+    nomeado antes de escrever) sob ``roots.saida``; a prateleira vem de
+    ``roots.prateleira`` via ``prateleira_root()``. Sem ``--confirm`` só
+    imprime plano + ``plan_sha1`` (zero escrita); com ``--rollback <run_id>``
+    desfaz pelo journal. ``shelf_root``/``saida_root`` injetáveis são costura
+    de teste, não flag.
+    """
+    from core.paths import prateleira_root, roots
+    from scraper.shelf import ShelfError, pasta_da_campanha
+    from scraper.writers.promote import PromoteError, apply_promotion, plan_promotion, rollback_promotion
+
+    raiz = Path(shelf_root) if shelf_root is not None else prateleira_root()
+    external_id = str(getattr(a, "external_id", "") or "")
+
+    rollback = getattr(a, "rollback", None)
+    if rollback:
+        try:
+            resultado = rollback_promotion(raiz, str(rollback))
+        except PromoteError as exc:
+            raise SystemExit(f"scraper promote --rollback: {exc.code}: {exc}") from exc
+        print(f"=== scraper promote --rollback {resultado.run_id} ===")
+        print(f"  prateleira: {raiz}")
+        for rel in resultado.removidos:
+            print(f"  removido (destino do run): {rel}")
+        for rel in resultado.restaurados:
+            print(f"  restaurado (prateleira): {rel}")
+        return {"prateleira": str(raiz), "rollback": resultado.run_id, **resultado.to_dict()}
+
+    try:
+        pasta = pasta_da_campanha(raiz, external_id)
+    except ShelfError as exc:
+        raise SystemExit(f"scraper promote: {exc.code}: {exc}") from exc
+    caminho_decisao = pasta / "decisao.yaml"
+    if not caminho_decisao.is_file():
+        raise SystemExit(
+            f"scraper promote: decisao.yaml ausente em {pasta} — destino "
+            "tipo/influenciador/campanha é obrigatório p/ aprovar; nada foi escrito"
+        )
+    try:
+        import yaml
+
+        decisao = yaml.safe_load(caminho_decisao.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        raise SystemExit(f"scraper promote: decisao_ilegivel em {caminho_decisao}: {exc}") from exc
+    if not isinstance(decisao, dict):
+        raise SystemExit(f"scraper promote: decisao_ilegivel em {caminho_decisao}: esperado mapa")
+    status = str(decisao.get("status") or "").strip().lower()
+    if status != "aprovada":
+        raise SystemExit(
+            f"scraper promote: decisao.status={status or None!r} não é 'aprovada' — "
+            "promoção exige aprovada com destino preenchido; nada foi escrito"
+        )
+    destino = decisao.get("destino")
+    if not isinstance(destino, dict):
+        raise SystemExit(
+            "scraper promote: decisao.destino ausente — tipo/influenciador/campanha "
+            "obrigatórios p/ aprovar; nada foi escrito"
+        )
+    segmentos = [_segmento_destino(destino, campo)
+                 for campo in ("tipo", "influenciador", "campanha")]
+    saida = Path(saida_root) if saida_root is not None else roots()[0]
+    dest_root = saida.joinpath(*segmentos)
+
+    try:
+        plan = plan_promotion(raiz, external_id, dest_root)
+    except PromoteError as exc:
+        raise SystemExit(f"scraper promote: {exc.code}: {exc}") from exc
+    print("=== scraper promote: plano ===")
+    print(f"  prateleira: {raiz}")
+    print(f"  origem: {plan.source}")
+    print(f"  destino: {plan.dest_root}")
+    for entry in plan.entries:
+        print(f"  {entry.origem} -> {entry.destino} sha1={entry.sha1}")
+    print(f"  plan_sha1: {plan.plan_sha1}")
+
+    confirm = getattr(a, "confirm", None)
+    if not confirm:
+        print("  [dry-run] nenhuma pasta movida; confirme com "
+              f"--confirm {plan.plan_sha1} para promover")
+        return {
+            "prateleira": str(raiz),
+            "external_id": plan.external_id,
+            "dry_run": True,
+            "plan_sha1": plan.plan_sha1,
+            "destino": str(plan.dest_root),
+            "entradas": [e.to_dict() for e in plan.entries],
+            "run_id": None,
+        }
+    try:
+        resultado = apply_promotion(raiz, external_id, dest_root,
+                                    confirm_sha1=str(confirm), clock=clock)
+    except PromoteError as exc:
+        detalhe = f"{exc.code}: {exc}"
+        if exc.run_id:
+            detalhe += f" run_id={exc.run_id} journal={exc.journal_path}"
+        raise SystemExit(f"scraper promote: {detalhe}") from exc
+    print(f"  journal: {resultado.journal_path} (rollback: clippia scraper promote "
+          f"{resultado.external_id} --rollback {resultado.run_id})")
+    print(f"  promovido: {resultado.dest_root} (index_changed={resultado.index_changed})")
+    for aviso in resultado.warnings:
+        print(f"  AVISO: {aviso}")
+    return {
+        "prateleira": str(raiz),
+        "external_id": resultado.external_id,
+        "dry_run": False,
+        "plan_sha1": resultado.plan_sha1,
+        "run_id": resultado.run_id,
+        "journal": str(resultado.journal_path),
+        "destino": str(resultado.dest_root),
+        "moved_at": resultado.moved_at,
+        "index_changed": resultado.index_changed,
+        "entradas": [e.to_dict() for e in resultado.entries],
+    }
 
 
 def register(sub) -> None:
@@ -866,6 +1009,24 @@ def register(sub) -> None:
     pm.add_argument("--platform", default=None, help="plataforma do post do print")
     pm.add_argument("--post-url", default=None, help="URL do post ligado ao print")
     pm.set_defaults(fn=cmd_metrics)
+    pprom = subs.add_parser(
+        "promote",
+        help="move a pasta aprovada da prateleira p/ a campanha real (só aplica com --confirm <plan_sha1>)",
+    )
+    pprom.add_argument("external_id", help="id CR da pasta na prateleira (nome da pasta)")
+    pprom.add_argument(
+        "--confirm",
+        metavar="SHA1",
+        default=None,
+        help="aplica SOMENTE se for o plan_sha1 impresso no plano (sem ele = só o plano)",
+    )
+    pprom.add_argument(
+        "--rollback",
+        metavar="RUN_ID",
+        default=None,
+        help="desfaz a promoção do run pelo journal (restaura a pasta, remove o destino)",
+    )
+    pprom.set_defaults(fn=cmd_promote)
     ptick = subs.add_parser(
         "tick",
         help="tick horário da prateleira: manutenção local + refresh/descoberta (F10; sem provider live = só local)",

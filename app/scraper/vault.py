@@ -107,6 +107,32 @@ def _interprocess_lock(lock_path: Path) -> Iterator[None]:
             os.close(fd)
 
 
+def append_jsonl_atomic(path: Path, entry: Any) -> Path:
+    """Anexa 1 linha JSONL via ``O_APPEND`` sob lock interprocesso (F11).
+
+    Mesmo protocolo de ``SnapshotVault.append_history`` (uma escrita única +
+    ``fsync``, porque o ``O_APPEND`` do CRT no Windows não é atômico entre
+    processos) — reutilizado por ``descartadas.jsonl``/``promovidas.jsonl``
+    da prateleira, que moram na raiz e não sob uma campanha.
+    """
+    line = _bytes_json(entry) + b"\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _interprocess_lock(path.with_name(path.name + ".lock")):
+        fd = os.open(
+            path,
+            os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0),
+            0o666,
+        )
+        try:
+            written = os.write(fd, line)
+            if written != len(line):
+                raise OSError(f"escrita parcial em {path}: {written}/{len(line)} bytes")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    return path
+
+
 class SnapshotVault:
     """Implementa ``SnapshotStore`` usando apenas a raiz devolvida pela porta."""
 
@@ -151,22 +177,7 @@ class SnapshotVault:
                 "raw_ref": entry.raw_ref,
                 "status": entry.status,
             }
-        line = _bytes_json(entry) + b"\n"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with _interprocess_lock(path.with_name(path.name + ".lock")):
-            fd = os.open(
-                path,
-                os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0),
-                0o666,
-            )
-            try:
-                written = os.write(fd, line)
-                if written != len(line):
-                    raise OSError(f"escrita parcial em {path}: {written}/{len(line)} bytes")
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-        return path
+        return append_jsonl_atomic(path, entry)
 
     def write_run(self, campaign: str, run_id: str, run: Mapping[str, Any]) -> Path:
         """Atualiza o diário do mesmo run atomicamente; não toca outros run-ids."""

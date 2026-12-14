@@ -746,9 +746,12 @@ class ShelfEIndiceTests(unittest.TestCase):
         self.assertEqual((self.root / "index.yaml").read_bytes(), bytes1)
         indice = yaml.safe_load(bytes1.decode("utf-8"))
         ordem = [c["external_id"] for c in indice["campanhas"]]
-        self.assertEqual(ordem, [cand_alta, sem_historico, cand_baixa, aprovada, rejeitada])
+        # F11: rejeitada é expurgada na manutenção local do tick (sai do índice);
+        # a ordem histórica das demais (candidatas -> aprovada) fica pinada.
+        self.assertEqual(ordem, [cand_alta, sem_historico, cand_baixa, aprovada])
+        self.assertFalse((self.root / rejeitada).exists())
+        self.assertIn(rejeitada, (self.root / "descartadas.jsonl").read_text(encoding="utf-8"))
         por_id = {c["external_id"]: c for c in indice["campanhas"]}
-        self.assertTrue(por_id[rejeitada]["stale"])
         self.assertTrue(por_id[sem_historico]["stale"])
         self.assertFalse(por_id[cand_alta]["stale"])
         self.assertTrue(por_id[aprovada]["pronta_para_promover"])
