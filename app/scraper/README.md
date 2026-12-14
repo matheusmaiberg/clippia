@@ -33,9 +33,20 @@ Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
   HTML/texto/links, extrai as queries, grava snapshot + `atual.json` +
   histórico no `SnapshotStore` injetado e devolve o resultado normalizado.
   Também lê a listagem discover em cards leves (sem criar `Campaign`).
-- Não há adaptador browse/Edge concreto, download, writers, CLI, Postiz ou
-  Bitwarden ainda (fases próprias F3+; o adaptador browse é do harness
-  principal, atrás da mesma porta).
+- `writers/` (F3): mesclas cirúrgicas e idempotentes — `campanha_json.py`
+  (união de `hashtags_base` em `.clippia/campanha.json`, sem tocar `postiz`),
+  `fontes.py` (episódios novos em `documentos/fontes.yaml` por id de vídeo) e
+  `regras_md.py` (projeções `campanha.md`/`REGRAS.md` com cabeçalho
+  `Gerado: scraper campaign/1`; `REGRAS.md` curado sem o cabeçalho nunca é
+  tocado — sai `REGRAS.scraper.md` + warning). Uso pela CLI:
+  `clippia scraper project --campaign <alias> --snapshot <queries.json> [--dry-run]`
+  (shim fino em `factories/scraper/cli.py`, que resolve a pasta via
+  `Campaign.find` e roda `parse_campaign` + os 3 writers; `--dry-run` não
+  escreve nada na campanha).
+- Não há adaptador browse/Edge concreto, download, Postiz ou
+  Bitwarden ainda (fases próprias F4+; o adaptador browse é do harness
+  principal, atrás da mesma porta). A forma por URL do comando `scraper`
+  (RF12) depende desse adaptador live e ficou fora da F3.
 
 ## Porta `BrowserProvider` (F2)
 
