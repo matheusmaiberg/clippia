@@ -362,6 +362,13 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
         assets=assets,
     )
 
+    # Moldura 4:5 do host: o broll nasce recortado para dentro da janela (não em tela cheia);
+    # a moldura em si é reaplicada por cima do compósito em _pipe_video_slots (slot Overlay).
+    _mask_cfg = (recipe.get("framing") or {}).get("mask") or {}
+    box = _mask_box(recipe) if _mask_cfg.get("enabled") else None
+    bx0 = (W - box[0]) // 2 if box else 0
+    by0 = (H - box[1]) // 2 if box else 0
+
     broll_inputs: list[list[str]] = []
     br = recipe.get("broll", {})
     for k, b in enumerate(broll):
@@ -383,6 +390,8 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
                 "start": s,
                 "end": e,
             }
+            if box:
+                params.update({"target_w": box[0], "target_h": box[1], "x0": bx0, "y0": by0})
             if "speed" in b:
                 params["speed"] = b_speed
             if T > 0:
@@ -405,7 +414,7 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
                 fg.append(f"[{input_index}:v]{fx_out.filters[0]}[br{k}]")
                 fg.append(f"[{last}][br{k}]{fx_out.filters[1]}[bo{k}]")
             else:
-                lines, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k)
+                lines, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k, box, bx0, by0)
                 fg.extend(lines)
                 broll_inputs += bi
                 last = f"bo{k}"
@@ -413,7 +422,7 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
             last = f"bo{k}"
             broll_inputs += fx_out.inputs
         else:
-            lines, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k)
+            lines, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k, box, bx0, by0)
             fg.extend(lines)
             broll_inputs += bi
             last = f"bo{k}"
@@ -421,7 +430,8 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
 
 
 def _broll_inline(recipe: dict, tl: Timeline, b: dict, input_index: int, W: int, H: int,
-                  speed: float, fps_out: int, br: dict, last: str, k: int) -> tuple[list[str], list[list[str]]]:
+                  speed: float, fps_out: int, br: dict, last: str, k: int,
+                  box: tuple[int, int] | None = None, bx0: int = 0, by0: int = 0) -> tuple[list[str], list[list[str]]]:
     """Cadeia inline do B-roll (fallback quando o efeito Registry não está disponível).
     Retorna DUAS linhas de filtro (preparo `[brK]` e overlay `[boK]`; o chamador junta com `;`) e a entrada -i, sem tocar na lista global de inputs.
     """
@@ -431,10 +441,11 @@ def _broll_inline(recipe: dict, tl: Timeline, b: dict, input_index: int, W: int,
     T = float(br.get("in_s", 0.0)) * speed
     curve = int(br.get("in_curve", 2))
     sigma, settle, ain = float(br.get("blur_sigma", 0)), float(br.get("settle_scale", 1.0)), float(br.get("alpha_in_s", 0)) * speed
-    chain = f"[{input_index}:v]trim=duration={e - s:.4f},scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1,fps={fps_out / b_speed:.6f},setpts={'(PTS-STARTPTS)/%g' % b_speed if b_speed != 1 else 'PTS-STARTPTS'}+{s:.4f}/TB"
+    TW, TH = box if box else (W, H)
+    chain = f"[{input_index}:v]trim=duration={e - s:.4f},scale={TW}:{TH}:force_original_aspect_ratio=increase:flags=lanczos,crop={TW}:{TH},setsar=1,fps={fps_out / b_speed:.6f},setpts={'(PTS-STARTPTS)/%g' % b_speed if b_speed != 1 else 'PTS-STARTPTS'}+{s:.4f}/TB"
     if settle > 1.0:
         Z = float(br.get("settle_s", 0.4)) * speed
-        chain += f",scale=w='trunc({W}*(1+{settle - 1:.4f}*pow(1-clip((t-{s:.4f})/{Z:.4f},0,1),3))/2)*2':h=-2:eval=frame:flags=bicubic,crop={W}:{H}"
+        chain += f",scale=w='trunc({TW}*(1+{settle - 1:.4f}*pow(1-clip((t-{s:.4f})/{Z:.4f},0,1),3))/2)*2':h=-2:eval=frame:flags=bicubic,crop={TW}:{TH}"
     if T > 0 and (sigma > 0 or ain > 0):
         chain += ",format=yuva420p"
         if sigma > 0:
@@ -442,8 +453,11 @@ def _broll_inline(recipe: dict, tl: Timeline, b: dict, input_index: int, W: int,
         if ain > 0:
             chain += f",fade=t=in:st={s:.4f}:d={ain:.4f}:alpha=1"
     chain += f"[br{k}]"
-    x = f"W*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),{curve})" if T > 0 else "0"
-    ov = f"[{last}][br{k}]overlay=x='{x}':y=0:enable='between(t,{s:.4f},{e:.4f})':eof_action=pass:format=auto[bo{k}]"
+    if T > 0:
+        x = f"{bx0}+(W-{bx0})*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),{curve})" if bx0 else f"W*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),{curve})"
+    else:
+        x = f"{bx0}" if bx0 else "0"
+    ov = f"[{last}][br{k}]overlay=x='{x}':y={by0}:enable='between(t,{s:.4f},{e:.4f})':eof_action=pass:format=auto[bo{k}]"
     return [chain, ov], bi
 
 
@@ -811,6 +825,22 @@ def _mask_frame_lines(recipe: dict, tl: Timeline, assets: AssetView | None) -> l
     return list(out.filters)
 
 
+def _frame_overlay_lines(recipe: dict, tl: Timeline) -> list[str]:
+    """Moldura superior em canvas cheio: preto opaco fora da janela arredondada, transparente dentro.
+    Reaplicada por cima do compósito (podcast + broll já recortado na janela + grade) para as barras
+    e os cantos sobreviverem aos overlays — mesma geometria de `_mask_box`/`_mask_frame_lines`."""
+    cv = recipe["canvas"]
+    W, H = int(cv["w"]), int(cv["h"])
+    fps = cv.get("fps", FPS_OUT)
+    bw, bh = _mask_box(recipe)
+    x0, y0 = (W - bw) // 2, (H - bh) // 2
+    r = int(((recipe.get("framing") or {}).get("mask") or {}).get("corner_radius", 42))
+    dist = (f"hypot(max(max({r}-(X-{x0})-0.5,X+0.5-({x0 + bw - r})),0),"
+            f"max(max({r}-(Y-{y0})-0.5,Y+0.5-({y0 + bh - r})),0))")
+    return [f"color=c=black:s={W}x{H}:r={fps}:d=0.04,format=yuva420p,"
+            f"geq=lum='16':cb='128':cr='128':a='255*gt({dist},0)',loop=loop=-1:size=1:start=0[frk]"]
+
+
 def _framed_window(recipe: dict, tl: Timeline, cx: str, sw: int, sh: int, zoom_factor_expr: str,
                    grade: str | None, frame: list[str]) -> list[str]:
     """Hospedeiro da moldura 4:5: zoom + recorte da janela + cor -> [mv]; o efeito de máscara leva [mv] a [bg].
@@ -931,6 +961,13 @@ def _pipe_video_slots(fg: list[str], inputs: list[list[str]], last: str, idx: in
     if grade:
         fg.append(f"[{last}]{grade}[v5]")
         last = "v5"
+
+    # Moldura por cima: barras pretas + cantos arredondados reaplicados sobre o compósito
+    # (só com moldura + broll; sem broll a moldura do layout já basta e a saída não muda).
+    if frame and broll:
+        fg += _frame_overlay_lines(recipe, tl)
+        fg.append(f"[{last}][frk]overlay=0:0:format=auto:shortest=1[vf]")
+        last = "vf"
     # V30 overlay (fg apenas; entrada -i adicionada abaixo)
     ov_fg, last = _pipe_overlay(recipe, tl, overlay, speed, len(tl.segments), watermark, len(photo_inputs), len(br_inputs), last)
     fg += ov_fg

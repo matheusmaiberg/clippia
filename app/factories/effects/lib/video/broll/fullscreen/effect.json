@@ -18,7 +18,11 @@
     "blur_sigma": {"type": "float", "minimum": 0, "default": 0, "x-fmt": "g", "description": "Sigma do desfoque horizontal durante o deslize"},
     "settle_scale": {"type": "float", "minimum": 1.0, "maximum": 2.0, "default": 1.0, "x-fmt": ".4f", "description": "Escala inicial do assentamento (1.0 = sem assentamento)"},
     "settle_s": {"type": "float", "minimum": 0, "default": 0.4, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do assentamento da escala (domínio final)"},
-    "alpha_in_s": {"type": "float", "minimum": 0, "default": 0, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do fade-in de alfa (domínio final)"}
+    "alpha_in_s": {"type": "float", "minimum": 0, "default": 0, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do fade-in de alfa (domínio final)"},
+    "target_w": {"type": "int", "minimum": 0, "default": 0, "description": "Largura-alvo do recorte (janela emoldurada do host); 0 = largura do canvas"},
+    "target_h": {"type": "int", "minimum": 0, "default": 0, "description": "Altura-alvo do recorte (janela emoldurada do host); 0 = altura do canvas"},
+    "x0": {"type": "int", "minimum": 0, "default": 0, "description": "Deslocamento x final do overlay no canvas (canto da janela-alvo)"},
+    "y0": {"type": "int", "minimum": 0, "default": 0, "description": "Deslocamento y final do overlay no canvas (canto da janela-alvo)"}
   },
   "anchor": {"type": "word", "lead_s": 0.2, "align": "start", "dur_s": [1.2, 2.0]},
   "cardinality": {"min": 0, "max": 12},
