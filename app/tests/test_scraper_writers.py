@@ -243,6 +243,43 @@ class FontesTests(unittest.TestCase):
         self.assertEqual(dados["fontes"]["ep1"]["arquivo"], "raw.mp4")
         self.assertEqual(dados["fontes"]["ep2"]["arquivo"], "driveFileId02.mp4")
 
+    def test_dropbox_entra_como_episodio_mesclavel(self):
+        # Fix round 1 (I3b): kind dropbox mescla com o mesmo naming/tipo da F3.
+        episodios = [Episode(kind="dropbox", video_id="dropboxId123456")]
+        res = self.merge_fontes(self.root, episodios)
+        self.assertEqual(res.added, {"ep1": "dropboxId123456"})
+        self.assertEqual(res.skipped, [])
+        dados = self._load(res.path)
+        self.assertEqual(
+            dados["fontes"]["ep1"],
+            {
+                "arquivo": "raw.mp4",
+                "offset_s": 0,
+                "tipo": "download",
+                "video_id": "dropboxId123456",
+            },
+        )
+        res2 = self.merge_fontes(self.root, episodios)
+        self.assertEqual(res2.added, {})
+        self.assertEqual(res2.skipped, ["dropboxId123456"])
+        self.assertFalse(res2.changed)
+
+    def test_kind_desconhecido_skip_com_warning_nomeado(self):
+        # Fix round 1 (I3b): kind não suportado nunca some em silêncio.
+        episodios = [
+            Episode(kind="vimeo", video_id="vimeoId12345"),
+            Episode(kind="youtube", video_id="abcDEF12345"),
+        ]
+        res = self.merge_fontes(self.root, episodios)
+        self.assertEqual(res.added, {"ep1": "abcDEF12345"})
+        self.assertEqual(res.skipped, ["vimeoId12345"])
+        self.assertEqual(
+            res.warnings, ["episode_kind_nao_suportado:vimeo:vimeoId12345"]
+        )
+        dados = self._load(res.path)
+        self.assertEqual(list(dados["fontes"]), ["ep1"])
+        self.assertEqual(dados["fontes"]["ep1"]["video_id"], "abcDEF12345")
+
     def test_idempotente_segunda_execucao_sha1_igual(self):
         p = self._seed_ryan()
         episodios = [Episode(kind="youtube", video_id="abcDEF12345")]
@@ -576,6 +613,36 @@ class CliProjectTests(unittest.TestCase):
             self.assertTrue((root / "documentos" / "campanha.md").is_file())
             cfg = json.loads((root / ".clippia" / "campanha.json").read_text(encoding="utf-8"))
             self.assertEqual(cfg["hashtags_base"], ["TheInsideDeal", "SamSchneider"])
+
+    def test_i1_snapshot_com_briefs_popula_fontes_via_cli(self):
+        # Fix round 1 (I1): replay com snapshot.briefs precisa alimentar
+        # parse_campaign(episodes=...) — senão merge_fontes recebe [].
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / "campanha"
+            (root / "documentos").mkdir(parents=True)
+            snapshot = self._snapshot(base)
+            snap = json.loads(snapshot.read_text(encoding="utf-8"))
+            golden = Path(__file__).resolve().parent / "golden" / "scraper"
+            brief = (golden / "2026-12-14T004311_brief.txt").read_text(encoding="utf-8")
+            snap["briefs"] = [
+                {
+                    "origin": "gdoc",
+                    "source_url": "https://docs.google.com/document/d/"
+                    "1jxwAkUtRsSvCMgxImRMNbHHTWz09fdYb/edit",
+                    "sha256": "0" * 64,
+                    "text": brief,
+                }
+            ]
+            snapshot.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+            saida = self._rodar(root, snapshot, dry_run=False)
+            self.assertIn("5nNJtvwZYPo", saida["fontes_adicionados"].values())
+            dados = yaml.safe_load(
+                (root / "documentos" / "fontes.yaml").read_text(encoding="utf-8")
+            )
+            gravados = {e.get("video_id") for e in dados["fontes"].values()}
+            self.assertIn("5nNJtvwZYPo", gravados)
+            self.assertIn("1glTrGbI_bcBmnQ1nrG937jTjr_9hycmW", gravados)
 
     def test_i4_snapshot_escalar_e_lista_com_nao_dict_recusam(self):
         from factories.scraper.cli import _carregar_snapshot

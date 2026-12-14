@@ -33,6 +33,30 @@ Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
   HTML/texto/links, extrai as queries, grava snapshot + `atual.json` +
   histórico no `SnapshotStore` injetado e devolve o resultado normalizado.
   Também lê a listagem discover em cards leves (sem criar `Campaign`).
+  Com `fetcher=` opcional (F4), busca os briefs externos dos materiais
+  (Doc → `origin="gdoc"`; página citada como regras → `origin="rules_page"`),
+  extrai os episódios (`Campaign.episodes` com `file` planejado) e devolve
+  os briefs em `CollectResult.briefs` (`FetchedBrief(origin, source_url,
+  text, sha256)`, texto já sanitizado); o snapshot grava os mesmos briefs
+  em `briefs[]` (padrão do `inner_text` completo). Falha de brief = warning
+  `brief_fetch_failed:<host>` sem derrubar a coleta; brief sem nenhuma
+  referência = `episodes_missing`. Sem `fetcher`, comportamento F2/F3 intacto.
+- `sources/gdoc.py` + `sources/webtext.py` (F4): briefs externos pela porta
+  `Fetcher` — export txt do Google Doc (`/document/d/<id>/export?format=txt`,
+  sem auth p/ Doc compartilhado por link) e strip HTML→texto de página de
+  regras (`html.parser`, ignora script/style/head, mantém href de link).
+  Falha vira erro nomeado (`GdocUnavailable`/`WebtextUnavailable` com
+  `code`), nunca texto inventado. A porta `Fetcher.get -> FetchResponse`
+  já expunha fetch de URL/texto — nenhuma mudança de porta na F4.
+- `parse/episodes.py` (F4): função pura texto→refs de episódio — YouTube
+  (`watch?v=`/`youtu.be/`/`shorts/`, id de 11 chars sem truncar), arquivo
+  Drive (`/file/d/<id>/`; pasta `/drive/folders/` excluída) e Dropbox
+  `/scl/fi/<id>/<arquivo>` (`kind="dropbox"`, título do arquivo limpo).
+  Dedupe `(kind, video_id)` na ordem do texto; `file` = `raw.mp4` no
+  primeiro, `<video_id>.mp4` nos demais. Parâmetros token-like (`rlkey`,
+  `st`, `si`, `ouid`) são removidos das URLs guardadas via
+  `sanitize_url`/`sanitize_urls_in_text`. `parse_campaign` aceita
+  `episodes=` opcional (comportamento F2/F3 sem o parâmetro).
 - `writers/` (F3): mesclas cirúrgicas e idempotentes — `campanha_json.py`
   (união de `hashtags_base` em `.clippia/campanha.json`, sem tocar `postiz`),
   `fontes.py` (episódios novos em `documentos/fontes.yaml` por id de vídeo) e

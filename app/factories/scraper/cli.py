@@ -208,6 +208,7 @@ def cmd_project(a) -> dict:
         raise SystemExit("scraper project: --snapshot é obrigatório (exceto com --rollback)")
 
     from scraper.parse.campaign import parse_campaign
+    from scraper.parse.episodes import extract_episode_refs, merge_episode_refs
     from scraper.writers.campanha_json import merge_hashtags
     from scraper.writers.fontes import merge_fontes
     from scraper.writers.regras_md import write_projections
@@ -220,6 +221,17 @@ def cmd_project(a) -> dict:
             captured_at=str(snap["captured_at"]),
             inner_text=str(snap.get("inner_text") or ""),
             links=snap.get("links") or (),
+            # Fix round 1 (I1): replay re-extrai os episódios dos briefs que o
+            # collector gravou no snapshot — sem isto o merge_fontes recebia [].
+            episodes=merge_episode_refs(
+                [
+                    extract_episode_refs(
+                        str(b.get("text") or ""), origin=str(b.get("origin") or "")
+                    )
+                    for b in snap.get("briefs") or []
+                    if isinstance(b, dict)
+                ]
+            ),
         )
     except ValueError as exc:
         raise SystemExit(f"scraper project: snapshot não virou campanha: {exc}") from exc

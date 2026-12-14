@@ -10,6 +10,7 @@ nomeado, sem escrita e sem retry em loop.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,10 +18,18 @@ from pathlib import Path
 from typing import Callable, Mapping
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlunparse
 
-from ..models import Campaign
+from ..models import Campaign, Episode
 from ..parse.campaign import SubmissionsSummary, detect_locale, parse_campaign
 from ..parse.embedded import extract_queries
-from ..ports import BrowserProvider, SnapshotStore
+from ..parse.episodes import (
+    extract_episode_refs,
+    merge_episode_refs,
+    sanitize_url,
+    sanitize_urls_in_text,
+)
+from ..ports import BrowserProvider, Fetcher, SnapshotStore
+from .gdoc import GdocUnavailable, doc_id_from_url, fetch_gdoc_text
+from .webtext import WebtextUnavailable, fetch_webtext
 
 DEFAULT_BASE_URL = "https://contentrewards.com"
 _UUID_RE = re.compile(
@@ -37,6 +46,22 @@ class CollectionError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class FetchedBrief:
+    """Brief externo já buscado e sanitizado (F4).
+
+    ``text`` é o texto público do brief com parâmetros token-like removidos
+    das URLs (``parse.episodes.sanitize_urls_in_text``); ``sha256`` é o hash
+    desse texto sanitizado — replay/dedupe sem re-fetch. Credencial/token
+    nunca entra: nem no texto, nem em ``source_url``.
+    """
+
+    origin: str  # "gdoc" | "rules_page"
+    source_url: str
+    text: str
+    sha256: str
+
+
+@dataclass(frozen=True)
 class CollectResult:
     campaign: Campaign
     snapshot_ref: str
@@ -45,6 +70,7 @@ class CollectResult:
     budget_progress_bps: int | None = None
     cpm_max_rate_cents: int | None = None
     submissions_summary: SubmissionsSummary | None = None
+    briefs: tuple[FetchedBrief, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -74,6 +100,48 @@ def _is_group_match(url: str) -> bool:
 
 
 _LINK_PARAMS_TO_DROP = {"ouid"}
+
+# Fix round 1 (I4): brief só via https público — host privado/loopback/literal
+# é bloqueado na seleção (lexical, sem resolver DNS e sem allowlist).
+_URL_TOKEN_RE = re.compile(r"https?://[^\s<>\"']+")
+_PRIVATE_NETS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "::1/128",
+        "0.0.0.0/32",
+    )
+)
+
+
+def _host_privado(hostname: str) -> bool:
+    """True p/ localhost e IPs literais loopback/privados/não-especificados."""
+    host = (hostname or "").strip().lower().strip("[]")
+    if host in {"localhost", "::1", "0.0.0.0"} or host.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(ip in net for net in _PRIVATE_NETS)
+
+
+def _strip_url_suffix(token: str) -> str:
+    """Tira pontuação de fim de frase e fechamentos desbalanceados do token."""
+    changed = True
+    while changed and token:
+        changed = False
+        while token and token[-1] in ".,;:!?":
+            token = token[:-1]
+            changed = True
+        for close, open_ in ((")", "("), ("]", "["), ("}", "{")):
+            while token.endswith(close) and token.count(close) > token.count(open_):
+                token = token[:-1]
+                changed = True
+    return token
 
 
 def _sanitize_links(links) -> list[dict[str, str]]:
@@ -119,12 +187,14 @@ class ContentRewardsCollector:
         clock: Callable[[], datetime] | None = None,
         base_url: str = DEFAULT_BASE_URL,
         timeout_ms: int = 30_000,
+        fetcher: Fetcher | None = None,
     ):
         self._browser = browser
         self._store = store
         self._clock = clock or (lambda: datetime.now().astimezone())
         self._base_url = base_url
         self._timeout_ms = timeout_ms
+        self._fetcher = fetcher
 
     def _now_iso(self) -> str:
         moment = self._clock()
@@ -178,8 +248,7 @@ class ContentRewardsCollector:
         stamp = captured_at[:19].replace(":", "")  # 2026-12-14T021114 (sem fuso)
         snapshot_id = f"{stamp}_{external_id[:8]}"
         snapshot_ref = f".clippia/scraper/snapshots/{snapshot_id}.json"
-        parsed = parse_campaign(
-            queries,
+        parse_kwargs = dict(
             external_id=external_id,
             url=url,
             captured_at=captured_at,
@@ -188,7 +257,28 @@ class ContentRewardsCollector:
             links=links,
             group_match=grouped,
         )
+        parsed = parse_campaign(queries, **parse_kwargs)
         campaign_model = parsed.campaign
+        briefs: tuple[FetchedBrief, ...] = ()
+        if self._fetcher is not None:
+            briefs, brief_episodes, brief_warnings = self._fetch_briefs(
+                campaign_model, links, text
+            )
+            if briefs:
+                # Fix round 2: os episódios dos briefs entram como episodes=
+                # no parse (recebidos primeiro; o parse mescla com os
+                # payload_rules e replana o file). Nada de sobrescrever
+                # campaign.episodes depois — o live apagava os payload_rules
+                # e divergia do replay do mesmo snapshot.
+                parsed = parse_campaign(queries, episodes=brief_episodes, **parse_kwargs)
+                campaign_model = parsed.campaign
+            for code in brief_warnings:
+                if code not in campaign_model.warnings:
+                    campaign_model.warnings.append(code)
+            if briefs and not campaign_model.episodes:
+                # Total inclui payload_rules: brief buscado OK mas nenhuma
+                # referência em lugar nenhum.
+                campaign_model.warnings.append("episodes_missing")
         snapshot: dict[str, object] = {
             "schema": "clippia/scraper/snapshot/1",
             "source": "contentrewards",
@@ -200,6 +290,17 @@ class ContentRewardsCollector:
             "queries": {key: list(values) for key, values in queries.items()},
             "inner_text": text,
             "links": links,
+            # Brief público sanitizado (F4): mesmo padrão do inner_text completo
+            # no snapshot; sha256 do texto permite replay sem re-fetch.
+            "briefs": [
+                {
+                    "origin": brief.origin,
+                    "source_url": brief.source_url,
+                    "sha256": brief.sha256,
+                    "text": brief.text,
+                }
+                for brief in briefs
+            ],
             "html_sha1": hashlib.sha1(document.encode("utf-8")).hexdigest(),
             "warnings": list(campaign_model.warnings),
         }
@@ -214,7 +315,119 @@ class ContentRewardsCollector:
             budget_progress_bps=parsed.budget_progress_bps,
             cpm_max_rate_cents=parsed.cpm_max_rate_cents,
             submissions_summary=parsed.submissions_summary,
+            briefs=briefs,
         )
+
+    def _fetch_briefs(
+        self,
+        campaign_model: Campaign,
+        links: list[dict[str, str]],
+        inner_text: str = "",
+    ) -> tuple[tuple[FetchedBrief, ...], list[Episode], list[str]]:
+        """Briefs externos dos materiais→episódios; falha vira warning, não erro.
+
+        Candidatos (dedupe por URL sanitizada, materiais primeiro): URL de
+        Google Doc (``/document/d/<id>``) → ``sources.gdoc``/``origin="gdoc"``;
+        página externa cujo título/texto do link cita regras
+        (``rules``/``regras``) → ``sources.webtext``/``origin="rules_page"``.
+        O corpo (``briefing.description`` + ``inner_text``) também é
+        escaneado: URL com ``rules``/``regras`` no entorno de ±120 chars ou
+        no path (``rules``/``regras``/``requirements``) vira candidata
+        ``rules_page`` (fix round 1/I4). Só ``https`` público é buscado:
+        ``http`` e hostname privado/loopback/literal são bloqueados na
+        seleção, sem nem tentar o fetcher. Fora isso, nenhum link externo
+        arbitrário é buscado. Falha de fetch =
+        ``brief_fetch_failed:<hostname>``. O ``episodes_missing`` é decidido
+        pelo ``collect`` depois do merge com os ``payload_rules`` (total).
+        """
+        fetcher = self._fetcher
+        if fetcher is None:  # pragma: não deve ocorrer; collect() guarda a chamada
+            return (), [], []
+        candidates: list[tuple[str, str]] = []
+        seen: set[str] = set()
+
+        def _add(url: str, hint: str) -> None:
+            # Dedupe por URL normalizada (sanitizada): a mesma URL vinda de
+            # material, link ou corpo do texto não é buscada duas vezes.
+            clean = sanitize_url((url or "").strip())
+            if clean and clean not in seen:
+                seen.add(clean)
+                candidates.append((clean, hint or ""))
+
+        for material in campaign_model.materials:
+            _add(material.url, material.title)
+        for link in links:
+            _add(str(link.get("href", "")), str(link.get("text", "")))
+        for corpo in (campaign_model.briefing.description or "", inner_text or ""):
+            if not corpo:
+                continue
+            limpo = sanitize_urls_in_text(corpo)
+            for match in _URL_TOKEN_RE.finditer(limpo):
+                token = _strip_url_suffix(match.group(0))
+                contexto = limpo[max(0, match.start() - 120) : match.end() + 120]
+                path = urlparse(token).path.lower()
+                path_hit = any(s in path for s in ("rules", "regras", "requirements"))
+                if (
+                    path_hit
+                    or "rules" in contexto.lower()
+                    or "regras" in contexto.lower()
+                ):
+                    _add(token, ("rules " + contexto) if path_hit else contexto)
+
+        briefs: list[FetchedBrief] = []
+        groups: list[list[Episode]] = []
+        warnings: list[str] = []
+        for url, hint in candidates:
+            if not url.startswith("https://"):
+                continue
+            parsed_url = urlparse(url)
+            host = (parsed_url.hostname or "").lower()
+            if _host_privado(host):
+                continue
+            if doc_id_from_url(url):
+                origin = "gdoc"
+            elif (
+                host == "docs.google.com"
+                or host.endswith(".docs.google.com")
+                or host == "crusercontent.com"
+                or host.endswith(".crusercontent.com")
+                or host == "contentrewards.com"
+                or host.endswith(".contentrewards.com")
+                or host == "drive.google.com"
+                or host.endswith(".google.com")
+            ):
+                continue
+            elif "rules" in hint.lower() or "regras" in hint.lower():
+                origin = "rules_page"
+            else:
+                continue
+            try:
+                raw_text = (
+                    fetch_gdoc_text(url, fetcher)
+                    if origin == "gdoc"
+                    else fetch_webtext(url, fetcher)
+                )
+            except (GdocUnavailable, WebtextUnavailable):
+                # hostname (não netloc): porta/userinfo nunca entram no warning.
+                warnings.append(
+                    f"brief_fetch_failed:{parsed_url.hostname or 'desconhecido'}"
+                )
+                continue
+            text = sanitize_urls_in_text(raw_text)
+            briefs.append(
+                FetchedBrief(
+                    origin=origin,
+                    source_url=sanitize_url(url),
+                    text=text,
+                    sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                )
+            )
+            groups.append(extract_episode_refs(text, origin=origin))
+
+        # Só os episódios dos briefs: o merge com payload_rules é do parse
+        # (episodes= recebidos primeiro), chamado pelo collect.
+        episodes = merge_episode_refs(groups)
+        return tuple(briefs), episodes, warnings
 
     def collect_discover(
         self,

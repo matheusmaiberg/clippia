@@ -16,8 +16,9 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 from urllib.parse import parse_qs, urlparse
 
-from ..models import Agency, Briefing, Budget, Campaign, Channels, Cover, Material
+from ..models import Agency, Briefing, Budget, Campaign, Channels, Cover, Episode, Material
 from .embedded import normalize_queries
+from .episodes import extract_episode_refs, merge_episode_refs
 from .numbers import MoneyParseError, parse_money
 
 CR_HOST = "https://crusercontent.com"
@@ -320,6 +321,48 @@ def cpm_max_rate_cents(
     return max(payout_cpm) if payout_cpm else None
 
 
+def _payload_rule_links(base: Mapping[str, Any]) -> list[str]:
+    """Links de ``rules.source.links`` do payload (fix round 1/I3a), em ordem.
+
+    Caminho canônico ``configuration.rules.source.links`` (e ``rules.source``
+    no detail/card); equivalente localizado por BFS limitada (mesmo teto de
+    ``_deep_value``) procurando um mapeamento ``source`` com ``links``.
+    """
+
+    def _links_of(source: Any) -> list[str]:
+        if isinstance(source, Mapping):
+            links = source.get("links")
+            if isinstance(links, list):
+                return [str(x) for x in links if isinstance(x, str) and x]
+        return []
+
+    for dotted in ("configuration.rules.source", "rules.source"):
+        current: Any = base
+        for part in dotted.split("."):
+            if not isinstance(current, Mapping) or part not in current:
+                current = None
+                break
+            current = current[part]
+        found = _links_of(current)
+        if found:
+            return found
+
+    queue: list[Any] = [base]
+    visited = 0
+    while queue and visited < 5_000:
+        current = queue.pop(0)
+        visited += 1
+        if isinstance(current, Mapping):
+            if "source" in current:
+                found = _links_of(current.get("source"))
+                if found:
+                    return found
+            queue.extend(current.values())
+        elif isinstance(current, list):
+            queue.extend(current)
+    return []
+
+
 def parse_campaign(
     queries: Mapping[str, Sequence[Any]],
     *,
@@ -331,8 +374,17 @@ def parse_campaign(
     links: Sequence[Mapping[str, str]] = (),
     locale: str | None = None,
     group_match: bool = False,
+    episodes: Sequence[Episode] | None = None,
 ) -> ParsedCampaign:
-    """Queries extraídas (+ texto/links) → ``ParsedCampaign`` com ``campaign/1``."""
+    """Queries extraídas (+ texto/links) → ``ParsedCampaign`` com ``campaign/1``.
+
+    ``episodes`` (F4, opcional): referências já extraídas de briefs externos
+    (``parse.episodes.extract_episode_refs``/``merge_episode_refs``). Os links
+    de ``configuration.rules.source.links`` do payload (fix round 1/I3a) são
+    extraídos com ``origin="payload_rules"`` e mesclados depois dos recebidos
+    (dedupe kind+id, recebidos primeiro; ``file`` replanejado no merge). Sem
+    parâmetro e sem links no payload, ``episodes`` fica vazio.
+    """
     warnings: list[str] = []
 
     def warn(code: str) -> None:
@@ -526,6 +578,19 @@ def parse_campaign(
     if not normalized.payout:
         warn("payout_missing")
 
+    # Fix round 1 (I3a): refs de rules.source.links do payload entram depois
+    # dos episodes= recebidos (origin="payload_rules"); merge deduplica por
+    # (kind, video_id) com os recebidos primeiro e replaneja o file.
+    merged_episodes = merge_episode_refs(
+        [
+            list(episodes) if episodes else [],
+            *(
+                extract_episode_refs(link, origin="payload_rules")
+                for link in _payload_rule_links(base)
+            ),
+        ]
+    )
+
     campaign = Campaign(
         source="contentrewards",
         external_id=resolved_id,
@@ -542,7 +607,7 @@ def parse_campaign(
         briefing=Briefing(description=description, caption_hashtags=hashtags),
         materials=materials,
         cover=Cover(url=cover_url, path=""),
-        episodes=[],
+        episodes=merged_episodes,
         channels=Channels(paid_platforms=paid_platforms, suggested=[], confirmed=None),
         warnings=warnings,
         raw_ref=raw_ref,

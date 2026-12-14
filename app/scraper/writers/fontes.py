@@ -1,6 +1,6 @@
 """Mescla de episódios em ``documentos/fontes.yaml`` por id de vídeo (RF7).
 
-Episódio existente fica intacto; episódio novo (``kind`` youtube ou drive)
+Episódio existente fica intacto; episódio novo (``kind`` youtube, drive ou dropbox — fix round 1/I3b)
 entra como próximo ``epN`` (max+1) com ``raw.mp4`` para o primeiro da
 campanha e ``<video_id>.mp4`` para os seguintes, ``offset_s: 0``,
 ``tipo: download`` e o ``video_id`` gravado na entrada — o loader de fontes
@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import copy
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
@@ -35,7 +35,7 @@ from ..models import Episode
 from ..vault import _atomic_write
 
 FONTES_SCHEMA = "clippia/fontes/1"
-_KINDS = {"youtube", "drive"}
+_KINDS = {"youtube", "drive", "dropbox"}
 _EP_RE = re.compile(r"^ep(\d+)$")
 _FONTES_BLOCO_RE = re.compile(r"^fontes:\s*(#.*)?$")
 _TOPO_RE = re.compile(r"^[^ \t#][^:\n]*:")
@@ -48,6 +48,9 @@ class FontesMergeResult:
     skipped: list[str]
     created: bool
     changed: bool
+    # Fix round 1 (I3b): kind não suportado entra em skipped COM warning
+    # nomeado aqui — nunca silêncio.
+    warnings: list[str] = field(default_factory=list)
 
 
 def _arquivo_planejado(video_id: str, *, primeiro: bool) -> str:
@@ -135,7 +138,7 @@ def merge_fontes(
     *,
     dry_run: bool = False,
 ) -> FontesMergeResult:
-    """Mescla ``episodes`` (youtube/drive) em ``documentos/fontes.yaml``.
+    """Mescla ``episodes`` (youtube/drive/dropbox) em ``documentos/fontes.yaml``.
 
     Com ``dry_run=True`` devolve o plano (validado) sem escrever nada. Sem
     episódio novo e com arquivo existente, o arquivo não é reescrito
@@ -178,11 +181,21 @@ def merge_fontes(
 
     added: dict[str, str] = {}
     skipped: list[str] = []
+    warnings: list[str] = []
     novos: list[tuple[str, dict]] = []
     vistos: set[str] = set()
     primeiro_do_run = True
     for episode in episodes:
-        if episode.kind not in _KINDS or not episode.video_id:
+        if not episode.video_id:
+            continue
+        if episode.kind not in _KINDS:
+            # Fix round 1 (I3b): kind não suportado = skipped + warning nomeado.
+            if episode.video_id not in vistos:
+                vistos.add(episode.video_id)
+                skipped.append(episode.video_id)
+                warnings.append(
+                    f"episode_kind_nao_suportado:{episode.kind}:{episode.video_id}"
+                )
             continue
         if episode.video_id in vistos:
             continue
@@ -224,5 +237,6 @@ def merge_fontes(
         esperado["fontes"] = fontes
         _inserir_episodios(texto_original, novos, esperado)
     return FontesMergeResult(
-        path=path, added=added, skipped=skipped, created=created, changed=changed
+        path=path, added=added, skipped=skipped, created=created, changed=changed,
+        warnings=warnings,
     )
