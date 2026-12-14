@@ -1,0 +1,162 @@
+"""Configuração do tick da prateleira (``clippia/scraper-config/1``, §7.12.1).
+
+Loader puro: lê o YAML quando existe; arquivo ausente = defaults abaixo
+(documentados no código). Valor presente com tipo/faixa inválido levanta
+``ScraperConfigError`` nomeando o campo (`filters.cpm_max_min_cents` etc.) —
+nunca silêncio nem chute. Dinheiro em centavos inteiros, progresso em bps.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "clippia/scraper-config/1"
+
+# Defaults do §7.12.1 (Q9): piso de CPM 100¢, restante ≥ $500, progresso ≤ 90%.
+DEFAULT_SEARCHES: tuple[str, ...] = ("podcast",)
+DEFAULT_MAX_NEW_FOLDERS_PER_RUN = 10
+DEFAULT_MAX_DETAIL_FETCHES_PER_RUN = 20
+DEFAULT_MAX_REFRESH_FETCHES_PER_RUN = 30
+DEFAULT_CPM_MAX_MIN_CENTS = 100
+DEFAULT_BUDGET_REMAINING_MIN_CENTS = 50_000
+DEFAULT_BUDGET_PROGRESS_MAX_BPS = 9_000
+DEFAULT_STATUS_IN: tuple[str, ...] = ("active",)
+DEFAULT_STALE_AFTER_HOURS = 3.0
+# F10: idade máxima de um cadeado antes de o próximo tick assumí-lo (§7.12.2
+# passo 1, "teto configurado"). Tick horário → 2h cobre um run morto sem
+# esperar a janela de stale do índice.
+DEFAULT_LOCK_MAX_AGE_HOURS = 2.0
+
+
+class ScraperConfigError(ValueError):
+    """Config inválida nomeada; a mensagem carrega o caminho do campo."""
+
+    def __init__(self, campo: str, detalhe: str):
+        super().__init__(f"scraper_config_invalido: {campo}: {detalhe}")
+        self.campo = campo
+
+
+@dataclass(frozen=True)
+class ScraperConfig:
+    """Buscas + tetos + filtro RF20 + relógio do tick, num valor só."""
+
+    searches: tuple[str, ...] = DEFAULT_SEARCHES
+    max_new_folders_per_run: int = DEFAULT_MAX_NEW_FOLDERS_PER_RUN
+    max_detail_fetches_per_run: int = DEFAULT_MAX_DETAIL_FETCHES_PER_RUN
+    max_refresh_fetches_per_run: int = DEFAULT_MAX_REFRESH_FETCHES_PER_RUN
+    cpm_max_min_cents: int = DEFAULT_CPM_MAX_MIN_CENTS
+    budget_remaining_min_cents: int = DEFAULT_BUDGET_REMAINING_MIN_CENTS
+    budget_progress_max_bps: int = DEFAULT_BUDGET_PROGRESS_MAX_BPS
+    status_in: tuple[str, ...] = DEFAULT_STATUS_IN
+    stale_after_hours: float = DEFAULT_STALE_AFTER_HOURS
+    lock_max_age_hours: float = DEFAULT_LOCK_MAX_AGE_HOURS
+
+
+def _mapa(valor: Any, campo: str) -> dict:
+    if valor is None:
+        return {}
+    if not isinstance(valor, dict):
+        raise ScraperConfigError(campo, f"esperado mapa, veio {type(valor).__name__}")
+    return valor
+
+
+def _inteiro(valor: Any, campo: str, *, minimo: int, maximo: int | None = None) -> int:
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        raise ScraperConfigError(campo, f"esperado inteiro, veio {type(valor).__name__}: {valor!r}")
+    if valor < minimo or (maximo is not None and valor > maximo):
+        faixa = f">= {minimo}" if maximo is None else f"entre {minimo} e {maximo}"
+        raise ScraperConfigError(campo, f"fora da faixa ({faixa}): {valor}")
+    return valor
+
+
+def _horas(valor: Any, campo: str) -> float:
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        raise ScraperConfigError(campo, f"esperado número > 0, veio {type(valor).__name__}: {valor!r}")
+    if float(valor) <= 0:
+        raise ScraperConfigError(campo, f"deve ser > 0: {valor!r}")
+    return float(valor)
+
+
+def _searches(valor: Any) -> tuple[str, ...]:
+    if valor is None:
+        return DEFAULT_SEARCHES
+    if not isinstance(valor, list):
+        raise ScraperConfigError("discover.searches", f"esperada lista, veio {type(valor).__name__}")
+    termos: list[str] = []
+    for i, item in enumerate(valor):
+        campo = f"discover.searches[{i}].term"
+        if not isinstance(item, dict) or not isinstance(item.get("term"), str) or not item["term"].strip():
+            raise ScraperConfigError(campo, "term é obrigatório e deve ser texto não vazio")
+        termo = item["term"].strip()
+        if termo not in termos:
+            termos.append(termo)
+    return tuple(termos)
+
+
+def _status_in(valor: Any) -> tuple[str, ...]:
+    if valor is None:
+        return DEFAULT_STATUS_IN
+    if not isinstance(valor, list) or not valor:
+        raise ScraperConfigError("filters.status_in", "esperada lista não vazia de textos")
+    out: list[str] = []
+    for item in valor:
+        if not isinstance(item, str) or not item.strip():
+            raise ScraperConfigError("filters.status_in", f"status inválido: {item!r}")
+        limpo = item.strip()
+        if limpo not in out:
+            out.append(limpo)
+    return tuple(out)
+
+
+def load_scraper_config(path: Path | str | None = None) -> ScraperConfig:
+    """Lê ``settings/scraper.yaml``; ausente (ou ``path=None``) = defaults."""
+    padrao = ScraperConfig()
+    if path is None:
+        return padrao
+    caminho = Path(path)
+    if not caminho.is_file():
+        return padrao
+    try:
+        import yaml
+
+        dados = yaml.safe_load(caminho.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        raise ScraperConfigError("raiz", f"YAML ilegível em {caminho}: {exc}") from exc
+    if dados is None:
+        return padrao
+    if not isinstance(dados, dict):
+        raise ScraperConfigError("raiz", f"esperado mapa no topo, veio {type(dados).__name__}")
+    schema = dados.get("schema")
+    if schema is not None and schema != SCHEMA:
+        raise ScraperConfigError("schema", f"esperado {SCHEMA!r}, veio {schema!r}")
+
+    discover = _mapa(dados.get("discover"), "discover")
+    filters = _mapa(dados.get("filters"), "filters")
+    tick = _mapa(dados.get("tick"), "tick")
+
+    def inteiro(mapa: dict, chave: str, campo: str, atual: int, *,
+                minimo: int = 0, maximo: int | None = None) -> int:
+        return _inteiro(mapa[chave], campo, minimo=minimo, maximo=maximo) if chave in mapa else atual
+
+    return ScraperConfig(
+        searches=_searches(discover.get("searches")),
+        max_new_folders_per_run=inteiro(
+            discover, "max_new_folders_per_run", "discover.max_new_folders_per_run", padrao.max_new_folders_per_run),
+        max_detail_fetches_per_run=inteiro(
+            discover, "max_detail_fetches_per_run", "discover.max_detail_fetches_per_run", padrao.max_detail_fetches_per_run),
+        max_refresh_fetches_per_run=inteiro(
+            discover, "max_refresh_fetches_per_run", "discover.max_refresh_fetches_per_run", padrao.max_refresh_fetches_per_run),
+        cpm_max_min_cents=inteiro(
+            filters, "cpm_max_min_cents", "filters.cpm_max_min_cents", padrao.cpm_max_min_cents),
+        budget_remaining_min_cents=inteiro(
+            filters, "budget_remaining_min_cents", "filters.budget_remaining_min_cents", padrao.budget_remaining_min_cents),
+        budget_progress_max_bps=inteiro(
+            filters, "budget_progress_max_bps", "filters.budget_progress_max_bps",
+            padrao.budget_progress_max_bps, minimo=0, maximo=10_000),
+        status_in=_status_in(filters.get("status_in")),
+        stale_after_hours=_horas(tick["stale_after_hours"], "tick.stale_after_hours")
+        if "stale_after_hours" in tick else padrao.stale_after_hours,
+        lock_max_age_hours=_horas(tick["lock_max_age_hours"], "tick.lock_max_age_hours")
+        if "lock_max_age_hours" in tick else padrao.lock_max_age_hours,
+    )

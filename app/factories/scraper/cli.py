@@ -31,6 +31,10 @@ recusa sem escrever) ou o intake de print RF16 (``--print``, sem OCR,
 exige ``--confirmed``), e imprime o resumo por campanha. O ``campaign_id``
 vem de ``--campaign-id`` ou do ``external_id`` de
 ``documentos/campanha.yaml`` quando ele existe.
+
+F10: ``tick`` roda a manutenção local da prateleira (``roots.prateleira``)
+sempre e, com provider injetável, refresh+descoberta+filtro; sem provider
+live só a parte local roda (``skipped_browser_unavailable``).
 """
 from __future__ import annotations
 
@@ -703,6 +707,58 @@ def cmd_metrics(a, *, provider=None, clock=None) -> dict:
     }
 
 
+def cmd_tick(a, *, provider=None, fetcher=None, clock=None, shelf_root=None, config_path=None) -> dict:
+    """F10: tick horário da prateleira (§7.12.2) — manutenção local sempre,
+    coleta (refresh+descoberta) só com provider injetável.
+
+    Sem provider concreto (adaptador browse live pendente do smoke, como no
+    ``metrics``) o tick faz só a parte local e reporta
+    ``skipped_browser_unavailable`` — nunca finge que coletou. A raiz vem de
+    ``roots.prateleira`` em ``settings/paths.yaml`` (relativo = raiz do repo);
+    nenhuma flag muda diretório. ``--dry-run`` = zero escrita (nem cadeado).
+    """
+    from core.paths import prateleira_root
+    from core.settings import SETTINGS_ROOT
+    from scraper.config import ScraperConfigError, load_scraper_config
+    from scraper.tick import run_tick
+
+    raiz = Path(shelf_root) if shelf_root is not None else prateleira_root()
+    caminho_cfg = Path(config_path) if config_path is not None else SETTINGS_ROOT / "scraper.yaml"
+    try:
+        config = load_scraper_config(caminho_cfg)
+    except ScraperConfigError as exc:
+        raise SystemExit(f"scraper tick: {exc}") from exc
+    dry_run = bool(getattr(a, "dry_run", False))
+    resultado = run_tick(raiz, config, provider=provider, fetcher=fetcher,
+                         clock=clock, dry_run=dry_run)
+    prefixo = "[dry-run] " if dry_run else ""
+    print(f"=== scraper tick: {resultado.status} run={resultado.run_id} ===")
+    print(f"  {prefixo}prateleira: {raiz}")
+    if resultado.run_log_path is not None:
+        print(f"  {prefixo}log: {resultado.run_log_path}")
+    c = resultado.counters
+    print(
+        f"  {prefixo}descobertas={c.get('discovered', 0)} criadas={c.get('created', 0)} "
+        f"atualizadas={c.get('refreshed', 0)} falhas={c.get('coleta_falhou', 0) + c.get('refresh_failed', 0)} "
+        f"detalhes={c.get('detail_fetches', 0)} refresh={c.get('refresh_fetches', 0)}"
+    )
+    motivos = [
+        nome for nome in ("cpm_abaixo_piso", "orcamento_restante_baixo", "progresso_alto",
+                          "status_inativo", "budget_missing", "skip_tombstone",
+                          "skip_promovida", "skip_existente", "teto_detalhe_excedido",
+                          "teto_novas_pastas_excedido")
+        if c.get(nome)
+    ]
+    for nome in motivos:
+        print(f"  {prefixo}{nome}={c[nome]}")
+    if resultado.index_changed:
+        rotulo_indice = "mudaria" if dry_run else "regenerado"
+        print(f"  {prefixo}index.yaml {rotulo_indice}")
+    for aviso in resultado.warnings:
+        print(f"  AVISO: {aviso}")
+    return {"prateleira": str(raiz), **resultado.to_dict()}
+
+
 def register(sub) -> None:
     sp = sub.add_parser(
         "scraper",
@@ -810,3 +866,9 @@ def register(sub) -> None:
     pm.add_argument("--platform", default=None, help="plataforma do post do print")
     pm.add_argument("--post-url", default=None, help="URL do post ligado ao print")
     pm.set_defaults(fn=cmd_metrics)
+    ptick = subs.add_parser(
+        "tick",
+        help="tick horário da prateleira: manutenção local + refresh/descoberta (F10; sem provider live = só local)",
+    )
+    ptick.add_argument("--dry-run", action="store_true", help="zero escrita (nem cadeado/índice/pastas); só o plano pelos contadores")
+    ptick.set_defaults(fn=cmd_tick)

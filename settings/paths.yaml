@@ -11,6 +11,9 @@ roots:
   # Vazia = fallback content/assets (legado, somente leitura; o catálogo não pode ser gravado lá).
   # Decisão Q1 (PRD asset-library-catalog rev. 1): C:/Users/mathe/Videos/biblioteca
   biblioteca: "C:/Users/mathe/Videos/biblioteca"
+  # Prateleira do scraper (F10, §7.12.1): 1 pasta por campanha descoberta, fora de Cortes/.
+  # Relativo = raiz do repo; dado local regenerável (entrar no .gitignore).
+  prateleira: "data/campaigns"
 
 # Pastas visíveis ao usuário dentro de <raiz>/<tipo>/<influenciador>/<campanha>/.
 pastas:

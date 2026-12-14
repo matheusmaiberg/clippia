@@ -8,6 +8,7 @@ from .regras_md import (
     render_regras_md,
     write_projections,
 )
+from .index import IndexResult, render_index, write_index
 from .windows_folder import (
     CoverValidation,
     WindowsFolderError,
@@ -18,6 +19,7 @@ from .windows_folder import (
 
 __all__ = [
     "CoverValidation",
+    "IndexResult",
     "FontesMergeResult",
     "HashtagMergeResult",
     "ProjectionsResult",
@@ -26,8 +28,10 @@ __all__ = [
     "merge_fontes",
     "merge_hashtags",
     "render_campanha_md",
+    "render_index",
     "render_regras_md",
     "validate_cover",
+    "write_index",
     "write_projections",
     "write_windows_folder",
 ]

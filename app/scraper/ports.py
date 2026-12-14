@@ -32,6 +32,15 @@ class BrowserProvider(Protocol):
         """Devolve o HTML renderizado do seletor (inclui RSC/React Query embutido)."""
         ...
 
+    def fetch_json(self, url: str, payload: Mapping[str, Any] | None = None) -> Any:
+        """GET JSON (``payload=None``) ou POST JSON (``payload`` dict) na sessão logada.
+
+        Devolve o objeto já parseado (dict/list). É a porta da descoberta live
+        (F10 fix round 1): o HTML inicial da listagem não traz os payloads dos
+        cards — eles vêm da API de busca do CR, na mesma sessão do browser.
+        """
+        ...
+
     def wait_for_text(self, text: str | Sequence[str], *, timeout_ms: int = 30_000) -> None:
         """Espera um texto ficar visível; sequência = qualquer um satisfaz.
 

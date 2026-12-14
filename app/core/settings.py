@@ -60,6 +60,9 @@ class PathsCfg:
     interno: str
     internas: dict[str, str]
     biblioteca: Path | None = None
+    # Prateleira do scraper (F10): opcional como biblioteca — ausente = default
+    # data/campaigns resolvido em core.paths.prateleira_root().
+    prateleira: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,9 @@ def load() -> Settings:
     bib = roots_cfg.get("biblioteca", "")
     if bib is not None and not isinstance(bib, str):
         raise SystemExit("settings: roots.biblioteca deve ser texto (caminho) ou vazio")
+    pra = roots_cfg.get("prateleira", "")
+    if pra is not None and not isinstance(pra, str):
+        raise SystemExit("settings: roots.prateleira deve ser texto (caminho) ou vazio")
     p = PathsCfg(
         raiz_saida=_absoluto(_campo(roots_cfg, "saida", str)),
         raiz_legado=_absoluto(_campo(roots_cfg, "legado", str)),
@@ -101,6 +107,7 @@ def load() -> Settings:
         interno=_campo(paths, "interno", str),
         internas=_mapa(paths, "internas", ("runs", "avaliacao", "cameras", "identidade", "cache")),
         biblioteca=_absoluto(bib) if bib else None,
+        prateleira=_absoluto(pra) if pra else None,
     )
     n = NamingCfg(
         fontes=_mapa(naming, "fontes", ("download", "exportado")),

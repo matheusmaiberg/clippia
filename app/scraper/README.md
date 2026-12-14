@@ -121,6 +121,32 @@ Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
   live injetado o sync recusa sem escrever) e
   `clippia scraper metrics --campaign <alias> --print <png> --clip-ref C001
   --views N --likes N --comments N --status approved --confirmed`.
+- `config.py` + `shelf.py` + `sources/discover.py` + `tick.py` +
+  `writers/index.py` (F10, RF17–RF23/§7.12): a prateleira multi-campanhas em
+  `roots.prateleira` (`settings/paths.yaml`, default `data/campaigns`,
+  gitignored) com 1 pasta por campanha — `campanha.yaml` (projeção derivada
+  `Gerado:`), `decisao.yaml` (do usuário; o tick nunca sobrescreve e nesta
+  fatia aprovada/rejeitada só sai da fila de refresh — mover/apagar é F11),
+  `capa.<ext-do-magic>`, `brief.txt` e `.clippia/scraper/` do vault. A lista
+  discover (`/c/discover?q=<term>`) casa TODOS os `campaigns/discover-card`
+  com os links (identidade/grouped do link); card agrupado nunca é filtrado
+  pelos números do grupo — exige detalhe. O tick horário lê
+  `settings/scraper.yaml` (`clippia/scraper-config/1`; ausente = defaults do
+  §7.12.1 no código), com cadeado `runs/.tick.lock`, manutenção local sempre
+  (valida pastas e regenera `index.yaml` RF21 — candidatas, aprovadas
+  `pronta_para_promover`, rejeitadas; restante/CPM desc, teto de detalhe e
+  teto de refresh separados, refresh da mais stale primeiro), dedupe contra
+  pastas vivas + `descartadas.jsonl` (tombstone RF23: ressuscita só com
+  orçamento total maior, nasce `resurrected_from`) + `promovidas.jsonl`
+  (`skip_promovida`), filtro RF20 com motivo contado no log do run e
+  `--dry-run` com zero escrita (coleta simulada em memória; card reprovado
+  pelo detalhe não deixa pasta). Sem provider live, só a parte local roda
+  (`skipped_browser_unavailable`). Uso: `clippia scraper tick [--dry-run]`.
+  A tarefa horária do Windows é manual (nada se auto-registra):
+  Agendador de Tarefas → criar tarefa "Clippia Scraper Tick" com gatilho
+  *Diariamente, repetir a cada 1 hora* e ação *Iniciar um programa*
+  `clippia` com argumentos `scraper tick`, começando na raiz do repo
+  (ex.: `schtasks /Create /TN ClippiaScraperTick /SC HOURLY /TR "clippia scraper tick"`).
 - Não há adaptador browse/Edge concreto ainda (fases próprias F6+; o
   adaptador browse é do harness principal, atrás da mesma porta). A forma
   por URL do comando `scraper` (RF12) depende desse adaptador live e ficou

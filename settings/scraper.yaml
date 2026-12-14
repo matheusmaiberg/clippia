@@ -1,0 +1,20 @@
+schema: clippia/scraper-config/1
+
+# Tick horário da prateleira do scraper (§7.12.1). Arquivo ausente = defaults
+# documentados em app/scraper/config.py; editar aqui muda busca/filtro/tetos.
+discover:
+  searches:
+    - term: podcast            # v1: termos de busca
+  max_new_folders_per_run: 10
+  max_detail_fetches_per_run: 20    # só descoberta/resolução (grupo/tombstone/criação)
+  max_refresh_fetches_per_run: 30   # só refresh de candidatas; a mais stale primeiro
+
+filters:                            # RF20 sobre os campos canônicos do card/detalhe
+  cpm_max_min_cents: 100
+  budget_remaining_min_cents: 50000
+  budget_progress_max_bps: 9000
+  status_in: [active]
+
+tick:
+  stale_after_hours: 3
+  lock_max_age_hours: 2             # cadeado mais velho que isto pode ser assumido

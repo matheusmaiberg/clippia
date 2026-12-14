@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Mapping
-from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, urlparse
 
 from ..models import Campaign, Episode
 from ..parse.campaign import SubmissionsSummary, detect_locale, parse_campaign
@@ -28,6 +28,7 @@ from ..parse.episodes import (
     sanitize_urls_in_text,
 )
 from ..ports import BrowserProvider, Fetcher, PostizReader, SnapshotStore
+from .discover import DiscoverCard, montar_cards, sanitize_links
 from .gdoc import GdocUnavailable, doc_id_from_url, fetch_gdoc_text
 from .postiz import suggest_channels
 from .webtext import WebtextUnavailable, fetch_webtext
@@ -74,15 +75,8 @@ class CollectResult:
     briefs: tuple[FetchedBrief, ...] = ()
 
 
-@dataclass(frozen=True)
-class DiscoverCard:
-    """Folha leve da listagem: identidade pelo UUID do caminho, nunca Campaign."""
-
-    external_id: str
-    url: str
-    title: str
-    grouped: bool = False
-    match_id: str | None = None
+# DiscoverCard vive em sources/discover.py (F10: casado link × payload);
+# re-exportado aqui p/ manter o caminho de import da F2.
 
 
 def external_id_from_url(url: str) -> str | None:
@@ -99,8 +93,6 @@ def _is_group_match(url: str) -> bool:
     params = parse_qs(parsed.query, keep_blank_values=True)
     return "group" in params or "match" in params or "/group/" in parsed.path
 
-
-_LINK_PARAMS_TO_DROP = {"ouid"}
 
 # Fix round 1 (I4): brief só via https público — host privado/loopback/literal
 # é bloqueado na seleção (lexical, sem resolver DNS e sem allowlist).
@@ -146,21 +138,8 @@ def _strip_url_suffix(token: str) -> str:
 
 
 def _sanitize_links(links) -> list[dict[str, str]]:
-    """Remove identificadores de viewer (``ouid``) antes de snapshot/parse."""
-    out: list[dict[str, str]] = []
-    for link in links:
-        href = str(link.get("href", "")).strip()
-        if href:
-            parsed = urlparse(href)
-            if parsed.query:
-                pairs = [
-                    (k, v)
-                    for k, v in parse_qsl(parsed.query, keep_blank_values=True)
-                    if k.lower() not in _LINK_PARAMS_TO_DROP
-                ]
-                href = urlunparse(parsed._replace(query=urlencode(pairs)))
-        out.append({"href": href, "text": str(link.get("text", ""))})
-    return out
+    """Remove identificadores de viewer (``ouid``) antes de snapshot/parse (F10: delega)."""
+    return sanitize_links(links)
 
 
 def _resolve_target(target: str, base_url: str) -> tuple[str, str, bool]:
@@ -468,23 +447,7 @@ class ContentRewardsCollector:
         timeout = self._timeout_ms if timeout_ms is None else timeout_ms
         self._browser.navigate(url, timeout_ms=timeout)
         self._browser.wait_for("body", timeout_ms=timeout)
-        cards: dict[str, DiscoverCard] = {}
-        for link in _sanitize_links(self._browser.links()):
-            href = str(link.get("href", "")).strip()
-            if not href:
-                continue
-            external_id = external_id_from_url(href)
-            if not external_id or external_id in cards:
-                continue
-            parsed = urlparse(href)
-            params = parse_qs(parsed.query, keep_blank_values=True)
-            match_values = params.get("match") or []
-            grouped = "group" in params or bool(match_values) or "/group/" in parsed.path
-            cards[external_id] = DiscoverCard(
-                external_id=external_id,
-                url=canonical_campaign_url(external_id, self._base_url),
-                title=str(link.get("text", "")).strip(),
-                grouped=grouped,
-                match_id=match_values[0] if match_values else None,
-            )
-        return list(cards.values())
+        # F10: casa TODOS os discover-cards embutidos com os links (identidade/
+        # grouped do link); sem payload no HTML, os cards ficam só com campos do link.
+        return montar_cards(self._browser.html(), self._browser.links(),
+                            base_url=self._base_url).cards
