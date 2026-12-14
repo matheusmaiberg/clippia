@@ -79,10 +79,52 @@ Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
   `clippia scraper download --campaign <alias> --snapshot <json>` (só o
   plano) e `--confirm <plan_sha1>` para baixar; `--rollback <run_id>` desfaz.
   `Episode.url` guarda a URL de origem sanitizada (exigida pelo Dropbox).
-- Não há adaptador browse/Edge concreto, Postiz ou Bitwarden ainda (fases
-  próprias F6+; o adaptador browse é do harness principal, atrás da mesma
-  porta). A forma por URL do comando `scraper` (RF12) depende desse
-  adaptador live e ficou fora da F3.
+- `credentials.py` (F8, RF13/§7.9): `BitwardenCliProvider` implementa a porta
+  `CredentialProvider` (`get(item_id) -> Credential` como Mapping
+  username/password; `get_totp(item_id) -> str`) via `bw get item|totp <id>`
+  (argv list, runner injetável). Sessão só por `BW_SESSION` herdada do
+  ambiente: ausente/travada = `CredentialUnavailable(code="vault_locked")`
+  com 0 chamadas ao runner e zero tentativa de login; `HandoffProvider`
+  sinaliza `code="handoff"` sem dado algum. `Credential` é Mapping com
+  repr/str redigidos (username parcial, password `***`); exceções carregam
+  só código (+rc), nunca stdout/stderr/segredo. Ids por serviço vivem em
+  `settings/credentials.yaml` (só `item_id`, gitignored; chave de segredo na
+  config é recusada sem ecoar o valor). Uso: `clippia scraper credentials
+  check --service google` imprime só o status (ok mascarado/vault_locked/
+  nao_configurado/código). Login automático no CR/Google é fase futura
+  (adaptador standalone, fora da F8).
+- `sources/submissions.py` + `submissions_sync.py` (F9, RF14–RF16): página
+  `/c/submissions` do CR via `BrowserProvider` — extração **só** das queries
+  embutidas `submissions/counts/clip` e `submissions/feed/pending/newest/clip`
+  pelo extractor F1/F2 (allowlist de `parse/embedded.py` ganhou as duas keys),
+  normalização para `SubmissionRecord` (status canônico `pending|approved|
+  rejected|deleted|unknown` com `isDeleted` prevalecendo e desconhecido
+  nunca virando `pending`; contadores string vazia = `None`, nunca 0; ids
+  pessoais `authorId/userId/organizationId/referenceId` nunca persistidos).
+  O sync filtra pela campanha e anexa em `.clippia/scraper/envios.jsonl` e
+  `metricas/<submission_id>.jsonl` **só** quando
+  `(views, status, likes, comments)` muda, com `mvr_threshold`/`mvr_hit`/
+  `engagement_pct` (half-up, 2 casas) e `origin: cr-embedded`; paginação
+  parcial é nomeada (`pagination_partial` quando pendings extraídos <
+  `counts.pending`; sem `counts.pending`, warning `counts_pending_ausente`
+  e flag False — o feed embutido é só o de pending) e
+  extração vazia com counts > 0 não escreve nada. Intake de print sem OCR:
+  `register_print_metric` exige `confirmed=True`, valida imagem por
+  magic+sufixo e `clip_ref` sem traversal, copia para
+  `cortes/<clip_ref>/metricas/<ts>.<ext-do-magic>` e anexa a linha
+  `origin: print` com `evidence` relativa. `summarize_campaign_metrics`
+  deriva contagens por status, views mais recentes, MVR hits e
+  `missing_print` (instagram sem linha print). Uso pela CLI (shim em
+  `factories/scraper/cli.py`):
+  `clippia scraper metrics --campaign <alias> [--campaign-id <uuid>]`
+  (id de `documentos/campanha.yaml:external_id` quando existe; sem provider
+  live injetado o sync recusa sem escrever) e
+  `clippia scraper metrics --campaign <alias> --print <png> --clip-ref C001
+  --views N --likes N --comments N --status approved --confirmed`.
+- Não há adaptador browse/Edge concreto ainda (fases próprias F6+; o
+  adaptador browse é do harness principal, atrás da mesma porta). A forma
+  por URL do comando `scraper` (RF12) depende desse adaptador live e ficou
+  fora da F3.
 
 ## Porta `BrowserProvider` (F2)
 

@@ -24,6 +24,13 @@ F8: ``credentials check --service <nome>`` imprime só o status da credencial
 Bitwarden do serviço (``ok`` mascarado / ``vault_locked`` /
 ``nao_configurado`` / código) a partir dos ids de
 ``settings/credentials.yaml`` — nunca username completo nem segredo.
+
+F9: ``metrics`` roda o sync de ``/c/submissions`` (provider injetável em
+teste/smoke — adaptador browse live pendente, sem provider a chamada
+recusa sem escrever) ou o intake de print RF16 (``--print``, sem OCR,
+exige ``--confirmed``), e imprime o resumo por campanha. O ``campaign_id``
+vem de ``--campaign-id`` ou do ``external_id`` de
+``documentos/campanha.yaml`` quando ele existe.
 """
 from __future__ import annotations
 
@@ -579,6 +586,123 @@ def cmd_credentials_check(a, *, provider=None, config_path=None) -> dict:
     return {"service": servico, "status": "ok", "item": mascarado}
 
 
+def _external_id_da_campanha(root: Path) -> str | None:
+    """``external_id`` de documentos/campanha.yaml; ausente/ilegível = None."""
+    p = root / "documentos" / "campanha.yaml"
+    if not p.is_file():
+        return None
+    try:
+        import yaml
+
+        dados = yaml.safe_load(p.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return None
+    if isinstance(dados, dict):
+        valor = dados.get("external_id")
+        if isinstance(valor, str) and valor.strip():
+            return valor.strip()
+    return None
+
+
+def cmd_metrics(a, *, provider=None, clock=None) -> dict:
+    """F9: sync de envios/metricas (RF14/RF15) ou intake de print (RF16).
+
+    Sync: ``campaign_id`` de ``--campaign-id`` ou de
+    ``documentos/campanha.yaml:external_id``; sem nenhum dos dois recusa
+    antes de navegar. ``provider`` (porta ``BrowserProvider``) é a costura
+    do smoke/teste — não há adaptador browse live no repo ainda, então
+    sem provider o comando recusa sem escrever (nunca finge que coletou).
+    Print: arquiva a evidência e registra ``origin: print`` com os valores
+    confirmados do chamador; sem ``--confirmed`` recusa.
+    """
+    from core.paths import Campaign
+
+    campanha = Campaign.find(a.campaign)
+    root = campanha.root
+
+    print_path = getattr(a, "print", None)
+    if print_path:
+        from scraper.submissions_sync import PrintMetricError, register_print_metric
+
+        try:
+            resultado = register_print_metric(
+                root,
+                getattr(a, "clip_ref", None) or "",
+                print_path,
+                views=getattr(a, "views", None),
+                likes=getattr(a, "likes", None),
+                comments=getattr(a, "comments", None),
+                status=getattr(a, "status", None) or "",
+                confirmed=bool(getattr(a, "confirmed", False)),
+                submission_id=getattr(a, "submission_id", None),
+                platform=getattr(a, "platform", None),
+                post_url=getattr(a, "post_url", None) or "",
+                clock=clock,
+            )
+        except PrintMetricError as exc:
+            raise SystemExit(f"scraper metrics --print: {exc.code}: {exc}") from exc
+        print(f"=== scraper metrics: print {resultado.line['clip_ref']} ===")
+        print(f"  campanha: {root}")
+        print(f"  origin=print evidence={resultado.evidence}")
+        print(f"  metricas: {resultado.metricas_path}")
+        return {
+            "campanha": str(root),
+            "origin": "print",
+            "clip_ref": resultado.line["clip_ref"],
+            "evidence": resultado.evidence,
+            "path": str(resultado.path),
+            "metricas_path": str(resultado.metricas_path),
+            "line": resultado.line,
+        }
+
+    campaign_id = (getattr(a, "campaign_id", None) or "").strip() or _external_id_da_campanha(root)
+    if not campaign_id:
+        raise SystemExit(
+            "scraper metrics: --campaign-id é obrigatório quando "
+            "documentos/campanha.yaml não traz external_id"
+        )
+    if provider is None:
+        raise SystemExit(
+            "scraper metrics: BrowserProvider live indisponível nesta chamada "
+            "(adaptador browse pendente — smoke/F10); nenhum arquivo escrito"
+        )
+
+    from scraper.submissions_sync import summarize_campaign_metrics, sync_submissions
+
+    resultado = sync_submissions(provider, root, campaign_id=campaign_id, clock=clock)
+    resumo = summarize_campaign_metrics(root)
+    print(f"=== scraper metrics: {campaign_id} ===")
+    print(f"  campanha: {root}")
+    print(
+        f"  sync: extraidos={resultado.records_extracted} "
+        f"filtrados={resultado.records_filtered} "
+        f"envios+{resultado.envios_appended} metricas+{resultado.metricas_appended}"
+    )
+    if resultado.counts is not None:
+        c = resultado.counts
+        print(
+            f"  counts: approved={c.approved} deleted={c.deleted} "
+            f"pending={c.pending} rejected={c.rejected} total={c.total}"
+        )
+    if resultado.pagination_partial:
+        print("  AVISO: pagination_partial (pendings extraídos < counts.pending)")
+    for codigo in resultado.warnings:
+        print(f"  warning_sync: {codigo}")
+    print(f"  submissions: {resumo.submissions_total}")
+    for status in sorted(resumo.counts_by_status):
+        print(f"  status[{status}]: {resumo.counts_by_status[status]}")
+    for sid in resumo.mvr_hits:
+        print(f"  mvr_hit: {sid}")
+    for sid in resumo.missing_print:
+        print(f"  missing_print: {sid}")
+    return {
+        "campanha": str(root),
+        "campaign_id": campaign_id,
+        "sync": resultado.to_dict(),
+        "resumo": resumo.to_dict(),
+    }
+
+
 def register(sub) -> None:
     sp = sub.add_parser(
         "scraper",
@@ -659,3 +783,30 @@ def register(sub) -> None:
         help="nome do serviço em settings/credentials.yaml (ex.: google, contentrewards)",
     )
     pcheck.set_defaults(fn=cmd_credentials_check)
+    pm = subs.add_parser(
+        "metrics",
+        help="sync /c/submissions -> envios/metricas jsonl + resumo (F9) ou intake de print (RF16)",
+    )
+    pm.add_argument("--campaign", required=True, help="apelido da campanha em settings/campaigns.yaml")
+    pm.add_argument(
+        "--campaign-id",
+        metavar="UUID",
+        default=None,
+        help="id CR da campanha (default: external_id de documentos/campanha.yaml)",
+    )
+    pm.add_argument(
+        "--print",
+        metavar="PATH",
+        default=None,
+        help="print de analytics p/ intake RF16 (sem OCR; exige --clip-ref e --confirmed)",
+    )
+    pm.add_argument("--clip-ref", metavar="C##", default=None, help="clip do print (ex.: C001)")
+    pm.add_argument("--views", type=int, default=None, help="views confirmadas do print")
+    pm.add_argument("--likes", type=int, default=None, help="likes confirmados do print")
+    pm.add_argument("--comments", type=int, default=None, help="comments confirmados do print")
+    pm.add_argument("--status", default=None, help="status confirmado (pending|approved|rejected|deleted)")
+    pm.add_argument("--confirmed", action="store_true", help="confirma que os valores do print são do chamador")
+    pm.add_argument("--submission-id", default=None, help="submission CR ligado ao print (tira do missing_print)")
+    pm.add_argument("--platform", default=None, help="plataforma do post do print")
+    pm.add_argument("--post-url", default=None, help="URL do post ligado ao print")
+    pm.set_defaults(fn=cmd_metrics)

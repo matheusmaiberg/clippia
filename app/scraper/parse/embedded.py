@@ -20,6 +20,9 @@ ALLOWED_QUERY_KEYS = (
     "campaign-disclaimer",
     "organizations/public-profile",
     "campaigns/discover-card",
+    # F9: página /c/submissions (recon 2026-12-14) — contagens + feed paginado.
+    "submissions/counts/clip",
+    "submissions/feed/pending/newest/clip",
 )
 
 _RAW_ANCHOR = '"queryKey"'
