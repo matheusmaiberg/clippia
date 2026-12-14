@@ -12,7 +12,7 @@ color=c=black:s=1000x344:r=30:d=0.600[ct];
 [v5][ct]overlay=x=40:y='335-344*(min(t/0.500,1)*min(t/0.500,1)*min(t/0.500,1)*(min(t/0.500,1)*(6*min(t/0.500,1)-15)+10))':eof_action=repeat:enable='lt(t,0.550)':format=auto[cur1];
 color=c=black:s=1000x344:r=30:d=0.600[cb];
 [cur1][cb]overlay=x=40:y='1241+344*(min(t/0.500,1)*min(t/0.500,1)*min(t/0.500,1)*(min(t/0.500,1)*(6*min(t/0.500,1)-15)+10))':eof_action=repeat:enable='lt(t,0.550)':format=auto[cur2];
-[2:v]scale=318:-1,format=rgba,colorchannelmixer=aa=0.75[wm];
+[2:v]scale=286:-1,format=rgba,colorchannelmixer=aa=0.75[wm];
 [cur2][wm]overlay=x='(main_w-overlay_w)/2':y='main_h-overlay_h-160':format=auto[o1];
 [o1]fade=t=out:st=9.400:d=0.600[vfade];
 [vfade]ass=x.ass[v];

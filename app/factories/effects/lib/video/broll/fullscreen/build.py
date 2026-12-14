@@ -92,13 +92,23 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     src_start_f = _fmt(ctx, "src_start", src_start)
     fps_f = format(fps, ".6f")
 
-    chain = (
-        f"trim=duration={dur_f},"
-        f"scale={TW}:{TH}:force_original_aspect_ratio=increase:flags=lanczos,"
-        f"crop={TW}:{TH},setsar=1,"
-        f"fps={fps_f},"
-        f"setpts={'(PTS-STARTPTS)/%g' % speed if speed != 1 else 'PTS-STARTPTS'}+{start_f}/TB"
-    )
+    if str(params.get("fit") or "fill") == "fit":
+        # fit: asset inteiro dentro da caixa-alvo (sem crop lateral), centrada sobre fundo preto
+        chain = (
+            f"trim=duration={dur_f},"
+            f"scale={TW}:{TH}:force_original_aspect_ratio=decrease:flags=lanczos,"
+            f"pad={TW}:{TH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,"
+            f"fps={fps_f},"
+            f"setpts={'(PTS-STARTPTS)/%g' % speed if speed != 1 else 'PTS-STARTPTS'}+{start_f}/TB"
+        )
+    else:
+        chain = (
+            f"trim=duration={dur_f},"
+            f"scale={TW}:{TH}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={TW}:{TH},setsar=1,"
+            f"fps={fps_f},"
+            f"setpts={'(PTS-STARTPTS)/%g' % speed if speed != 1 else 'PTS-STARTPTS'}+{start_f}/TB"
+        )
 
     # Assentamento de escala: comeca ampliado e converge para 1.0
     if settle_scale > 1.0:
