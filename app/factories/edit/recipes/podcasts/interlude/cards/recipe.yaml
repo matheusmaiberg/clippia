@@ -1,0 +1,32 @@
+descricao: 'Variante de interlude: cartões ASS no terço de baixo, sem interlúdios de motion. Antes: standard-cards.'
+extends: podcasts/interlude
+hook:
+  duration_s: 2.8
+layers:
+- id: layout
+  params:
+    type: standard
+- id: overlays
+  params:
+    sources:
+    - overlay_cards
+    - pop
+- id: texto
+  params:
+    captions_enabled: false
+    hook_enabled: true
+- id: marca
+  params:
+    file: true
+- id: audio
+  params:
+    loudnorm: true
+- id: encode
+  params:
+    crf: 20
+    preset: veryfast
+name: podcasts/interlude/cards
+remove:
+- interludes
+- steps
+schema: recipe/1

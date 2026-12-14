@@ -287,7 +287,7 @@ def cmd_validate(a) -> None:
     if a.recipe:
         names = [a.recipe]
     elif a.all or not a.spec:
-        names = sorted(p.parent.relative_to(R.RECIPES_ROOT).as_posix() for p in R.RECIPES_ROOT.rglob("recipe.json"))
+        names = R.recipe_names()
     else:
         names = []
     for n in names:
@@ -318,7 +318,7 @@ def cmd_recipe(a) -> None:
     import json
     from core.naming import RECIPE_ALIASES, canonical
     from . import recipe as R
-    names = sorted(p.parent.relative_to(R.RECIPES_ROOT).as_posix() for p in R.RECIPES_ROOT.rglob("recipe.json"))
+    names = R.recipe_names()
     if not a.name:
         for n in names:
             raw = R._read(n)

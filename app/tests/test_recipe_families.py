@@ -13,7 +13,7 @@ class Familias(unittest.TestCase):
     def test_todo_apelido_aponta_para_uma_receita_que_existe(self):
         for old, new in naming.RECIPE_ALIASES.items():
             with self.subTest(old=old):
-                self.assertTrue((R.RECIPES_ROOT / new / "recipe.json").exists())
+                self.assertTrue(R.recipe_file(new).exists())
                 self.assertEqual(R.load(old)["name"], new)
                 self.assertEqual(R.load(new)["name"], new)
 
@@ -22,8 +22,8 @@ class Familias(unittest.TestCase):
             self.assertEqual(R.load(old), R.load(new))
 
     def test_raizes_sao_completas_e_variantes_estendem_a_raiz(self):
-        raizes = {"podcasts/simple", "podcasts/interlude", "podcasts/split", "podcasts/dark-motivation"}
-        for d in R.RECIPES_ROOT.joinpath("podcasts").rglob("recipe.json"):
+        raizes = {"podcasts/simple", "podcasts/interlude", "podcasts/split", "podcasts/dark-motivation", "podcasts/elegant"}
+        for d in sorted(set(R.RECIPES_ROOT.joinpath("podcasts").rglob("recipe.yaml")) | set(R.RECIPES_ROOT.joinpath("podcasts").rglob("recipe.json"))):
             nome = d.parent.relative_to(R.RECIPES_ROOT).as_posix()
             bruto = R._read(nome)
             if nome in raizes:

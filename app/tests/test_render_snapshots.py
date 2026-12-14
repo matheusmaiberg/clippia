@@ -15,7 +15,7 @@ GOLD = Path(__file__).parent / "golden" / "recipes"
 
 
 def recipe_names() -> list[str]:
-    return sorted(p.parent.relative_to(R.RECIPES_ROOT).as_posix() for p in R.RECIPES_ROOT.rglob("recipe.json"))
+    return R.recipe_names()
 
 
 def fixture_plan(name: str) -> graph.Plan:

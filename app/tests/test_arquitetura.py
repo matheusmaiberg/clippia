@@ -96,7 +96,7 @@ class TestIntactos(unittest.TestCase):
         self.assertEqual(_sha1(advanced.VENDOR_GSAP), SHA1_GSAP)
         self.assertEqual(advanced.VENDOR_GSAP.resolve(), (APP / "factories" / "motion" / "styles" / "_vendor" / "gsap.min.js").resolve())
         self.assertEqual(recipe.RECIPES_ROOT.resolve(), (APP / "factories" / "edit" / "recipes").resolve())
-        self.assertTrue(list(recipe.RECIPES_ROOT.glob("*/*/recipe.json")))
+        self.assertTrue(recipe.recipe_names())
 
     def test_project_root_e_assets(self):
         from core import paths

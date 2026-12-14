@@ -21,7 +21,7 @@ def _por_caminho(findings):
 
 class Receitas(unittest.TestCase):
     def test_as_receitas_validam_sem_erro_e_so_com_os_obsoletos_conhecidos(self):
-        nomes = sorted(p.parent.relative_to(R.RECIPES_ROOT).as_posix() for p in R.RECIPES_ROOT.rglob("recipe.json"))
+        nomes = R.recipe_names()
         self.assertGreaterEqual(len(nomes), 12)
         for n in nomes:
             with self.subTest(receita=n):

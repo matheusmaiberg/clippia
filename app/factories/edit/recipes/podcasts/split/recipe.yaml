@@ -1,0 +1,210 @@
+audio:
+  edge_fade_s: 0.015
+  loudnorm:
+    I: -14
+    LRA: 11
+    TP: -1.5
+canvas:
+  fps: 30
+  h: 1920
+  source_w: 1920
+  w: 1080
+captions:
+  align: 5
+  font: Arial Black
+  highlight: true
+  hold_after_s: 0.6
+  margin_r: 120
+  margin_v: 520
+  max_chars: 16
+  min_event_s: 0.08
+  outline: 8
+  shadow: 2
+  size: 96
+  words_per_group: 2
+cut_rules:
+  filler_max_words: 5
+  filler_regex:
+  - ^(you know what i'?m saying)\??$
+  - ^(you know)\??$
+  - ^(right)\??$
+  - ^(yeah)\.?$
+  - ^(man)\.?$
+  - ^(uh+|um+)\.?$
+  lead_trim_max_words: 3
+  lead_trim_regex:
+  - ^(let's go|all right|alright|okay|ok|yeah|yes|so|well|man|look|listen|oh|wow|damn)$
+  lead_trim_words:
+  - so
+  - well
+  max_total_s: 60
+  min_total_s: 25
+  neighbor_gap_s: 0.02
+  pad_end_s: 0.15
+  pad_start_s: 0.08
+descricao: RAIZ. Podcast em cima e fotos embaixo, 1,15x. Base de split/*.
+encode:
+  audio_bitrate: 160k
+  crf: 20
+  preset: veryfast
+framing:
+  default_cx: 960
+hook:
+  bottom_y: 560
+  duration_s: 2.8
+  enabled: false
+  fade_in_ms: 200
+  fade_out_ms: 300
+  size: 77
+  start_s: 0.1
+layers:
+- id: layout
+  params:
+    type: split
+- id: texto
+  params:
+    captions_enabled: false
+    hook_enabled: false
+- id: marca
+  params:
+    file: true
+- id: audio
+  params:
+    loudnorm: true
+- id: encode
+  params:
+    crf: 20
+    preset: veryfast
+layout:
+  anchor_y_src: 400
+  auto_photos: true
+  cutout_bottom: 40
+  cutout_h: 900
+  fallback_q:
+  - fight
+  - ring
+  max_hold_s: 8.0
+  min_hold_s: 2.5
+  photo_bg: '0x101010'
+  photo_zoom: 0.06
+  scale: 1.2
+  src_h: 1080
+  type: split
+  video_h: 960
+name: podcasts/split
+pop:
+  duration_s: 2.2
+  enabled: false
+  height: 700
+  lead_s: 0.3
+  margin: 24
+  side: right
+  slide_s: 0.35
+  y: 860
+post:
+  base_tags: []
+  title_max: 100
+progress_bar:
+  enabled: true
+  height: 10
+  y: 1900
+schema: recipe/1
+sfx:
+- at_s: 0
+  file: '{assets}/sons/riser/u_1pruylktlg-riser-7-130957.mp3'
+  role: riser
+  skip_s: 1.0
+  volume: 0.6
+speed: 1.15
+steps:
+- engine: ffmpeg-skill
+  name: cut_segments
+  params:
+    pad_end_s: 0.15
+    pad_start_s: 0.08
+    snap: silence
+  type: cut
+- engine: ffmpeg-skill
+  name: speed_adjust
+  params:
+    factor: 1.15
+  type: speed
+- engine: ffmpeg-skill
+  name: zoom_in
+  params:
+    framing_cx: 960
+    zoom_amount: 0.2
+    zoom_duration: 2.5
+  type: fit
+- engine: internal
+  name: compose_split_layout
+  params:
+    anchor_y_src: 400
+    layout: split
+    photo_bg: '0x101010'
+    photo_zoom: 0.06
+    scale: 1.2
+    video_h: 960
+  type: overlay
+- engine: ffmpeg-skill
+  name: burn_captions
+  params:
+    align: 5
+    animate: pop
+    font: Arial Black
+    highlight: true
+    hold_after_s: 0.6
+    karaoke: true
+    margin_r: 120
+    margin_v: 520
+    max_chars: 16
+    min_event_s: 0.08
+    outline: 8
+    shadow: 2
+    size: 96
+    words_per_group: 2
+  type: caption
+- engine: ffmpeg-skill
+  name: add_progress_bar
+  params:
+    color: white
+    enabled: true
+    height: 10
+    y: 1900
+  type: overlay
+- engine: ffmpeg-skill
+  name: add_watermark
+  params:
+    image: '{identity}/logo_topo-esquerdo_1080x1920.png'
+    position: top-left
+  type: overlay
+- engine: ffmpeg-skill
+  name: add_sfx
+  params:
+    at_s: 0
+    file: '{assets}/sons/riser/u_1pruylktlg-riser-7-130957.mp3'
+    role: riser
+    skip_s: 1.0
+    volume: 0.6
+  type: audio
+- engine: ffmpeg-skill
+  name: audio_normalize
+  params:
+    edge_fade_s: 0.015
+    lra: 11
+    target: -14
+    tp: -1.5
+  type: loudness
+- engine: ffmpeg-skill
+  name: encode_final
+  params:
+    audio_bitrate: 160k
+    crf: 20
+    preset: veryfast
+  type: render
+version: 2
+watermark:
+  file: '{identity}/logo_topo-esquerdo_1080x1920.png'
+zoom:
+  amount: 0.2
+  duration: 2.5
