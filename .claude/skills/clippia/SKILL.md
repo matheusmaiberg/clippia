@@ -78,7 +78,7 @@ Para qualquer flag que não souber, `clippia <comando> --help` — não abra o `
 - **B-roll na `dark-motivation`:** default `broll.cada_s=17` (v6) — 2 inserts espaçados num clipe ≤25s passam; sem nenhum broll continua ERRO `broll_obrigatorio`, e gancho/emendas seguem guardados (`broll_no_gancho`/`broll_na_emenda`).
 - **Tempo morto (`dead_air` na receita, ex.: `dark-motivation`):** na montagem do spec, silêncios entre falas maiores que `min_gap_s` (0,45 s) encolhem para `keep_s` (0,25 s) com bordas no vale de áudio; o que saiu fica em `dead_air_report` e `parts_map`/`phases` já nascem pós-corte. Sem a chave na receita, desligado.
 - **Câmera em receita com tracking:** bloco wide com 2+ rostos não segue rosto — usa `spec.cameras` (`[de, ate, cx]` da origem) ou cai no `default_cx` central. Wide de podcast pede janela explícita com o cx (medido no frame) de quem fala; `tracking_sem_rosto_ok` só libera o crop central e já entregou falante fora do quadro — conferir frames do MP4 final antes de entregar.
-- **Grade de cor e moldura (`dark-motivation`):** broll recortado dentro da janela 4:5, grade por cima do conteúdo e moldura (barras/cantos arredondados, mesmo raio da máscara original) reaplicada por cima do compósito; marca d'água e legenda ficam limpos por último.
+- **Grade de cor, moldura e cortina (`dark-motivation`):** broll recortado dentro da janela 4:5, grade por cima do conteúdo, moldura (barras/cantos, mesmo raio da máscara original) e cortina de abertura (smootherstep) por cima do compósito; marca d'água e legenda ficam limpos por último.
 
 ## Regras duras do projeto (valem mais que a conveniência)
 
