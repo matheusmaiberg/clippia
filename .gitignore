@@ -2,6 +2,9 @@
 .env
 .env.*
 !.env.example
+# ids de item do Bitwarden do scraper (F8): config local por máquina/self-hosted;
+# o arquivo só carrega ids (nunca valores), mas ids reais não versionam
+settings/credentials.yaml
 
 # ---------------------------------------------------------------- Python
 __pycache__/

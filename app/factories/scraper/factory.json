@@ -2,7 +2,7 @@
   "schema": "factory/1",
   "nome": "scraper",
   "camada": "coleta",
-  "descricao": "Shim fino do scraper desacoplado (app/scraper/): projeta snapshot exportado do collector na pasta da campanha (hashtags, fontes e REGRAS/campanha.md), sugere canais Postiz somente-leitura (--postiz, nunca grava postiz na config), aplica a arte do Windows (--folder-art --cover-file: identidade/capa.*, folder.ico, desktop.ini) e baixa episódios para bruto/ com plano confirmado (F5)",
+  "descricao": "Shim fino do scraper desacoplado (app/scraper/): projeta snapshot exportado do collector na pasta da campanha (hashtags, fontes e REGRAS/campanha.md), sugere canais Postiz somente-leitura (--postiz, nunca grava postiz na config), aplica a arte do Windows (--folder-art --cover-file: identidade/capa.*, folder.ico, desktop.ini), baixa episódios para bruto/ com plano confirmado (F5) e checa credencial Bitwarden por serviço (credentials check --service: só status mascarado, nunca segredo; F8)",
   "entradas": ["campanha (apelido), snapshot JSON do collector", "arquivo de capa jpeg/png/webp >=640px (só com --folder-art)"],
   "saidas": [".clippia/campanha.json (hashtags_base), documentos/fontes.yaml, documentos/campanha.md, documentos/REGRAS.md ou REGRAS.scraper.md", "bruto/<arquivo do episódio> (download, só com --confirm <plan_sha1>)", ".clippia/scraper/runs/<run_id>/manifesto.json (diário do download)", "identidade/capa.<ext>, folder.ico e desktop.ini na raiz (só com --folder-art; desligado em --dry-run)", "canais sugeridos Postiz apenas no relatório/retorno do comando (só com --postiz; nada escrito em campanha.json)"],
   "versao": "1",

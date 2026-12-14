@@ -19,6 +19,11 @@ O subcomando ``download`` (F5) usa o mesmo replay de episódios: sem
 ``--confirm`` imprime só o plano + ``plan_sha1`` (zero escrita); com o sha1
 confirmado baixa p/ ``bruto/`` via stage próprio (journal + rollback por run).
 Nenhum download real roda sem o opt-in explícito do usuário.
+
+F8: ``credentials check --service <nome>`` imprime só o status da credencial
+Bitwarden do serviço (``ok`` mascarado / ``vault_locked`` /
+``nao_configurado`` / código) a partir dos ids de
+``settings/credentials.yaml`` — nunca username completo nem segredo.
 """
 from __future__ import annotations
 
@@ -537,6 +542,43 @@ def cmd_download(a) -> dict:
     }
 
 
+def cmd_credentials_check(a, *, provider=None, config_path=None) -> dict:
+    """Status da credencial do serviço (F8): só status, nunca segredo/username.
+
+    Lê os ids de ``settings/credentials.yaml`` (sem flag de diretório) e busca
+    o item via ``CredentialProvider`` injetável (real: ``bw`` com a sessão do
+    ambiente). Imprime apenas ``ok`` com o sufixo mascarado do item, ou o
+    código nomeado (``vault_locked``/``nao_configurado``/``item_id_invalido``/
+    ``bw_falhou_<rc>``...). Provider/config injetados são costura de teste.
+    """
+    from scraper.credentials import (
+        BitwardenCliProvider,
+        CredentialUnavailable,
+        item_id_for,
+        load_credential_config,
+        mascarar_item_id,
+    )
+
+    servico = str(getattr(a, "service", "") or "")
+    rotulo = f"scraper credentials check: {servico}"
+    try:
+        item_id = item_id_for(load_credential_config(config_path), servico)
+    except CredentialUnavailable as exc:
+        print(f"{rotulo} {exc.code}")
+        return {"service": servico, "status": exc.code, "item": None}
+
+    prov = provider or BitwardenCliProvider()
+    try:
+        prov.get(item_id)
+    except CredentialUnavailable as exc:
+        print(f"{rotulo} {exc.code}")
+        return {"service": servico, "status": exc.code, "item": None}
+
+    mascarado = mascarar_item_id(item_id)
+    print(f"{rotulo} ok item={mascarado}")
+    return {"service": servico, "status": "ok", "item": mascarado}
+
+
 def register(sub) -> None:
     sp = sub.add_parser(
         "scraper",
@@ -602,3 +644,18 @@ def register(sub) -> None:
         help="apaga só os arquivos criados pelo run (diário em .clippia/scraper/runs/<run_id>/)",
     )
     pd.set_defaults(fn=cmd_download)
+    pc = subs.add_parser(
+        "credentials",
+        help="credenciais Bitwarden por serviço (só ids em settings/credentials.yaml; valores nunca)",
+    )
+    csubs = pc.add_subparsers(dest="credentials_cmd", required=True)
+    pcheck = csubs.add_parser(
+        "check",
+        help="status da credencial do serviço (ok mascarado / vault_locked / nao_configurado / código)",
+    )
+    pcheck.add_argument(
+        "--service",
+        required=True,
+        help="nome do serviço em settings/credentials.yaml (ex.: google, contentrewards)",
+    )
+    pcheck.set_defaults(fn=cmd_credentials_check)
