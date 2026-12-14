@@ -1,0 +1,283 @@
+# Campanha — snapshot do scraper (seed manual da coleta de 2026-12-14, F0/F2 do PRD scraper-campanhas)
+# Fontes: pagina Content Rewards (browse/Edge logado) + Google Doc do brief (export txt).
+# Valores volateis (orcamento) valem na data de captured_at; o bruto fica em .clippia/scraper/.
+schema: clippia/scraper/campaign/1
+
+source: contentrewards
+external_id: 0c325871-d6b5-48e5-a19b-1f8f75a4839c
+url: https://contentrewards.com/c/campaigns/0c325871-d6b5-48e5-a19b-1f8f75a4839c
+captured_at: "2026-12-14T00:43:11-03:00"
+locale: pt-BR
+
+title: Theinsidedeal X Ryan Serhant Clipping
+description: Get paid clipping an easy podcast about finances and real state with ryan serhant!
+status_text: Participando
+launched_text: Lançada há 1 semana
+category: Business Podcast
+participants: 120
+
+agency:
+  name: ClipUp Official
+  slug: clipup-official
+  url: https://contentrewards.com/clipup-official
+  campaigns_launched: 19
+
+# Payout por plataforma (pagina do CR). cpm_mode "ate": "Até $1,25 por 1K".
+payout:
+  - platform: tiktok
+    cpm_usd_max: 1.25
+    cpm_mode: ate
+    min_clip_usd: 2.50
+    max_clip_usd: 400.00
+  - platform: instagram
+    cpm_usd_max: 1.25
+    cpm_mode: ate
+    min_clip_usd: 2.50
+    max_clip_usd: 400.00
+  - platform: youtube
+    cpm_usd_max: 1.25
+    cpm_mode: ate
+    min_clip_usd: 2.50
+    max_clip_usd: 400.00
+pay_by_viewer_country:
+  tier_1:
+    label: Tier 1
+    countries: [CA, US, AU, UK]
+    names: [Canadá, Estados Unidos, Austrália, Reino Unido]
+    cpm_usd: 1.25
+  other_countries_cpm_usd: 0
+  no_country_data_cpm_usd: 0
+
+budget:
+  spent_usd: 3354
+  total_usd: 5000
+  remaining_usd: 1646
+
+briefing:
+  caption_hashtags: [TheInsideDeal, SamSchneider]  # pagina CR; brief confirma as duas
+
+# Fotos e materiais da pagina (URLs originais; capa tambem baixada p/ identidade/)
+photos:
+  cover:
+    id: 21fee8c8-7f1f-432b-99a0-b7db2d590f1b
+    url: https://crusercontent.com/organizations/f30ae1b6-4d4e-500e-9742-07f43aa53c60/campaigns/thumbnails/21fee8c8-7f1f-432b-99a0-b7db2d590f1b.webp
+    url_1200w: https://crusercontent.com/cdn-cgi/image/width=1200,quality=75,format=auto,onerror=redirect/f30ae1b6-4d4e-500e-9742-07f43aa53c60/campaigns/thumbnails/21fee8c8-7f1f-432b-99a0-b7db2d590f1b.webp
+    local_path: identidade/capa.jpg  # conteudo JPEG apesar da URL .webp (format=auto do CDN)
+  organization_logo:
+    url: https://crusercontent.com/organizations/f30ae1b6-4d4e-500e-9742-07f43aa53c60/logo/f30ae1b6-4d4e-500e-9742-07f43aa53c60.07ae5d4fb6.jpg
+
+materials:
+  - type: gdoc
+    title: Google Doc (brief da campanha)
+    url: https://docs.google.com/document/d/1jxwAkUtRsSvCMgxImRMNbHHTWz09fdYb/edit
+    doc_id: 1jxwAkUtRsSvCMgxImRMNbHHTWz09fdYb
+  - type: image
+    title: YouTube-The-Inside-Deal
+    url: https://crusercontent.com/organizations/f30ae1b6-4d4e-500e-9742-07f43aa53c60/campaigns/references/assets/7aad8524-d1d8-488f-a79c-d5a43b125280.webp
+  - type: image
+    title: Instagram-The-Inside-Deal
+    url: https://crusercontent.com/organizations/f30ae1b6-4d4e-500e-9742-07f43aa53c60/campaigns/references/assets/f3350f37-6cfc-4d0b-b14e-b3e2e33452d1.webp
+  - type: image
+    title: TikTok-InsideDealHQ
+    url: https://crusercontent.com/organizations/f30ae1b6-4d4e-500e-9742-07f43aa53c60/campaigns/references/assets/c79af910-5641-4e7c-b845-139477ef2124.webp
+
+# Episodio-fonte: vem do brief (Google Doc), confirmado contra fontes.yaml/bruto locais
+episode:
+  origin: gdoc
+  youtube:
+    url: https://youtu.be/5nNJtvwZYPo
+    video_id: 5nNJtvwZYPo
+  drive_file:
+    url: https://drive.google.com/file/d/1glTrGbI_bcBmnQ1nrG937jTjr_9hycmW/view?usp=drive_link
+    file_id: 1glTrGbI_bcBmnQ1nrG937jTjr_9hycmW
+  local_title: "How Ryan Serhant Converts 12M Followers Into $1B in Home Sales Every 18 Days"
+  local_duration: "51:14"
+  local_file: bruto/raw.mp4
+watermarks_drive_folder: https://drive.google.com/drive/folders/1CBsF2AlyMWpB31EugXj4bpQR36FLvopn?usp=sharing
+
+# Regras extraidas do brief (texto integral em .clippia/scraper/snapshots/*_brief.txt)
+brief_rules:
+  pay_rate:
+    cpm_usd: 1.25
+    max_per_clip_usd: 400
+    min_valid_views: 2000
+    min_payout_usd: 2.50
+  requirements:
+    - Show the correct watermark for the full video. Keep it away from the corners.
+    - Include both #TheInsideDeal and #SamSchneider in the caption.
+    - Use real campaign footage. All views must be organic.
+    - Reach an engagement rate of 0.8% or higher.
+    - At least 40% of views must come from the USA, Canada, Australia and the UK combined (Instagram only).
+  rejection:
+    - The watermark is missing or placed in a corner.
+    - Either required hashtag is missing from the caption.
+    - The clip uses AI-generated footage.
+    - Views or engagement are botted, bought or paid for through boosts or promotions.
+    - The engagement rate is below 0.8%.
+    - Views from the eligible countries total less than 40% (Instagram only).
+  engagement_formula: "(likes + comments) / views * 100"
+  watermarks_by_platform:
+    instagram: "Instagram logo + @insidedealpodcast"
+    youtube: "YouTube logo + @InsideDealPodcast"
+    tiktok: "TikTok logo + @insidedealhq"
+  submit:
+    tiktok_youtube: Submit the post link in Content Rewards.
+    instagram: Submit the Reel link in Content Rewards + screen recording of Reel/analytics (username, views, likes, comments, country breakdown) uploaded to the Google Form.
+    instagram_form_url: https://forms.gle/Z9YzaiVWhVmo6HCj9
+  page_rule: Use a podcast/entrepreneur niche page OR a page dedicated to The Inside Deal.
+  keep_posts_public_during_review: true
+
+# Canais de postagem: confirmado no Postiz (campanha.json nao tem bloco postiz hoje)
+posting_channels:
+  paid_platforms: [tiktok, instagram, youtube]
+  confirmed: null
+
+# Agregados visiveis na pagina (nao sao metricas por clipe)
+campaign_metrics:
+  total_views_text: 2.8M
+  chart_dates: [Nov 13, Nov 21, Nov 29, Dec 7, Dec 13]
+  top_clippers:
+    - {name: ronanmohapatra, earned_usd: 617.73}
+    - {name: jsebas-a0gm, earned_usd: 270.02}
+    - {name: kaymoni, earned_usd: 206.85}
+
+snapshot_ref: .clippia/scraper/snapshots/2026-12-14T004311_0c325871.json
+brief_ref: .clippia/scraper/snapshots/2026-12-14T004311_brief.txt
+warnings: []
+
+# Payload embutido na pagina (JSON do voo RSC no HTML) — numeros exatos, em centavos
+payload_exact:
+  origin: cr-rsc-embedded-json
+  launch_date: "2026-12-03T19:14:33.000Z"
+  metrics:
+    approved_submission_count: 222
+    budget_progress_bps: 6710        # 67,10%
+    budget_spent_cents: 335489       # US$ 3.354,89 (tela arredonda p/ $3.354)
+    creator_count: 120
+    paid_out_cents: 0
+    total_views: 2769696             # tela mostra "2.8M"
+  payout_model:
+    type: cpm
+    base:                            # rate/min/max em cents por 1K / por clipe
+      - {platform: tiktok, rate_cents: 0, min_payout_cents: 250, max_payout_cents: 40000}
+      - {platform: instagram, rate_cents: 125, min_payout_cents: 250, max_payout_cents: 40000}
+      - {platform: youtube, rate_cents: 0, min_payout_cents: 250, max_payout_cents: 40000}
+    tiers:
+      - {label: Tier 1, countries: [CA, US, AU, GB], overrides: [{platform: tiktok, rate_cents: 125}, {platform: youtube, rate_cents: 125}]}
+  daily_buckets_31d:                 # 2026-11-14..2026-12-03 = 0 views / 0 aprovados (janela fixa do grafico)
+    - {bucket: "2026-12-04", total_views: 14671, approved: 0}
+    - {bucket: "2026-12-05", total_views: 26224, approved: 0}
+    - {bucket: "2026-12-06", total_views: 85658, approved: 3}
+    - {bucket: "2026-12-07", total_views: 160370, approved: 2}
+    - {bucket: "2026-12-08", total_views: 294494, approved: 15}
+    - {bucket: "2026-12-09", total_views: 675357, approved: 15}
+    - {bucket: "2026-12-10", total_views: 597791, approved: 21}
+    - {bucket: "2026-12-11", total_views: 545830, approved: 0}
+    - {bucket: "2026-12-12", total_views: 273231, approved: 107}
+    - {bucket: "2026-12-13", total_views: 79454, approved: 59}
+    - {bucket: "2026-12-14", total_views: 16616, approved: 0}   # dia corrente, parcial
+  submissions_auto_track:            # GET /api/submission/submissions/auto-track?campaignId=…
+    enabled: false
+    accounts: []
+    platforms: [tiktok, instagram]
+    today: {added: 0, limit: 10}
+    recent: []
+
+# Objeto completo da campanha no payload (React Query dehydrated no HTML) — coletado 2026-12-14
+payload_completo:
+  origin: cr-rsc-embedded-json
+  created_at: "2026-12-03T17:23:22.000Z"
+  listed_at: "2026-12-03T19:14:33.000Z"
+  updated_at: "2026-12-03T19:14:33.000Z"
+  metrics_updated_at: "2026-12-14T03:48:03.000Z"
+  status: active
+  status_reason: funded
+  status_changed_at: "2026-12-03T19:14:32.779Z"
+  private: false
+  requires_application: false
+  show_on_discover: true
+  show_before_launch: false
+  budget_cents: 500000
+  fee_schedule: standard
+  fee_raw: 800                       # fee do payload (unidade nao declarada na pagina)
+  cpm_rate_cents: {min: 0, max: 125}
+  primary_payout_cents: 125
+  geo_priced: false
+  categories:
+    - {id: business-podcast, name: Business Podcast}
+    - {id: entertainment, name: Entertainment}
+    - {id: podcast, name: Podcasts}
+  creator_types: [{id: clipper, name: Clipper}]
+  organization:
+    id: f30ae1b6-4d4e-500e-9742-07f43aa53c60
+    experience_id: exp_iXJEwHJKe6nf7s
+    name: ClipUp Official
+    handle: clipup-official
+    verified: true
+    private: false
+  access:                            # visao desta conta (logada, participante)
+    joined: true
+    invited: false
+    can_submit: true
+    bonus_locked: false
+    budget_locked: true
+  intake:
+    status: open
+    creator_max_reached: false
+    held: false
+    join_required: false
+  display: {hidden_creator_submissions: true, show_page_clips: true, show_group: false, quiet_gate: null}
+  requirement:                       # flags estruturadas (query campaigns/detail)
+    brand_logo: false
+    draft_caption_required: false
+    face_on_camera: false
+    link_in_bio: false
+    oauth_platforms: [tiktok, instagram, youtube]
+    oauth_required: true
+    pre_approval: false
+  rules:
+    audio: {clear_speech: false}
+    branding: {logo_required: false}
+    caption: {hashtags: ["#TheInsideDeal", "#SamSchneider"]}
+    content: {no_explicit: false}
+    face_on_camera: false
+    sound: {keep_original_audio: false, must_use_provided: false}
+    source: {must_use_provided: false}
+    video: {well_lit: false}
+  timing:                            # query payout-terms/mine
+    model: cpm
+    scope: new_submissions
+    accrual: {duration: {value: 7, unit: days}, starts_at: round_armed}
+    hold: {duration: {value: 3, unit: days}, starts_at: accrual_end}
+    rounds:
+      kind: recurring
+      paid_views: {duration: {value: 30, unit: days}, starts_at: payout_threshold_reached}
+      tracking: {duration: {value: 30, unit: days}, starts_at: submission}
+  review_hours: 72
+  top_clips:                         # por views do post; videoUrl = copia do post no CDN do CR
+    - {rank: 1, platform: instagram, user: ronanmohapatra, views: 299641, submission_id: d1861335-1240-4ad6-867e-f38bd25c0389, post: "https://www.instagram.com/reel/Dgsb8iltNea/", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/2ff48a53-d2aa-49ff-b4e5-349e2861a8a4/instagram_Dgsb8iltNea.mp4"}
+    - {rank: 2, platform: tiktok, user: jsebas-a0gm, views: 221556, post: "https://www.tiktok.com/@sba.clips/video/7717564865824558349", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/61e4321e-fdbf-4314-aae1-80f10518c617/tiktok_7717564865824558349.mp4"}
+    - {rank: 3, platform: instagram, user: zeuuuuu, views: 66285, post: "https://www.instagram.com/reel/DgySRamojW5/", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/d3636c10-6ed4-4f23-8244-a0febe9e7ae9/instagram_DgySRamojW5.mp4"}
+    - {rank: 4, platform: instagram, user: tasyalan, views: 50656, post: "https://www.instagram.com/reel/DgzdMvSx9H_/", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/b31ea969-78f2-4167-84c0-fbe52d8383ef/instagram_DgzdMvSx9H_.mp4"}
+    - {rank: 5, platform: tiktok, user: majnoonclips, views: 39950, post: "https://www.tiktok.com/@yldify/video/7718213687865134367", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/ec93476b-fcc5-402d-8b6a-271414376e47/tiktok_7718213687865134367.mp4"}
+    - {rank: 6, platform: youtube, user: rioview, views: 34013, post: "https://www.youtube.com/watch?v=dxXVp2stINo", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/38de5b17-c975-487e-a208-af0dcc663d91/youtube_dxXVp2stINo.mp4"}
+    - {rank: 7, platform: youtube, user: itsbrynt, views: 31462, post: "https://www.youtube.com/watch?v=3lYzJgHZuco", video_cdn: null}
+    - {rank: 8, platform: youtube, user: joshtkkk, views: 30653, post: "https://www.youtube.com/watch?v=FuU58QCjEXg", video_cdn: "https://cdn.contentrewards.com/downloaded-videos/9090893d-df6b-4475-92e5-ef12d917b8f4/youtube_FuU58QCjEXg.mp4"}
+  leaderboard_total_views:           # ranking agregado exibido como "Principais clipadores"
+    - {rank: 1, user: ronanmohapatra, total_views: 494279}
+    - {rank: 2, user: jsebas-a0gm, total_views: 221556}
+    - {rank: 3, user: kaymoni, total_views: 203404}
+  submissions_summary:               # query submissions/summary/campaign (desta conta)
+    campaign_id: 0c325871-d6b5-48e5-a19b-1f8f75a4839c
+    submission_count: 1
+    approved_count: 0
+    non_rejected_count: 1
+  discover_card:                     # query campaigns/discover-card: mesmos campos do detail
+    note: budgetCents/categories/cpmRange/createdAt/description ja cobertos acima; banner = caminho da capa sem host
+    budget_progress_bps_at_capture: 6709   # 1 tick antes do detail (6710) — hidrata em momentos distintos
+  campaign_disclaimer: {}            # query campaign-disclaimer veio vazia nesta coleta
+  organization_profile:
+    links:
+      - {kind: discord, display_name: ClipUp Official, member_count: 11653, url: https://discord.gg/gkjx33aUtD}
+      - {kind: whop, display_name: ClipUp Official, url: https://whop.com/try-clipup/}
+    stats: {campaigns_launched: 19}
