@@ -6,7 +6,7 @@
 [2:a]asetpts=PTS-STARTPTS,afade=t=in:d=0.015,afade=t=out:st=7.985:d=0.015[a2];
 [v0][a0][v1][a1][v2][a2]concat=n=3:v=1:a=1[cv][ca];
 [cv]scale=w='trunc(1920*1920/1080*1/2)*2':h='trunc(1920*1/2)*2':eval=frame,crop=1080:1920:x='clip((if(between(t,17.500,25.500),860,if(between(t,6.000,17.500),1000,if(between(t,0.000,6.000),900,960))))*iw/1920-540,0,iw-1080)':y='(ih-1920)/2',setsar=1[bg];
-[3:v]scale=318:-1,format=rgba[wm];
+[3:v]scale=286:-1,format=rgba[wm];
 [bg][wm]overlay=x='(main_w-overlay_w)/2':y='main_h-overlay_h-160':format=auto[o1];
 [o1]ass=x.ass[v];
 [ca]asplit=2[mv][mk];

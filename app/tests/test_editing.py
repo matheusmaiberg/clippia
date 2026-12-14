@@ -85,7 +85,7 @@ class GraphTests(unittest.TestCase):
         pops = [{"file": "p.png", "at": 2.0, "duration": 2.2, "side": "right", "height": 700, "y": 860}]
         plan = graph.build(r, {}, tl, Path("src.mp4"), "standard.ass", Path("wm.png"), pops, sfx, [[10, 12, 750]])
         f = plan.filter
-        order = ["concat=n=2", "overlay=0:0", "overlay=x='W-", "color=c=white", "ass=standard.ass", "setpts=PTS/1.15", "amix"]
+        order = ["concat=n=2", "overlay=x='(main_w-overlay_w)/2':y='(main_h-overlay_h)/2'", "overlay=x='W-", "color=c=white", "ass=standard.ass", "setpts=PTS/1.15", "amix"]
         pos = [f.index(o) for o in order]
         self.assertEqual(pos, sorted(pos))
         self.assertIn("if(between(t,0.000,2.000),750,960)", f)
