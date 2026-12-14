@@ -20,7 +20,7 @@ Se você escreveu `py -3.12` numa chamada, **pare e reescreva com `clippia`**. A
 - `clippia <comando> --help` — opções de um comando específico; use antes de chutar flags.
 - `clippia --version` — conferir instalação.
 - `clippia test` — suíte inteira.
-- `clippia --compact <comando> ...` — resumo curto; a íntegra fica em `.cache/clippia/<comando>-<timestamp>.log`.
+- `clippia --compact <comando> ...` — resumo curto; a íntegra vai para o único log rolante `.cache/clippia/ultimas-1000.log` (UTF-8 com BOM, no máximo as últimas 1000 linhas entre comandos; o campo `log` do resumo aponta para ele).
 - `clippia --json <comando> ...` — um objeto com `comando`, `status`, `linhas`, `resumo`, `log`, `log_jsonl` e, quando o comando fornece, `dados` estruturados (`mp4`, `dur_s`, `momentos`, `unidades`, `fases`...). Prefira isto a ler saída verbosa.
 - **Logger centralizado:** todo comando grava `.cache/clippia/<comando>-<timestamp>.jsonl` com eventos `STEP/INFO/WARN/ERROR/ARQUIVO/METRICA/FIM` (tempo decorrido, contexto e caminhos; segredos mascarados). Em `--compact`, a última linha mostra `-> log: ... · eventos: ...jsonl`. Factories podem chamar `from core import log as logevt; logevt.step(...)` sem receber logger. Leia o `.jsonl` quando precisar saber **o que** o comando fez, não só o resumo.
 - `--compact` e `--json` funcionam antes ou depois do comando.
