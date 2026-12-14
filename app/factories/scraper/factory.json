@@ -2,9 +2,9 @@
   "schema": "factory/1",
   "nome": "scraper",
   "camada": "coleta",
-  "descricao": "Shim fino do scraper desacoplado (app/scraper/): projeta snapshot exportado do collector na pasta da campanha (hashtags, fontes e REGRAS/campanha.md)",
+  "descricao": "Shim fino do scraper desacoplado (app/scraper/): projeta snapshot exportado do collector na pasta da campanha (hashtags, fontes e REGRAS/campanha.md) e baixa episódios para bruto/ com plano confirmado (F5)",
   "entradas": ["campanha (apelido), snapshot JSON do collector"],
-  "saidas": [".clippia/campanha.json (hashtags_base), documentos/fontes.yaml, documentos/campanha.md, documentos/REGRAS.md ou REGRAS.scraper.md"],
+  "saidas": [".clippia/campanha.json (hashtags_base), documentos/fontes.yaml, documentos/campanha.md, documentos/REGRAS.md ou REGRAS.scraper.md", "bruto/<arquivo do episódio> (download, só com --confirm <plan_sha1>)", ".clippia/scraper/runs/<run_id>/manifesto.json (diário do download)"],
   "versao": "1",
   "comandos": [
     "scraper"
