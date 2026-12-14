@@ -816,7 +816,8 @@ def _mask_frame_lines(recipe: dict, tl: Timeline, assets: AssetView | None) -> l
     params = {"target_width": box_w, "target_height": box_h,
               "corner_radius": int(cfg.get("corner_radius", 42)),
               "enabled_open": bool(ao.get("enabled", False)),
-              "anim_duration": float(ao.get("duration_s", 0.5))}
+              "anim_duration": float(ao.get("duration_s", 0.5)),
+              "bars_top": False}   # barras de abertura reaplicadas por cima da grade/moldura (_curtain_lines)
     params["start_height"] = int(ao.get("start_height", round(box_w * 9 / 16 / 2) * 2))   # 16:9 da largura da janela
     out = ef.build(params, _efx_ctx(recipe, tl, "V10", "pre", {}, assets))
     for f in out.findings or []:
@@ -839,6 +840,32 @@ def _frame_overlay_lines(recipe: dict, tl: Timeline) -> list[str]:
             f"max(max({r}-(Y-{y0})-0.5,Y+0.5-({y0 + bh - r})),0))")
     return [f"color=c=black:s={W}x{H}:r={fps}:d=0.04,format=yuva420p,"
             f"geq=lum='16':cb='128':cr='128':a='255*gt({dist},{r})',loop=loop=-1:size=1:start=0[frk]"]
+
+
+def _curtain_lines(recipe: dict, tl: Timeline) -> list[str]:
+    """Barras da cortina de abertura no topo da pilha (depois de grade + moldura, antes de marca/texto).
+    Mesma geometria do efeito de máscara (barras de `bar` px que deslizam para fora da janela), com
+    easing smootherstep (derivada zero nas duas pontas) no lugar do easeOutQuad anterior."""
+    cv = recipe["canvas"]
+    W, H = int(cv["w"]), int(cv["h"])
+    fps = cv.get("fps", FPS_OUT)
+    bw, bh = _mask_box(recipe)
+    x0, y0 = (W - bw) // 2, (H - bh) // 2
+    cfg = (recipe.get("framing") or {}).get("mask") or {}
+    ao = cfg.get("animate_open") or {}
+    d = float(ao.get("duration_s", 0.5))
+    start_h = int(ao.get("start_height", round(bw * 9 / 16 / 2) * 2))
+    bar = (bh - start_h) // 2
+    if bar <= 0 or d <= 0:
+        return []
+    u = f"min(t/{d:.3f},1)"
+    e = f"({u}*{u}*{u}*({u}*(6*{u}-15)+10))"   # smootherstep: arranca e pousa macio
+    return [
+        f"color=c=black:s={bw}x{bar}:r={fps}:d={d + 0.1:.3f}[ct]",
+        f"[{ 'LAST' }][ct]overlay=x={x0}:y='{y0}-{bar}*{e}':eof_action=repeat:enable='lt(t,{d + 0.05:.3f})':format=auto[cur1]",
+        f"color=c=black:s={bw}x{bar}:r={fps}:d={d + 0.1:.3f}[cb]",
+        f"[cur1][cb]overlay=x={x0}:y='{y0 + bh - bar}+{bar}*{e}':eof_action=repeat:enable='lt(t,{d + 0.05:.3f})':format=auto[cur2]",
+    ]
 
 
 def _framed_window(recipe: dict, tl: Timeline, cx: str, sw: int, sh: int, zoom_factor_expr: str,
@@ -968,6 +995,14 @@ def _pipe_video_slots(fg: list[str], inputs: list[list[str]], last: str, idx: in
         fg += _frame_overlay_lines(recipe, tl)
         fg.append(f"[{last}][frk]overlay=0:0:format=auto:shortest=1[vf]")
         last = "vf"
+
+    # Cortina de abertura por cima de tudo que é imagem (logo abaixo de marca/texto):
+    # as barras saíram do estágio da máscara (bars_top=False) e voltam aqui, com smootherstep.
+    if frame:
+        cur = _curtain_lines(recipe, tl)
+        if cur:
+            fg += [ln.replace("[LAST]", f"[{last}]") for ln in cur]
+            last = "cur2"
     # V30 overlay (fg apenas; entrada -i adicionada abaixo)
     ov_fg, last = _pipe_overlay(recipe, tl, overlay, speed, len(tl.segments), watermark, len(photo_inputs), len(br_inputs), last)
     fg += ov_fg
