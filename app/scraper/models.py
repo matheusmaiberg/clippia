@@ -191,6 +191,11 @@ class Episode(JsonModel):
     duration_text: str = ""
     file: str = ""
     origin: str = ""
+    # F5: URL de origem SANITIZADA (parse.episodes.sanitize_url) quando o
+    # extractor a viu; "" em snapshots antigos — o download reconstrói a
+    # canônica p/ YouTube/Drive e falha nomeado no Dropbox (sem path não há
+    # como reconstruir). Default "" mantém JSON antigo carregável.
+    url: str = ""
 
 
 @dataclass

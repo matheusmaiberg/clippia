@@ -67,10 +67,22 @@ Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
   (shim fino em `factories/scraper/cli.py`, que resolve a pasta via
   `Campaign.find` e roda `parse_campaign` + os 3 writers; `--dry-run` não
   escreve nada na campanha).
-- Não há adaptador browse/Edge concreto, download, Postiz ou
-  Bitwarden ainda (fases próprias F4+; o adaptador browse é do harness
-  principal, atrás da mesma porta). A forma por URL do comando `scraper`
-  (RF12) depende desse adaptador live e ficou fora da F3.
+- `download/` (F5): porta `Downloader.download(ref, dest_tmp) ->
+  DownloadResult(bytes, sha1)` em `ports.py` + adaptadores sem importar
+  `factories/*` nem `core` — `youtube.py` (subprocesso `yt-dlp` injetável,
+  formato mp4), `drive.py` (`uc?export=download&id=` + confirmação de vírus
+  grande, HTTP stdlib injetável) e `dropbox.py` (URL de origem saneada com
+  `dl=1`; sem URL, erro `sem_url`). O stage (`stage.py`) planeja
+  deterministicamente (`plan_sha1`), exige `--confirm`, nunca sobrescreve
+  existente (skip com sha1), journaliza em `.clippia/scraper/runs/<run_id>/`
+  antes de baixar e desfaz com rollback cirúrgico. Uso:
+  `clippia scraper download --campaign <alias> --snapshot <json>` (só o
+  plano) e `--confirm <plan_sha1>` para baixar; `--rollback <run_id>` desfaz.
+  `Episode.url` guarda a URL de origem sanitizada (exigida pelo Dropbox).
+- Não há adaptador browse/Edge concreto, Postiz ou Bitwarden ainda (fases
+  próprias F6+; o adaptador browse é do harness principal, atrás da mesma
+  porta). A forma por URL do comando `scraper` (RF12) depende desse
+  adaptador live e ficou fora da F3.
 
 ## Porta `BrowserProvider` (F2)
 

@@ -104,6 +104,43 @@ class SnapshotStore(Protocol):
         ...
 
 
+class DownloadError(RuntimeError):
+    """Falha nomeada de adaptador de download; ``code`` é estável p/ o stage."""
+
+    def __init__(self, code: str, message: str = ""):
+        super().__init__(message or code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class DownloadRef:
+    """O que baixar: ``kind`` + id, e a URL de origem sanitizada quando há."""
+
+    kind: str
+    video_id: str
+    url: str = ""
+
+
+@dataclass(frozen=True)
+class DownloadResult:
+    """Resumo do arquivo que o adaptador gravou em ``dest_tmp``."""
+
+    bytes: int
+    sha1: str
+
+
+class Downloader(Protocol):
+    """Baixa ``ref`` gravando em ``dest_tmp`` (arquivo temporário do stage).
+
+    O adaptador nunca publica no destino final: quem chama renomeia,
+    fsynca e registra sha1 — pré-existente jamais é sobrescrito ali.
+    Falha levanta ``DownloadError`` com ``code`` nomeado.
+    """
+
+    def download(self, ref: DownloadRef, dest_tmp: Path) -> DownloadResult:
+        ...
+
+
 class CredentialProvider(Protocol):
     """RF13: credenciais ficam em memória e nunca entram em snapshots ou diários."""
 

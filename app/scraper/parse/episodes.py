@@ -13,9 +13,11 @@ Sanitização (regra registrada, fix round 1/I2): além da lista fechada
 (``rlkey``, ``st``, ``si``, ``ouid``), qualquer parâmetro cujo nome casa
 ``token|auth|sig|key|secret|session|credential`` (case-insensitive) é
 removido; fragmento e userinfo são descartados na reconstrução da URL.
-O restante da query é preservado byte a byte. ``Episode`` não guarda URL —
-o id nunca carrega token; o texto de brief gravado no snapshot passa por
-``sanitize_urls_in_text`` pelo mesmo motivo.
+O restante da query é preservado byte a byte. ``Episode.url`` (F5) guarda a
+URL SANITIZADA de origem — nunca token: o download precisa do path completo
+no Dropbox (YouTube/Drive reconstruiriam do id, Dropbox não). O texto de
+brief gravado no snapshot passa por ``sanitize_urls_in_text`` pelo mesmo
+motivo.
 """
 from __future__ import annotations
 
@@ -107,8 +109,12 @@ def _clean_title(filename: str) -> str:
     return name if any(ch.isalpha() for ch in name) else ""
 
 
-def _classify(url: str) -> tuple[str, str, str] | None:
-    """(kind, video_id, title) de uma URL sanitizada, ou None se não é episódio."""
+def _classify(url: str) -> tuple[str, str, str, str] | None:
+    """(kind, video_id, title, url) de uma URL sanitizada, ou None se não é episódio.
+
+    ``url`` é a própria URL sanitizada que entrou — o F5 a grava em
+    ``Episode.url`` para o download (Dropbox exige o path completo).
+    """
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     path = parsed.path
@@ -117,39 +123,44 @@ def _classify(url: str) -> tuple[str, str, str] | None:
         if host == "youtu.be":
             segment = path.strip("/").split("/", 1)[0] if path.strip("/") else ""
             if _YOUTUBE_ID_RE.fullmatch(segment):
-                return "youtube", segment, ""
+                return "youtube", segment, "", url
             return None
         if path == "/watch":
             for pair in parsed.query.split("&"):
                 key, _, value = pair.partition("=")
                 if unquote_plus(key) == "v" and _YOUTUBE_ID_RE.fullmatch(unquote_plus(value)):
-                    return "youtube", unquote_plus(value), ""
+                    return "youtube", unquote_plus(value), "", url
             return None
         if path.startswith("/shorts/"):
             segment = path.split("/", 2)[2].split("/", 1)[0]
             if _YOUTUBE_ID_RE.fullmatch(segment):
-                return "youtube", segment, ""
+                return "youtube", segment, "", url
         return None
 
     if host == "drive.google.com" or host.endswith(".drive.google.com"):
         # Pasta (/drive/folders/<id>) não casa /file/d/ e fica fora por desenho.
         match = _DRIVE_FILE_RE.search(path)
         if match:
-            return "drive", match.group(1), ""
+            return "drive", match.group(1), "", url
         return None
 
     if host == "dropbox.com" or host.endswith(".dropbox.com"):
         match = _DROPBOX_RE.match(path)
         if match:
             filename = (match.group(2) or "").split("/", 1)[0]
-            return "dropbox", match.group(1), _clean_title(filename)
+            return "dropbox", match.group(1), _clean_title(filename), url
         return None
 
     return None
 
 
-def _plan_files(refs: list[tuple[str, str, str, str]]) -> list[Episode]:
-    """refs = (kind, video_id, title, origin) já deduplicados, na ordem."""
+def _plan_files(refs: list[tuple[str, str, str, str, str]]) -> list[Episode]:
+    """refs = (kind, video_id, title, origin, url) já deduplicados, na ordem.
+
+    ``url`` já chega sanitizada (``extract_episode_refs``) ou vem de um
+    ``Episode`` recebido (``merge_episode_refs``); aqui ela é preservada
+    como veio — quem monta Episode à mão decide a URL que declara.
+    """
     return [
         Episode(
             kind=kind,
@@ -158,8 +169,9 @@ def _plan_files(refs: list[tuple[str, str, str, str]]) -> list[Episode]:
             duration_text="",
             file="raw.mp4" if index == 0 else f"{video_id}.mp4",
             origin=origin,
+            url=url,
         )
-        for index, (kind, video_id, title, origin) in enumerate(refs)
+        for index, (kind, video_id, title, origin, url) in enumerate(refs)
     ]
 
 
@@ -167,24 +179,24 @@ def extract_episode_refs(text: str, *, origin: str) -> list[Episode]:
     """Refs de episódio das URLs do texto; sem URL válida, lista vazia."""
     if not text:
         return []
-    refs: list[tuple[str, str, str, str]] = []
+    refs: list[tuple[str, str, str, str, str]] = []
     seen: set[tuple[str, str]] = set()
     for match in _URL_RE.finditer(text):
         core, _suffix = _split_trailing(match.group(0))
         classified = _classify(sanitize_url(core))
         if classified is None:
             continue
-        kind, video_id, title = classified
+        kind, video_id, title, url = classified
         if (kind, video_id) in seen:
             continue
         seen.add((kind, video_id))
-        refs.append((kind, video_id, title, origin))
+        refs.append((kind, video_id, title, origin, url))
     return _plan_files(refs)
 
 
 def merge_episode_refs(groups: Iterable[Sequence[Episode]]) -> list[Episode]:
     """Mescla grupos (um por brief): dedupe global e ``file`` replanejado."""
-    refs: list[tuple[str, str, str, str]] = []
+    refs: list[tuple[str, str, str, str, str]] = []
     seen: set[tuple[str, str]] = set()
     for group in groups:
         for episode in group:
@@ -193,5 +205,6 @@ def merge_episode_refs(groups: Iterable[Sequence[Episode]]) -> list[Episode]:
             if (episode.kind, episode.video_id) in seen:
                 continue
             seen.add((episode.kind, episode.video_id))
-            refs.append((episode.kind, episode.video_id, episode.title, episode.origin))
+            refs.append((episode.kind, episode.video_id, episode.title,
+                         episode.origin, episode.url))
     return _plan_files(refs)

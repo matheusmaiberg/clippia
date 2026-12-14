@@ -11,6 +11,11 @@ Rollback (fix round 1, I3): antes de qualquer escrita real, um journal é
 gravado em `<campanha>/.clippia/scraper/runs/<run_id>/` com backup (bytes)
 dos arquivos-alvo — ou a marca de ausência — mais `manifesto.json`.
 `--rollback <run_id>` restaura bytes e apaga o que o run criou.
+
+O subcomando ``download`` (F5) usa o mesmo replay de episódios: sem
+``--confirm`` imprime só o plano + ``plan_sha1`` (zero escrita); com o sha1
+confirmado baixa p/ ``bruto/`` via stage próprio (journal + rollback por run).
+Nenhum download real roda sem o opt-in explícito do usuário.
 """
 from __future__ import annotations
 
@@ -207,35 +212,14 @@ def cmd_project(a) -> dict:
     if not getattr(a, "snapshot", None):
         raise SystemExit("scraper project: --snapshot é obrigatório (exceto com --rollback)")
 
-    from scraper.parse.campaign import parse_campaign
-    from scraper.parse.episodes import extract_episode_refs, merge_episode_refs
     from scraper.writers.campanha_json import merge_hashtags
     from scraper.writers.fontes import merge_fontes
     from scraper.writers.regras_md import write_projections
 
     snap = _carregar_snapshot(a.snapshot)
-    try:
-        parsed = parse_campaign(
-            snap["queries"],
-            url=snap.get("url") or None,
-            captured_at=str(snap["captured_at"]),
-            inner_text=str(snap.get("inner_text") or ""),
-            links=snap.get("links") or (),
-            # Fix round 1 (I1): replay re-extrai os episódios dos briefs que o
-            # collector gravou no snapshot — sem isto o merge_fontes recebia [].
-            episodes=merge_episode_refs(
-                [
-                    extract_episode_refs(
-                        str(b.get("text") or ""), origin=str(b.get("origin") or "")
-                    )
-                    for b in snap.get("briefs") or []
-                    if isinstance(b, dict)
-                ]
-            ),
-        )
-    except ValueError as exc:
-        raise SystemExit(f"scraper project: snapshot não virou campanha: {exc}") from exc
-    campaign = parsed.campaign
+    # Replay único (_campanha_do_snapshot): briefs do snapshot + payload_rules;
+    # sem isto o merge_fontes recebia [] (fix F4/I1 preservado no helper).
+    campaign = _campanha_do_snapshot(snap, "scraper project")
 
     run_id = None
     journal = None
@@ -286,6 +270,131 @@ def cmd_project(a) -> dict:
     }
 
 
+def _campanha_do_snapshot(snap: dict, rotulo: str):
+    """Replay F3/F4/F5: briefs do snapshot + payload_rules via parse_campaign.
+
+    Único caminho de replay: ``project`` projeta estes episódios e
+    ``download`` baixa exatamente eles — nunca dois parses divergentes.
+    """
+    from scraper.parse.campaign import parse_campaign
+    from scraper.parse.episodes import extract_episode_refs, merge_episode_refs
+
+    try:
+        parsed = parse_campaign(
+            snap["queries"],
+            url=snap.get("url") or None,
+            captured_at=str(snap["captured_at"]),
+            inner_text=str(snap.get("inner_text") or ""),
+            links=snap.get("links") or (),
+            episodes=merge_episode_refs(
+                [
+                    extract_episode_refs(
+                        str(b.get("text") or ""), origin=str(b.get("origin") or "")
+                    )
+                    for b in snap.get("briefs") or []
+                    if isinstance(b, dict)
+                ]
+            ),
+        )
+    except ValueError as exc:
+        raise SystemExit(f"{rotulo}: snapshot não virou campanha: {exc}") from exc
+    return parsed.campaign
+
+
+def cmd_download(a) -> dict:
+    """Plano de download dos episódios do snapshot; aplica só com --confirm."""
+    from core.paths import Campaign
+
+    campanha = Campaign.find(a.campaign)
+    root = campanha.root
+
+    rollback = getattr(a, "rollback", None)
+    if rollback:
+        from scraper.download.stage import rollback_downloads
+
+        try:
+            resultado = rollback_downloads(root, str(rollback))
+        except ValueError as exc:
+            raise SystemExit(f"scraper download --rollback: {exc}") from exc
+        print(f"=== scraper download --rollback {resultado.run_id} ===")
+        print(f"  campanha: {root}")
+        for rel in resultado.removidos:
+            print(f"  removido (criado pelo run): {rel}")
+        for rel in resultado.ausentes:
+            print(f"  ausente (já não existia): {rel}")
+        for rel in resultado.preservados:
+            print(f"  preservado (sha1 diverge do run): {rel}")
+        return {
+            "campanha": str(root),
+            "rollback": resultado.run_id,
+            "removidos": list(resultado.removidos),
+            "ausentes": list(resultado.ausentes),
+            "preservados": list(resultado.preservados),
+        }
+
+    if not getattr(a, "snapshot", None):
+        raise SystemExit("scraper download: --snapshot é obrigatório (exceto com --rollback)")
+
+    from scraper.download.stage import plan_downloads
+
+    snap = _carregar_snapshot(a.snapshot)
+    episodios = list(_campanha_do_snapshot(snap, "scraper download").episodes)
+    try:
+        plan = plan_downloads(root, episodios)
+    except ValueError as exc:
+        raise SystemExit(f"scraper download: plano recusado: {exc}") from exc
+
+    print("=== scraper download: plano ===")
+    print(f"  campanha: {root}")
+    for e in plan.entries:
+        print(f"  [{e.action}] {e.kind}:{e.video_id} -> {e.dest} ({e.url or 'sem-url'})")
+    print(f"  plan_sha1: {plan.plan_sha1}")
+
+    confirm = getattr(a, "confirm", None)
+    if not confirm:
+        print("  [dry-run] nenhum download feito; confirme com "
+              f"--confirm {plan.plan_sha1} para baixar")
+        return {
+            "campanha": str(root),
+            "dry_run": True,
+            "plan_sha1": plan.plan_sha1,
+            "entradas": [e.to_dict() for e in plan.entries],
+            "run_id": None,
+        }
+
+    from scraper.download.drive import DriveDownloader
+    from scraper.download.dropbox import DropboxDownloader
+    from scraper.download.stage import apply_downloads
+    from scraper.download.youtube import YoutubeDownloader
+
+    adapters = {
+        "youtube": YoutubeDownloader(),
+        "drive": DriveDownloader(),
+        "dropbox": DropboxDownloader(),
+    }
+    try:
+        res = apply_downloads(root, plan, confirm_sha1=str(confirm), adapters=adapters)
+    except ValueError as exc:
+        raise SystemExit(f"scraper download: {exc}") from exc
+    print(f"  journal: {res.journal_path} (rollback: clippia scraper download "
+          f"--campaign {a.campaign} --rollback {res.run_id})")
+    for r in res.entries:
+        print(f"  {r.status} {r.kind}:{r.video_id} -> {r.dest}"
+              + (f" sha1={r.sha1}" if r.sha1 else ""))
+    return {
+        "campanha": str(root),
+        "dry_run": False,
+        "plan_sha1": res.plan_sha1,
+        "run_id": res.run_id,
+        "journal": str(res.journal_path),
+        "entradas": [
+            {"kind": r.kind, "video_id": r.video_id, "dest": r.dest,
+             "status": r.status, "sha1": r.sha1, "bytes": r.bytes}
+            for r in res.entries
+        ],
+    }
+
+
 def register(sub) -> None:
     sp = sub.add_parser(
         "scraper",
@@ -311,3 +420,27 @@ def register(sub) -> None:
     )
     pp.add_argument("--dry-run", action="store_true", help="só o relatório de diff; zero escrita na campanha (nem journal)")
     pp.set_defaults(fn=cmd_project)
+    pd = subs.add_parser(
+        "download",
+        help="plano de download dos episódios do snapshot p/ bruto/ (só baixa com --confirm <plan_sha1>)",
+    )
+    pd.add_argument("--campaign", required=True, help="apelido da campanha em settings/campaigns.yaml")
+    pd.add_argument(
+        "--snapshot",
+        required=False,
+        default=None,
+        help="JSON do collector com briefs (obrigatório, exceto com --rollback)",
+    )
+    pd.add_argument(
+        "--confirm",
+        metavar="SHA1",
+        default=None,
+        help="aplica o plano SOMENTE se for o plan_sha1 impresso no dry-run",
+    )
+    pd.add_argument(
+        "--rollback",
+        metavar="RUN_ID",
+        default=None,
+        help="apaga só os arquivos criados pelo run (diário em .clippia/scraper/runs/<run_id>/)",
+    )
+    pd.set_defaults(fn=cmd_download)
