@@ -31,6 +31,17 @@ def _validar_id(valor: str) -> str:
     return v
 
 
+def _normalizar_id(c: Campaign, valor: str) -> str:
+    """Normaliza `--id` na fronteira via `parse_clip_ref`: 005/5/'005 Título' -> 'C005'
+    (o schema clip/1 exige ^C\\d+$; antes o erro só aparecia no preflight.md)."""
+    _validar_id(valor)
+    try:
+        numero = parse_clip_ref(c.root, str(valor).strip()).number
+    except SystemExit as e:
+        raise SystemExit(f"--id {valor!r} inválido: {e} (use C005, 5 ou 005)")
+    return f"C{numero:03d}"
+
+
 def _validar_version(valor: str) -> str:
     """Versão do MP4/spec: só [a-z0-9] ou v\\d+; nunca um caminho."""
     v = str(valor or "").strip()
@@ -52,14 +63,19 @@ def cmd_clip(a) -> None:
     from factories.edit import render as RD
     c = Campaign.find(a.campaign)
     if a.id:
-        _validar_id(a.id)
+        a.id = _normalizar_id(c, a.id)
     if a.run:
         _validar_run(a.run)
     _validar_version(getattr(a, "version", ""))
     spec, recipe, words, warns = montar_spec(c, a)
     cid = spec["id"]
     out_dir = clip_dir(c, cid)
-    bmd = _broll_md(out_dir, getattr(a, "version", ""))
+    # Spec SEMPRE persistido antes do pré-voo (_fontes/<v>/clip.json, -a/-b sem sobrescrever
+    # entregue) — inclusive com --preflight-only, que continua sem renderizar.
+    from .helpers import _persistir_spec
+    spec_p = _persistir_spec(c, spec, out_dir, getattr(a, "version", ""))
+    print(f"  spec: {spec_p}")
+    bmd = _broll_md(out_dir, getattr(a, "version", ""), spec_p.parent)
     _preflight(c, spec, recipe, words, out_dir, a, broll_md=bmd)
     info = RD.render(c, spec, out_dir, dry=a.spec_only, version=getattr(a, "version", ""), broll_md=bmd)
     for w in warns + info["warnings"]:
@@ -68,7 +84,7 @@ def cmd_clip(a) -> None:
     logevt.metric("dur_s", round(info["final_dur"], 3))
     logevt.artifact(info["mp4"], dry=bool(a.spec_only))
     print(f"{cid} ({a.name}): {info['recipe']} -> {info['mp4']} ({info['final_dur']:.1f}s)" + ("" if a.spec_only else f" em {info.get('wall_s')}s"))
-    return {"id": cid, "nome": a.name, "receita": info["recipe"], "mp4": str(info["mp4"]),
+    return {"id": cid, "nome": a.name, "receita": info["recipe"], "mp4": str(info["mp4"]), "spec": str(spec_p),
             "dur_s": round(info["final_dur"], 3), "avisos": len(warns) + len(info["warnings"]), "spec_only": bool(a.spec_only)}
 
 
@@ -647,7 +663,7 @@ def register(sub) -> None:
     sp.add_argument("--all", action="store_true", help="todos os clipes com clip.json")
     sp = sub.add_parser("clip"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip)
     sp.add_argument("--name", default="", help="nome descritivo (vai no clip.json e no .md; a pasta é C01, C02...)")
-    sp.add_argument("--id", default="", help="id do segmento (ex.: C07, o mesmo do julgamento cego); padrão: próximo livre")
+    sp.add_argument("--id", default="", help="id do clipe no formato C## (ex.: C005; aceita 005 ou 5 e normaliza para C005); padrão: próximo livre")
     sp.add_argument("--recipe", default="podcasts/interlude/plain")
     g = sp.add_mutually_exclusive_group(required=True)
     g.add_argument("--moment", help="id do momento (ex.: m003); requer --run")

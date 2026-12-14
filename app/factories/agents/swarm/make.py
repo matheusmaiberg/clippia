@@ -423,6 +423,31 @@ def referentes_do_momento(c: Campaign, ep: str, run: Path, spec: dict) -> list[d
     return out
 
 
+def _descobrir_folder_existente(c: Campaign, titulo: str, mid: str) -> tuple[str, Path, int] | None:
+    """Reusa a pasta de uma montagem anterior DESTE momento quando há pista determinística:
+    spec com `moment_id` == mid, ou pasta cujo título == titulo da alocação (legado pré-spec,
+    ex.: `005 m315`/`006 MERAB` só com preflight.md). Prefere pasta NÃO vazia (a `009 m315`
+    vazia de uma falha antiga nunca vence a `005 m315` com preflight). None = alocar id novo."""
+    from core.cliplayout import scan_clips
+    por_titulo = []
+    for cr in scan_clips(c.root):
+        for cj in sorted(cr.folder.rglob("clip.json")):
+            try:
+                if read_json(cj).get("moment_id") == mid:
+                    return f"C{cr.number:02d}", cr.folder, cr.number
+            except Exception:
+                continue
+        if cr.title == titulo:
+            por_titulo.append(cr)
+    if not por_titulo:
+        return None
+    def _tem_arquivo(cr) -> bool:
+        return any(p.is_file() for p in cr.folder.rglob("*"))
+    cand = [cr for cr in por_titulo if _tem_arquivo(cr)] or por_titulo
+    cr = min(cand, key=lambda x: x.number)
+    return f"C{cr.number:02d}", cr.folder, cr.number
+
+
 def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflight_fn=None, render_fn=None, score_fn=None, spec_fn=None, indice=None, log=print) -> list[dict]:
     """`swarm make --ids`: por momento, clip.json `simple-plus` por código + `broll.md` + pré-voo (+ render e clip-score só sem ERRO). Um clipe nunca derruba os outros.
     `ctx_for(ep, run)` devolve o Ctx do episódio (só é chamado quando o plano precisa da IA). Injetáveis (testes sem subprocesso/rede): `preflight_fn(c, spec, recipe)`, `render_fn(c, spec, recipe, versao, cid)`, `score_fn(c, cid, rn)`, `spec_fn(c, ns, momento)`, `indice` (biblioteca)."""
@@ -443,24 +468,42 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
             stf = _estado_ids(run, ep, mid)
             st = read_json(stf) if stf.is_file() else {}
             titulo = safe_title(m.get("title") or " ".join(m.get("overlay") or []) or mid) or mid
-            ns = Namespace(campaign=c.name, episode=ep, id=st.get("cid", ""), name=titulo, recipe=recipe_nome, segs=None, units=None, moment=mid, run=None, hook="", title="",
-                           say=[], cards="", cta="", no_camera=False, no_snap=False, version=versao)
-            folder = Path(st["folder"]) if st.get("folder") and Path(st["folder"]).is_dir() else None
-            if folder is None:
-                ns.id = RD.next_clip_id(c)
-                num = int(ns.id[1:])
-                folder = clip_dir(c, f"{num:03d} {titulo}")          # layout novo: cortes/<NNN Título>/ (cria a pasta)
+            no_camera = bool(getattr(a, "no_camera", False))
+            # ESTADO (cid+pasta+inputs) gravado ANTES de montar o spec: se spec_fn falhar, o
+            # retry reusa o MESMO id/pasta (nunca queima outro id nem deixa pasta vazia "ok").
+            if st.get("cid") and st.get("folder"):
+                cid = str(st["cid"]); num = int(cid[1:]); folder = Path(st["folder"])
+            elif achado := _descobrir_folder_existente(c, titulo, mid):
+                cid, folder, num = achado
             else:
-                num = int(st["cid"][1:])
-            cid = ns.id
+                from core.cliplayout import build_new_clip_path
+                cid = RD.next_clip_id(c); num = int(cid[1:])
+                folder = build_new_clip_path(c.root, num, titulo)  # caminho SEM criar ainda
+            inputs = {"moment": mid, "episode": ep, "titulo": titulo, "recipe": recipe_nome, "version": versao, "no_camera": no_camera}
+            st.update({"cid": cid, "folder": str(folder), "version": versao, "episode": ep, "moment": mid,
+                       "titulo": titulo, "recipe": recipe_nome, "no_camera": no_camera, "inputs": inputs,
+                       "inputs_sha1": sha1_json(inputs)})
+            write_json(stf, st, indent=1)
+            folder.mkdir(parents=True, exist_ok=True)
+            res["cid"] = cid
+            ns = Namespace(campaign=c.name, episode=ep, id=cid, name=titulo, recipe=recipe_nome, segs=None, units=None, moment=mid, run=None, hook="", title="",
+                           say=[], cards="", cta="", no_camera=no_camera, no_snap=False, version=versao)
             spec_p = artifact(folder, cid, versao, "clip.json")
             if spec_p.is_file():
                 spec = read_json(spec_p)                              # re-execução: o clip.json da versão fica como está (pode ter edição do usuário)
                 recipe = R.load(spec.get("recipe") or recipe_nome, spec.get("overrides"))
                 from factories.edit.api import resolve as RS
                 words = RS.load_words(c, spec.get("episode", ep))
+                if no_camera and spec.get("camera_decision") != "no_camera" and not list(folder.glob(f"*-{versao}.mp4")):
+                    from factories.edit.api import camera as _cam
+                    spec = {**spec, "camera_decision": "no_camera", "no_camera": True,
+                            "camera_refs_faltantes": spec.get("camera_refs_faltantes") or _cam.refs_faltantes(c.cameras)}
+                    write_json(spec_p, spec, indent=1)                # decisão explícita tardia, sem tocar versão entregue
+                elif no_camera and spec.get("camera_decision") != "no_camera":
+                    res["motivos"].append("aviso: spec existente já tem versão entregue; --no-camera não foi gravado nele (não sobrescrever entregue)")
             else:
                 spec, recipe, words, warns = spec_fn(c, ns, momento=m)
+                spec.setdefault("moment_id", mid)
                 if refs := referentes_do_momento(c, ep, run, spec):
                     spec["referents"] = refs                       # ficha do episode_map: o pré-voo desambigua pronomes por ela
                 spec_p.parent.mkdir(parents=True, exist_ok=True)

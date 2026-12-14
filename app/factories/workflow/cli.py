@@ -52,7 +52,7 @@ def _seguro(argv: list[str], render: bool) -> None:
     if argv[0] in BLOQUEADOS or ("--render" in argv and not render):
         raise SystemExit(f"workflow: recusado `{argv[0]}` (passo humano ou render sem --render)")
 def _exec(argv: list[str]) -> int:
-    """Subprocesso real (injetável via `EXEC`)."""
+    """Subprocesso real (injetável via `EXEC`). UTF-8 explícito: o `.log` não mistura cp1252."""
     p = subprocess.Popen(["clippia", *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     for linha in p.stdout:
         print("  | " + linha.rstrip())
@@ -79,13 +79,16 @@ def _para_manual(f: dict, cmd: str) -> None:
     print(f"PARA em '{f['nome']}' (manual): {f['motivo']}\n  comando que falta: {cmd}")
 
 def cmd_status(a) -> dict:
+    from . import doctor
     linhas, ep = _linhas(a)
+    achados = doctor.verificar(_campanha(a)[0], ep)
     print(f"=== workflow status (episódio {ep}) ===")
     for l in linhas:
         print(f"  [{l['estado']:<6}] {l['fase']:<12}" + ("" if l["estado"] == "pronta" else f" — {l['motivo'] if l['manual'] else l['porque']}"))
+    for d in achados: print(f"  [doctor] {d['codigo']}: {d.get('arquivos') or ''} — {d.get('acao', '')}")
     prox = next((l for l in linhas if l["estado"] != "pronta"), None)
     print("próximo: " + (prox["comando"] + (" (manual)" if prox["manual"] else "") if prox else "nada falta"))
-    return {"episodio": ep, "fases": linhas, "proximo": prox and prox["fase"]}
+    return {"episodio": ep, "fases": linhas, "proximo": prox and prox["fase"], "doctor": achados}
 
 def cmd_run(a) -> dict:
     c, ep = _campanha(a)
@@ -112,12 +115,11 @@ def _fase(nome: str) -> dict:
     if f is None:
         raise SystemExit(f"fase {nome!r} desconhecida. Fases: {', '.join(x['nome'] for x in _fases())}")
     return f
-def _unica(f: dict, a, ep: str, ids: str = "", render: bool = False) -> dict:
-    rc = _roda(_argv(f, a, ep, ids, render), render)
+def _unica(f: dict, a, ep: str, ids: str = "", render: bool = False, extra: tuple = ()) -> dict:
+    rc = _roda(_argv(f, a, ep, ids, render) + list(extra), render)
     if rc:
         raise SystemExit(rc)
     return {"executadas": [f["nome"]], "parou_em": ""}
-
 def cmd_phase(a) -> dict:
     _, ep = _campanha(a)
     f = _fase(a.nome)
@@ -128,7 +130,7 @@ def cmd_phase(a) -> dict:
 
 def cmd_make(a) -> dict:
     _, ep = _campanha(a)
-    return _unica(_fase("render" if a.render else "clip_json"), a, ep, a.ids, a.render)    # `swarm make --ids`; render só com --render
+    return _unica(_fase("render" if a.render else "clip_json"), a, ep, a.ids, a.render, ("--no-camera",) if getattr(a, "no_camera", False) else ())
 
 def register(sub) -> None:
     from core.cliargs import DEFAULT_EPISODE
@@ -145,3 +147,4 @@ def register(sub) -> None:
     sps["phase"].add_argument("nome")
     sps["make"].add_argument("--ids", required=True, help="ids de documentos/moments.md (m101,m203)")
     sps["make"].add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO")
+    sps["make"].add_argument("--no-camera", action="store_true", help="repassa --no-camera ao swarm make (spec sem camera.plan, decisão gravada no spec)")

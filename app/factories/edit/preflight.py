@@ -61,12 +61,15 @@ def _line(ws: list[dict], spec: dict, tl: Timeline, names: dict[float, str], seg
             "text": " ".join(w["w"].strip() for w in ws), "words": ws}
 
 
-def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], window_s: float = 12.0, policy=None, moment_referents: list[str] | None = None) -> list[dict]:
+def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], window_s: float = 12.0, policy=None, moment_referents: list[str] | None = None, pronoun_referents: dict[str, list[str]] | None = None) -> list[dict]:
     """Achados: [{nivel: 'ERRO'|'AVISO', codigo, t, msg}]. ERRO = não renderizar sem decisão humana.
-    
+
     Args:
         moment_referents: Lista de person_ids que estão no momento (do episode_map referents).
                           Se fornecido, usa para desambiguar pronomes em vez de speaker_track.
+        pronoun_referents: {pronome -> [person_ids]} da ficha do momento, por pronome exato.
+                          Consultado também quando ninguém foi nomeado antes (distinct==0):
+                          candidato ÚNICO resolve; vários = referente_ambiguo (ERRO).
     """
     out: list[dict] = []
     named: list[tuple[float, str]] = [(0.0, pid) for pid, _ in people.overlay_mentions(overlay, registry)]
@@ -74,6 +77,17 @@ def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], 
     gnames = guest_names(policy)
     if any(g in " ".join(people.tok(" ".join(overlay))) for g in gnames):
         named.append((0.0, "convidado"))
+    overlay_pids = {pid for _, pid in named}        # só texto de tela (t=0), ninguém falado ainda
+    # Primeiro nome único: token == 1º token de algum nome composto, mapeando para UMA só pessoa
+    # (ex.: "Peter"/"George" falados sozinhos contam como nomeação; dois "Paulo" no registro, não).
+    # Honorífico NÃO é primeiro nome ("Mr. Rob's" não pode nomear o 'mr. zach' do registro).
+    _honorificos = {"mr", "mrs", "ms", "miss", "dr", "doctor", "coach", "the", "st", "sir"}
+    first_names: dict[str, set[str]] = {}
+    for pid, p in registry.items():
+        for n in p.get("nomes", []):
+            nt = people.tok(n)
+            if len(nt) > 1 and nt[0] not in _honorificos:
+                first_names.setdefault(nt[0], set()).add(pid)
     pron_seen = False
     for ln in script:
         toks = people.tok(ln["text"])
@@ -87,6 +101,14 @@ def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], 
                         line_named.append((k, k + len(nt), pid))
                         if pid not in {x for _, x in named}:
                             named.append((ln["t"], pid))
+        for k, tk in enumerate(toks):
+            pids = first_names.get(tk)
+            if pids and len(pids) == 1:
+                pid = next(iter(pids))
+                if (k, k + 1, pid) not in line_named:
+                    line_named.append((k, k + 1, pid))
+                if pid not in {x for _, x in named}:
+                    named.append((ln["t"], pid))
         if any(g in " ".join(toks) for g in gnames) and "convidado" not in {x for _, x in named}:
             named.append((ln["t"], "convidado"))
         distinct = {pid for t, pid in named if t <= ln["t"] + 0.01}
@@ -97,9 +119,37 @@ def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], 
             distinct = explicit
         has_pron = [t for t in toks if t in PRONOUNS]
         if has_pron and (ln["t"] <= window_s or len(distinct) >= 2):
-            if not distinct and not pron_seen:      # G5.3: referente da ficha desambigua entre nomeados; sem ninguém nomeado continua ERRO
+            pron = has_pron[0]
+            if not pron_seen and pronoun_referents is not None and pron in pronoun_referents:
+                # Ficha com ESTE pronome manda: único resolve, vários = ambíguo, nenhum+sem nome falado = ERRO.
+                uniq = sorted(set(pronoun_referents[pron]))
+                if len(uniq) == 1:
+                    distinct = set(uniq)
+                elif len(uniq) > 1:
+                    out.append({"nivel": "ERRO", "codigo": "referente_ambiguo", "t": ln["t"],
+                                "msg": f"«{ln['text'][:70]}»: '{pron}' pode ser {' ou '.join(uniq)} (ficha do momento para este pronome)"})
+                elif not distinct:
+                    out.append({"nivel": "ERRO", "codigo": "pronome_sem_referente", "t": ln["t"],
+                                "msg": f"«{ln['text'][:70]}»: '{pron}' sem nenhuma pessoa nomeada antes (fala nem texto de tela)"})
+            elif not pron_seen and pronoun_referents is not None and distinct and distinct <= overlay_pids and not explicit:
+                # Ficha presente mas SEM este pronome e só o overlay nomeia alguém: o texto de tela
+                # sozinho não resolve (modo de falha C22: tela diz um, "he" é outro nome falado ao redor).
                 out.append({"nivel": "ERRO", "codigo": "pronome_sem_referente", "t": ln["t"],
-                            "msg": f"«{ln['text'][:70]}»: '{has_pron[0]}' sem nenhuma pessoa nomeada antes (fala nem texto de tela)"})
+                            "msg": f"«{ln['text'][:70]}»: '{pron}' só tem nome no texto de tela ({' ou '.join(sorted(distinct))}) e a ficha do momento não tem este pronome: ouça o trecho"})
+            elif not distinct and not pron_seen:
+                # distinct==0: consulta a ficha do momento TAMBÉM aqui (antes nunca consultava).
+                # Por pronome exato quando há mapa; senão a lista geral. Candidato único resolve;
+                # vários = referente_ambiguo; nenhum = pronome_sem_referente (ERRO, sem afrouxar).
+                cands = list((pronoun_referents or {}).get(has_pron[0], [])) if pronoun_referents else list(moment_referents or [])
+                uniq = sorted(set(cands))
+                if len(uniq) == 1:
+                    distinct = set(uniq)
+                elif len(uniq) > 1:
+                    out.append({"nivel": "ERRO", "codigo": "referente_ambiguo", "t": ln["t"],
+                                "msg": f"«{ln['text'][:70]}»: '{has_pron[0]}' pode ser {' ou '.join(uniq)} (ficha do momento, ninguém nomeado antes)"})
+                else:
+                    out.append({"nivel": "ERRO", "codigo": "pronome_sem_referente", "t": ln["t"],
+                                "msg": f"«{ln['text'][:70]}»: '{has_pron[0]}' sem nenhuma pessoa nomeada antes (fala nem texto de tela)"})
             elif len(distinct) >= 2:
                 # Desambiguação usando moment_referents (do episode_map) se disponível
                 # Se não, tenta usar speaker (compatibilidade com campanhas que têm cameras.json)
@@ -258,11 +308,42 @@ def cards_markdown(cards: list[dict]) -> str:
     return "\n## Cartões da metade de baixo (split-cards)\n" + (rows or "- nenhum") + "\n"
 
 
+CATEGORIAS_ESTRUTURAL = ("schema", "camera_refs_faltantes", "sem_janela_camera", "id_invalido", "fases_invalidas")
+
+
+def categoria(codigo: str) -> str:
+    """Categoria do achado para o relatório (metadado; NÃO muda severidade nem trava):
+    estrutural (schema/estado/câmera-de-render), material_pendente (broll) ou factual (o resto:
+    titulo_sem_lastro, pronomes, emendas, sentido do corte)."""
+    if codigo.startswith("broll_") or codigo in ("foto_split",):
+        return "material_pendente"
+    if codigo.startswith(CATEGORIAS_ESTRUTURAL):
+        return "estrutural"
+    return "factual"
+
+
+def parts_map_markdown(spec: dict) -> str:
+    """Resumo do `parts_map` no preflight.md: trecho de origem/unidades -> faixa na ordem final."""
+    pm = spec.get("parts_map") or {}
+    segs = pm.get("segments") or []
+    if not segs:
+        return ""
+    rows = []
+    for s in segs:
+        unis = s.get("unidades") or []
+        rotulo_unis = f"{unis[0]}..{unis[-1]} ({len(unis)})" if unis else "(sem unidade)"
+        rows.append(f"- trecho {s.get('ordem', '?') + 1}: origem {s['origem_s'][0]:.1f}-{s['origem_s'][1]:.1f}s -> final {s['final_s'][0]:.1f}-{s['final_s'][1]:.1f}s · unidades {rotulo_unis}")
+    for p in pm.get("partes") or []:
+        rows.append(f"- parte {p.get('role') or '?'} ({p.get('u_start')}..{p.get('u_end')}): final {p['final_s'][0]:.1f}-{p['final_s'][1]:.1f}s")
+    return "\n## Mapa de trechos (parts_map: origem -> ordem final; truncar pela FAIXA FINAL/unidade)\n" + "\n".join(rows) + "\n"
+
+
 def to_markdown(spec: dict, script: list[dict], fs: list[dict], pops: list[dict], final_dur: float, photos: list[dict] | None = None,
                 changes: list[dict] | None = None, vclips: list[dict] | None = None, cards: list[dict] | None = None, regras: str = "",
                 nao_verificado: list[str] | None = None) -> str:
     rows = "\n".join(f"| {l['t']:>5.1f} | {l['speaker']} | {l['text']} |" for l in script)
-    fl = "\n".join(f"- **{f['nivel']}** `{f['codigo']}` ({f['t']:.1f}s): {f['msg']}" for f in fs) or "- nenhum achado determinístico"
+    fl = "\n".join(f"- **{f['nivel']}** `{f['codigo']}`" + (f" [{f['categoria']}]" if f.get("categoria") else "") + f" ({f['t']:.1f}s): {f['msg']}" for f in fs) or "- nenhum achado determinístico"
+    pmap = parts_map_markdown(spec)
     pp = "\n".join(f"- {p.get('said', '?')} -> {Path(p['file']).name} em {p['at']:.1f}s" for p in pops) or "- nenhum"
     ch = ""
     if changes:
@@ -292,7 +373,7 @@ Duração final {final_dur:.1f} s · texto na tela: {' / '.join(spec.get('hook',
 
 ## Fotos que deslizam
 {pp}
-{ph}{ch}
+{ph}{ch}{pmap}
 ## Achados determinísticos
 {fl}
 {nv}
@@ -467,7 +548,38 @@ def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, f
         if len(segs) >= 2 and all(b[0] >= a[0] for a, b in zip(segs, segs[1:])):
             out.append({"nivel": "AVISO", "codigo": "sem_cold_open", "t": 0.0,
                         "msg": "os trechos seguem a ordem do podcast: nada foi puxado para abrir (cold open). A abertura é o setup, não o momento forte?"})
+    out += titulo_findings(spec, words, segs)
     return out
+
+
+def titulo_findings(spec: dict, words: list[dict], segs: list[tuple[float, float]]) -> list[dict]:
+    """AVISO determinístico `titulo_sem_lastro`: nome próprio (palavra capitalizada fora de título
+    todo em maiúsculas) ou número do TÍTULO que nunca aparece nas palavras tocadas. Só sinaliza —
+    nenhum LLM reescreve título; quem decide é o usuário (ouvir/ajustar o título)."""
+    title = str(spec.get("title", "") or "")
+    if not title.strip():
+        return []
+    played: set[str] = set()
+    for w in words:
+        if any(word_in_segment(w, a, b) for a, b in segs):
+            played.update(people.tok(w["w"]))
+    raw_tokens = re.findall(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’]*|\d+", title)
+    mostly_upper = sum(1 for t in raw_tokens if t.isalpha() and t.isupper()) > len(raw_tokens) / 2 if raw_tokens else False
+    missing: list[str] = []
+    for t in raw_tokens:
+        if t.isdigit():
+            if t not in played and t not in missing:
+                missing.append(t)
+            continue
+        if mostly_upper or not (t[:1].isupper() and len(t) >= 3):
+            continue
+        low = re.sub(r"['’]s$", "", t.lower())
+        if low and low not in played and t not in missing:
+            missing.append(t)
+    if not missing:
+        return []
+    return [{"nivel": "AVISO", "codigo": "titulo_sem_lastro", "t": 0.0,
+             "msg": f"título cita {', '.join(missing)} mas essas palavras nunca são faladas no clipe: ouça/ajuste o título (só sinalização, nada é reescrito)"}]
 
 
 BROLL_CADA_S = 15.0

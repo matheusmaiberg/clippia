@@ -46,6 +46,28 @@ def thumb_for(src: Path, t: float, refs: "Refs") -> np.ndarray:
     return thumb_color(src, t) if refs.color else thumb(src, t)
 
 
+def refs_faltantes(cam_dir: Path) -> list[str]:
+    """Refs de `cameras.json` que não existem em `cam_dir` (só exists(), sem ffmpeg).
+
+    Lista vazia quando não há cameras.json ou todos os refs existem. Nome ausente/ilegível
+    conta como faltante (all-or-nothing: com qualquer ref faltando, `plan` degrada)."""
+    cfg_path = cam_dir / "cameras.json"
+    if not cfg_path.exists():
+        return []
+    try:
+        cfg = read_json(cfg_path)
+    except Exception:
+        return ["cameras.json (ilegível)"]
+    if not isinstance(cfg, dict):
+        return ["cameras.json (ilegível)"]
+    out: list[str] = []
+    for cid, c in cfg.items():
+        ref = (c or {}).get("ref") if isinstance(c, dict) else None
+        if not ref or not (cam_dir / str(ref)).exists():
+            out.append(str(ref) if ref else f"{cid}.ref")
+    return out
+
+
 def load_refs(cam_dir: Path) -> "Refs":
     cfg = read_json(cam_dir / "cameras.json")
     refs = Refs()
@@ -218,7 +240,27 @@ def plan(src: Path, segments: list[tuple[float, float]], cam_dir: Path, default_
         return [], [f"sem {cam_dir / 'cameras.json'}: usando cx padrão {default_cx:g} em todo o clipe"], list(segments)
     if roi is not None and not source_w:
         roi = None
-    refs = load_refs(cam_dir) if (roi is None and has_cfg) else None
+    refs = None
+    if roi is None and has_cfg:
+        # Degrade all-or-nothing AQUI (não em load_refs): cameras.json existe mas qualquer
+        # ref falta/falha -> sem classificação por subconjunto, sem estourar; quem chamou
+        # propaga `camera_refs_faltantes` para o spec/pré-voo/swarm como AVISO estrutural.
+        falt = refs_faltantes(cam_dir)
+        try:
+            if not falt:
+                refs = load_refs(cam_dir)
+        except Exception as e:                                    # ilegível (ffmpeg buffer vazio etc.): degrada igual
+            falt = falt or [str((read_json(cam_dir / "cameras.json") or {}).get(cid, {}).get("ref") or cid)
+                            for cid in (read_json(cam_dir / "cameras.json") or {})]
+            falt = falt or ["cameras.json (ilegível)"]
+            refs = None
+            warn = (f"[camera_refs_faltantes] referências de câmera ilegíveis (arquivos: {', '.join(falt)}): "
+                    f"usando cx padrão {default_cx:g} em todo o clipe; render exige os refs ou --no-camera gravado no spec")
+            return [], [warn], list(segments)
+        if falt:
+            warn = (f"[camera_refs_faltantes] referências de câmera ausentes (arquivos: {', '.join(falt)}): "
+                    f"usando cx padrão {default_cx:g} em todo o clipe; render exige os refs ou --no-camera gravado no spec")
+            return [], [warn], list(segments)
     cfg = read_json(cam_dir / "cameras.json") if has_cfg else {}
     out: list[list[float]] = []
     warns: list[str] = []

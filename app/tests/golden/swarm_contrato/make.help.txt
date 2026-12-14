@@ -1,7 +1,7 @@
 usage: clippia <comando> [opções] swarm make [-h] --campaign CAMPAIGN [--run RUN] [--new]
                                              [--provider {openrouter,nvidia}] [--episode EPISODE]
                                              [--t-min T_MIN] [--ids IDS] [--clips CLIPS] [--recipe RECIPE]
-                                             [--render] [--visual] [--version VERSION]
+                                             [--render] [--no-camera] [--visual] [--version VERSION]
                                              [--candidates CANDIDATES] [--session-limit SESSION_LIMIT]
                                              [--recipes RECIPES] [--post]
 
@@ -23,6 +23,9 @@ options:
   --recipe RECIPE       com --ids só podcasts/simple/plus (simple-plus); com --clips: a do rascunho
                         (podcasts/advanced-papel aciona o visual_planner)
   --render              renderiza se o pré-voo não tiver ERRO (local, sem tokens)
+  --no-camera           com --ids: monta o spec SEM camera.plan e grava a decisão
+                        (camera_decision=no_camera) nele — caminho para campanhas sem refs de câmera; sem
+                        refs e sem esta decisão o render fica bloqueado
   --visual              conferência por quadros (modelo free com visão; 1 requisição por clipe renderizado)
   --version VERSION     letra da versão do MP4 (padrão: a com --ids; s com --clips)
   --candidates CANDIDATES

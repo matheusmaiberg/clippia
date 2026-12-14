@@ -110,7 +110,9 @@ def carregar_gatilhos(caminho: str | Path) -> Gatilhos | None:
     else:
         for pe in pessoas_raw:
             if isinstance(pe, dict):
-                pessoas.append({"nome": str(pe.get("nome", "") or ""), "alias": [str(x) for x in (pe.get("alias") or [])]})
+                # aceita `alias` (schema) e `aliases` (plural usado por campanhas reais, ex.: sean-omalley)
+                _al = list(pe.get("alias") or []) + list(pe.get("aliases") or [])
+                pessoas.append({"nome": str(pe.get("nome", "") or ""), "alias": [str(x) for x in _al]})
             elif isinstance(pe, str):
                 pessoas.append({"nome": pe, "alias": [pe]})
 

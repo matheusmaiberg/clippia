@@ -392,6 +392,32 @@
    "items": {
     "type": "object"
    }
+  },
+  "parts_map": {
+   "type": "object",
+   "description": "Mapa origem -> ordem final: {segments: [{ordem, origem_s, final_s, unidades}], partes: [{role, u_start, u_end, origem_s, final_s}]} (inclui cold open).",
+   "properties": {},
+   "additionalProperties": true
+  },
+  "camera_refs_faltantes": {
+   "type": "array",
+   "description": "Refs de cameras.json ausentes/ilegíveis no momento da montagem do spec (código estruturado camera_refs_faltantes).",
+   "items": {
+    "type": "string"
+   }
+  },
+  "camera_decision": {
+   "type": "string",
+   "description": "Decisão explícita de câmera gravada no spec ('no_camera' quando montado com --no-camera). Sem ela (e sem refs), o render fica bloqueado.",
+   "enum": ["no_camera"]
+  },
+  "no_camera": {
+   "type": "boolean",
+   "description": "Spec montado com --no-camera (decisão explícita registrada)."
+  },
+  "moment_id": {
+   "type": "string",
+   "description": "Id do momento de origem (ex.: m315), quando montado a partir de um momento."
   }
  },
  "required": [

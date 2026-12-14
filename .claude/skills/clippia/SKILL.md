@@ -40,7 +40,7 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 | Preparar/ingerir momento por LLM | `clippia llm-prepare --campaign <c> [--batch-min 20]` → `clippia llm-ingest --campaign <c> --run <id>` |
 | Comparar métodos / julgamento cego | `clippia eval ...` · `clippia blind ...` · `clippia score --blind <pasta>` |
 | Montar clipe C## | `clippia clip --campaign <c> --id C## --name "..." (--units uA-uB | --moment m### --run <id> | --segs a-b,c-d) --hook "L1|L2" --title "..." --recipe podcasts/split` |
-| Pré-voo obrigatório | mesmo `clip`/`render` com `--preflight-only` **antes** de renderizar. Próximo: ler `cortes/C##/_fontes/preflight.md` |
+| Pré-voo obrigatório | mesmo `clip`/`render` com `--preflight-only` **antes** de renderizar (o `clip --preflight-only` agora também persiste o spec em `_fontes/<v>/clip.json`, sem renderizar). Próximo: ler `cortes/C##/_fontes/preflight.md`. `--id` aceita `005`/`5` e normaliza para `C005` |
 | Renderizar spec existente | `clippia render --campaign <c> --spec <clip.json> --recipe <receita> [--version a]` → depois `clip-score` |
 | Medir clipe pronto | `clippia clip-score --campaign <c> --clip C## [--all]` → depois pedir avaliação do usuário |
 | Ajustar emendas | `clippia seams --campaign <c> --clip C##` |
@@ -50,7 +50,7 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 | Baixar o episódio | `clippia download-episode --campaign <c> --url <link>` → `bruto/` (só por pedido explícito do usuário) |
 | Referências de estilo | `clippia ref-add <url> --slug x` · `ref-analyze x` · `ref-style` |
 | IA (NVIDIA direto, qualquer modelo) | `clippia llm-ping` · `clippia llm-models-refresh` · `clippia swarm run --campaign <c> [--episode <id> ou all]` · `clippia swarm metrics` (gera `documentos/moments.md`, só nota, sem portão) |
-| Produção em massa / post | `clippia swarm make --campaign <c> --ids m001,m002 [--render]` (receita `simple-plus` + `broll.md`) · `clippia swarm post --campaign <c> --clip C##` |
+| Produção em massa / post | `clippia swarm make --campaign <c> --ids m001,m002 [--render] [--no-camera]` (receita `simple-plus` + `broll.md`; `--no-camera` grava a decisão no spec e libera render sem refs de câmera; falha em qualquer id = exit≠0, estado gravado antes do spec reutiliza o mesmo id) · `clippia swarm post --campaign <c> --clip C##` |
 
 Campanha `fortnite-creative`: use `--recipe gaming/split-uefn` (webcam em cima, gameplay embaixo, título via HyperFrames,
 sem logo). `--hook "LINHA 1|LINHA 2"` em inglês com EXTRAEMILY/EMIRU e ≤24 caracteres por linha. Legenda desligada por
@@ -71,7 +71,7 @@ Para qualquer flag que não souber, `clippia <comando> --help` — não abra o `
 ## Pré-voo: promessa e limites
 
 - Antes de renderizar clipe novo/alterado, rode `/clip-preflight` e o comando com `--preflight-only`. ERRO no `preflight.md` bloqueia; `--ignore-preflight` só com decisão explícita do usuário.
-- **O exit code de `--preflight-only` ainda é 0 mesmo com ERROs.** Leia os ERROs no arquivo/`--json`; não use o código de saída como veredito.
+- **O exit code de `--preflight-only` ainda é 0 mesmo com ERROs.** Leia os ERROs no arquivo/`--json`; não use o código de saída como veredito. (Exceção: `swarm make --ids` sai ≠0 quando qualquer id **falha** — `reprovado_no_preflight` continua exit 0 e se lê no `preflight.md`.)
 - Validação de interlúdios tem uma porta única (`validate_interludes`): o mesmo spec dá o mesmo resultado no pré-voo e no render. Se um render ainda barrar depois de pré-voo limpo, isso é bug — reporte, não contorne.
 - Corte estendido (≥4 trechos **e** ≥40 s) sem `phases` no `clip.json` agora dá ERRO `fases_obrigatorias`.
 - `sem_janela_camera` é AVISO quando um trecho tocado não tem janela em `cameras.json` (camera.plan não aplicado).

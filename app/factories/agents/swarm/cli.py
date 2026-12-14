@@ -71,6 +71,22 @@ def _validate_early(c: Campaign, episode: str, session_limit: int) -> int | None
     # 3. Campaign.find já falha se matching retorna >1 campanha (validado no find)
     # 4. --campaign e --run: já validados em Campaign.find e runner.validate_run
 
+    # 5. Doctor barato (só exists()/resolve local, sem ffmpeg/rede), ANTES de qualquer
+    #    alocação de id/pasta: refs de câmera ausentes + receita do swarm irresolúvel são
+    #    AVISO acionável aqui; o bloqueio de render continua no pré-voo (camera_refs_faltantes).
+    try:
+        from factories.edit.api import camera as _cam
+        falt = _cam.refs_faltantes(c.cameras)
+        if falt:
+            print(f"AVISO[camera_refs_faltantes]: faltam {falt} em {c.cameras}: forneça os arquivos de referência ou rode `swarm make --no-camera` (a montagem degrada; o render sem refs/decisão segue bloqueado)", file=sys.stderr)
+    except Exception:
+        pass
+    try:
+        from factories.edit.api import recipe as _R
+        _R.load("podcasts/simple/plus")
+    except Exception as e:
+        print(f"AVISO[receita_irresoluvel]: podcasts/simple/plus não resolve ({type(e).__name__}: {str(e)[:160]}): corrija a receita antes de montar clipes", file=sys.stderr)
+
     return None
 
 
@@ -496,6 +512,10 @@ def cmd_make_ids(a, c, ids: list[str]) -> None:
         bp = r["passos"].get("broll_plan") or {}
         print(f"{r['label']}: {r['status']} | plano {bp.get('arquivo', '-')} ({bp.get('pontos', '?')} pontos, {bp.get('pendentes', '?')} pendentes)", flush=True)
     print(f"requisições nesta sessão: {client.budget.session}", flush=True)
+    falhos = [r for r in results if str(r.get("status", "")).startswith("falhou")]
+    if falhos:                                        # resumo honesto no JSON + exit != 0 (nada de "ok" com falha)
+        print(f"ERRO: {len(falhos)} clipe(s) falharam: {', '.join(r['label'] for r in falhos)}", file=sys.stderr)
+        raise SystemExit(EXIT_ERROR)
 
 
 def cmd_make(a) -> None:
@@ -760,6 +780,7 @@ def register(sub) -> None:
     sp_make.add_argument("--clips", default="", help="clipes já existentes em cuts/ (C24,C25)")
     sp_make.add_argument("--recipe", default="", help="com --ids só podcasts/simple/plus (simple-plus); com --clips: a do rascunho (podcasts/advanced-papel aciona o visual_planner)")
     sp_make.add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO (local, sem tokens)")
+    sp_make.add_argument("--no-camera", action="store_true", help="com --ids: monta o spec SEM camera.plan e grava a decisão (camera_decision=no_camera) nele — caminho para campanhas sem refs de câmera; sem refs e sem esta decisão o render fica bloqueado")
     sp_make.add_argument("--visual", action="store_true", help="conferência por quadros (modelo free com visão; 1 requisição por clipe renderizado)")
     sp_make.add_argument("--version", default="", help="letra da versão do MP4 (padrão: a com --ids; s com --clips)")
     sp_make.add_argument("--candidates", type=int, default=1)

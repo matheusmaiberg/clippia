@@ -16,8 +16,10 @@ O render só prova que o vídeo **sai**. Esta skill prova que ele **faz sentido*
 ```
 clippia clip --id C## --name "..." (--moment ... --run ... | --units ...) --hook "L1|L2" --title "..." --preflight-only
 ```
+(O `--preflight-only` do `clip` agora também persiste o spec em `_fontes/<v>/clip.json` antes do pré-voo, sem renderizar; `--id 005` normaliza para `C005`.)
 Gera `cortes/C##/_fontes/preflight.md`: roteiro na ordem de reprodução (tempo final, quem fala, frase), fotos que deslizam e achados determinísticos:
-`pronome_sem_referente`, `referente_ambiguo`, `comeca_no_meio`, `tela_cita_quem_ninguem_fala`, `palavrao`, `patrocinio`, `referencia_interna`.
+`pronome_sem_referente`, `referente_ambiguo`, `comeca_no_meio`, `tela_cita_quem_ninguem_fala`, `palavrao`, `patrocinio`, `referencia_interna`, `titulo_sem_lastro` (AVISO: nome/número do título nunca falado).
+O `preflight.md` traz ainda o `parts_map` (origem/unidades -> faixa na ordem final, para truncar pela faixa final) e a categoria de cada achado entre colchetes (`estrutural`, `factual`, `material_pendente`) — categoria é só relatório, não rebaixa trava. Pronome resolve também pela ficha do momento (`spec.referents`) quando ninguém foi nomeado antes: candidato único para aquele pronome resolve; continua ERRO sem candidato ou com vários. Nome no hook, primeiro nome único e alias único do registro contam como nomeação.
 **Receita split-cards e guardas de texto:** o pré-voo também acusa `gancho_fraco`/`gancho_sem_sujeito` (AVISO), `card_duracao` (AVISO) e, como ERRO, `menciona_ia`, `marca_no_texto`, `japones`, `cta_invalida`, `final_incompleto` (termina em frase incompleta), `fases_invalidas`, `contexto_antes_do_gancho`. Clipe manual deve declarar `phases` no clip.json (hook/setup/tension/[twist]/payoff, em segundos do clipe final; `twist` opcional); sem isso o pré-voo dá AVISO `sem_fases`/`sem_cold_open` (trechos todos em ordem do podcast). Depois de renderizar rode `app/run.py clip-score --clip C##` e leia o que ficou fora da meta.
 
 **Receita split-video:** audita os trechos da metade de baixo (`video_logo_no_crop`, `imagem_negativa`, `split_sem_video` = ERRO; `video_terceiros`, `video_r9_nao_revisado`, `video_ampliado` = AVISO). Olhe os quadros de cada trecho (contact sheet) antes de marcar `r9: ok`.

@@ -70,6 +70,55 @@ def _ids_referentes(refs: list[str], registro: dict[str, dict], policy=None) -> 
     return sorted(out) or None
 
 
+def _persistir_spec(c: Campaign, spec: dict, out_dir: Path, version: str = "") -> Path:
+    """Grava o spec em `_fontes/<v>/clip.json` (atômico .tmp+rename via write_json) ANTES do
+    pré-voo — inclusive com `--preflight-only`, que continua sem renderizar. Versão -a/-b...:
+    nunca sobrescreve spec de versão já ENTREGUE (mp4 `*-<v>.mp4` na raiz do clipe)."""
+    from core.cliplayout import version_dir, next_version, layout_of
+    novo = layout_of(out_dir) == "novo"
+    v = str(version or "")
+    if novo:
+        if not v:
+            v = next_version(out_dir, "clip")
+        def entregue(vv: str) -> bool:
+            return any(out_dir.glob(f"*-{vv}.mp4"))
+        letras = "abcdefghijklmnopqrstuvwxyz"
+        guard = 0
+        while entregue(v) and guard < 30:
+            if len(v) == 1 and v in letras:
+                nxt = letras.index(v) + 1
+                v = letras[nxt] if nxt < len(letras) else f"v{guard + 2}"
+            elif len(v) > 1 and v[-1] in letras:
+                nxt = letras.index(v[-1]) + 1
+                v = (v[:-1] + letras[nxt]) if nxt < len(letras) else f"v{guard + 2}"
+            else:
+                v = f"v{guard + 2}"
+            guard += 1
+        destino = version_dir(out_dir, v) / "clip.json"
+    else:
+        destino = out_dir / settings().naming.clipes["metadados"]
+        destino = destino / (f"clip-{v}.json" if v else "clip.json")
+    write_json(destino, spec, indent=1)
+    return destino
+
+
+def _pronoun_referents(entries: list[dict], registro: dict[str, dict], policy=None) -> dict[str, list[str]]:
+    """`spec.referents` -> {pronome exato (minúsculo, 1º de 'he/him'): [ids de pessoa]}."""
+    out: dict[str, list[str]] = {}
+    for r in entries or []:
+        if not isinstance(r, dict) or not r.get("refers_to"):
+            continue
+        pr = re.sub(r"[^a-z]", "", str(r.get("pronoun", "") or "").lower().split("/")[0])
+        if not pr:
+            continue
+        ids = _ids_referentes([str(r["refers_to"])], registro, policy) or []
+        out.setdefault(pr, [])
+        for i in ids:
+            if i not in out[pr]:
+                out[pr].append(i)
+    return out
+
+
 def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir: Path, a, *, policy=None, broll_md: Path | None = None) -> None:
     """Pré-voo: roteiro como espectador frio + achados determinísticos. ERRO bloqueia, a menos que --ignore-preflight.
     `broll_md`: plano de B-roll da versão (`_fontes/<v>/broll.md`), lido em memória quando o clip.json não traz `broll`."""
@@ -102,7 +151,21 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     convidado = gatilhos.pessoas[0]["nome"] if (gatilhos and gatilhos.pessoas) else ""
     reg_efetiva, _ = people.registro_efetivo(c)             # a MESMA fonte que o render usa para fotos/pops
 
-    fs = preflight.findings(script, (early if cs else screen_txt)[:4], reg_efetiva, policy=policy, moment_referents=_ids_referentes(refs, reg_efetiva, policy))
+    pron_refs = _pronoun_referents(spec.get("referents") or [], reg_efetiva, policy)
+    fs = preflight.findings(script, (early if cs else screen_txt)[:4], reg_efetiva, policy=policy, moment_referents=_ids_referentes(refs, reg_efetiva, policy),
+                            pronoun_referents=pron_refs or None)
+    # Câmera: refs ausentes = AVISO estrutural `camera_refs_faltantes`; o RENDER segue
+    # bloqueado sem refs e sem decisão --no-camera gravada no spec (gate abaixo).
+    from factories.edit import camera as _camera
+    precisa_refs = not recipe.get("framing", {}).get("webcam_roi") and not recipe.get("tracking", {}).get("enabled")
+    falt_cam = list(spec.get("camera_refs_faltantes") or [])
+    if precisa_refs and not falt_cam and not spec.get("cameras"):
+        falt_cam = _camera.refs_faltantes(c.cameras)
+    camera_bloqueada = bool(falt_cam) and precisa_refs and not spec.get("cameras") \
+        and not spec.get("no_camera") and spec.get("camera_decision") != "no_camera"
+    if falt_cam:
+        fs.append({"nivel": "AVISO", "codigo": "camera_refs_faltantes", "t": 0.0,
+                   "msg": f"referências de câmera ausentes/ilegíveis ({', '.join(falt_cam)}): forneça os arquivos em {c.cameras} ou monte com --no-camera (decisão gravada no spec); sem isso o render fica bloqueado"})
     fs += [{"nivel": "AVISO", "codigo": "card_duracao", "t": 0.0, "msg": w} for w in cw]
     from . import validar
     fs += [{"nivel": f["nivel"], "codigo": f["codigo"], "t": 0.0, "msg": f["msg"]}
@@ -188,6 +251,8 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         from factories.edit import render as RD0
         vclips, vsrc, _ = RD0.resolve_video_clips(spec, recipe, words, tl, c)
         fs += preflight.video_findings(vclips, vsrc, recipe["layout"])
+    for f in fs:                                    # categoria = metadado do relatório (não rebaixa nem libera nada)
+        f.setdefault("categoria", preflight.categoria(f["codigo"]))
     meta = settings().naming.clipes["metadados"]
     write_text(out_dir / meta / "preflight.md", preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs, regras=policy.regras_text,
                                                                           nao_verificado=None if cams.exists() else preflight.NAO_VERIFICADO_SEM_CAMERAS))
@@ -199,6 +264,9 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         if erros and getattr(a, "strict", False):
             raise SystemExit(1)
         raise SystemExit(0)
+    if camera_bloqueada:                            # AVISO estrutural não libera render: sem refs, só --no-camera no spec
+        raise SystemExit("render bloqueado: camera_refs_faltantes [" + ", ".join(falt_cam) + "] — forneça as referências de câmera "
+                         f"em {c.cameras} ou remonte o spec com --no-camera (decisão gravada no spec); o pré-voo acima continua valendo")
     # `--ignore-preflight` NÃO libera a trava de B-roll (só `--ignore-broll`, decisão explícita do usuário); `--ignore-broll` só libera a trava
     bloqueia = [f for f in erros if not (getattr(a, "ignore_broll", False) if f["codigo"] in preflight.BROLL_TRAVA else getattr(a, "ignore_preflight", False))]
     if bloqueia:

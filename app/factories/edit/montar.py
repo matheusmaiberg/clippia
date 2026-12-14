@@ -89,6 +89,35 @@ def _preroll_bloco(a, recipe: dict, momento: dict | None) -> dict | None:
     return pr
 
 
+def _parts_map(idx, segs: list, speed: float, momento: dict | None) -> dict:
+    """`segments`: um item por trecho final {ordem, origem_s, final_s, unidades tocadas};
+    `partes`: um item por parte do momento {role, u_start, u_end, origem_s, final_s} na ordem
+    de reprodução (cold open primeiro). Tempos finais já divididos pela velocidade da receita."""
+    from factories.edit.timeline import Timeline
+    tl = Timeline([tuple(s) for s in segs], speed)
+    segments = []
+    for i, ((a, b), off) in enumerate(zip(tl.segments, tl.offsets)):
+        unis = [u.uid for u in idx.units if u.start < b and a < u.end]
+        segments.append({"ordem": i, "origem_s": [round(a, 3), round(b, 3)],
+                         "final_s": [round(off / speed, 3), round((off + b - a) / speed, 3)],
+                         "unidades": unis})
+    partes = []
+    if momento and momento.get("parts"):
+        for p in momento["parts"]:
+            i0, j0 = idx.span(p["u_start"], p["u_end"])
+            us, ue = float(idx.units[i0].start), float(idx.units[j0].end)
+            finals = []
+            for (a, b), off in zip(tl.segments, tl.offsets):
+                lo, hi = max(a, us), min(b, ue)
+                if hi > lo:
+                    finals.append(((off + lo - a) / speed, (off + hi - a) / speed))
+            if finals:
+                partes.append({"role": p.get("role", ""), "u_start": p["u_start"], "u_end": p["u_end"],
+                               "origem_s": [round(us, 3), round(ue, 3)],
+                               "final_s": [round(min(x for x, _ in finals), 3), round(max(y for _, y in finals), 3)]})
+    return {"segments": segments, "partes": partes}
+
+
 def montar_spec(c, a, momento: dict | None = None):
     """Monta o clip.json (sem gravar, sem pré-voo, sem render): -> (spec, recipe, words, warns).
     `momento` (moments/1) dispensa `--run`/`--moment`: o `swarm make --ids` já tem o momento carregado."""
@@ -158,6 +187,22 @@ def montar_spec(c, a, momento: dict | None = None):
     if m and m.get("parts"):
         from factories.edit.timeline import Timeline
         spec["phases"] = RS.phases_for_parts(idx, words, m["parts"], recipe["cut_rules"], Timeline([tuple(s) for s in segs], recipe["speed"]).final_dur)
+    # parts_map: unidade/segmento de ORIGEM -> faixa na ORDEM FINAL (inclui cold open), para
+    # truncar por unidade/faixa final sem converter segundos brutos na mão (que erram com cold open).
+    spec["parts_map"] = _parts_map(idx, segs, recipe["speed"], m)
+    if m and m.get("id"):
+        spec["moment_id"] = m["id"]
+    # Decisão/estado de câmera gravados no spec: refs faltantes degradam (AVISO estrutural
+    # camera_refs_faltantes); --no-camera é a decisão explícita que libera o render sem refs.
+    falt_cam = camera.refs_faltantes(c.cameras)
+    if falt_cam:
+        spec["camera_refs_faltantes"] = falt_cam
+    else:
+        for w in warns:
+            if w.startswith("[camera_refs_faltantes]") and "arquivos:" in w:
+                spec["camera_refs_faltantes"] = [x.strip() for x in w.split("arquivos:", 1)[1].split(")")[0].split(",") if x.strip()]
+    if getattr(a, "no_camera", False):
+        spec["camera_decision"], spec["no_camera"] = "no_camera", True
     if getattr(a, "cards", ""):
         spec["split_cards"] = {"schema": "split_cards/1", "items": read_json(Path(a.cards))}
     cta = getattr(a, "cta", "") or (m or {}).get("cta_question", "")

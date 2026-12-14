@@ -71,7 +71,22 @@ def registro_efetivo(c) -> tuple[dict[str, dict], list[dict] | None]:
     gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
     pessoas_campanha = gatilhos.pessoas if gatilhos else None
     base = load_registry()
-    return (filtrar_registro_por_pessoas(base, pessoas_campanha) if pessoas_campanha else base), pessoas_campanha
+    reg = filtrar_registro_por_pessoas(base, pessoas_campanha) if pessoas_campanha else base
+    if pessoas_campanha:
+        # Pessoa declarada nos gatilhos sem entrada no registro global (ex.: campanha nova,
+        # registro ainda vazio) ganha entrada SINTÉTICA {nomes: [nome, *alias], pasta: None}:
+        # o pré-voo passa a reconhecer nome falado/alias/overlay dessa pessoa (pop continua
+        # sem foto, com aviso); sem isto, "Peter" falado nunca contava como referente.
+        reg = dict(reg)
+        conhecidos = {str(n).lower() for p in reg.values() for n in (p.get("nomes") or [])}
+        for pe in pessoas_campanha:
+            nome = str(pe.get("nome", "") or "").strip()
+            aliases = [str(x).strip() for x in (pe.get("alias") or []) if str(x).strip()]
+            if not nome or nome.lower() in conhecidos or any(al.lower() in conhecidos for al in aliases):
+                continue
+            pid = re.sub(r"[^a-z0-9]+", "-", nome.lower()).strip("-") or "pessoa"
+            reg.setdefault(pid, {"nomes": [nome] + aliases, "pasta": None})
+    return reg, pessoas_campanha
 
 
 def pop_image(person: dict, itens: dict[str, dict], root: Path = ASSETS_ROOT, domain: str = "general") -> str | None:

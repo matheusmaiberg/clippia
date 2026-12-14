@@ -43,10 +43,25 @@ class Referentes(unittest.TestCase):
         self.assertTrue(any(f["codigo"] == "referente_ambiguo" for f in preflight.findings(sc, ov, REG)))
         self.assertFalse(any(f["codigo"] == "referente_ambiguo" for f in preflight.findings(sc, ov, REG, moment_referents=_ids(REFS))))
 
-    def test_g53_pronome_sem_ninguem_nomeado_continua_erro(self):
+    def test_g53_pronome_sem_ref_nomeado_mas_referente_unico_da_ficha_resolve(self):
+        # Novo comportamento (fase 4): distinct==0 também consulta a ficha; candidato único
+        # resolve o pronome (sem afrouxar: sem mapa/lista, continua ERRO — ver teste abaixo).
         sc = _script(["He picked me to fight.", "I thought I won."])
         fs = preflight.findings(sc, [], REG, moment_referents=_ids(REFS))
+        self.assertFalse(any(f["codigo"] in ("pronome_sem_referente", "referente_ambiguo") for f in fs))
+        fs2 = preflight.findings(sc, [], REG)
+        self.assertTrue(any(f["codigo"] == "pronome_sem_referente" and f["nivel"] == "ERRO" for f in fs2))
+
+    def test_pronome_sem_referente_da_ficha_continua_erro(self):
+        # Mapa por pronome exato sem entrada para 'he' (him != he aqui) -> ERRO preservado.
+        sc = _script(["He picked me to fight."])
+        fs = preflight.findings(sc, [], REG, pronoun_referents={"him": ["george-foreman"]})
         self.assertTrue(any(f["codigo"] == "pronome_sem_referente" and f["nivel"] == "ERRO" for f in fs))
+
+    def test_referentes_multiplos_sem_nomeado_vira_ambiguo(self):
+        sc = _script(["He picked me."])
+        fs = preflight.findings(sc, [], REG, pronoun_referents={"he": ["george-foreman", "muhammad-ali"]})
+        self.assertTrue(any(f["codigo"] == "referente_ambiguo" and f["nivel"] == "ERRO" for f in fs))
 
     def test_nome_desconhecido_vira_none(self):
         self.assertIsNone(helpers._ids_referentes(["Fulano de Tal"], REG))
