@@ -5,7 +5,7 @@
 - `git diff main..feat/c2-naming-compliance-schemas --name-only`
 - `git diff main..feat/llm-prepare-batch-min --name-only`
 - `git diff main..feat/mining-coverage-variety --name-only`
-- `app/ARCHITECTURE.md` — contratos vivos (schemas, factories, pipelines)
+- `../arquitetura/README.md` — lar canônico da arquitetura do `app/` (22 docs NN por tema; contratos vivos em `../arquitetura/06-principios-e-portas.md`; mapa em `../00_contexto/mapa-arquitetura.md`)
 - `settings/*.yaml` — paths, naming, campaigns (fontes únicas travadas)
 
 ## Processo

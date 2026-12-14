@@ -10,8 +10,8 @@ Português (Brasil), direto, sem suavizar. Carregado em toda sessão: só segura
 - `documentos/REGRAS.md` e `documentos/fontes.yaml` da campanha mandam; campanhas independentes: `shannon-briggs`, `financial-audit`, `puffco`. Comuns: sem vídeo/imagem/voz gerados por IA, sem imagem negativa do convidado, texto de tela em inglês.
 
 ## 1. Onde as coisas moram
-- `app/` é todo o código; nunca código em `bruto/`. Receitas, factories e legado `content/` (somente leitura): `app/ARCHITECTURE.md`.
-- Nome de artefato tem um dono: wrapper de fase = `<id>.phase.json`; documento de domínio = nome do schema (`moments.json`). O swarm importa de `edit` só por `factories/edit/api.py`. Fontes de config: tabela em `app/ARCHITECTURE.md`.
+- `app/` é todo o código; nunca código em `bruto/`. Receitas, factories e legado `content/` (somente leitura): lar canônico em `docs/planejamento/arquitetura/README.md` (docs NN por tema; mapa em `docs/planejamento/00_contexto/mapa-arquitetura.md`; o monolito `app/ARCHITECTURE.md` guarda só ponteiros até o move físico).
+- Nome de artefato tem um dono: wrapper de fase = `<id>.phase.json`; documento de domínio = nome do schema (`moments.json`). O swarm importa de `edit` só por `factories/edit/api.py`. Fontes de config: tabela em `docs/planejamento/arquitetura/06-principios-e-portas.md`.
 - Saídas (fonte única `settings/*.yaml`): `C:\Users\mathe\Videos\Cortes\<tipo>\<influenciador>\<campanha>\` com `bruto/`, `cortes/C##/<receita>.mp4`, `transcricao/`, `documentos/`; o resto em `.clippia/`.
 
 ## 2. Regras duras
@@ -26,7 +26,7 @@ Português (Brasil), direto, sem suavizar. Carregado em toda sessão: só segura
 
 ## 3. Clipes
 - Antes de renderizar ou entregar clipe novo/alterado (e reentregar o criticado): skill `/clip-preflight`; ERRO do pré-voo bloqueia, `--ignore-preflight` só com decisão explícita; leia o `preflight.md`, não o exit code.
-- Sem receita padrão obrigatória: a receita vem da campanha/decisão do usuário (`simple-plus` para os momentos do swarm). Sem marca escrita na tela, sem IA, sem japonês no texto. Detalhe: `app/ARCHITECTURE.md` ("Receitas de podcast", "Regras de receita").
+- Sem receita padrão obrigatória: a receita vem da campanha/decisão do usuário (`simple-plus` para os momentos do swarm). Sem marca escrita na tela, sem IA, sem japonês no texto. Detalhe: `docs/planejamento/arquitetura/19-receitas-podcast-e-regras.md` (lar canônico é a pasta `docs/planejamento/arquitetura/`; o monolito `app/ARCHITECTURE.md` guarda só ponteiros).
 - Dúvida de escopo: plano curto e esperar OK. Corte final com recodificação. Fechar com caminhos e pendências.
 
 Histórico (não ativo): `docs/planejamento/_archive/`.

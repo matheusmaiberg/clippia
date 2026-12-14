@@ -584,3 +584,82 @@ Só os 5 Important do review (rulings do controlador); minors deferred intactos;
 
 **Concerns:** (1) Append do tombstone que falha DEPOIS de um `rmtree` bem-sucedido deixa a pasta apagada sem tombstone (`purge_falhou` nomeado no log) — a descoberta pode recriar a campanha no tick seguinte; janela estreita (só IO do append na raiz) e registrada, sem escrita compensatória por desenho. (2) Rollback tolera destino AUSENTE (arquivo apagado pelo usuário pós-apply não é sha divergente) — restaura a origem mesmo assim; só o editado presente recusa. (3) A poda do caminho de falha não remove `dest_root` vazio criado pelo run — pode sobrar uma pasta de campanha vazia em `Cortes/` após apply falhado (removível à mão; o plano seguinte a aceita como destino vazio).
 Task F11: fix round 1/5 (5 Important addressed, 0 open — re-review pendente; sem commit nesta rodada)
+
+Task F7: review spec ❌ (preservação provada pelo revisor: 0 linhas faltando vs HEAD; 2 Important de forma — heading encurtado, doc22 restando fato normativo), sem Critical (2026-12-14)
+Task F7: minor (deferred): baseline do report (573 linhas/87.410 B) é working-tree pós-fatia1, não o HEAD (594/93.788) — anotar baseline
+Task F7: minor (deferred): apontadores vivos velhos resolvem via ponteiro — app/README.md:74 (→doc09), render.py:359 (→11:21), remocn_mapping.md:389, plano-openrouter resumo com linhas mortas 49-109/491-496
+Task F7: minor (deferred): diff não é só-docs — _tools/index.py:33 (+1 mapa arquitetura) omitido do report
+Task F7: minor (deferred): banner "enquanto a quebra não fecha" copiado p/ dentro do doc01 (lar canônico) — remover, banner fica só no monolito
+Task F7: fix round 1/5 dispatched — 2 Important (restaurar sufixo do heading; doc22 só-ponteiro), retomando implementador no Ember
+Task F7: fix round 1/5 (2 addressed, 0 open — re-review limpa, sem quebra nova)
+Task F7: minor (deferred, out-of-scope): rótulo do doc22 (§7.12) mais estreito que o desenho geral do módulo — ponteiro válido, precisão de rótulo na triagem final
+Task F7: complete (review clean + fix round limpo; commit da fase + move físico do monolito neste HEAD — ver git log)
+
+## F7 — Trilha B ICM
+
+Implementador único, sem subagentes, sem commit nesta rodada. Só documentação — nenhum código de produto tocado (`app/ARCHITECTURE.md` é o monolito-doc, não código). Scripts temporários fora do repo em `%TEMP%\opencode\f7_move.py` e `f7_indice.py` (nunca versionados). Doc19 já movido ficou intocado.
+
+**Mapa seção → doc (resumo; ordem dentro do doc = ordem do monolito):**
+
+| Doc novo | Seções movidas do monolito |
+|---|---|
+| `01-factory-e-comandos.md` | Abertura (prefixo pré-`##`) · Convenção de factory |
+| `02-ia-provedor-e-cliente.md` | IA passo 1 |
+| `03-swarm.md` | Swarm v4 |
+| `04-sinais-de-audio.md` | Motor de áudio |
+| `05-transcricao-saude-e-reparo.md` | Saúde da transcrição · Reparo das lacunas |
+| `06-principios-e-portas.md` | Princípios (incl. `###` Orquestrador e Fontes de config) |
+| `07-arvore-do-app.md` | Árvore do app (FINAL) |
+| `08-momentos-e-prevoo.md` | Momentos MONTADOS · Pré-voo · Auditoria |
+| `09-emendas-e-fabrica-de-edicao.md` | Corte dentro da frase · Fábrica de edição |
+| `10-fluxo-edicao-assistida.md` | Fluxo de edição assistida |
+| `11-nivel-avancado-e-receitas-de-video.md` | advanced-papel · split-video · gaming/split-uefn |
+| `12-vision-face-tracking.md` | Factory vision · Face tracking `track/1` · Face tracking e cameras[] |
+| `13-logger.md` | Logger centralizado |
+| `14-layout-de-campanhas-vigente.md` | Reorganização de pastas |
+| `15-layout-legado.md` | Layout padrão (LEGADO) · Dados fora do app (LEGADO) |
+| `16-biblioteca-de-elementos.md` | Biblioteca de elementos |
+| `17-pipeline-alvo-e-entrada-de-metodos.md` | Pipeline alvo · Regra de entrada · Riscos |
+| `18-interludios-e-phases.md` | Interlúdios de motion (incl. `###` tipos IA) · Fases narrativas |
+| `20-presets-e-camadas.md` | Presets e camadas |
+| `21-seo-postagem.md` | IA SEO creator_v3/swarm post |
+| `22-scraper-e-descoberta-de-campanha.md` | (novo) ponteiro estruturado: resumo do layout de `app/scraper/` + porta única de config (`config.py`/`settings/scraper.yaml`) + links p/ PRD §7.12 e `app/scraper/README.md`; sem fato normativo duplicado |
+
+**Preservação mecânica (script de fatiamento, antes/depois conferido sobre os arquivos gravados):** 32 seções `## ` movidas + prefixo Abertura em 20 docs novos; linhas de corpo não-vazias fora headings (`#`/`##`/`###`), cabeçalho `> Fonte original:` e ponteiros `> Movido para o ICM`: original 474 × docs novos 474 (Counter multiset: faltando 0, extra 0 — duplicidades verbatim de linhas/fences contam por multiplicidade); headings `## ` do monolito 34 → 34, lista idêntica em texto e ordem (asserção pré-escrita e pós-escrita); nenhum doc novo vazio (menor corpo: `20-presets-e-camadas.md`, 3 linhas de corpo; demais entre 4 e 47). Monolito: 573 linhas/87.410 B → 107 linhas/9.668 B (9,4 KB), só título/banner + heading exato + ponteiro de 1 linha (+ branco separador) por seção; seções do doc15 com ponteiro dizendo LEGADO.
+
+**Índice:** `architecture.indice.md` regenerado por script — 35 faixas/KB/linhas dos headings atuais (Abertura 1-6; demais 3 linhas cada, última 106-107), coluna-resumo vinda do índice antigo casada pela identidade do heading (starts antigos pinados; headings verificados idênticos), seções movidas com o texto-padrão do doc19 (`Movido em 2026-12-14 para ../arquitetura/NN-...; aqui fica só o ponteiro.`; doc15 preservando a tag: seção `(**LEGADO**, **ponteiro**)`), título 9,4 KB/107 linhas/~2k tokens, nota de regeneração com data + F7 completa, "Leitura por tarefa" com as faixas novas dos mesmos headings.
+
+**Apontadores tocados:** status no `00_contexto/mapa-arquitetura.md` (20× `movido` + doc22 `ponteiro`) e em `arquitetura/README.md` (idem); `AGENTS.md` raiz (lar canônico → pasta `arquitetura/`, fontes de config → doc06, detalhe de receita → pasta); `docs/planejamento/AGENTS.md` (digest com o KB novo real 9,4 KB e leitura-antes nos docs NN, tarefa workflow → doc06, criar receita → docs 01+19, tarefa scraper → doc22); `06_swarm/CONTEXT.md` (fonte de verdade → docs 02+03), `07_avancado/CONTEXT.md` (estado → doc11), `09_branches/CONTEXT.md` (genérico → `arquitetura/README.md` + doc06). Não tocados: `_archive/`, `_inventory/`, PRDs históricos, digests `.resumo.md`, legado `content/`, `README.md`/`README.pt-BR.md`/`GOVERNANCE.md` (links genéricos ao arquivo, que continua existindo como ponteiros).
+
+**Checks (comandos + saídas):**
+- `python -I -X utf8 %TEMP%\opencode\f7_move.py` → `secoes_movidas: 32, docs_novos: 20, linhas_corpo_original: 474, linhas_corpo_nos_docs: 474, faltando: 0, extra: 0, headings 34→34, monolito 107 linhas/9668 bytes` (JSON completo na execução).
+- `python -I -X utf8 %TEMP%\opencode\f7_indice.py` → `indice regenerado: 35 faixas, 107 linhas, 9668 bytes`.
+- `python -I docs/planejamento/_tools/indice_check.py` → `OK: 35 faixas batem com 107 linhas de app/ARCHITECTURE.md` (exit 0).
+- `python docs/planejamento/_tools/links.py --graph` → exit 0, 0 broken (`NODES:24` no modo grafo).
+- `python docs/planejamento/_tools/index.py` → exit 0; `arquitetura/` (23 arquivos: 22 NN + README) sob Contract; totals Contract 60/Factory 15/Product 3/Dead 2/Catalog 2, sem papel Unknown.
+- `graphify update .` → exit 0 (`13693 nodes, 29825 edges, 735 communities`).
+
+**Rulings:**
+- Prefixo: título `# app — arquitetura` + banner ficam verbatim no monolito e vão verbatim como prefixo do doc01 (banner conta na preservação como aparecendo 1× nos docs novos); no monolito as linhas de corpo da Abertura viram o ponteiro do doc01. Custo: o texto do banner dentro do doc01 ("enquanto a quebra não fecha") fica datado — verbatim por instrução da fatia, não reescrito.
+- Casamento do índice por identidade/posição do heading com starts antigos pinados (não pelo nome curto da coluna Seção, que difere do heading cheio em várias linhas — ex. doc19 "Regras de receita") — evita título errado; nomes curtos antigos preservados + sufixo `(**ponteiro**)`, precedente do doc19.
+- Seções multi-doc seguem a ordem do monolito (doc12: vision → track/1 → cameras[]; doc14/15/16 fora de ordem numérica no monolito, cada um no seu NN).
+- EOL: arquivos escritos pelos scripts em LF puro (`newline='\n'`, asserção sem `\r` na origem e varredura CR=0 pós-escrita no monolito, docs NN e índice); apontadores editados com a ferramenta de edição preservam o CRLF preexistente consistente (contagem CR == CRLF, sem `\r\r` dobrado).
+
+**Elicitação (Red Team + YAGNI):**
+- (a) Perder texto na mudança: Blue = fatias verbatim por heading com Counter multiset 474=474, faltando/extra 0, headings iguais em texto/ordem, doc vazio barrado por asserção. Red: linhas repetidas (` ``` `, bullets iguais) mascarariam troca entre seções — o Counter por texto não localiza seção, mas cada fatia é recorte contíguo único do arquivo (sem reordenação possível no script) e os headings-âncora conferem por doc. Residual: linhas em branco de fim de seção são aparadas na borda do doc (não entram na contagem; semântica nula).
+- (a) Ponteiro com título errado quebrando citações por nome: Blue = heading exato mantido no monolito e no doc novo (asserção de lista idêntica), índice casa por identidade do heading. Red: nome curto do índice divergindo do heading poderia casar resumo errado — mitigado pinando os starts antigos (9…572) e exigindo a sequência antiga completa antes de regenerar.
+- (a) EOL dobrado: Blue = LF nos arquivos gerados + CR=0 conferido; Red: edição em arquivo CRLF preexistente poderia dobrar — conferido CR == CRLF nos 5 apontadores editados (nenhum `\r` solto/dobrado).
+- (b) YAGNI: fora — move físico do monolito p/ `_legacy/` (ver pendente abaixo), reescrita do banner, código em `app/`, minors deferred, pointers em PRD histórico/digests. Mantido com justificativa: varredura de CR e contagem por doc no próprio script de fatiamento (é o gate G7.1, não cosmético).
+
+**Concerns / pendente:** (1) **Passo final pendente (não executado):** mapa fechou 100% (`movido`/`ponteiro`), mas o move físico de `app/ARCHITECTURE.md` para `docs/planejamento/_legacy/` fica registrado para quando o controlador mandar (mexer nisso agora quebra `indice_check`/links de uma vez, §7.11). (2) Banner LEGADO do monolito e do doc01 segue com o texto de transição ("enquanto a quebra não fecha") — verbatim nesta fatia. (3) `README.md`/`README.pt-BR.md`/`GOVERNANCE.md` e digests `.resumo.md` ainda citam o monolito genericamente — links resolvem (arquivo-ponteiro existe), fora dos apontadores enumerados da F7. (4) Árvore já estava suja de outras frentes na branch — nada alheio foi tocado; sem commit conforme dispatch.
+
+## F7 fix round 1
+
+Só os 2 Important do review; minors deferred intactos; sem commit.
+
+- **Important 1 (heading encurtado)** — `app/ARCHITECTURE.md:103`: restaurado o heading exato `## Receitas de podcast: 3 raízes + variantes (reorganizado em 2026-12-06)`, conferido em `git show HEAD:app/ARCHITECTURE.md` (linha 567 do HEAD) e em `arquitetura/19-receitas-podcast-e-regras.md:3` (idênticos). Consequência mecânica do +29 B (monolito 9.668 → 9.697 B): KB recalculado em `00_contexto/architecture.indice.md` (título 9,4 → 9,5 KB; faixa 103-105 0,2 → 0,3 KB; "Leitura por tarefa" renderizar ≈0,7 → ≈0,8 KB) e digest em `docs/planejamento/AGENTS.md` (9,4 → 9,5 KB). Faixas inalteradas.
+- **Important 2 (doc22 não era só ponteiro)** — `arquitetura/22-scraper-e-descoberta-de-campanha.md` reescrito: 8 linhas no total; fora o cabeçalho (título + blockquote "ponteiro estruturado"), corpo = 1 linha-resumo não normativa (`app/scraper/`, layout no README do módulo) + 2 bullets de link (PRD §7.12 e `app/scraper/README.md`). Removidos o layout por subpacote, o parágrafo de config (loader/defaults/erro nomeado) e a frase "nenhuma flag de CLI muda diretório" — nenhum fato normativo restatado.
+
+**Verificação:** `python -I docs/planejamento/_tools/indice_check.py` → `OK: 35 faixas batem com 107 linhas de app/ARCHITECTURE.md` (exit 0); `python docs/planejamento/_tools/links.py --graph` → exit 0, 0 broken (`NODES:24`); `graphify update .` → exit 0 (`13699 nodes, 29830 edges, 724 communities` — rodado porque a task F7 original pedia graphify update ao tocar docs).
+
+**Concerns:** nenhum concern novo; o refresh de KB acima é consequência direta do heading restaurado (não toca faixas nem conteúdo). Move físico p/ `_legacy/` segue pendente de ordem do controlador, como no relatório da F7.

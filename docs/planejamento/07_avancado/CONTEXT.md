@@ -5,7 +5,7 @@
 - `app/factories/edit/recipes/podcasts/advanced-papel/recipe.json` — receita N3 (engine: hyperframes, stages 10 fatias)
 - `docs/planejamento/03_estilo/guia-de-estilo.md` — shelf (medianas + qualitativo)
 - `docs/planejamento/05_interludios/catalogo.md` + `tipos/*.md` — interlúdios v2 (stat-counter, quote-torn, photo-collage, headline-stack, timeline-ruler)
-- `plano-avancado-clipe.resumo.md` — digest do plano de 71 KB (arquitetura 3 camadas, 10 fatias, 28 elementos); abra o original só na seção indicada lá. Receita vigente: `split/papel` (apelido `advanced-papel`), estado em `app/ARCHITECTURE.md`, seção "Nível avançado" (linhas em `../00_contexto/architecture.indice.md`)
+- `plano-avancado-clipe.resumo.md` — digest do plano de 71 KB (arquitetura 3 camadas, 10 fatias, 28 elementos); abra o original só na seção indicada lá. Receita vigente: `split/papel` (apelido `advanced-papel`), estado em `../arquitetura/11-nivel-avancado-e-receitas-de-video.md`, seção "Nível avançado: `advanced-papel`"
 - `docs/planejamento/07_avancado/plano-avancado-clipe.beats.json` — 18 beats estruturados
 - `docs/planejamento/07_avancado/plano-avancado-C24.md` — plano execução laboratório C24 (storyboard 16 itens, riscos, decisões)
 

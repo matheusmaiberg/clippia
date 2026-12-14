@@ -1,0 +1,30 @@
+# Arquitetura — documentos por tema (destino do monolito)
+
+Lar canônico da arquitetura do `app/`, um documento por tema (~22). Cada documento nasce aqui; a seção correspondente em `app/ARCHITECTURE.md` (legado em uso) vira ponteiro com o mesmo título. Mapa de migração e status: [`../00_contexto/mapa-arquitetura.md`](../00_contexto/mapa-arquitetura.md) · índice de linhas do monolito: [`../00_contexto/architecture.indice.md`](../00_contexto/architecture.indice.md) · PRD da Trilha B: [`../../prds/scraper-campanhas/prd.md`](../../prds/scraper-campanhas/prd.md) §7.11.
+
+| # | Documento | Conteúdo (seções do índice atual) | Status |
+|---|---|---|---|
+| 01 | `01-factory-e-comandos.md` | Abertura + Convenção de factory | **movido (2026-12-14)** |
+| 02 | `02-ia-provedor-e-cliente.md` | IA passo 1: provedor, cliente e cache | **movido (2026-12-14)** |
+| 03 | `03-swarm.md` | Swarm v4: pool, lacunas, nota, `moments.md` | **movido (2026-12-14)** |
+| 04 | `04-sinais-de-audio.md` | Motor de áudio: gritos e reações | **movido (2026-12-14)** |
+| 05 | `05-transcricao-saude-e-reparo.md` | Saúde da transcrição + Reparo das lacunas | **movido (2026-12-14)** |
+| 06 | `06-principios-e-portas.md` | Princípios (JSON versionado, nome de artefato, `edit/api.py`, orquestrador, fontes de config) | **movido (2026-12-14)** |
+| 07 | `07-arvore-do-app.md` | Árvore do app (FINAL) | **movido (2026-12-14)** |
+| 08 | `08-momentos-e-prevoo.md` | Momentos MONTADOS + Pré-voo + Auditoria de erros | **movido (2026-12-14)** |
+| 09 | `09-emendas-e-fabrica-de-edicao.md` | Corte dentro da frase + Fábrica de edição | **movido (2026-12-14)** |
+| 10 | `10-fluxo-edicao-assistida.md` | Fluxo de edição assistida | **movido (2026-12-14)** |
+| 11 | `11-nivel-avancado-e-receitas-de-video.md` | `advanced-papel` + `split-video` + `gaming/split-uefn` | **movido (2026-12-14)** |
+| 12 | `12-vision-face-tracking.md` | Factory `vision` + Face tracking `track/1` + cameras[] | **movido (2026-12-14)** |
+| 13 | `13-logger.md` | Logger centralizado | **movido (2026-12-14)** |
+| 14 | `14-layout-de-campanhas-vigente.md` | Reorganização de pastas (EXECUTADA) | **movido (2026-12-14)** |
+| 15 | `15-layout-legado.md` | Layout padrão da campanha (LEGADO) + Dados fora do app (LEGADO) | **movido (2026-12-14)** |
+| 16 | `16-biblioteca-de-elementos.md` | Biblioteca de elementos (`content/assets/`) | **movido (2026-12-14)** |
+| 17 | `17-pipeline-alvo-e-entrada-de-metodos.md` | Pipeline alvo + Regra de entrada de método + Riscos da rodada 1 | **movido (2026-12-14)** |
+| 18 | `18-interludios-e-phases.md` | Interlúdios de motion + Fases narrativas | **movido (2026-12-14)** |
+| 19 | `19-receitas-podcast-e-regras.md` | Receitas de podcast + Regras de receita e decisões fixas | **movido (2026-12-14)** |
+| 20 | `20-presets-e-camadas.md` | Presets e camadas (captions, tracking) | **movido (2026-12-14)** |
+| 21 | `21-seo-postagem.md` | IA SEO: `creator_v3` e `swarm post` | **movido (2026-12-14)** |
+| 22 | `22-scraper-e-descoberta-de-campanha.md` | Bootstrap/scrape de campanha (novo — PRD `scraper-campanhas`) | **ponteiro** |
+
+Regras para quem mover uma fatia: texto íntegro para o doc novo; no monolito fica o título + ponteiro de 1 linha; regenerar `architecture.indice.md` e rodar `indice_check.py` + `links.py --graph` no mesmo passo; atualizar o status aqui e no mapa.
