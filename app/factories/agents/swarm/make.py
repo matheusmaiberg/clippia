@@ -114,7 +114,8 @@ def preflight(c: Campaign, spec: Path, recipe: str) -> dict:
     lines = [x.strip() for x in (p.stdout or "").splitlines() if "pré-voo" in x]
     errs = [x for x in lines if "pré-voo ERRO" in x]
     pasta = spec.parent.parent if spec.parent.parent.name == settings().naming.clipes["metadados"] else spec.parent        # `_fontes/<v>/clip.json` -> o pré-voo grava em `_fontes/`
-    return {"rc": p.returncode, "erros": errs, "avisos": [x for x in lines if "pré-voo AVISO" in x], "md": str(pasta / "preflight.md"),
+    md = spec.parent / "preflight.md" if (spec.parent / "preflight.md").exists() else pasta / "preflight.md"              # durável novo versionado; fallback flat legado
+    return {"rc": p.returncode, "erros": errs, "avisos": [x for x in lines if "pré-voo AVISO" in x], "md": str(md),
             "falha": (p.stderr or p.stdout or "")[-500:] if p.returncode not in (0,) else ""}
 
 
@@ -164,6 +165,12 @@ def score(c: Campaign, cid: str, rn: str) -> dict:
         return {"ok": False, "falha": str(e)}
     clip_folder = clip_dir(c, cr.folder.name)
     f = artifact(clip_folder, cid, "", f"{rn}.score.json")
+    if not f.exists():                                   # novo: efêmero da versão; legado: flat em _fontes/
+        from core.cliplayout import render_cache_dir as _rcd_make
+        _ver = rn.rsplit("-", 1)[-1] if re.fullmatch(r"[a-z]", rn.rsplit("-", 1)[-1]) else ""
+        _cand = [(_rcd_make(c.root, clip_folder, _ver) / f"{rn}.score.json") if _ver else None,
+                 clip_folder / settings().naming.clipes["metadados"] / f"{rn}.score.json"]
+        f = next((x for x in _cand if x is not None and x.exists()), f)
     if p.returncode != 0 or not f.exists():
         return {"ok": False, "falha": ((p.stderr or "") + (p.stdout or ""))[-400:]}
     d = read_json(f)
@@ -455,6 +462,13 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
     from core.cliplayout import artifact, clip_dir, parse_clip_ref, safe_title
     from factories.edit.api import broll_plan as BP, montar as ecli, recipe as R, render as RD
     recipe_nome = exigir_simple_plus(getattr(a, "recipe", ""))
+    try:                                                  # TTL oportunista do cache efêmero de render (nunca em cortes/ nem cache/mp4)
+        from core.cliplayout import limpar_cache_render as _limpar_make
+        _limpos = _limpar_make(c.root)
+        if _limpos:
+            log(f"cache render: {_limpos} versão(ões) efêmera(s) expirada(s) removida(s)")
+    except Exception:
+        pass
     preflight_fn, render_fn, score_fn = preflight_fn or preflight, render_fn or render, score_fn or score
     spec_fn = spec_fn or ecli.montar_spec
     versao = getattr(a, "version", "") or VERSAO_IDS
