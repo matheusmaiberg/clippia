@@ -75,6 +75,7 @@ Para qualquer flag que não souber, `clippia <comando> --help` — não abra o `
 - Validação de interlúdios tem uma porta única (`validate_interludes`): o mesmo spec dá o mesmo resultado no pré-voo e no render. Se um render ainda barrar depois de pré-voo limpo, isso é bug — reporte, não contorne.
 - Corte estendido (≥4 trechos **e** ≥40 s) sem `phases` no `clip.json` agora dá ERRO `fases_obrigatorias`.
 - `sem_janela_camera` é AVISO quando um trecho tocado não tem janela em `cameras.json` (camera.plan não aplicado).
+- **B-roll na `dark-motivation`:** default `broll.cada_s=17` (v6) — 2 inserts espaçados num clipe ≤25s passam; sem nenhum broll continua ERRO `broll_obrigatorio`, e gancho/emendas seguem guardados (`broll_no_gancho`/`broll_na_emenda`).
 - **Tempo morto (`dead_air` na receita, ex.: `dark-motivation`):** na montagem do spec, silêncios entre falas maiores que `min_gap_s` (0,45 s) encolhem para `keep_s` (0,25 s) com bordas no vale de áudio; o que saiu fica em `dead_air_report` e `parts_map`/`phases` já nascem pós-corte. Sem a chave na receita, desligado.
 - **Câmera em receita com tracking:** bloco wide com 2+ rostos não segue rosto — usa `spec.cameras` (`[de, ate, cx]` da origem) ou cai no `default_cx` central. Wide de podcast pede janela explícita com o cx (medido no frame) de quem fala; `tracking_sem_rosto_ok` só libera o crop central e já entregou falante fora do quadro — conferir frames do MP4 final antes de entregar.
 
