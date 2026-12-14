@@ -29,7 +29,7 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
         "[mv][mk]overlay=0:0:format=auto:shortest=1[mc]",
     ]
     last = "mc"
-    if params["enabled_open"]:
+    if params["enabled_open"] and params.get("bars_top", True):
         d = float(params["anim_duration"])
         bar = (bh - int(params["start_height"])) // 2
         if bar > 0 and d > 0:
