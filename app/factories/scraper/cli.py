@@ -12,6 +12,9 @@ gravado em `<campanha>/.clippia/scraper/runs/<run_id>/` com backup (bytes)
 dos arquivos-alvo — ou a marca de ausência — mais `manifesto.json`.
 `--rollback <run_id>` restaura bytes e apaga o que o run criou.
 
+F6: ``project --postiz`` sugere canais (só leitura, nunca grava `postiz`) e
+``--folder-art --cover-file <path>`` aplica a arte do Windows na pasta.
+
 O subcomando ``download`` (F5) usa o mesmo replay de episódios: sem
 ``--confirm`` imprime só o plano + ``plan_sha1`` (zero escrita); com o sha1
 confirmado baixa p/ ``bruto/`` via stage próprio (journal + rollback por run).
@@ -32,6 +35,12 @@ _ALVOS_JOURNAL = (
     "documentos/campanha.md",
     "documentos/REGRAS.md",
     "documentos/REGRAS.scraper.md",
+    # F6: arte do Windows entra no mesmo journal (rollback apaga/restaura).
+    "folder.ico",
+    "desktop.ini",
+    "identidade/capa.jpg",
+    "identidade/capa.png",
+    "identidade/capa.webp",
 )
 
 
@@ -190,8 +199,28 @@ def _rollback(root: Path, run_id: str, *, dry_run: bool = False) -> dict:
     return {"run_id": run_id, "restaurados": restaurados, "removidos": removidos}
 
 
-def cmd_project(a) -> dict:
-    """Roda parse_campaign + os 3 writers do scraper na pasta da campanha (ou --rollback)."""
+def _cfg_campanha(root: Path) -> tuple[dict, str]:
+    """campanha.json bruto p/ resolver o grupo Postiz; ilegível = ({}, warning)."""
+    p = root / ".clippia" / "campanha.json"
+    if not p.is_file():
+        return {}, ""
+    try:
+        dados = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}, "canais_cfg_ilegivel"
+    if not isinstance(dados, dict):
+        return {}, "canais_cfg_ilegivel"
+    return dados, ""
+
+
+def cmd_project(a, *, postiz_reader=None, attr_runner=None) -> dict:
+    """Roda parse_campaign + os 3 writers do scraper na pasta da campanha (ou --rollback).
+
+    F6: `--postiz` sugere canais (leitura real via CliPostizReader; `postiz_reader`
+    injetável em teste) sem nunca escrever `postiz` na config; `--folder-art`
+    aplica capa/ico/ini via `write_windows_folder` (`attr_runner` injetável),
+    desligado em dry-run. Reader/attr injetados são costura de teste, não flag.
+    """
     from core.paths import Campaign
 
     campanha = Campaign.find(a.campaign)
@@ -209,6 +238,14 @@ def cmd_project(a) -> dict:
             print(f"  removido (criado pelo run): {rel}")
         return {"campanha": str(root), "rollback": resultado["run_id"], "dry_run": dry_run, **resultado}
 
+    folder_art = bool(getattr(a, "folder_art", False))
+    cover_file = getattr(a, "cover_file", None)
+    if folder_art and not cover_file:
+        raise SystemExit(
+            "scraper project --folder-art: --cover-file é obrigatório "
+            "(arquivo de capa jpeg/png/webp >=640px)"
+        )
+
     if not getattr(a, "snapshot", None):
         raise SystemExit("scraper project: --snapshot é obrigatório (exceto com --rollback)")
 
@@ -220,6 +257,53 @@ def cmd_project(a) -> dict:
     # Replay único (_campanha_do_snapshot): briefs do snapshot + payload_rules;
     # sem isto o merge_fontes recebia [] (fix F4/I1 preservado no helper).
     campaign = _campanha_do_snapshot(snap, "scraper project")
+
+    # Fix round 1 (Important 2): capa lida+validada ANTES de journal/writers —
+    # inclusive em dry-run (leitura apenas). Capa ruim falha aqui, com zero
+    # escrita na campanha (nem journal, nem .clippia/).
+    cover_bytes = None
+    if folder_art:
+        from scraper.writers.windows_folder import WindowsFolderError, validate_cover
+
+        try:
+            cover_bytes = Path(cover_file).read_bytes()
+        except OSError as exc:
+            raise SystemExit(
+                f"scraper project --folder-art: --cover-file ilegível ({cover_file}): {exc}"
+            ) from exc
+        try:
+            validate_cover(cover_bytes)
+        except WindowsFolderError as exc:
+            raise SystemExit(
+                f"scraper project --folder-art: {exc.code}: {exc}"
+            ) from exc
+
+    canais_sugeridos: list[dict] = []
+    canais_warnings: list[str] = []
+    grupo_id = ""
+    if getattr(a, "postiz", False):
+        from scraper.sources.postiz import CliPostizReader, suggest_channels
+
+        reader = postiz_reader or CliPostizReader()
+        cfg, cfg_warning = _cfg_campanha(root)
+        if cfg_warning:
+            canais_warnings.append(cfg_warning)
+        try:
+            res = suggest_channels(
+                campaign,
+                cfg,
+                reader,
+                influenciador=str(getattr(campanha, "influenciador", "") or ""),
+            )
+        except Exception as exc:  # leitura Postiz não derruba o project
+            code = str(getattr(exc, "code", "") or type(exc).__name__)
+            canais_warnings.append(f"canais_falha:{code}")
+        else:
+            canais_sugeridos = [s.to_dict() for s in res.suggestions]
+            grupo_id = res.group_id
+            for codigo in res.warnings:
+                if codigo not in canais_warnings:
+                    canais_warnings.append(codigo)
 
     run_id = None
     journal = None
@@ -233,6 +317,24 @@ def cmd_project(a) -> dict:
     projecoes = write_projections(root, campaign, dry_run=dry_run)
     if journal is not None and manifesto is not None:
         _registrar_sidecars_novos(root, journal, manifesto)
+
+    pasta_result = None
+    if folder_art and not dry_run:
+        from scraper.writers.windows_folder import (
+            WindowsFolderError,
+            write_windows_folder,
+        )
+
+        try:
+            pasta_result = write_windows_folder(root, cover_bytes, attr_runner=attr_runner)
+        except WindowsFolderError as exc:
+            rollback_dica = (
+                f" (rollback: clippia scraper project --campaign {a.campaign} --rollback {run_id})"
+                if run_id else ""
+            )
+            raise SystemExit(
+                f"scraper project --folder-art: {exc.code}: {exc}{rollback_dica}"
+            ) from exc
 
     prefixo = "[dry-run] " if dry_run else ""
     print(f"=== scraper project: {campaign.title} ({campaign.external_id}) ===")
@@ -248,6 +350,42 @@ def cmd_project(a) -> dict:
         print(f"  AVISO: {aviso}")
     for codigo in campaign.warnings:
         print(f"  warning_parse: {codigo}")
+    if getattr(a, "postiz", False):
+        print(f"  {prefixo}canais Postiz (grupo {grupo_id or '-'}):")
+        for s in canais_sugeridos:
+            print(
+                f"  {prefixo}canal_sugerido: {s['platform']} "
+                f"id={s['integration_id']} origin={s['origin']}"
+            )
+        if not canais_sugeridos and not canais_warnings:
+            print(f"  {prefixo}canal_sugerido: (sem plataformas pagas)")
+        for codigo in canais_warnings:
+            print(f"  warning_canais: {codigo}")
+    folder_art_dict = None
+    if folder_art:
+        if dry_run:
+            print("  [dry-run] folder-art desligado (nada escrito)")
+        elif pasta_result is not None:
+            folder_art_dict = {
+                "capa": str(pasta_result.capa_path),
+                "ico": str(pasta_result.ico_path),
+                "ini": str(pasta_result.ini_path),
+                "changed": list(pasta_result.changed),
+                "warnings": list(pasta_result.warnings),
+                "sha1": pasta_result.capa_sha1,
+                "capa_sha1": pasta_result.capa_sha1,
+                "largura": pasta_result.largura,
+                "altura": pasta_result.altura,
+            }
+            mudados = ", ".join(pasta_result.changed) or "(sem mudança)"
+            print(
+                f"  folder-art: capa {pasta_result.capa_path} "
+                f"({pasta_result.largura}x{pasta_result.altura}, sha1={pasta_result.capa_sha1})"
+            )
+            print(f"  folder-art: ico {pasta_result.ico_path} · ini {pasta_result.ini_path}")
+            print(f"  folder-art: changed: {mudados}")
+            for aviso in pasta_result.warnings:
+                print(f"  AVISO folder-art: {aviso}")
     return {
         "campanha": str(root),
         "titulo": campaign.title,
@@ -267,6 +405,10 @@ def cmd_project(a) -> dict:
         "regras_mudou": projecoes.regras_changed,
         "warnings": projecoes.warnings,
         "warnings_parse": list(campaign.warnings),
+        "canais_sugeridos": canais_sugeridos,
+        "canais_warnings": canais_warnings,
+        "canais_grupo": grupo_id,
+        "folder_art": folder_art_dict,
     }
 
 
@@ -419,6 +561,22 @@ def register(sub) -> None:
         help="restaura o journal do run (bytes dos arquivos-alvo; criado pelo run é apagado)",
     )
     pp.add_argument("--dry-run", action="store_true", help="só o relatório de diff; zero escrita na campanha (nem journal)")
+    pp.add_argument(
+        "--postiz",
+        action="store_true",
+        help="sugere canais Postiz do grupo da campanha (leitura via CLI postiz; nunca escreve postiz na config)",
+    )
+    pp.add_argument(
+        "--folder-art",
+        action="store_true",
+        help="aplica capa/folder.ico/desktop.ini na pasta (exige --cover-file; desligado em --dry-run)",
+    )
+    pp.add_argument(
+        "--cover-file",
+        metavar="PATH",
+        default=None,
+        help="arquivo de capa jpeg/png/webp >=640px para --folder-art",
+    )
     pp.set_defaults(fn=cmd_project)
     pd = subs.add_parser(
         "download",

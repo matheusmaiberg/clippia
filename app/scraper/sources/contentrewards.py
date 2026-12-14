@@ -27,8 +27,9 @@ from ..parse.episodes import (
     sanitize_url,
     sanitize_urls_in_text,
 )
-from ..ports import BrowserProvider, Fetcher, SnapshotStore
+from ..ports import BrowserProvider, Fetcher, PostizReader, SnapshotStore
 from .gdoc import GdocUnavailable, doc_id_from_url, fetch_gdoc_text
+from .postiz import suggest_channels
 from .webtext import WebtextUnavailable, fetch_webtext
 
 DEFAULT_BASE_URL = "https://contentrewards.com"
@@ -188,6 +189,9 @@ class ContentRewardsCollector:
         base_url: str = DEFAULT_BASE_URL,
         timeout_ms: int = 30_000,
         fetcher: Fetcher | None = None,
+        postiz_reader: PostizReader | None = None,
+        postiz_cfg: Mapping | None = None,
+        influenciador: str = "",
     ):
         self._browser = browser
         self._store = store
@@ -195,6 +199,9 @@ class ContentRewardsCollector:
         self._base_url = base_url
         self._timeout_ms = timeout_ms
         self._fetcher = fetcher
+        self._postiz_reader = postiz_reader
+        self._postiz_cfg = postiz_cfg
+        self._influenciador = influenciador
 
     def _now_iso(self) -> str:
         moment = self._clock()
@@ -279,6 +286,24 @@ class ContentRewardsCollector:
                 # Total inclui payload_rules: brief buscado OK mas nenhuma
                 # referência em lugar nenhum.
                 campaign_model.warnings.append("episodes_missing")
+        if self._postiz_reader is not None:
+            # F6/RF8: sugestão somente-leitura; falha do reader vira warning
+            # `canais_falha:<code>` e a coleta conclui sem sugestões.
+            try:
+                canais = suggest_channels(
+                    campaign_model,
+                    self._postiz_cfg,
+                    self._postiz_reader,
+                    influenciador=self._influenciador,
+                )
+            except Exception as exc:  # reader é porta externa: nunca derruba a coleta
+                code = str(getattr(exc, "code", "") or type(exc).__name__)
+                campaign_model.warnings.append(f"canais_falha:{code}")
+            else:
+                campaign_model.channels.suggested = list(canais.suggestions)
+                for code in canais.warnings:
+                    if code not in campaign_model.warnings:
+                        campaign_model.warnings.append(code)
         snapshot: dict[str, object] = {
             "schema": "clippia/scraper/snapshot/1",
             "source": "contentrewards",
