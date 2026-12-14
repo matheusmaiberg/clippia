@@ -1,29 +1,42 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "clippia"
 version = "0.1.0"
-description = "Clippia Open Source CLI clipping tool — extrai, transcreve e monta clipes verticais de podcasts/entrevistas"
+description = "Clippia — CPU-only CLI that finds moments, transcribes and assembles vertical clips from podcasts and interviews"
 readme = "README.md"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = ["PyYAML>=6", "markdown-it-py>=3", "jinja2>=3.1", "numpy"]
-license = { text = "MIT" }
 authors = [{ name = "Matheus Maiberg" }]
-keywords = ["clipping", "podcast", "ffmpeg", "whisper", "shorts", "video"]
+keywords = ["clipping", "podcast", "ffmpeg", "whisper", "shorts", "video", "reels", "tiktok"]
 classifiers = [
-  "License :: OSI Approved :: MIT License",
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: End Users/Desktop",
+  "Natural Language :: English",
+  "Natural Language :: Portuguese (Brazilian)",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.12",
+  "Topic :: Multimedia :: Sound/Audio :: Analysis",
+  "Topic :: Multimedia :: Video",
   "Topic :: Multimedia :: Video :: Non-Linear Editor",
 ]
 
 [project.urls]
 Homepage = "https://github.com/matheusmaiberg/clippia"
 Repository = "https://github.com/matheusmaiberg/clippia"
+Issues = "https://github.com/matheusmaiberg/clippia/issues"
+Changelog = "https://github.com/matheusmaiberg/clippia/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/matheusmaiberg/clippia/blob/main/README.md"
 
 [project.optional-dependencies]
-dev = ["pytest", "Pillow", "numpy"]
+dev = ["pytest", "Pillow", "numpy", "ruff", "jsonschema"]
 vision = ["mediapipe>=1.3", "numpy"]
 transcribe = ["faster-whisper>=1.2", "ctranslate2", "av", "onnxruntime", "numpy"]
 cutout = ["rembg", "Pillow"]
@@ -36,3 +49,25 @@ clippia = "clippia:main"
 
 [tool.setuptools]
 py-modules = ["clippia"]
+
+[tool.pytest.ini_options]
+testpaths = ["app/tests"]
+python_files = ["test_*.py"]
+norecursedirs = [
+  "*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}",
+  "content", "bruto", ".clippia", "graphify-out", "renders",
+  "app/tests/fixtures", "app/tests/golden", "app/tests/parity_out", "app/tests/remocn_out",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 140
+extend-exclude = [
+  ".clippia", "content", "bruto", "labs", "graphify-out", "renders", "node_modules",
+]
+
+[tool.ruff.lint]
+# Enforced set: syntax and structural errors only. The wider ruleset currently
+# reports a large pre-existing backlog (~1.5k findings); tightening it is tracked
+# in ROADMAP.md. See .github/workflows/ci.yml.
+select = ["E9", "F63", "F7"]
