@@ -171,6 +171,11 @@
     "enabled": true,
     "preset": "agil"
   },
+  "dead_air": {
+    "enabled": true,
+    "keep_s": 0.25,
+    "min_gap_s": 0.45
+  },
   "encode": {
     "preset": "veryfast",
     "crf": 20,
