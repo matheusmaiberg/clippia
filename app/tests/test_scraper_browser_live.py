@@ -408,7 +408,9 @@ class FactoryPlaywrightTests(unittest.TestCase):
                 cfg, launcher=launcher, importavel=lambda: True)
             self.assertEqual(launcher.chamadas, [])  # lazy: ainda não abriu
             provider.navigate(DETALHE_URL, timeout_ms=1_000)
-            self.assertEqual(launcher.chamadas[0]["profile_dir"], Path(tmp))
+            # resolve() dos dois lados: no Windows o runner expõe o tmp em nome curto 8.3
+            # (RUNNER~1) e o launcher o recebe resolvido (runneradmin) — mesmo diretório.
+            self.assertEqual(Path(launcher.chamadas[0]["profile_dir"]).resolve(), Path(tmp).resolve())
             self.assertEqual(launcher.chamadas[0]["headless"], False)
             self.assertEqual(launcher.chamadas[0]["channel"], "chrome")
 
