@@ -378,11 +378,9 @@ def metrics(nose: np.ndarray, traj: np.ndarray, fps: float, janela_px: float, bl
 # ---------------------------------------------------------------- I/O: probe, detecção com cache, cortes
 
 def probe(src: Path) -> dict:
-    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate,start_time",
-                          "-of", "json", str(src)], capture_output=True, text=True, check=True).stdout
-    s = json.loads(out)["streams"][0]
-    a, b = s["r_frame_rate"].split("/")
-    return {"w": int(s["width"]), "h": int(s["height"]), "fps": float(a) / float(b), "start": float(s.get("start_time") or 0.0)}
+    from core.media_probe import probe_video
+    d = probe_video(src, with_fps=True, with_start=True)
+    return {"w": d["w"], "h": d["h"], "fps": d["fps"], "start": d["start"]}
 
 
 def detect_segment(src: Path, s0: float, s1: float, fps: float) -> dict:

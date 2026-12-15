@@ -20,8 +20,8 @@ OVERALL_KEYS = ("watermark_in_all_frames", "all_text_english", "text_covers_face
 
 
 def duration(mp4: Path) -> float:
-    p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(mp4)], capture_output=True, text=True, timeout=60)
-    return float(p.stdout.strip())
+    from core.media_probe import probe_duration
+    return probe_duration(mp4, timeout=60)
 
 
 def extract_frames(mp4: Path, n: int = 10, width: int = 540) -> list[tuple[float, bytes]]:
