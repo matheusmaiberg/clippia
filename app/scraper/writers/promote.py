@@ -38,11 +38,12 @@ import hashlib
 import json
 import re
 import shutil
-import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
+
+from core.ids import new_run_id
 
 from ..models import Campaign, canonical_json
 from ..shelf import GERADO_PREFIX, ShelfError, pasta_da_campanha
@@ -387,7 +388,7 @@ def apply_promotion(shelf_root: Path | str, external_id: str, dest_root: Path | 
     de = plan.source.resolve().as_posix()
     dest_existed_empty = _validar_destino(plan.source, plan.dest_root)
 
-    run_id = f"{agora:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}"
+    run_id = new_run_id(agora)
     journal = plan.shelf_root / "runs" / f"promote-{run_id}"
     dirs_vazios = sorted(
         _rel_posix(p, plan.source) for p in plan.source.rglob("*")

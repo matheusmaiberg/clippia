@@ -165,12 +165,28 @@ def cmd_init(a) -> None:
     print(f"tracking.md criado: {tracking_path}")
 
 
+def _datetime_post(raw: str, tz_name: str) -> str:
+    """ISO do --datetime -> ISO com offset.
+
+    CORRECÇÃO: offset já presente na entrada é PRESERVADO; o tz do --tz só
+    entra quando a entrada é naive (o antigo `.replace(tzinfo=tz)` sobrescrevia).
+    """
+    from core.timeparse import parse_iso
+
+    dt = parse_iso(raw, naive="reject")  # ciente: preserva o offset, sem carregar o tz
+    if dt is not None:
+        return dt.isoformat()
+    if parse_iso(raw, naive="utc") is None:
+        raise ValueError(f"datetime inválido: {raw!r}")
+    import zoneinfo
+
+    return parse_iso(raw, naive=zoneinfo.ZoneInfo(tz_name)).isoformat()
+
+
 def cmd_add(a) -> None:
     c = _get_campaign(a.campaign)
     from .tracking import TrackingFile
     from .models import PlatformPost, ClipEntry
-    from datetime import datetime
-    import zoneinfo
     from core.cliplayout import clip_dir, parse_clip_ref
 
     tf = TrackingFile(c)
@@ -203,10 +219,8 @@ def cmd_add(a) -> None:
             raise SystemExit("--tz obrigatório para status posted/scheduled")
         if not a.url:
             raise SystemExit("--url obrigatório para status posted/scheduled")
-        # Converter para ISO 8601 com offset
-        tz = zoneinfo.ZoneInfo(a.tz)
-        dt = datetime.fromisoformat(a.datetime).replace(tzinfo=tz)
-        datetime_post = dt.isoformat()
+        # Converter para ISO 8601 com offset (preserva offset existente)
+        datetime_post = _datetime_post(a.datetime, a.tz)
     else:
         datetime_post = ""
 

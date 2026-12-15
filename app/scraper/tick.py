@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,8 +44,11 @@ from .shelf import (
 )
 from .sources.contentrewards import ContentRewardsCollector, CollectResult, canonical_campaign_url
 from .sources.discover import DiscoverCard, coletar_discover
+from core.ids import new_run_id
+from core.timeparse import lock_fresh
+
 from .vault import SnapshotVault, _atomic_write
-from .writers.index import write_index
+from .writers.index import _momento, write_index
 from .writers.purge import purge_decided
 
 _SCHEMA_RUN = "clippia/scraper/tick-run/1"
@@ -219,17 +221,6 @@ class _MemoryStore:
         return self._mem(campaign, f"runs/{run_id}.json")
 
 
-def _momento(valor: Any) -> datetime | None:
-    if not isinstance(valor, str) or not valor.strip():
-        return None
-    texto = valor.strip()
-    try:
-        momento = datetime.fromisoformat(texto[:-1] + "+00:00" if texto.endswith("Z") else texto)
-    except ValueError:
-        return None
-    return momento if momento.tzinfo is not None else momento.astimezone()
-
-
 def _codigo(exc: BaseException) -> str:
     return str(getattr(exc, "code", "") or type(exc).__name__)
 
@@ -282,12 +273,9 @@ def lock_fresco(shelf_root: Path | str, config: ScraperConfig,
     if lido is None:
         return False
     _, criado = lido
-    if criado is None:
-        return True  # ilegível e sem idade conhecida: não atropela o outro run
-    idade_h = (clock() - criado).total_seconds() / 3600
-    # Janela simétrica: `created_at` futuro distante (relógio louco) também
-    # expira — sem isso um lock de 3000 bloquearia a prateleira para sempre.
-    return -config.lock_max_age_hours <= idade_h <= config.lock_max_age_hours
+    # Janela simétrica (core.timeparse.lock_fresh): criado None/ilegível =
+    # fresco (conservador); futuro distante também expira.
+    return lock_fresh(criado, clock(), config.lock_max_age_hours)
 
 
 def _total_do_tombstone(registro: Mapping[str, Any]) -> int | None:
@@ -740,7 +728,7 @@ def run_tick(
     """
     moment_clock = clock or (lambda: datetime.now().astimezone())
     agora = moment_clock()
-    run_id = f"{agora:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}"
+    run_id = new_run_id(agora)
     tick = _Tick(Path(shelf_root), config or ScraperConfig(), provider=provider,
                  fetcher=fetcher, clock=moment_clock, dry_run=dry_run, run_id=run_id,
                  started_at=agora)

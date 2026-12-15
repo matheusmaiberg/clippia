@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from core.timeparse import fmt_z, parse_iso
 from factories.campaign import contentrewards as _CRN
 
 RUN = subprocess.run
@@ -57,9 +58,10 @@ def _quando(raw: str) -> str:
     if m:
         d = datetime.now(timezone.utc) + timedelta(**{"minutes" if m[2] == "m" else "hours": int(m[1])})
     else:
-        d = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        d = d if d.tzinfo else d.replace(tzinfo=timezone.utc)
-    return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        d = parse_iso(raw, naive="utc")
+        if d is None:
+            raise ValueError(f"data inválida: {raw!r}")
+    return fmt_z(d)[:-1] + ".000Z"
 
 
 def _upload(mp4: Path) -> str:
