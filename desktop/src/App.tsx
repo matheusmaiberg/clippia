@@ -7,6 +7,25 @@ import { invoke } from "@tauri-apps/api/core";
 // (aprovar_campanha/rejeitar_campanha — a UI nunca monta args nem escreve
 // decisao.yaml) e `explorer.exe` p/ pastas. Promote segue sem invoke (RF12).
 
+// Settings: estrutura tipada dos campos expostos de settings/scraper.yaml.
+// Espelha `ConfigScraperEdit` no Rust (que valida contra `app/scraper/config.py`).
+interface ConfigScraperEdit {
+  searches: string[];
+  max_new_folders_per_run: number;
+  max_detail_fetches_per_run: number;
+  max_refresh_fetches_per_run: number;
+  cpm_max_min_cents: number;
+  budget_remaining_min_cents: number;
+  budget_progress_max_bps: number;
+  status_in: string[];
+  stale_after_hours: number;
+  browser_port: number;
+  browser_user_data_dir: string;
+  browser_edge_exe: string;
+  browser_launch: boolean;
+  browser_startup_timeout_ms: number;
+}
+
 interface ScraperUiConfig {
   search_term: string;
   cpm_max_min_cents: number;
@@ -177,6 +196,12 @@ function acaoPorErro(texto: string): { codigo: string; acao: string } {
     return { codigo: "index_ilegivel", acao: "Confira `index.yaml` na prateleira (ele é regenerado pelo próximo tick)." };
   if (t.includes("scraper_config_ilegivel"))
     return { codigo: "scraper_config_ilegivel", acao: "Confira `settings/scraper.yaml` na raiz do repo." };
+  if (t.includes("config_valor_invalido"))
+    return { codigo: "config_valor_invalido", acao: "Valor fora da faixa/tipo do loader do scraper (o campo vem nomeado na mensagem). Nada foi escrito — corrija o campo e salve de novo." };
+  if (t.includes("config_tipo_invalido"))
+    return { codigo: "config_tipo_invalido", acao: "Tipo errado em `settings/scraper.yaml` (o campo vem nomeado). Nada foi escrito — corrija o arquivo ou recarregue a tela." };
+  if (t.includes("config_escrita_invalida"))
+    return { codigo: "config_escrita_invalida", acao: "A edição não conferiu ao reler o YAML; nada foi gravado. Tente de novo; se repetir, confira o arquivo." };
   if (t.includes("paths_ilegivel"))
     return { codigo: "paths_ilegivel", acao: "Confira `settings/paths.yaml` na raiz do repo." };
   return { codigo: "erro_nomeado", acao: "Confira a mensagem abaixo e tente de novo." };
@@ -231,6 +256,309 @@ function resumoDoTick(saida: TickSaida): { texto: string; nomeado: { codigo: str
   return { texto, nomeado };
 }
 
+// ---------------------------------------------------------------------------
+// Tela Settings: edita só os campos expostos de `settings/scraper.yaml`.
+// A escrita é do Rust (`salvar_config_scraper`, edição textual por chave com
+// validação das faixas do loader); aqui é só formulário + mensagens nomeadas.
+// Fica montada e oculta quando inativa (o estado de Campaigns se preserva).
+// ---------------------------------------------------------------------------
+
+interface FormSettings {
+  searches: string[];
+  max_new_folders_per_run: string;
+  max_detail_fetches_per_run: string;
+  max_refresh_fetches_per_run: string;
+  cpm_max_min_cents: string;
+  budget_remaining_min_cents: string;
+  budget_progress_max_bps: string;
+  status_in: string[];
+  stale_after_hours: string;
+  browser_port: string;
+  browser_user_data_dir: string;
+  browser_edge_exe: string;
+  browser_launch: boolean;
+  browser_startup_timeout_ms: string;
+}
+
+function formDe(cfg: ConfigScraperEdit): FormSettings {
+  return {
+    searches: [...cfg.searches],
+    max_new_folders_per_run: String(cfg.max_new_folders_per_run),
+    max_detail_fetches_per_run: String(cfg.max_detail_fetches_per_run),
+    max_refresh_fetches_per_run: String(cfg.max_refresh_fetches_per_run),
+    cpm_max_min_cents: String(cfg.cpm_max_min_cents),
+    budget_remaining_min_cents: String(cfg.budget_remaining_min_cents),
+    budget_progress_max_bps: String(cfg.budget_progress_max_bps),
+    status_in: [...cfg.status_in],
+    stale_after_hours: String(cfg.stale_after_hours),
+    browser_port: String(cfg.browser_port),
+    browser_user_data_dir: cfg.browser_user_data_dir,
+    browser_edge_exe: cfg.browser_edge_exe,
+    browser_launch: cfg.browser_launch,
+    browser_startup_timeout_ms: String(cfg.browser_startup_timeout_ms),
+  };
+}
+
+const CAMPOS_NUMERICOS: [keyof FormSettings, string][] = [
+  ["max_new_folders_per_run", "discover.max_new_folders_per_run"],
+  ["max_detail_fetches_per_run", "discover.max_detail_fetches_per_run"],
+  ["max_refresh_fetches_per_run", "discover.max_refresh_fetches_per_run"],
+  ["cpm_max_min_cents", "filters.cpm_max_min_cents"],
+  ["budget_remaining_min_cents", "filters.budget_remaining_min_cents"],
+  ["budget_progress_max_bps", "filters.budget_progress_max_bps"],
+  ["stale_after_hours", "tick.stale_after_hours"],
+  ["browser_port", "browser.port"],
+  ["browser_startup_timeout_ms", "browser.startup_timeout_ms"],
+];
+
+function ListaEditavel({
+  titulo,
+  valores,
+  aoMudar,
+  rotuloAdicionar,
+}: {
+  titulo: string;
+  valores: string[];
+  aoMudar: (novos: string[]) => void;
+  rotuloAdicionar: string;
+}) {
+  return (
+    <div className="campo">
+      <span>{titulo}</span>
+      <div className="lista-edit">
+        {valores.map((v, i) => (
+          <div className="lista-linha" key={i}>
+            <input
+              value={v}
+              aria-label={`${titulo} ${i + 1}`}
+              onChange={(e) => aoMudar(valores.map((x, j) => (j === i ? e.target.value : x)))}
+            />
+            <button
+              className="iconbtn"
+              title={`Remover ${rotuloAdicionar.toLowerCase()} ${i + 1}`}
+              aria-label={`Remover ${rotuloAdicionar.toLowerCase()} ${i + 1}`}
+              onClick={() => aoMudar(valores.filter((_, j) => j !== i))}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+        <button className="btn-ghost lista-add" onClick={() => aoMudar([...valores, ""])}>
+          + {rotuloAdicionar}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TelaSettings({ ativo, aoSalvarNaListagem }: { ativo: boolean; aoSalvarNaListagem: () => Promise<unknown> }) {
+  const [form, setForm] = useState<FormSettings | null>(null);
+  const [carregando, setCarregando] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [salvo, setSalvo] = useState<string | null>(null);
+
+  async function carregar() {
+    setCarregando(true);
+    setErro(null);
+    setSalvo(null);
+    try {
+      const cfg = await invoke<ConfigScraperEdit>("ler_config_scraper");
+      setForm(formDe(cfg));
+    } catch (err) {
+      setErro(String(err));
+      setForm(null);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  // Relê do arquivo a cada entrada na tela (reflete edição externa no YAML).
+  useEffect(() => {
+    if (ativo) void carregar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ativo]);
+
+  function campo<K extends keyof FormSettings>(chave: K, rotulo: string, dica?: string) {
+    return (
+      <label className="campo" key={chave}>
+        <span>{rotulo}</span>
+        <input
+          value={String(form?.[chave] ?? "")}
+          inputMode="decimal"
+          aria-label={rotulo}
+          onChange={(e) => form && setForm({ ...form, [chave]: e.target.value })}
+        />
+        {dica && <small>{dica}</small>}
+      </label>
+    );
+  }
+
+  async function salvar() {
+    if (!form || salvando) return;
+    setErro(null);
+    setSalvo(null);
+    // Pré-checagem nomeada (o Rust revalida tudo antes de escrever).
+    for (const [chave, nome] of CAMPOS_NUMERICOS) {
+      const bruto = String(form[chave]).trim();
+      if (bruto === "" || !Number.isFinite(Number(bruto))) {
+        setErro(`config_valor_invalido:${nome}: valor numérico esperado, veio "${bruto}"`);
+        return;
+      }
+    }
+    const payload: ConfigScraperEdit = {
+      searches: form.searches,
+      max_new_folders_per_run: Number(form.max_new_folders_per_run),
+      max_detail_fetches_per_run: Number(form.max_detail_fetches_per_run),
+      max_refresh_fetches_per_run: Number(form.max_refresh_fetches_per_run),
+      cpm_max_min_cents: Number(form.cpm_max_min_cents),
+      budget_remaining_min_cents: Number(form.budget_remaining_min_cents),
+      budget_progress_max_bps: Number(form.budget_progress_max_bps),
+      status_in: form.status_in,
+      stale_after_hours: Number(form.stale_after_hours),
+      browser_port: Number(form.browser_port),
+      browser_user_data_dir: form.browser_user_data_dir,
+      browser_edge_exe: form.browser_edge_exe,
+      browser_launch: form.browser_launch,
+      browser_startup_timeout_ms: Number(form.browser_startup_timeout_ms),
+    };
+    setSalvando(true);
+    try {
+      const gravado = await invoke<ConfigScraperEdit>("salvar_config_scraper", { config: payload });
+      setForm(formDe(gravado));
+      // Pós-save: a listagem relê o estado (chips RF20/pill do YAML novo).
+      await aoSalvarNaListagem();
+      setSalvo("settings/scraper.yaml salvo — chips e pill da listagem já refletem o arquivo novo.");
+    } catch (err) {
+      setErro(String(err));
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <section className={`main tela-settings ${ativo ? "" : "oculta"}`} aria-label="Configurações do scraper" aria-hidden={!ativo}>
+      <header className="topo hero">
+        <div className="hero-txt">
+          <div>
+            <h1>Settings</h1>
+            <p>Configuração do scraper em <code>settings/scraper.yaml</code> — salva com validação no Rust, comentários e campos não expostos preservados.</p>
+          </div>
+        </div>
+      </header>
+
+      {carregando && <p className="dim-texto">Lendo settings/scraper.yaml…</p>}
+
+      {erro && (
+        <div className="estado-erro" role="alert">
+          <strong>{acaoPorErro(erro).codigo}</strong>
+          <span>{acaoPorErro(erro).acao}</span>
+          <code>{erro}</code>
+          <button className="btn-ghost" onClick={() => setErro(null)}>Entendi</button>
+        </div>
+      )}
+
+      {salvo && (
+        <div className="config-salvo" role="status">
+          <strong>salvo</strong>
+          <span>{salvo}</span>
+        </div>
+      )}
+
+      {!carregando && form && (
+        <>
+          <section className="config-card" aria-label="Descoberta">
+            <h2>Descoberta</h2>
+            <ListaEditavel
+              titulo="Termos de busca (discover.searches)"
+              valores={form.searches}
+              aoMudar={(searches) => setForm({ ...form, searches })}
+              rotuloAdicionar="Termo"
+            />
+            <div className="config-grid">
+              {campo("max_new_folders_per_run", "max_new_folders_per_run", "descoberta/criação por run (≥ 0)")}
+              {campo("max_detail_fetches_per_run", "max_detail_fetches_per_run", "detalhes por run (≥ 0)")}
+              {campo("max_refresh_fetches_per_run", "max_refresh_fetches_per_run", "refresh por run (≥ 0)")}
+            </div>
+          </section>
+
+          <section className="config-card" aria-label="Filtros RF20">
+            <h2>Filtros RF20</h2>
+            <div className="config-grid">
+              {campo("cpm_max_min_cents", "cpm_max_min_cents (¢)", "piso de CPM em centavos (≥ 0)")}
+              {campo("budget_remaining_min_cents", "budget_remaining_min_cents (¢)", "restante mínimo em centavos (≥ 0)")}
+              {campo("budget_progress_max_bps", "budget_progress_max_bps", "progresso máximo em bps (0–10000)")}
+            </div>
+            <ListaEditavel
+              titulo="status_in"
+              valores={form.status_in}
+              aoMudar={(status_in) => setForm({ ...form, status_in })}
+              rotuloAdicionar="Status"
+            />
+          </section>
+
+          <section className="config-card" aria-label="Tick">
+            <h2>Tick</h2>
+            <div className="config-grid">
+              {campo("stale_after_hours", "stale_after_hours", "horas sem coleta OK até marcar stale (> 0)")}
+            </div>
+          </section>
+
+          <section className="config-card" aria-label="Browser">
+            <h2>Browser (Edge pareado)</h2>
+            <div className="config-grid">
+              {campo("browser_port", "browser.port", "porta do CDP (1–65535)")}
+              <label className="campo">
+                <span>browser.user_data_dir</span>
+                <input
+                  value={form.browser_user_data_dir}
+                  aria-label="browser.user_data_dir"
+                  placeholder="vazio = só attach"
+                  onChange={(e) => setForm({ ...form, browser_user_data_dir: e.target.value })}
+                />
+              </label>
+              <label className="campo">
+                <span>browser.edge_exe</span>
+                <input
+                  value={form.browser_edge_exe}
+                  aria-label="browser.edge_exe"
+                  placeholder="vazio = procura msedge.exe"
+                  onChange={(e) => setForm({ ...form, browser_edge_exe: e.target.value })}
+                />
+              </label>
+              {campo("browser_startup_timeout_ms", "browser.startup_timeout_ms", "timeout de subida do Edge (1–120000)")}
+              <label className="campo check-campo">
+                <input
+                  type="checkbox"
+                  checked={form.browser_launch}
+                  aria-label="browser.launch"
+                  onChange={(e) => setForm({ ...form, browser_launch: e.target.checked })}
+                />
+                <span>browser.launch (sobe o Edge se o CDP não responder)</span>
+              </label>
+            </div>
+          </section>
+
+          <p className="nota-sessao">
+            Não expostos (preservados intactos no arquivo): <code>schema</code>,{" "}
+            <code>filters.budget_total_min_cents/max_cents</code>, <code>tick.lock_max_age_hours</code>,{" "}
+            <code>browser.profile_dir/channel/headless</code> e qualquer chave desconhecida.
+          </p>
+
+          <div className="modal-acoes config-acoes">
+            <button className="btn-ghost" onClick={() => void carregar()} disabled={salvando}>
+              Recarregar do arquivo
+            </button>
+            <button className="btn-refresh red-plate" onClick={() => void salvar()} disabled={salvando}>
+              {salvando ? "Salvando…" : "Salvar configurações"}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function App() {
   const [estado, setEstado] = useState<Estado | null>(null);
   const [erroLeitura, setErroLeitura] = useState<string | null>(null);
@@ -242,6 +570,9 @@ export default function App() {
     () => (localStorage.getItem("clippia-studio-tema") === "light" ? "light" : "dark"),
   );
   const [fase, setFase] = useState<FaseTick>({ tipo: "ociosa" });
+  // Settings: a tela de campanhas fica montada (oculta) p/ preservar o estado;
+  // voltar passa por `recarregar`/`ler_estado` (chips/pill do YAML vigente).
+  const [tela, setTela] = useState<"campanhas" | "settings">("campanhas");
   const tickPromiseRef = useRef<Promise<TickSaida> | null>(null);
 
   const tickRodando = fase.tipo === "rodando" || fase.tipo === "dryrun_rodando";
@@ -431,12 +762,24 @@ export default function App() {
 
         <nav className="side-secao" aria-label="Workspace">
           {!recolhida && <span className="side-titulo">WORKSPACE</span>}
-          <button className="side-item ativa" aria-current="page">
+          <button
+            className={`side-item ${tela === "campanhas" ? "ativa" : ""}`}
+            aria-current={tela === "campanhas" ? "page" : undefined}
+            onClick={() => setTela("campanhas")}
+            title="Campanhas da prateleira"
+          >
             <Ico d={ICO.campanhas} />{!recolhida && <>Campaigns{estado && <span className="badge">{candidatas}</span>}</>}
           </button>
           <button className="side-item inerte" {...inerte}><Ico d={ICO.clips} />{!recolhida && "Clips"}</button>
           <button className="side-item inerte" {...inerte}><Ico d={ICO.sparkles} />{!recolhida && <>Effects <em>(futuro)</em></>}</button>
-          <button className="side-item inerte" {...inerte}><Ico d={ICO.ajustes} />{!recolhida && "Settings"}</button>
+          <button
+            className={`side-item ${tela === "settings" ? "ativa" : ""}`}
+            aria-current={tela === "settings" ? "page" : undefined}
+            onClick={() => setTela("settings")}
+            title="Configurações do scraper (settings/scraper.yaml)"
+          >
+            <Ico d={ICO.ajustes} />{!recolhida && "Settings"}
+          </button>
         </nav>
 
         <section className="side-secao" aria-label="Campanhas promovidas">
@@ -517,7 +860,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="main">
+      <main className={`main ${tela === "campanhas" ? "" : "oculta"}`} aria-hidden={tela !== "campanhas"}>
         <header className="topo hero">
           <div className="hero-txt">
             <span className="hero-marca" aria-hidden>
@@ -563,7 +906,7 @@ export default function App() {
               <span className="chip">restante ≥ {dinheiro(cfg.budget_remaining_min_cents)}</span>
               <span className="chip">progresso ≤ {(cfg.budget_progress_max_bps / 100).toLocaleString("pt-BR")}%</span>
               <span className="chip">status: {cfg.status_in.join(", ") || "—"}</span>
-              <button className="iconbtn" {...inerte} title="settings/scraper.yaml — abrir no Explorer na F4" aria-label="Abrir settings/scraper.yaml na F4"><Ico d={ICO.ajustes} /></button>
+              <button className="iconbtn" onClick={() => setTela("settings")} title="Abrir Settings (settings/scraper.yaml)" aria-label="Abrir Settings"><Ico d={ICO.ajustes} /></button>
               <span className="spacer" />
               <button className="btn-refresh red-plate" onClick={() => void iniciarRefresh()} disabled={tickRodando}>
                 {tickRodando ? "Tick em execução…" : "Refresh now"}
@@ -657,11 +1000,6 @@ export default function App() {
                     <span className="participantes"><Ico d={ICO.pessoas} size={14} /> {c.participants}</span>
                   </div>
                 )}
-                {c.warnings.length > 0 && (
-                  <div className="warnings" title={c.warnings.join("\n")}>
-                    {c.warnings.map((w, i) => <p key={i}>⚠ {w}</p>)}
-                  </div>
-                )}
                 <div className="acoes">
                   <button
                     className="acao"
@@ -689,6 +1027,8 @@ export default function App() {
         </div>
 
       </main>
+
+      <TelaSettings ativo={tela === "settings"} aoSalvarNaListagem={recarregar} />
 
       {fase.tipo === "confirmando" && resumoModal && (
         <div className="overlay" role="dialog" aria-modal="true" aria-label="Confirmar tick">

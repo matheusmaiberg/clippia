@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 static TICK_EM_EXECUCAO: AtomicBool = AtomicBool::new(false);
@@ -1442,6 +1442,729 @@ fn abrir_pasta_prateleira() -> Result<(), String> {
     abrir_pasta_prateleira_com(&shelf_root, spawn_explorer)
 }
 
+// ---------------------------------------------------------------------------
+// Settings (rodada Settings): ler/salvar `settings/scraper.yaml` com segurança.
+// A UI manda SÓ os valores dos campos expostos como estrutura tipada; o Rust
+// valida TODOS contra as faixas do loader (`app/scraper/config.py`) ANTES de
+// tocar no arquivo e edita o YAML textualmente por chave (preserva comentários
+// e chaves não expostas/desconhecidas). Escrita atômica: tmp no mesmo dir +
+// rename. Inválido = erro nomeado e arquivo byte-idêntico.
+// Campos NÃO expostos (preservados intactos, sem campo na tela):
+// `schema`, `filters.budget_total_min_cents`, `filters.budget_total_max_cents`,
+// `tick.lock_max_age_hours`, `browser.profile_dir`, `browser.channel`,
+// `browser.headless` — e qualquer chave desconhecida presente/futura.
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ConfigScraperEdit {
+    pub searches: Vec<String>,
+    pub max_new_folders_per_run: i64,
+    pub max_detail_fetches_per_run: i64,
+    pub max_refresh_fetches_per_run: i64,
+    pub cpm_max_min_cents: i64,
+    pub budget_remaining_min_cents: i64,
+    pub budget_progress_max_bps: i64,
+    pub status_in: Vec<String>,
+    pub stale_after_hours: f64,
+    pub browser_port: i64,
+    pub browser_user_data_dir: String,
+    pub browser_edge_exe: String,
+    pub browser_launch: bool,
+    pub browser_startup_timeout_ms: i64,
+}
+
+fn config_edit_padrao() -> ConfigScraperEdit {
+    // Defaults literais de `app/scraper/config.py` (valem só p/ campo ausente).
+    ConfigScraperEdit {
+        searches: vec!["podcast".to_string()],
+        max_new_folders_per_run: 10,
+        max_detail_fetches_per_run: 20,
+        max_refresh_fetches_per_run: 30,
+        cpm_max_min_cents: 100,
+        budget_remaining_min_cents: 50_000,
+        budget_progress_max_bps: 9_000,
+        status_in: vec!["active".to_string()],
+        stale_after_hours: 3.0,
+        browser_port: 9222,
+        browser_user_data_dir: String::new(),
+        browser_edge_exe: String::new(),
+        browser_launch: true,
+        browser_startup_timeout_ms: 15_000,
+    }
+}
+
+fn erro_campo(campo: &str, detalhe: &str) -> String {
+    format!("config_valor_invalido:{campo}: {detalhe}")
+}
+
+fn texto_linha_ok(s: &str, campo: &str) -> Result<String, String> {
+    let t = s.trim().to_string();
+    if t.chars().any(|c| c == '\n' || c == '\r' || c == '\0' || c == '\t') {
+        return Err(erro_campo(campo, "texto não pode conter quebra de linha/tab"));
+    }
+    Ok(t)
+}
+
+fn normalizar_lista(valores: &[String], campo: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for v in valores {
+        let t = texto_linha_ok(v, campo)?;
+        if t.is_empty() {
+            return Err(erro_campo(campo, "item vazio não é permitido"));
+        }
+        // Loader (`_searches`/`_status_in`): trim + dedupe na ordem.
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    Ok(out)
+}
+
+/// Validação completa dos campos expostos, espelhando `config.py`
+/// (`_inteiro`/`_horas`/`_searches`/`_status_in`/`_texto_opcional`).
+/// Qualquer falha = erro nomeado ANTES de ler/escrever o arquivo.
+fn validar_e_normalizar_config(mut cfg: ConfigScraperEdit) -> Result<ConfigScraperEdit, String> {
+    cfg.searches = normalizar_lista(&cfg.searches, "discover.searches")?;
+    if cfg.searches.is_empty() {
+        return Err(erro_campo(
+            "discover.searches",
+            "lista vazia: a descoberta precisa de ao menos um termo",
+        ));
+    }
+    cfg.status_in = normalizar_lista(&cfg.status_in, "filters.status_in")?;
+    if cfg.status_in.is_empty() {
+        return Err(erro_campo(
+            "filters.status_in",
+            "esperada lista não vazia de textos",
+        ));
+    }
+    for (valor, campo) in [
+        (cfg.max_new_folders_per_run, "discover.max_new_folders_per_run"),
+        (cfg.max_detail_fetches_per_run, "discover.max_detail_fetches_per_run"),
+        (cfg.max_refresh_fetches_per_run, "discover.max_refresh_fetches_per_run"),
+        (cfg.cpm_max_min_cents, "filters.cpm_max_min_cents"),
+        (cfg.budget_remaining_min_cents, "filters.budget_remaining_min_cents"),
+    ] {
+        if valor < 0 {
+            return Err(erro_campo(campo, &format!("fora da faixa (>= 0): {valor}")));
+        }
+    }
+    if !(0..=10_000).contains(&cfg.budget_progress_max_bps) {
+        return Err(erro_campo(
+            "filters.budget_progress_max_bps",
+            &format!("fora da faixa (entre 0 e 10000): {}", cfg.budget_progress_max_bps),
+        ));
+    }
+    if !cfg.stale_after_hours.is_finite() || cfg.stale_after_hours <= 0.0 {
+        return Err(erro_campo(
+            "tick.stale_after_hours",
+            &format!("deve ser número > 0: {}", cfg.stale_after_hours),
+        ));
+    }
+    if !(1..=65_535).contains(&cfg.browser_port) {
+        return Err(erro_campo(
+            "browser.port",
+            &format!("fora da faixa (entre 1 e 65535): {}", cfg.browser_port),
+        ));
+    }
+    if !(1..=120_000).contains(&cfg.browser_startup_timeout_ms) {
+        return Err(erro_campo(
+            "browser.startup_timeout_ms",
+            &format!("fora da faixa (entre 1 e 120000): {}", cfg.browser_startup_timeout_ms),
+        ));
+    }
+    cfg.browser_user_data_dir = texto_linha_ok(&cfg.browser_user_data_dir, "browser.user_data_dir")?;
+    cfg.browser_edge_exe = texto_linha_ok(&cfg.browser_edge_exe, "browser.edge_exe")?;
+    Ok(cfg)
+}
+
+// --- Parse estrito dos campos expostos (leitura da tela de Settings) ---
+
+fn secao_estrita<'a>(doc: &'a Value, chave: &str) -> Result<Value, String> {
+    match doc.get(chave) {
+        None | Some(Value::Null) => Ok(Value::Null),
+        Some(v @ Value::Object(_)) => Ok(v.clone()),
+        Some(_) => Err(format!("config_tipo_invalido:{chave}: esperado mapa")),
+    }
+}
+
+fn int_estrito(
+    mapa: &Value,
+    chave: &str,
+    campo: &str,
+    padrao: i64,
+    minimo: i64,
+    maximo: Option<i64>,
+) -> Result<i64, String> {
+    match mapa.get(chave) {
+        None => Ok(padrao),
+        Some(Value::Number(n)) if n.is_i64() || n.is_u64() => {
+            let v = n.as_i64().unwrap_or(i64::MAX);
+            if v < minimo || maximo.is_some_and(|max| v > max) {
+                let faixa = match maximo {
+                    None => format!(">= {minimo}"),
+                    Some(max) => format!("entre {minimo} e {max}"),
+                };
+                Err(erro_campo(campo, &format!("fora da faixa ({faixa}): {v}")))
+            } else {
+                Ok(v)
+            }
+        }
+        Some(v) => Err(format!(
+            "config_tipo_invalido:{campo}: esperado inteiro, veio {}",
+            tipo_nome(v)
+        )),
+    }
+}
+
+fn tipo_nome(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Number(_) => "número",
+        Value::String(_) => "texto",
+        Value::Array(_) => "lista",
+        Value::Object(_) => "mapa",
+    }
+}
+
+fn horas_estrito(mapa: &Value, chave: &str, campo: &str, padrao: f64) -> Result<f64, String> {
+    match mapa.get(chave) {
+        None => Ok(padrao),
+        Some(v) if v.is_number() => {
+            let h = v.as_f64().unwrap_or(f64::NAN);
+            if h.is_finite() && h > 0.0 {
+                Ok(h)
+            } else {
+                Err(erro_campo(campo, &format!("deve ser > 0: {h}")))
+            }
+        }
+        Some(v) => Err(format!(
+            "config_tipo_invalido:{campo}: esperado número > 0, veio {}",
+            tipo_nome(v)
+        )),
+    }
+}
+
+fn texto_opcional_estrito(mapa: &Value, chave: &str, campo: &str) -> Result<String, String> {
+    match mapa.get(chave) {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::String(s)) => Ok(s.trim().to_string()),
+        Some(v) => Err(format!(
+            "config_tipo_invalido:{campo}: esperado texto, veio {}",
+            tipo_nome(v)
+        )),
+    }
+}
+
+fn bool_estrito(mapa: &Value, chave: &str, campo: &str, padrao: bool) -> Result<bool, String> {
+    match mapa.get(chave) {
+        None => Ok(padrao),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(v) => Err(format!(
+            "config_tipo_invalido:{campo}: esperado booleano, veio {}",
+            tipo_nome(v)
+        )),
+    }
+}
+
+fn lista_texto_estrita(
+    mapa: &Value,
+    chave: &str,
+    campo: &str,
+    padrao: &[&str],
+    exigir_nao_vazia: bool,
+) -> Result<Vec<String>, String> {
+    match mapa.get(chave) {
+        None => Ok(padrao.iter().map(|s| s.to_string()).collect()),
+        Some(Value::Array(arr)) => {
+            if exigir_nao_vazia && arr.is_empty() {
+                return Err(erro_campo(campo, "esperada lista não vazia de textos"));
+            }
+            let mut brutos: Vec<String> = Vec::new();
+            for item in arr {
+                match item {
+                    Value::String(s) => brutos.push(s.clone()),
+                    _ => return Err(format!("config_tipo_invalido:{campo}: item não é texto")),
+                }
+            }
+            normalizar_lista(&brutos, campo)
+        }
+        Some(v) => Err(format!(
+            "config_tipo_invalido:{campo}: esperada lista, veio {}",
+            tipo_nome(v)
+        )),
+    }
+}
+
+/// Parse estrito dos campos expostos; ausente = default do loader (`config.py`).
+fn config_editavel_de(texto: &str) -> Result<ConfigScraperEdit, String> {
+    let doc = yaml_valor(texto).map_err(|e| format!("scraper_config_ilegivel: {e}"))?;
+    if !matches!(doc, Value::Object(_)) && !matches!(doc, Value::Null) {
+        return Err("scraper_config_ilegivel: raiz deve ser um mapa".to_string());
+    }
+    if let Some(schema) = doc.get("schema") {
+        if !matches!(schema, Value::Null) && schema.as_str() != Some("clippia/scraper-config/1") {
+            return Err("config_tipo_invalido:schema: esperado 'clippia/scraper-config/1'".to_string());
+        }
+    }
+    let discover = secao_estrita(&doc, "discover")?;
+    let filters = secao_estrita(&doc, "filters")?;
+    let tick = secao_estrita(&doc, "tick")?;
+    let browser = secao_estrita(&doc, "browser")?;
+
+    let searches = match discover.get("searches") {
+        None | Some(Value::Null) => vec!["podcast".to_string()],
+        Some(Value::Array(arr)) => {
+            let mut brutos: Vec<String> = Vec::new();
+            for (i, item) in arr.iter().enumerate() {
+                match item.get("term") {
+                    Some(Value::String(s)) if !s.trim().is_empty() => brutos.push(s.clone()),
+                    _ => {
+                        return Err(format!(
+                            "config_tipo_invalido:discover.searches[{i}].term: term é obrigatório e deve ser texto não vazio"
+                        ))
+                    }
+                }
+            }
+            normalizar_lista(&brutos, "discover.searches")?
+        }
+        Some(v) => {
+            return Err(format!(
+                "config_tipo_invalido:discover.searches: esperada lista, veio {}",
+                tipo_nome(v)
+            ))
+        }
+    };
+
+    let cfg = ConfigScraperEdit {
+        searches,
+        max_new_folders_per_run: int_estrito(&discover, "max_new_folders_per_run", "discover.max_new_folders_per_run", 10, 0, None)?,
+        max_detail_fetches_per_run: int_estrito(&discover, "max_detail_fetches_per_run", "discover.max_detail_fetches_per_run", 20, 0, None)?,
+        max_refresh_fetches_per_run: int_estrito(&discover, "max_refresh_fetches_per_run", "discover.max_refresh_fetches_per_run", 30, 0, None)?,
+        cpm_max_min_cents: int_estrito(&filters, "cpm_max_min_cents", "filters.cpm_max_min_cents", 100, 0, None)?,
+        budget_remaining_min_cents: int_estrito(&filters, "budget_remaining_min_cents", "filters.budget_remaining_min_cents", 50_000, 0, None)?,
+        budget_progress_max_bps: int_estrito(&filters, "budget_progress_max_bps", "filters.budget_progress_max_bps", 9_000, 0, Some(10_000))?,
+        status_in: lista_texto_estrita(&filters, "status_in", "filters.status_in", &["active"], true)?,
+        stale_after_hours: horas_estrito(&tick, "stale_after_hours", "tick.stale_after_hours", 3.0)?,
+        browser_port: int_estrito(&browser, "port", "browser.port", 9222, 1, Some(65_535))?,
+        browser_user_data_dir: texto_opcional_estrito(&browser, "user_data_dir", "browser.user_data_dir")?,
+        browser_edge_exe: texto_opcional_estrito(&browser, "edge_exe", "browser.edge_exe")?,
+        browser_launch: bool_estrito(&browser, "launch", "browser.launch", true)?,
+        browser_startup_timeout_ms: int_estrito(&browser, "startup_timeout_ms", "browser.startup_timeout_ms", 15_000, 1, Some(120_000))?,
+    };
+    validar_e_normalizar_config(cfg)
+}
+
+fn caminho_scraper_yaml() -> PathBuf {
+    raiz_repo().join("settings").join("scraper.yaml")
+}
+
+fn ler_config_de(caminho: &Path) -> Result<ConfigScraperEdit, String> {
+    if !caminho.is_file() {
+        // Loader: arquivo ausente = defaults (nunca erro na leitura).
+        return Ok(config_edit_padrao());
+    }
+    let texto = ler_texto(caminho, "scraper_config_ilegivel")?;
+    config_editavel_de(&texto)
+}
+
+#[tauri::command]
+fn ler_config_scraper() -> Result<ConfigScraperEdit, String> {
+    ler_config_de(&caminho_scraper_yaml())
+}
+
+// --- Edição textual dirigida por chave (preserva comentários/desconhecidos) ---
+
+fn indent_de(linha: &str) -> usize {
+    linha.chars().take_while(|c| *c == ' ').count()
+}
+
+fn eh_branca_ou_comentario(linha: &str) -> bool {
+    let t = linha.trim_start();
+    t.is_empty() || t.starts_with('#')
+}
+
+fn chave_topo(linha: &str) -> Option<String> {
+    if indent_de(linha) != 0 {
+        return None;
+    }
+    let t = linha.trim_start();
+    if t.starts_with('#') || t.starts_with('-') {
+        return None;
+    }
+    let (chave, _) = t.split_once(':')?;
+    let chave = chave.trim();
+    if chave.is_empty() || chave.chars().any(|c| c.is_whitespace()) {
+        None
+    } else {
+        Some(chave.to_string())
+    }
+}
+
+/// `(início, fim-exclusivo)` da seção top-level nas linhas.
+fn faixa_secao(lines: &[String], secao: &str) -> Option<(usize, usize)> {
+    let inicio = lines.iter().position(|l| chave_topo(l).as_deref() == Some(secao))?;
+    let fim = (inicio + 1..lines.len())
+        .find(|&i| chave_topo(&lines[i]).is_some())
+        .unwrap_or(lines.len());
+    Some((inicio, fim))
+}
+
+fn indent_filho(lines: &[String], faixa: (usize, usize)) -> usize {
+    (faixa.0 + 1..faixa.1)
+        .filter(|&i| !eh_branca_ou_comentario(&lines[i]))
+        .map(|i| indent_de(&lines[i]))
+        .filter(|&n| n > 0)
+        .min()
+        .unwrap_or(2)
+}
+
+fn achar_chave(lines: &[String], faixa: (usize, usize), chave: &str) -> Option<usize> {
+    let filho = indent_filho(lines, faixa);
+    (faixa.0 + 1..faixa.1).find(|&i| {
+        let l = &lines[i];
+        if indent_de(l) != filho {
+            return false;
+        }
+        match l.trim_start().split_once(':') {
+            Some((k, _)) => k.trim() == chave,
+            None => false,
+        }
+    })
+}
+
+/// Comentário inline (a partir do `#` fora de aspas, precedido de espaço/início).
+fn comentario_de(valor: &str) -> &str {
+    let bytes = valor.as_bytes();
+    let (mut em_simples, mut em_duplas) = (false, false);
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if em_duplas => i += 1,
+            b'\'' if !em_duplas => em_simples = !em_simples,
+            b'"' if !em_simples => em_duplas = !em_duplas,
+            b'#' if !em_simples && !em_duplas && (i == 0 || bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') => {
+                return &valor[i..];
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    ""
+}
+
+fn sufixo_comentario(valor: &str) -> String {
+    let c = comentario_de(valor).trim_end();
+    if c.is_empty() {
+        String::new()
+    } else {
+        format!("  {c}")
+    }
+}
+
+fn yaml_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn escalar_yaml(s: &str) -> String {
+    let especial_ini = "-?:,[]{}#&*!|>'\"%@`";
+    let ok = !s.is_empty()
+        && s == s.trim()
+        && !s.starts_with(|c: char| especial_ini.contains(c))
+        && !s.contains(": ")
+        && !s.ends_with(':')
+        && !s.contains(" #")
+        && s.chars().all(|c| !matches!(c, '[' | ']' | '{' | '}' | ',' | '\n' | '\r' | '\t'));
+    if ok {
+        s.to_string()
+    } else {
+        yaml_quote(s)
+    }
+}
+
+fn fim_do_bloco(lines: &[String], fim_secao: usize, idx_chave: usize, indent_chave: usize) -> usize {
+    // Primeiro índice (a partir da chave) de linha não-branca/comentário com
+    // indent <= indent_chave — ou o fim da seção. Linhas brancas finais do
+    // bloco ficam fora (preservadas como separador).
+    let mut ultimo_util = idx_chave + 1;
+    let mut i = idx_chave + 1;
+    while i < fim_secao {
+        let l = &lines[i];
+        if eh_branca_ou_comentario(l) {
+            i += 1;
+            continue;
+        }
+        if indent_de(l) <= indent_chave {
+            break;
+        }
+        ultimo_util = i + 1;
+        i += 1;
+    }
+    ultimo_util
+}
+
+fn substituir_escalar(lines: &mut Vec<String>, secao: &str, chave: &str, valor: &str) {
+    match faixa_secao(lines, secao) {
+        Some(faixa) => match achar_chave(lines, faixa, chave) {
+            Some(idx) => {
+                let antiga = lines[idx].clone();
+                let indent = " ".repeat(indent_de(&antiga));
+                let resto = antiga.split_once(':').map(|(_, v)| v).unwrap_or("");
+                lines[idx] = format!("{indent}{chave}: {valor}{}", sufixo_comentario(resto));
+            }
+            None => {
+                let mut pos = faixa.1;
+                while pos > faixa.0 + 1 && lines[pos - 1].trim().is_empty() {
+                    pos -= 1;
+                }
+                let indent = " ".repeat(indent_filho(lines, faixa));
+                lines.insert(pos, format!("{indent}{chave}: {valor}"));
+            }
+        },
+        None => {
+            if !lines.is_empty() && !lines.last().is_some_and(|l| l.is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push(format!("{secao}:"));
+            lines.push(format!("  {chave}: {valor}"));
+        }
+    }
+}
+
+fn substituir_searches(lines: &mut Vec<String>, novos: &[String]) {
+    match faixa_secao(lines, "discover") {
+        None => {
+            if !lines.is_empty() && !lines.last().is_some_and(|l| l.is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push("discover:".to_string());
+            lines.push("  searches:".to_string());
+            for t in novos {
+                lines.push(format!("    - term: {}", escalar_yaml(t)));
+            }
+        }
+        Some(faixa) => match achar_chave(lines, faixa, "searches") {
+            None => {
+                let mut pos = faixa.1;
+                while pos > faixa.0 + 1 && lines[pos - 1].trim().is_empty() {
+                    pos -= 1;
+                }
+                let filho = indent_filho(lines, faixa);
+                let mut bloco = vec![format!("{}searches:", " ".repeat(filho))];
+                for t in novos {
+                    bloco.push(format!("{}- term: {}", " ".repeat(filho + 2), escalar_yaml(t)));
+                }
+                lines.splice(pos..pos, bloco);
+            }
+            Some(idx) => {
+                let filho = indent_de(&lines[idx]);
+                let fim_bloco = fim_do_bloco(lines, faixa.1, idx, filho);
+                // Itens `- ...` do bloco atual.
+                let itens: Vec<usize> = (idx + 1..fim_bloco)
+                    .filter(|&i| {
+                        let t = lines[i].trim_start();
+                        t == "-" || t.starts_with("- ")
+                    })
+                    .collect();
+                let tem_term_em_todos = !itens.is_empty()
+                    && itens.iter().all(|&i| {
+                        let t = lines[i].trim_start().trim_start_matches('-').trim_start();
+                        matches!(t.split_once(':'), Some((k, _)) if k.trim() == "term")
+                    });
+                if itens.len() == novos.len() && tem_term_em_todos {
+                    // Mesma contagem: troca só o valor do `term`, preservando
+                    // comentário inline e chaves extras do item.
+                    for (pos, &i) in itens.iter().enumerate() {
+                        let antiga = lines[i].clone();
+                        let indent = " ".repeat(indent_de(&antiga));
+                        let resto_item = antiga.trim_start().trim_start_matches('-').trim_start();
+                        let resto_valor = resto_item.split_once(':').map(|(_, v)| v).unwrap_or("");
+                        lines[i] = format!(
+                            "{indent}- term: {}{}",
+                            escalar_yaml(&novos[pos]),
+                            sufixo_comentario(resto_valor)
+                        );
+                    }
+                } else {
+                    // Contagem mudou (ou item sem term na linha): reconstrói o
+                    // bloco. Chaves extras POR ITEM somem neste ramo — o resto
+                    // do arquivo (seções/chaves/comentários) fica intacto.
+                    let novos_itens: Vec<String> = novos
+                        .iter()
+                        .map(|t| format!("{}- term: {}", " ".repeat(filho + 2), escalar_yaml(t)))
+                        .collect();
+                    lines.splice(idx + 1..fim_bloco, novos_itens);
+                }
+            }
+        },
+    }
+}
+
+fn substituir_status_in(lines: &mut Vec<String>, novos: &[String]) {
+    let fluxo = format!(
+        "[{}]",
+        novos.iter().map(|s| escalar_yaml(s)).collect::<Vec<_>>().join(", ")
+    );
+    match faixa_secao(lines, "filters") {
+        None => {
+            if !lines.is_empty() && !lines.last().is_some_and(|l| l.is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push("filters:".to_string());
+            lines.push(format!("  status_in: {fluxo}"));
+        }
+        Some(faixa) => match achar_chave(lines, faixa, "status_in") {
+            None => {
+                let mut pos = faixa.1;
+                while pos > faixa.0 + 1 && lines[pos - 1].trim().is_empty() {
+                    pos -= 1;
+                }
+                let indent = " ".repeat(indent_filho(lines, faixa));
+                lines.insert(pos, format!("{indent}status_in: {fluxo}"));
+            }
+            Some(idx) => {
+                let antiga = lines[idx].clone();
+                let resto = antiga.split_once(':').map(|(_, v)| v).unwrap_or("");
+                let valor_nucleo = resto.trim_end();
+                let valor_nucleo =match comentario_de(resto) {
+                    "" => valor_nucleo,
+                    c => valor_nucleo[..valor_nucleo.len() - c.len()].trim_end(),
+                };
+                if !valor_nucleo.trim().is_empty() {
+                    // Valor em fluxo na própria linha (`status_in: [active]`).
+                    let indent = " ".repeat(indent_de(&antiga));
+                    lines[idx] = format!("{indent}status_in: {fluxo}{}", sufixo_comentario(resto));
+                } else {
+                    // Lista em bloco: troca a linha pela forma em fluxo e
+                    // remove os itens abaixo.
+                    let filho = indent_de(&antiga);
+                    let fim_bloco = fim_do_bloco(lines, faixa.1, idx, filho);
+                    let indent = " ".repeat(filho);
+                    lines[idx] = format!("{indent}status_in: {fluxo}{}", sufixo_comentario(resto));
+                    lines.drain(idx + 1..fim_bloco);
+                }
+            }
+        },
+    }
+}
+
+fn fmt_horas(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() <= 9_007_199_254_740_992.0 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
+fn escrever_atomico(caminho: &Path, texto: &str) -> Result<(), String> {
+    let pai = caminho.parent().unwrap_or_else(|| Path::new("."));
+    let nome = caminho
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "scraper.yaml".to_string());
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = pai.join(format!(".{nome}.tmp-{}-{nanos}", std::process::id()));
+    let gravar = (|| -> Result<(), String> {
+        let mut arq = std::fs::File::create(&tmp)
+            .map_err(|e| format!("falha_io: não consegui criar o temporário da config ({e})"))?;
+        arq.write_all(texto.as_bytes())
+            .map_err(|e| format!("falha_io: não consegui escrever a config ({e})"))?;
+        arq.sync_all()
+            .map_err(|e| format!("falha_io: não consegui sincronizar a config ({e})"))?;
+        Ok(())
+    })();
+    if let Err(e) = gravar {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    match std::fs::rename(&tmp, caminho) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            // Windows pode recusar rename sobre destino existente em algumas
+            // situações: remove o destino e tenta de novo (mesmo diretório).
+            let _ = std::fs::remove_file(caminho);
+            match std::fs::rename(&tmp, caminho) {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    Err(format!("falha_io: não consegui gravar {} ({e})", caminho.display()))
+                }
+            }
+        }
+    }
+}
+
+/// Salva os campos expostos em `caminho` (fixture em tmp nos testes; comando
+/// real aponta p/ `settings/scraper.yaml`). Valida ANTES de tocar no disco;
+/// erro = arquivo byte-idêntico.
+fn salvar_config_em(caminho: &Path, cfg_in: &ConfigScraperEdit) -> Result<ConfigScraperEdit, String> {
+    let esperado = validar_e_normalizar_config(cfg_in.clone())?;
+    let original = if caminho.is_file() {
+        ler_texto(caminho, "scraper_config_ilegivel")?
+    } else {
+        String::new()
+    };
+    if !original.is_empty() {
+        // YAML sintaticamente inválido/raiz estranha: recusa sem tocar.
+        let doc = yaml_valor(&original).map_err(|e| format!("scraper_config_ilegivel: {e}"))?;
+        if !matches!(doc, Value::Object(_)) && !matches!(doc, Value::Null) {
+            return Err("scraper_config_ilegivel: raiz deve ser um mapa".to_string());
+        }
+    }
+    let eol = if original.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = original.lines().map(|l| l.to_string()).collect();
+
+    substituir_searches(&mut lines, &esperado.searches);
+    substituir_escalar(&mut lines, "discover", "max_new_folders_per_run", &esperado.max_new_folders_per_run.to_string());
+    substituir_escalar(&mut lines, "discover", "max_detail_fetches_per_run", &esperado.max_detail_fetches_per_run.to_string());
+    substituir_escalar(&mut lines, "discover", "max_refresh_fetches_per_run", &esperado.max_refresh_fetches_per_run.to_string());
+    substituir_escalar(&mut lines, "filters", "cpm_max_min_cents", &esperado.cpm_max_min_cents.to_string());
+    substituir_escalar(&mut lines, "filters", "budget_remaining_min_cents", &esperado.budget_remaining_min_cents.to_string());
+    substituir_escalar(&mut lines, "filters", "budget_progress_max_bps", &esperado.budget_progress_max_bps.to_string());
+    substituir_status_in(&mut lines, &esperado.status_in);
+    substituir_escalar(&mut lines, "tick", "stale_after_hours", &fmt_horas(esperado.stale_after_hours));
+    substituir_escalar(&mut lines, "browser", "port", &esperado.browser_port.to_string());
+    substituir_escalar(&mut lines, "browser", "user_data_dir", &yaml_quote(&esperado.browser_user_data_dir));
+    substituir_escalar(&mut lines, "browser", "edge_exe", &yaml_quote(&esperado.browser_edge_exe));
+    substituir_escalar(&mut lines, "browser", "launch", if esperado.browser_launch { "true" } else { "false" });
+    substituir_escalar(&mut lines, "browser", "startup_timeout_ms", &esperado.browser_startup_timeout_ms.to_string());
+
+    let mut novo_texto = lines.join(eol);
+    novo_texto.push_str(eol);
+
+    // Conferência semântica pós-edição textual ANTES de gravar: o parse
+    // estrito do resultado tem de bater exatamente com o esperado.
+    let conferido = config_editavel_de(&novo_texto)
+        .map_err(|e| format!("config_escrita_invalida: o YAML editado não relê como esperado ({e}); arquivo intocado"))?;
+    if conferido != esperado {
+        return Err("config_escrita_invalida: valores relidos divergem do pedido; arquivo intocado".to_string());
+    }
+    escrever_atomico(caminho, &novo_texto)?;
+    Ok(esperado)
+}
+
+#[tauri::command]
+fn salvar_config_scraper(config: ConfigScraperEdit) -> Result<ConfigScraperEdit, String> {
+    salvar_config_em(&caminho_scraper_yaml(), &config)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1453,7 +2176,9 @@ pub fn run() {
             rejeitar_campanha,
             ler_brief,
             abrir_pasta_campanha,
-            abrir_pasta_prateleira
+            abrir_pasta_prateleira,
+            ler_config_scraper,
+            salvar_config_scraper
         ])
         .run(tauri::generate_context!())
         .expect("erro ao rodar o app Clippia Studio");
@@ -1967,5 +2692,201 @@ mod testes {
         .unwrap();
         assert_eq!(chamadas.borrow().as_slice(), [pasta.as_path(), shelf.as_path()]);
         let _ = std::fs::remove_dir_all(&shelf);
+    }
+
+    // --- Settings: fixture YAML completa (comentários + chaves não expostas) ---
+
+    const FIXTURE_SCRAPER: &str = r##"# Comentário do topo que deve sobreviver
+schema: clippia/scraper-config/1
+chave_desconhecida_raiz: manter-raiz
+
+discover:
+  searches:
+    - term: podcast            # termo principal comentado
+    - term: gaming
+  max_new_folders_per_run: 10
+  max_detail_fetches_per_run: 20    # comentário do teto detalhe
+  max_refresh_fetches_per_run: 30
+
+filters:                            # seção RF20 comentada
+  cpm_max_min_cents: 100
+  budget_total_min_cents: 500000    # NÃO exposto: deve ficar intacto
+  budget_total_max_cents: 10000000
+  budget_remaining_min_cents: 50000
+  budget_progress_max_bps: 9000
+  status_in: [active]               # status em fluxo comentado
+  zzz_desconhecido: 42
+
+tick:
+  stale_after_hours: 3
+  lock_max_age_hours: 2             # NÃO exposto: deve ficar intacto
+
+browser:                            # seção browser comentada
+  port: 9222                        # porta comentada
+  user_data_dir: ""
+  edge_exe: ""
+  launch: true
+  profile_dir: "data/browser-profile"  # NÃO exposto
+  channel: "msedge"                    # NÃO exposto
+  headless: true                         # NÃO exposto
+"##;
+
+    fn edit_valido_base() -> ConfigScraperEdit {
+        ConfigScraperEdit {
+            searches: vec!["podcast".to_string(), "business".to_string()],
+            max_new_folders_per_run: 12,
+            max_detail_fetches_per_run: 25,
+            max_refresh_fetches_per_run: 40,
+            cpm_max_min_cents: 250,
+            budget_remaining_min_cents: 60_000,
+            budget_progress_max_bps: 5_000,
+            status_in: vec!["active".to_string(), "paused".to_string()],
+            stale_after_hours: 7.5,
+            browser_port: 9333,
+            browser_user_data_dir: "C:\\perfil\\pareado".to_string(),
+            browser_edge_exe: String::new(),
+            browser_launch: false,
+            browser_startup_timeout_ms: 20_000,
+        }
+    }
+
+    #[test]
+    fn settings_salvar_preserva_comentario_e_chaves_desconhecidas() {
+        let dir = tmp_shelf("settings-salvar");
+        let caminho = dir.join("scraper.yaml");
+        std::fs::write(&caminho, FIXTURE_SCRAPER).unwrap();
+        let salvo = salvar_config_em(&caminho, &edit_valido_base()).unwrap();
+        assert_eq!(salvo.browser_port, 9333);
+        let texto = std::fs::read_to_string(&caminho).unwrap();
+        // Comentários preservados (inclusive os das linhas editadas).
+        for trecho in [
+            "# Comentário do topo que deve sobreviver",
+            "# termo principal comentado",
+            "# comentário do teto detalhe",
+            "# seção RF20 comentada",
+            "# status em fluxo comentado",
+            "# porta comentada",
+            "# seção browser comentada",
+        ] {
+            assert!(texto.contains(trecho), "perdeu {trecho}:\n{texto}");
+        }
+        // Chave desconhecida + não expostos intactos.
+        assert!(texto.contains("chave_desconhecida_raiz: manter-raiz"), "{texto}");
+        assert!(texto.contains("zzz_desconhecido: 42"), "{texto}");
+        assert!(texto.contains("budget_total_min_cents: 500000"), "{texto}");
+        assert!(texto.contains("budget_total_max_cents: 10000000"), "{texto}");
+        assert!(texto.contains("lock_max_age_hours: 2"), "{texto}");
+        assert!(texto.contains("profile_dir: \"data/browser-profile\""), "{texto}");
+        assert!(texto.contains("channel: \"msedge\""), "{texto}");
+        assert!(texto.contains("headless: true"), "{texto}");
+        // Semântica dos expostos relida do arquivo gravado.
+        let relido = ler_config_de(&caminho).unwrap();
+        assert_eq!(relido, edit_valido_base());
+        // Sem resíduo de tmp no diretório.
+        let restos: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".tmp"))
+            .collect();
+        assert!(restos.is_empty(), "tmp residual: {restos:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_valores_invalidos_erro_nomeado_arquivo_intocado() {
+        let dir = tmp_shelf("settings-invalidos");
+        let caminho = dir.join("scraper.yaml");
+        std::fs::write(&caminho, FIXTURE_SCRAPER).unwrap();
+        let antes = std::fs::read(&caminho).unwrap();
+        let casos: Vec<(ConfigScraperEdit, &str)> = {
+            let mut base = edit_valido_base();
+            let mut v = Vec::new();
+            let mut c = base.clone();
+            c.browser_port = 0;
+            v.push((c, "browser.port"));
+            c = base.clone();
+            c.browser_port = 70_000;
+            v.push((c, "browser.port"));
+            c = base.clone();
+            c.budget_progress_max_bps = 10_001;
+            v.push((c, "filters.budget_progress_max_bps"));
+            c = base.clone();
+            c.cpm_max_min_cents = -1;
+            v.push((c, "filters.cpm_max_min_cents"));
+            c = base.clone();
+            c.searches = vec!["podcast".to_string(), "  ".to_string()];
+            v.push((c, "discover.searches"));
+            c = base.clone();
+            c.searches = vec![];
+            v.push((c, "discover.searches"));
+            c = base.clone();
+            c.status_in = vec![];
+            v.push((c, "filters.status_in"));
+            c = base.clone();
+            c.stale_after_hours = 0.0;
+            v.push((c, "tick.stale_after_hours"));
+            c = base.clone();
+            c.browser_startup_timeout_ms = 120_001;
+            v.push((c, "browser.startup_timeout_ms"));
+            c = base.clone();
+            c.max_new_folders_per_run = -5;
+            v.push((c, "discover.max_new_folders_per_run"));
+            base.searches = vec!["ok".to_string()];
+            v
+        };
+        for (edit, campo) in casos {
+            let e = salvar_config_em(&caminho, &edit).unwrap_err();
+            assert!(e.contains("config_valor_invalido"), "{campo}: {e}");
+            assert!(e.contains(campo), "{campo}: {e}");
+            assert_eq!(std::fs::read(&caminho).unwrap(), antes, "arquivo tocado no caso {campo}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_lista_termos_e_status_substituida_nos_dois_estilos() {
+        let dir = tmp_shelf("settings-listas");
+        let caminho = dir.join("scraper.yaml");
+        // status_in em bloco + searches com contagem diferente (rebuild).
+        let fixture_bloco = FIXTURE_SCRAPER.replace(
+            "status_in: [active]               # status em fluxo comentado",
+            "status_in:\n    - active\n    - paused\n    - closed",
+        );
+        std::fs::write(&caminho, &fixture_bloco).unwrap();
+        let mut edit = edit_valido_base();
+        edit.searches = vec!["um".to_string(), "dois".to_string(), "três".to_string()];
+        edit.status_in = vec!["active".to_string()];
+        salvar_config_em(&caminho, &edit).unwrap();
+        let relido = ler_config_de(&caminho).unwrap();
+        assert_eq!(relido.searches, edit.searches);
+        assert_eq!(relido.status_in, edit.status_in);
+        // E o caminho inverso: fluxo -> bloco novo via segundo save.
+        let mut edit2 = edit.clone();
+        edit2.status_in = vec!["active".to_string(), "paused".to_string()];
+        edit2.searches = vec!["só".to_string()];
+        salvar_config_em(&caminho, &edit2).unwrap();
+        let relido2 = ler_config_de(&caminho).unwrap();
+        assert_eq!(relido2, edit2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_ler_defaults_e_tipo_errado_nomeado() {
+        // Arquivo ausente = defaults do loader (sem erro).
+        let dir = tmp_shelf("settings-ler");
+        let relido = ler_config_de(&dir.join("nao-existe.yaml")).unwrap();
+        assert_eq!(relido, config_edit_padrao());
+        // Campo presente com tipo/faixa inválida = erro nomeado (nunca default mudo).
+        let e = config_editavel_de("browser:\n  port: 70000\n").unwrap_err();
+        assert!(e.contains("browser.port"), "{e}");
+        let e2 = config_editavel_de("discover:\n  searches:\n    - termo-string\n").unwrap_err();
+        assert!(e2.contains("discover.searches"), "{e2}");
+        // Fixture completa relê os expostos atuais antes do save.
+        let atual = config_editavel_de(FIXTURE_SCRAPER).unwrap();
+        assert_eq!(atual.searches, vec!["podcast".to_string(), "gaming".to_string()]);
+        assert_eq!(atual.browser_port, 9222);
+        assert_eq!(atual.browser_startup_timeout_ms, 15_000); // ausente na fixture -> default inserido no save
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
