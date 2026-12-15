@@ -82,6 +82,60 @@ def _cfg_postiz(c) -> dict:
     return cfg.get("postiz") or {}
 
 
+def _campanha_cfg(c) -> dict:
+    """campanha.json inteiro ({} se não houver) — mesma fonte de `_cfg_postiz`/`FilePolicy`."""
+    from core.atomicio import read_json
+    get = getattr(c, "config", None)
+    if not callable(get):
+        return {}
+    p = get("campanha.json")
+    return read_json(p) if p.exists() else {}
+
+def _credito_nome(cfg: dict, policy) -> str:
+    """Nome do crédito genérico da campanha (sem prefixo "Credit:"): campo explícito; senão o cabeçalho do `perfil`
+    (antes do parêntese/travessão), só quando a campanha tem hashtags_base. "" = nenhum crédito."""
+    for k in ("credito_post", "post_credit", "credit", "credito"):
+        v = cfg.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip().removeprefix("Credits:").removeprefix("Credit:").strip()
+    if not getattr(policy, "hashtags_base", ()):
+        return ""
+    perfil = str(cfg.get("perfil") or "").split(" (")[0]
+    perfil = re.split(r"\s[—–-]\s", perfil, maxsplit=1)[0].strip()
+    return perfil if perfil and len(perfil) <= 80 else ""
+
+def _linhas_finais(desc: str, episodio_url: str, credito_nome: str) -> str:
+    """Acrescenta CTA do episódio completo e crédito à descrição do YouTube (antes da linha final de hashtags, se houver)."""
+    adds = []
+    url = (episodio_url or "").strip()
+    if url and url not in desc:
+        adds.append(f"Watch the full episode: {url}")
+    if credito_nome and f"Credit: {credito_nome}" not in desc and f"Credits: {credito_nome}" not in desc:
+        adds.append(f"Credit: {credito_nome}")
+    if not adds:
+        return desc
+    linhas = desc.rstrip("\n").split("\n")
+    ultima = linhas[-1]
+    if ultima.strip() and all(w.startswith("#") for w in ultima.split()):
+        corpo = "\n".join(linhas[:-1]).rstrip("\n")
+        return (corpo + "\n\n" if corpo else "") + "\n".join(adds) + "\n\n" + ultima
+    return desc.rstrip("\n") + "\n\n" + "\n".join(adds)
+
+def _de_post1(d: dict, plats) -> dict:
+    """Textos por plataforma a partir de um dict post/1 (efetivo; título base p/ tiktok/facebook)."""
+    from factories.edit import post as P
+    out = {}
+    for pl in plats:
+        e = P.efetivo(d, pl)
+        if pl == "youtube":
+            out[pl] = {"texto": e["descricao"], "titulo": e["titulo"], "tags": list(e.get("tags") or [])}
+        elif pl == "x":
+            out[pl] = {"texto": e["texto"], "titulo": d["titulo"]}
+        else:
+            out[pl] = {"texto": e["legenda"], "titulo": d["titulo"]}
+    return out
+
+
 def _textos(c, folder: Path, plats, version_dir: Path | None = None) -> tuple[dict, str, list]:
     """-> (texto por plataforma, pergunta fixada, erros). post/1 (`post.json`) usa efetivo+validate; senão o pacote do swarm (`*.post.json`).
     Com `version_dir`, nunca busca texto em outra versão do clipe."""
