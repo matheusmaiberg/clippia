@@ -1,9 +1,9 @@
 # PRD — Receitas e specs em YAML total, em camadas (estilo CapCut)
 
 **Arquivo:** `docs/prds/receitas-yaml-camadas/prd.md`
-**Status:** implementado (2026-12-14) — F0–F3 concluídas em `fix/broll-fit-janela`; ver `plano-implementacao.md` (Apêndice A = tabela de presets) e `gates.md`. Doc canônica atualizada: `docs/planejamento/arquitetura/19-receitas-podcast-e-regras.md`.
+**Status:** implementado (2026-12-14), mergeado na `main` via PR #24 (2026-12-15) — F0–F3 concluídas; ver `plano-implementacao.md` (Apêndice A = tabela de presets) e `gates.md` (evidência registrada no fechamento de 2026-12-15: testes dos gates 47/47 OK isolados em checkout limpo; suíte completa limpa com falhas alheias, detalhadas em `gates.md`). Doc canônica atualizada: `docs/planejamento/arquitetura/19-receitas-podcast-e-regras.md`.
 **Data:** 2026-12-14
-**Documentos irmãos:** `plano-implementacao.md`, `gates.md` (a escrever após a aprovação deste desenho)
+**Documentos irmãos:** `plano-implementacao.md`, `gates.md`
 **Relação com PRDs anteriores:** sucede `render-declarativo-camadas-prd.md` (camadas declarativas + validação; item `layers[z]` foi substituído por slots V10–V80 na `effects-library`, sem implementação do YAML). Contradiz conscientemente a elicitação de 2026-12-13 que rejeitou YAML total para o artefato congelado — a decisão do usuário em 2026-12-14 foi YAML total com loader estrito (ver §6).
 
 Legenda: **[V]** verificado no repositório (medição, arquivo:linha ou comando) · **[H]** hipótese a confirmar na implementação.
