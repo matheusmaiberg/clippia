@@ -143,6 +143,7 @@ class Submit(unittest.TestCase):
         (root / ".clippia" / "postiz").mkdir(parents=True)
         (root / ".clippia" / "postiz" / "C005.json").write_text(json.dumps(REG), encoding="utf-8")
         self.reg_p = root / ".clippia" / "postiz" / "C005.json"
+        self.root = root
         self.c = Campaign(root)
         self._run, self._sleep = PS.RUN, PS.SLEEP
         self.def_run()
@@ -186,6 +187,60 @@ class Submit(unittest.TestCase):
         dados = cm.exception.dados
         self.assertEqual(dados["modo_submissao"], "dry-run")
         self.assertEqual({s["plataforma"] for s in dados["submissoes"]}, {"youtube", "instagram", "facebook"})
+
+    YAML_ID = "0c325871-d6b5-48e5-a19b-1f8f75a4839c"
+    JSON_ID = "11111111-2222-4333-8444-555555555555"
+    FLAG_ID = "22222222-3333-4444-8555-666666666666"
+
+    def _yaml(self, texto):
+        p = self.root / "documentos" / "campanha.yaml"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(texto, encoding="utf-8")
+        return p
+
+    def _camp_json(self, cfg):
+        p = self.root / ".clippia" / "campanha.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(cfg), encoding="utf-8")
+        return p
+
+    def test_dry_run_resolve_id_pelo_yaml_url_sem_flag(self):
+        self._yaml(f"url: https://contentrewards.com/c/campaigns/{self.YAML_ID}\n")
+        with contextlib.redirect_stdout(io.StringIO()) as o, self.assertRaises(SystemExit) as cm:
+            PS.cmd_contentrewards(self.args(dry_run=True, campaign_id=""), self.c)   # tiktok pendente -> exit 1
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(cm.exception.dados["campaign_id"], self.YAML_ID)
+        self.assertIn(f'"campaignId": "{self.YAML_ID}"', o.getvalue())
+
+    def test_precedencia_flag_yaml_campanha_json(self):
+        self._camp_json({"contentrewards": {"campaign_id": self.JSON_ID}})
+        # YAML com external_id (direto) + url divergente: direto vence, e YAML vence o JSON.
+        self._yaml(f"external_id: {self.YAML_ID}\n"
+                   f"url: https://contentrewards.com/c/campaigns/{self.JSON_ID}\n")
+        self.assertEqual(PS._cr_campaign_id(self.args(campaign_id=""), self.c), self.YAML_ID)
+        # Sem external_id: vale o UUID da url do YAML.
+        self._yaml(f"url: https://contentrewards.com/c/campaigns/{self.YAML_ID}\n")
+        self.assertEqual(PS._cr_campaign_id(self.args(campaign_id=""), self.c), self.YAML_ID)
+        # Flag explícita vence YAML e JSON.
+        self.assertEqual(PS._cr_campaign_id(self.args(campaign_id=self.FLAG_ID), self.c), self.FLAG_ID)
+        # Sem YAML: fallback campanha.json.
+        (self.root / "documentos" / "campanha.yaml").unlink()
+        self.assertEqual(PS._cr_campaign_id(self.args(campaign_id=""), self.c), self.JSON_ID)
+
+    def test_yaml_ilegivel_ou_sem_url_cai_para_campanha_json(self):
+        self._camp_json({"contentrewards": {"campaign_id": self.JSON_ID}})
+        self._yaml("url: [não fecha\n")
+        self.assertEqual(PS._cr_campaign_id(self.args(campaign_id=""), self.c), self.JSON_ID)
+        self._yaml("title: sem url e sem external_id\n")
+        self.assertEqual(PS._cr_campaign_id(self.args(campaign_id=""), self.c), self.JSON_ID)
+
+    def test_sem_nada_erro_nomeado_cita_yaml_e_campanha_json(self):
+        with self.assertRaises(SystemExit) as cm:
+            PS._cr_campaign_id(self.args(campaign_id=""), self.c)
+        msg = str(cm.exception)
+        self.assertIn("--campaign-id <uuid>", msg)
+        self.assertIn("documentos/campanha.yaml", msg)
+        self.assertIn("campanha.json", msg)
 
     def test_submit_ok_imprime_comprovante_e_grava_ledger(self):
         chamadas = []
