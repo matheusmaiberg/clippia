@@ -121,6 +121,11 @@ class CampaignCliPreservaOffsetCorrecao(unittest.TestCase):
         self.assertEqual(self._dtpost("2026-12-15T12:00:00+05:00"), "2026-12-15T12:00:00+05:00")
 
     def test_naive_recebe_tz(self):
+        import zoneinfo
+        try:
+            zoneinfo.ZoneInfo("America/Sao_Paulo")
+        except Exception:
+            self.skipTest("tzdata/ZoneInfo indisponível neste ambiente")
         self.assertEqual(self._dtpost(NAIVE), "2026-12-15T12:00:00-03:00")
 
     def test_z_preservado(self):

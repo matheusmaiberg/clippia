@@ -171,14 +171,16 @@ def _datetime_post(raw: str, tz_name: str) -> str:
     CORRECÇÃO: offset já presente na entrada é PRESERVADO; o tz do --tz só
     entra quando a entrada é naive (o antigo `.replace(tzinfo=tz)` sobrescrevia).
     """
-    import zoneinfo
-
     from core.timeparse import parse_iso
 
-    dt = parse_iso(raw, naive=zoneinfo.ZoneInfo(tz_name))
-    if dt is None:
+    dt = parse_iso(raw, naive="reject")  # ciente: preserva o offset, sem carregar o tz
+    if dt is not None:
+        return dt.isoformat()
+    if parse_iso(raw, naive="utc") is None:
         raise ValueError(f"datetime inválido: {raw!r}")
-    return dt.isoformat()
+    import zoneinfo
+
+    return parse_iso(raw, naive=zoneinfo.ZoneInfo(tz_name)).isoformat()
 
 
 def cmd_add(a) -> None:
