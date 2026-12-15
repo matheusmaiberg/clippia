@@ -99,11 +99,11 @@ Formato simples por rodada: data, fase, feito, testes, gates, pendências.
 
 ```powershell
 cd desktop
-npm install
-npm run tauri dev      # ou: cargo tauri dev / npx tauri dev
+pnpm install
+pnpm run tauri dev      # ou: cargo tauri dev
 # na janela: ler as fixtures na abertura (sem spawn) e clicar
 # "Run tick dry-run" -> conferir saída/contadores + elapsed_ms
-npm run tauri build    # build do binário, se quiser o .exe
+pnpm run tauri build    # build do binário, se quiser o .exe
 ```
 
 ### Pendências
@@ -1593,3 +1593,34 @@ com `ep1.{json,srt,txt}` + subpasta `audio/` (fora do topo, como pedido).
 - Sem commit (orquestrador empacota); zero escrita/apagamento/renomeação
   em pasta de campanha (só leitura + Explorer); sem tick/decide/Edge;
   `settings/scraper.yaml` real intocado. `graphify update .` ao fim.
+
+### Migração npm → pnpm (desktop completa + pino no website) — 2026-12-15
+
+- **Pino:** `"packageManager": "pnpm@10.28.2"` em `desktop/package.json` e
+  `website/package.json` (casa com o binário global já instalado nesta
+  máquina; `corepack enable` NÃO rodado — escreveria shims em
+  `C:\Program Files\`; em outras máquinas o corepack resolve pelo pino).
+- **`desktop/`:** `node_modules` (layout npm, ~78 MB) e o
+  `package-lock.json` ignorado removidos do disco ANTES do install (só
+  dentro de `desktop/`); `pnpm-workspace.yaml` novo espelhando o formato
+  do `website/` (`allowBuilds: { esbuild: true }` — postinstall do
+  esbuild 0.21.5 transitivo do vite rodou no install);
+  `pnpm install` gerou `pnpm-lock.yaml` versionável (lockfileVersion
+  9.0, 39.925 B / 965 linhas; react 18.3.1, vite 5.4.21,
+  `@tauri-apps/cli` 2.13.1, typescript 5.9.3).
+- **`tauri.conf.json`:** `beforeDevCommand`/`beforeBuildCommand` →
+  `pnpm run dev`/`pnpm run build` (só essas 2 linhas; zero `.rs` tocado
+  nesta migração).
+- **Validação:** `pnpm run build` OK (`tsc && vite build`; js 187,41 kB
+  gzip 57,69 kB — idêntico ao npm); release SOMENTE via
+  `pnpm exec tauri build --no-bundle` → **EXIT=0** (o
+  `beforeBuildCommand` via pnpm embutiu o frontend;
+  `target/release/clippia-studio.exe` 9.524.736 B, mtime 2026-12-15
+  16:23:30). Nesta sessão foi preciso prependir
+  `%USERPROFILE%\.cargo\bin` ao PATH (cargo fora do PATH default — sem
+  isso o tauri-cli falha com "program not found" antes de compilar).
+- **Pendências:** conferir o build command do painel do Cloudflare do
+  `website/` (config fora do repo; lá só entrou o pino, sem reinstalar);
+  `corepack enable` em outras máquinas p/ padronizar; limpeza do cache
+  npm global (`%LOCALAPPDATA%\npm-cache`, ~11,1 GB) é decisão separada
+  do usuário — NÃO tocada (a entrada `_npx` sustenta o MCP atual).
