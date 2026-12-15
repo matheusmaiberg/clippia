@@ -164,6 +164,10 @@ depois de `marca`, fora da pilha visual — declaram presença e espelham os blo
 (PRD §3/§7.1: áudio segue a ordem fixa atual). Ordem total validada:
 `layout < broll < grade < overlays < texto < marca < audio < encode`.
 
+## Nota de fechamento (2026-12-15) — trocar camadas hoje
+
+Mergeado na `main` via PR #24; gates com evidência em `gates.md` (suíte limpa 1847 testes OK). Sobre a troca de camadas: o array `layers:` é declaração validada contra os blocos (`recipe.py:88` `derive_layers`, `:121` `validate_layers`) e o `graph.py` não o lê — reordenar o array é ERRO nomeado, sem efeito no render. Trocar camada = alternar o bloco espelhado no YAML mantendo os `params` derivados. Fazer a ordem do array mandar no grafo seria a F3 do PRD `render-declarativo-camadas-prd.md` (funções por camada) — trabalho novo, fora deste fechamento.
+
 ## Fora de escopo desta implementação
 
 Editor visual; migrar clipes entregues; reordenar áudio; mudar `graph.py`/slots V10–V80;
