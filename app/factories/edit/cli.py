@@ -14,7 +14,7 @@ from core.cliargs import add_campaign_args
 from core.paths import PROJECT_ROOT, Campaign
 from core.settings import load as settings
 from core.units_index import units_for
-from core.cliplayout import parse_clip_ref, parse_clip_number, clip_dir, layout_of, scan_clips, iter_clip_folders
+from core.cliplayout import parse_clip_ref, parse_clip_number, clip_dir, layout_of, scan_clips, iter_clip_folders, safe_title
 from factories import stages  # noqa: F401  (registra o estágio units, usado por units_for)
 from factories.edit import migrate as MG
 from . import review as RV
@@ -50,6 +50,18 @@ def _validar_version(valor: str) -> str:
     return v
 
 
+def _ref_pasta_build(c: Campaign, cid: str, nome: str = "") -> str:
+    """Referência de pasta do build: `--id C004 --name "Focus on my eyes"` ->
+    `004 Focus on my eyes` (antes saía `004` pelada: o `--name` ia só p/ o spec).
+
+    Com pasta já existente do número (layout novo OU legada `C004`), a
+    resolução por número devolve a existente intacta — título só nomeia pasta
+    NOVA, nunca renomeia nem quebra `clip-rename`/layout legado."""
+    numero = parse_clip_ref(c.root, str(cid)).number
+    titulo = safe_title(nome or "")
+    return f"{numero:03d} {titulo}" if titulo else str(cid)
+
+
 def _validar_run(valor: str) -> str:
     """run é um nome de pasta dentro de runs/, não um caminho livre."""
     v = str(valor or "").strip()
@@ -67,15 +79,31 @@ def cmd_clip(a) -> None:
     if a.run:
         _validar_run(a.run)
     _validar_version(getattr(a, "version", ""))
+    if getattr(a, "render", False) and (getattr(a, "preflight_only", False) or getattr(a, "spec_only", False)):
+        raise SystemExit("--render conflita com --preflight-only/--spec-only: "
+                         "`clip` sem essas flags já encadeia build -> pré-voo -> render")
     spec, recipe, words, warns = montar_spec(c, a)
     cid = spec["id"]
-    out_dir = clip_dir(c, cid)
-    # Spec SEMPRE persistido antes do pré-voo (_fontes/<v>/clip.json, -a/-b sem sobrescrever
-    # entregue) — inclusive com --preflight-only, que continua sem renderizar.
-    from .helpers import _persistir_spec, validar_spec_estrito
-    validar_spec_estrito(spec)
-    spec_p = _persistir_spec(c, spec, out_dir, getattr(a, "version", ""),
-                             recipe_name=recipe.get("name", ""), recipe_version=recipe.get("version", ""))
+    # Validar ANTES de criar a pasta e rollback se a persistência falhar: tentativa
+    # falida não pode deixar pasta vazia envenenando o id (pasta "002" da rodada
+    # guillaume bloqueava o --id C002 seguinte). Spec persistido (arquivo) nunca é removido.
+    from core.cliplayout import remove_empty_clip_folder
+    ref_pasta = _ref_pasta_build(c, cid, getattr(a, "name", "") or "")
+    candidata = parse_clip_ref(c.root, ref_pasta).folder
+    pre_existed = candidata.exists()
+    try:
+        from .helpers import _persistir_spec, validar_spec_estrito
+        validar_spec_estrito(spec)
+        out_dir = clip_dir(c, ref_pasta)
+        # Spec SEMPRE persistido antes do pré-voo (_fontes/<v>/clip.json, -a/-b sem sobrescrever
+        # entregue) — inclusive com --preflight-only, que continua sem renderizar.
+        spec_p = _persistir_spec(c, spec, out_dir, getattr(a, "version", ""),
+                                 recipe_name=recipe.get("name", ""), recipe_version=recipe.get("version", ""),
+                                 recipe_encode=recipe.get("encode"))
+    except BaseException:
+        if not pre_existed:
+            remove_empty_clip_folder(candidata)
+        raise
     print(f"  spec: {spec_p}")
     bmd = _broll_md(out_dir, getattr(a, "version", ""), spec_p.parent)
     _preflight(c, spec, recipe, words, out_dir, a, broll_md=bmd, spec_dir=spec_p.parent)
@@ -137,6 +165,34 @@ def cmd_render(a) -> None:
         new, rep = seams.snap_segments(seams.Audio(wav), words, [tuple(s) for s in spec["segments"]], units=idx0.units)
         spec["segments_origem"], spec["segments"], spec["snap_report"] = spec["segments"], [list(s) for s in new], rep
         print("  emendas ajustadas ao vale de silêncio:", sum(1 for r in rep if r["acao"] != "-"), "emenda(s) mexida(s);", sum(1 for r in rep if r["ruim_depois"]), "com fala dos dois lados")
+    # Antes do pré-voo (P0, rodada guillaume): template da campanha (só o que
+    # falta — explícito do autor vence) e câmeras automáticas quando a receita
+    # tem tracking e o spec está com cameras vazias. Mudou = spec regravado.
+    _mudou_spec = False
+    from core.policy import FilePolicy as _FP_render
+    _tpl_render = _FP_render().load(c).clip_template
+    if not _tpl_render.vazio():
+        _aplic_render = _tpl_render.aplicar(spec)
+        if _aplic_render:
+            _mudou_spec = True
+            logevt.step("template de clipe da campanha aplicado", clip=cid, campos=_aplic_render)
+    if (rec.get("tracking", {}).get("enabled") and not spec.get("cameras")
+            and not spec.get("no_camera") and spec.get("camera_decision") != "no_camera"):
+        from factories.vision import autocam as _AC_render
+        _janelas_auto, _warns_ac = _AC_render.detectar_janelas(
+            RD.find_source(c, spec), [tuple(s) for s in spec["segments"]], rec,
+            comando_manual=_AC_render.comando_manual_faces(c.name, spec=str(spec_path)))
+        spec["cameras"] = _janelas_auto
+        _mudou_spec = True
+        print(f"  câmeras automáticas: {len(_janelas_auto)} janela(s) detectada(s) -> {spec_path}")
+        for _w in _warns_ac[:5]:
+            print("  aviso:", _w)
+    if _mudou_spec:
+        if spec_path.suffix == ".yaml":
+            from core.yamlstrict import write_canonical as _wc_render
+            _wc_render(spec_path, spec)
+        else:
+            write_json(spec_path, spec, indent=1)
     bmd = _broll_md(out_dir, getattr(a, "version", ""), spec_path.parent)
     _preflight(c, spec, rec, words, out_dir, a, broll_md=bmd, spec_dir=spec_path.parent)
     prova = bool(getattr(a, "contact_sheet", False))
@@ -872,7 +928,7 @@ def register(sub) -> None:
     sp.add_argument("--clip", default="", help="id do clipe, ex.: C08")
     sp.add_argument("--all", action="store_true", help="todos os clipes da campanha")
     sp = sub.add_parser("clip"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip)
-    sp.add_argument("--name", default="", help="nome descritivo (vai no clip.json e no .md; a pasta é C01, C02...)")
+    sp.add_argument("--name", default="", help="nome descritivo (vai no clip.json e nomeia a pasta nova: `004 Focus on my eyes`; pasta existente nunca é renomeada)")
     sp.add_argument("--id", default="", help="id do clipe no formato C## (ex.: C005; aceita 005 ou 5 e normaliza para C005); padrão: próximo livre")
     sp.add_argument("--recipe", default="podcasts/interludio/simples")
     g = sp.add_mutually_exclusive_group(required=True)
@@ -896,6 +952,7 @@ def register(sub) -> None:
     sp.add_argument("--ignore-preflight", action="store_true", help="renderiza mesmo com ERRO no pré-voo (não libera a trava de B-roll)")
     sp.add_argument("--ignore-broll", action="store_true", help="libera só a trava de B-roll (lacuna, teto, gancho, emenda); decisão explícita do usuário")
     sp.add_argument("--strict", action="store_true", help="em --preflight-only, sai com codigo != 0 quando houver ERRO")
+    sp.add_argument("--render", action="store_true", help="explícito: encadeia build -> câmeras automáticas -> pré-voo -> render (é o padrão sem --preflight-only/--spec-only)")
     sp.add_argument("--spec-only", action="store_true", help="monta tudo e valida, sem renderizar")
     sp = sub.add_parser("render"); add_campaign_args(sp); sp.set_defaults(fn=cmd_render)
     sp.add_argument("--spec", required=True); sp.add_argument("--recipe"); sp.set_defaults(campaign=None)

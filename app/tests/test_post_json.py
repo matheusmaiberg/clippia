@@ -396,6 +396,13 @@ class Seed(unittest.TestCase):
         self.assertEqual(p["base"]["texto_sha1"], post.texto_sha1(spec))
         self.assertEqual(p["base"]["versao"], "e")
 
+    def test_clip_yaml_valida(self):
+        # Layout novo: spec é clip.yaml — base.clip_json aceita yaml/yml (bug postsend × schema post/1)
+        base = dict(self.BASE, clip_json="clip.yaml")
+        p = post.seed(spec_c08(), POLICY, words=[], creditos=[], base=base, agora=AGORA, recipe={})
+        self.assertEqual(validar.validate_post(p), [])
+        self.assertEqual(erros(post.validate(p, POLICY)), [])
+
     def test_deterministico(self):
         self.assertEqual(self._seed(), self._seed())
 

@@ -48,10 +48,219 @@ class CaptionTests(unittest.TestCase):
         plain = [re.sub(r"\{[^}]*\}", "", e[2]) for e in ev]
         self.assertTrue(all(len(p) <= self.r["captions"]["max_chars"] for p in plain))
 
+    def _cap_kinetic(self, **kw):
+        cap = {"enabled": True, "case": "asis", "font": "Arial", "max_chars": 30, "words_per_group": 3,
+               "hold_after_s": 0.35, "min_event_s": 0.08, "highlight": False,
+               "kinetic": {"enabled": True, "emphasis_font": "Georgia", "emphasis_color": "E5322D",
+                           "emphasis_rule": "longest", "pop_ms": 120}}
+        cap.update(kw)
+        return cap
+
+    def test_kinetic_revela_palavra_a_palavra_e_mantem_montada(self):
+        ws = words([("make", 0.0, 0.25), ("something", 0.3, 0.55), ("great.", 0.6, 0.85)])
+        ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), self._cap_kinetic())
+        import re
+        plain = [re.sub(r"\{[^}]*\}", "", e[2]).strip() for e in ev]
+        self.assertEqual(plain, ["make", "make something", "make something great"])
+        self.assertTrue(all(b[0] >= a[1] - 1e-9 for a, b in zip(ev, ev[1:])))  # sem sobreposição
+
+    def test_kinetic_enfase_longest_vermelha_italica_e_permanente(self):
+        import re
+        ws = words([("make", 0.0, 0.25), ("something", 0.3, 0.55), ("great.", 0.6, 0.85)])
+        ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), self._cap_kinetic())
+        emph = re.compile(r"\{\\fnGeorgia\\i1\\c&H2D32E5&[^}]*\}something")
+        self.assertIsNone(emph.search(ev[0][2]))         # ainda não revelada
+        self.assertIsNotNone(emph.search(ev[1][2]))      # entra já enfatizada
+        self.assertIsNotNone(emph.search(ev[2][2]))      # permanece enfatizada na frase montada
+        self.assertIn(r"\t(0,120,\fscx60\fscy60)", ev[2][2])  # pop na palavra nova (great)
+
+    def test_kinetic_sem_palavra_longa_sem_enfase(self):
+        ws = words([("a", 0.0, 0.2), ("to", 0.25, 0.4), ("be.", 0.45, 0.65)])
+        ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), self._cap_kinetic())
+        self.assertTrue(all(r"\fn" not in e[2] for e in ev))
+
+    def test_kinetic_regra_last(self):
+        import re
+        ws = words([("make", 0.0, 0.25), ("something", 0.3, 0.55), ("great.", 0.6, 0.85)])
+        cap = self._cap_kinetic()
+        cap["kinetic"] = {**cap["kinetic"], "emphasis_rule": "last"}
+        ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), cap)
+        self.assertIsNotNone(re.search(r"\{\\fnGeorgia\\i1\\c&H2D32E5&[^}]*\}great", ev[-1][2]))
+        self.assertIsNone(re.search(r"\{\\fnGeorgia\\i1\\c&H2D32E5&[^}]*\}something", ev[-1][2]))
+
+    def _anchor(self, fx, **kw):
+        d = {"points": [(0.0, float(fx), 760.0)], "half_px": 190, "gap_px": 36,
+             "side": "auto", "canvas_w": 1080, "margin_l": 40, "margin_r": 64}
+        d.update(kw)
+        return d
+
+    def test_face_anchor_rosto_esquerdo_legenda_a_direita(self):
+        ws = words([("hi", 0.0, 0.2), ("there", 0.25, 0.45)])
+        cap = self._cap_kinetic()
+        cap["kinetic"] = {"enabled": False}
+        ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), cap, face_anchor=self._anchor(300))
+        self.assertTrue(ev)
+        self.assertTrue(all(e[2].startswith(r"{\pos(526,760)\an4}") for e in ev))
+
+    def test_face_anchor_rosto_direito_legenda_a_esquerda(self):
+        ws = words([("hi", 0.0, 0.2), ("there", 0.25, 0.45)])
+        cap = self._cap_kinetic()
+        cap["kinetic"] = {"enabled": False}
+        ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), cap, face_anchor=self._anchor(800))
+        self.assertTrue(all(e[2].startswith(r"{\pos(574,760)\an6}") for e in ev))
+
+    def test_face_anchor_sem_espaco_cai_no_padrao(self):
+        # vertical: largura = maior palavra ("understandably", 14) — não cabe em nenhum lado a partir do centro
+        ws = words([("understandably", 0.0, 0.3), ("happened.", 0.35, 0.6)])
+        cap = self._cap_kinetic()
+        cap["kinetic"] = {"enabled": False}
+        cap["max_chars"] = 40
+        ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), cap, face_anchor=self._anchor(540))
+        self.assertTrue(all(r"\pos(" not in e[2] for e in ev))
+
+    def test_face_anchor_vertical_empilha_palavras(self):
+        import re
+        ws = words([("make", 0.0, 0.25), ("something", 0.3, 0.55), ("great", 0.6, 0.85), ("today", 0.9, 1.1)])
+        cap = self._cap_kinetic()
+        cap["words_per_group"] = 4
+        ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), cap, face_anchor=self._anchor(300))
+        linhas = re.sub(r"\{[^}]*\}", "", ev[-1][2]).split(r"\N")
+        self.assertEqual([l.strip() for l in linhas], ["make", "something", "great", "today"])
+
+    def test_faceplace_converte_desvio_shift_e_ttopo(self):
+        from factories.edit import faceplace
+        doc = {"chaves": [[0.0, 900.0], [1.0, 1000.0], [2.0, 1100.0]], "janela_px": 500.0, "fonte_w": 1920}
+        recipe = {"canvas": {"w": 1080, "h": 1920},
+                  "framing": {"mask": {"width": 1000, "aspect": "4:5", "offset_y": 207, "face_shift_px": 180}},
+                  "captions": {"face_anchor": {"enabled": True}}}
+        pts = faceplace.face_centers(doc, recipe)
+        # escala 1000/500=2 · mediana 1000 · desvio clamp ±120 · centro 540-180=360 · topo (1920-1250)/2+207=542, fy=542+.16*1250=742
+        self.assertEqual([round(x, 1) for _, x, _ in pts], [240.0, 360.0, 480.0])
+        self.assertTrue(all(abs(y - 742.0) < 0.6 for _, _, y in pts))
+        self.assertEqual(faceplace.mask_shift_px(recipe), 180.0)
+        self.assertIsNone(faceplace.face_centers({}, recipe))
+        self.assertIsNone(faceplace.face_centers({"chaves": [[0.0, 900.0]], "janela_px": 0}, recipe))
+
+    def test_faceplace_gaze_tercos_pelo_olhar(self):
+        import copy
+        from factories.edit import faceplace
+        doc = {"chaves": [[0.0, 1000.0, 0.3, 0.3], [1.0, 1000.0, 0.3, 0.3], [2.0, 1000.0, -0.3, -0.3], [3.0, 1000.0, -0.3, -0.3]],
+               "janela_px": 500.0, "fonte_w": 1920}
+        recipe = {"canvas": {"w": 1080, "h": 1920},
+                  "framing": {"mask": {"width": 1000, "aspect": "4:5", "offset_y": 207}},
+                  "captions": {"face_anchor": {"enabled": True, "face_side": "gaze",
+                                               "grid_cols": [0.25, 0.5, 0.75], "grid_rows": [0.16, 0.35, 0.54]}}}
+        pts = faceplace.face_centers(doc, recipe)
+        self.assertAlmostEqual(pts[0][1], 270.0, places=1)     # olhando p/ direita -> rosto na 1ª linha vertical
+        self.assertAlmostEqual(pts[-1][1], 810.0, places=1)    # olhando p/ esquerda -> rosto na última
+        self.assertAlmostEqual(pts[0][2], 742.0, places=1)     # nariz abaixo do centro -> 1ª linha horizontal
+        self.assertAlmostEqual(pts[-1][2], 1217.0, places=1)   # nariz acima -> última linha
+        adj = faceplace.adjust_crop_keys(doc, recipe)
+        self.assertAlmostEqual(adj[0][1], 1135.0, places=1)    # crop anda p/ a direita: rosto cai à esquerda
+        self.assertAlmostEqual(adj[-1][1], 865.0, places=1)
+        # grade de 5 linhas é só dado: snap cai nas extremas da lista, clampadas à janela (rosto inteiro dentro)
+        recipe5 = copy.deepcopy(recipe)
+        recipe5["captions"]["face_anchor"]["grid_cols"] = [0.15, 0.325, 0.5, 0.675, 0.85]
+        pts5 = faceplace.face_centers(doc, recipe5)
+        self.assertAlmostEqual(pts5[0][1], 230.0, places=1)   # janela 40..1040, meia-largura 190 -> [230, 850]
+        self.assertAlmostEqual(pts5[-1][1], 850.0, places=1)
+
+    def test_stack_vertical_sem_anchor(self):
+        # layout desacoplado: vertical funciona sem âncora (posição padrão, sem \pos)
+        import re
+        ws = words([("make", 0.0, 0.25), ("something", 0.3, 0.55), ("great", 0.6, 0.85)])
+        cap = self._cap_kinetic()
+        cap["stack"] = "vertical"
+        ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), cap)
+        linhas = re.sub(r"\{[^}]*\}", "", ev[-1][2]).split(r"\N")
+        self.assertEqual([l.strip() for l in linhas], ["make", "something", "great"])
+        self.assertTrue(all(r"\pos(" not in e[2] for e in ev))
+
+    def test_faceplace_nose_center_desloca_pela_direcao_do_olhar(self):
+        import copy
+        from factories.edit import faceplace
+        doc = {"chaves": [[0.0, 1000.0, 0.3, 0.0]], "janela_px": 500.0, "fonte_w": 1920}
+        base = {"canvas": {"w": 1080, "h": 1920},
+                "framing": {"mask": {"width": 1000, "aspect": "4:5", "offset_y": 207}},
+                "captions": {"face_anchor": {"enabled": True, "face_half_px": 190}}}
+        self.assertAlmostEqual(faceplace.face_centers(doc, base)[0][1], 540.0, places=1)
+        com_nose = copy.deepcopy(base)
+        com_nose["captions"]["face_anchor"]["nose_center"] = True
+        # nariz +0.3 (direita do centro) x largura final do rosto (2*190) = +114
+        self.assertAlmostEqual(faceplace.face_centers(doc, com_nose)[0][1], 654.0, places=1)
+
+    def test_arc_pos_por_palavra_em_circulo(self):
+        import math
+        import re
+        ws = words([("make", 0.0, 0.25), ("something", 0.3, 0.55), ("great", 0.6, 0.85)])
+        cap = self._cap_kinetic()
+        cap["stack"] = "arc"
+        ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), cap, face_anchor=self._anchor(300))
+        ult = ev[-1][2]
+        pts = re.findall(r"\\pos\((\d+),(\d+)\)\\an5", ult)
+        self.assertEqual(len(pts), 3)
+        dists = [round(math.hypot(int(x) - 300, int(y) - 760)) for x, y in pts]
+        self.assertTrue(all(abs(d - dists[0]) <= 2 for d in dists))  # todas no mesmo raio do arco
+
+    def test_stack_cycle_alterna_layout_por_frase(self):
+        ws = words([("make", 0.0, 0.25), ("something", 0.3, 0.55), ("great.", 0.6, 0.85),
+                    ("today", 0.9, 1.1), ("we", 1.15, 1.3), ("celebrate", 1.35, 1.6)])
+        cap = self._cap_kinetic()
+        cap["stack_cycle"] = ["vertical", "arc"]
+        ev = captions.events(ws, Timeline([(0, 3.0)], 1.0), cap, face_anchor=self._anchor(300))
+        g1 = [e for e in ev if e[0] < 0.9]   # grupo 1: vertical (tag de grupo \an4, joiner \N)
+        g2 = [e for e in ev if e[0] >= 0.9]  # grupo 2: arco (pos por palavra \an5)
+        self.assertTrue(g1 and all(r"\an4" in e[2] for e in g1))
+        self.assertTrue(g2 and all(r"\an5" in e[2] for e in g2))
+
     def test_hook_duration_is_in_final_seconds(self):
         ass = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], 1.15), self.r, ["A", "B"])
         hook = next(l for l in ass.splitlines() if ",Hook,," in l)
         self.assertIn("0:00:00.10,0:00:03.22", hook)           # 2.8 s finais x 1.15 na linha pré-aceleração
+
+    def test_elegante_l2_georgia_dourada_sem_eyebrow(self):
+        # Receita janela-elegante sem eyebrow (campanha sem marca na tela): a L2 segue
+        # Georgia itálica dourada da receita, nunca o amarelo sans do ramo simples.
+        r = R.load("podcasts/janela-elegante", {"hook": {"eyebrow": ""}})
+        ass = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], r["speed"]), r, ["Respect is a science", "know when to cross"])
+        hook = next(l for l in ass.splitlines() if ",Hook,," in l)
+        self.assertIn(r"\fnGeorgia", hook)
+        self.assertIn(r"\i1", hook)
+        self.assertIn("&H43CDF8&", hook)                        # F8CD43 em ordem ASS (BBGGRR)
+        self.assertNotIn("&H0000FFFF&", hook)                   # YEL do ramo simples não aparece
+
+    def test_luxury_l1_preta_e_legenda_branca_sem_contorno(self):
+        # Luxury: hook.line1_color preta no fundo branco; legenda mora sobre o vídeo
+        # escuro, então é BRANCA sem contorno, sombra leve (decisão do usuário).
+        r = R.load("podcasts/luxury")
+        ass = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], r["speed"]), r, ["I saw a crocodile", "a hundred of them"])
+        hook = next(l for l in ass.splitlines() if ",Hook,," in l)
+        self.assertIn("&H111111&", hook)                          # L1 preta (111111 -> BBGGRR idêntico)
+        self.assertIn("&H43CDF8&", hook)                          # L2 dourada intocada
+        cap = next(l for l in ass.splitlines() if l.startswith("Style: Cap,"))
+        self.assertIn(",&H00FFFFFF,&H00FFFFFF,&H00000000,", cap)  # texto branco, sem contorno
+        self.assertIn(",1,0,1,2,40,64,414,1", cap)                # bold, outline 0, shadow 1
+        r2 = R.load("podcasts/janela-elegante")                   # retrocompat: sem knobs, branco/preto
+        ass2 = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], r2["speed"]), r2, ["A", "B"])
+        self.assertIn(",&H00FFFFFF,&H00FFFFFF,&H00000000,", next(l for l in ass2.splitlines() if l.startswith("Style: Cap,")))
+
+    def test_l2_font_sem_line2_color_eh_erro_nomeado(self):
+        # YAML 100%: line2_font declarado sem line2_color não cai no YEL silencioso.
+        r = R.load("podcasts/janela-elegante")
+        del r["hook"]["line2_color"]
+        with self.assertRaises(SystemExit) as cm:
+            captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], r["speed"]), r, ["A", "B"])
+        self.assertIn("line2_color", str(cm.exception))
+
+    def test_eyebrow_sem_cor_ou_tamanho_eh_erro_nomeado(self):
+        # YAML 100%: eyebrow presente declara eyebrow_color + eyebrow_size (sem 969696/28 mágicos).
+        for faltante in ("eyebrow_color", "eyebrow_size"):
+            with self.subTest(faltante=faltante):
+                r = R.load("podcasts/janela-elegante")
+                del r["hook"][faltante]
+                with self.assertRaises(SystemExit) as cm:
+                    captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], r["speed"]), r, ["A", "B"])
+                self.assertIn(faltante, str(cm.exception))
 
 
 class ResolveTests(unittest.TestCase):

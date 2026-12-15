@@ -22,10 +22,12 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     if bw > W or bh > H:
         return FxOut(findings=[{"nivel": "ERRO", "campo": "target_height", "msg": f"janela {bw}x{bh} maior que o canvas {W}x{H}"}])
 
+    bg = str(params.get("bg_color") or "black")                       # knob layout.bg (default preto = legado)
+    lum_bg = 235 if bg.strip().lower() in ("white", "0xffffff", "0xfff", "#ffffff") else 16
     dist = f"hypot(max(max({r}-X-0.5,X+0.5-({bw}-{r})),0),max(max({r}-Y-0.5,Y+0.5-({bh}-{r})),0))"
     lines = [
-        f"color=c=black:s={bw}x{bh}:r={fps}:d=0.04,format=yuva420p,"
-        f"geq=lum='16':cb='128':cr='128':a='255*gt({dist},{r})',loop=loop=-1:size=1:start=0[mk]",
+        f"color=c={bg}:s={bw}x{bh}:r={fps}:d=0.04,format=yuva420p,"
+        f"geq=lum='{lum_bg}':cb='128':cr='128':a='255*gt({dist},{r})',loop=loop=-1:size=1:start=0[mk]",
         "[mv][mk]overlay=0:0:format=auto:shortest=1[mc]",
     ]
     last = "mc"
@@ -36,10 +38,10 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
             x = f"min(t/{d},1)"
             e = f"(2*{x}-{x}*{x})"                      # ease-out quad
             for nome, y in (("bt", f"-{bar}*{e}"), ("bb", f"{bh - bar}+{bar}*{e}")):
-                lines.append(f"color=c=black:s={bw}x{bar}:r={fps}:d={d + 0.1:.3f}[{nome}]")
+                lines.append(f"color=c={bg}:s={bw}x{bar}:r={fps}:d={d + 0.1:.3f}[{nome}]")
                 lines.append(f"[{last}][{nome}]overlay=x=0:y='{y}':eof_action=repeat:"
                              f"enable='lt(t,{d + 0.05:.3f})':format=auto[m{nome}]")
                 last = f"m{nome}"
     oy = int(params.get("offset_y", 0))
-    lines.append(f"[{last}]pad={W}:{H}:{(W - bw) // 2}:{max(0, (H - bh) // 2 + oy)}:color=black,setsar=1[bg]")
+    lines.append(f"[{last}]pad={W}:{H}:{(W - bw) // 2}:{max(0, (H - bh) // 2 + oy)}:color={bg},setsar=1[bg]")
     return FxOut(filters=lines, inputs=[], out="[bg]", exprs={}, events=[], findings=[])

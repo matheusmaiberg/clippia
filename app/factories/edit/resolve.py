@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import re
 
-from core.contracts import UnitIndex
+from core.contracts import HOOK_MAX_S, HOOK_TOL_S, UnitIndex
+
+# Teto de trechos por intervalo contínuo: 7 trechos = 6 emendas (o pré-voo só avisa
+# acima disso, `emendas_demais`). Acima, os vãos menores são juntados (ver abaixo).
+MAX_SPANS = 7
 
 
 def flat_words(transcript: dict) -> list[dict]:
@@ -40,6 +44,15 @@ def segments_from_units(idx: UnitIndex, words: list[dict], i: int, j: int, cr: d
             spans[-1][1] = u.w1
         else:
             spans.append([u.w0, u.w1])
+    # Fatiar demais enche de emenda em fala contínua (m500: 8 emendas, 3 ERRO de
+    # pré-voo). Com spans demais, junta os adjacentes de MENOR vão de origem até o
+    # teto — o vão juntado (filler curto entre eles) volta a tocar, mas a história
+    # contínua deixa de ser picotada. Com poucos spans nada muda (filler segue fora).
+    while len(spans) > MAX_SPANS:
+        gaps = [(words[spans[k + 1][0]]["s"] - words[spans[k][1]]["e"], k) for k in range(len(spans) - 1)]
+        _, k = min(gaps)
+        spans[k][1] = spans[k + 1][1]
+        del spans[k + 1]
     lead = [re.compile(x) for x in cr.get("lead_trim_regex", [])]
     out = []
     for a, b in spans:
@@ -105,6 +118,41 @@ def phases_for_parts(idx: UnitIndex, words: list[dict], parts: list[dict], cr: d
         ranges.append((t * final_dur / total, (t + d) * final_dur / total))
         t += d
     return phases_from_parts(parts, ranges)
+
+
+def phases_default(segs: list[tuple[float, float]], speed: float = 1.0) -> list[dict]:
+    """`phases` plausível a partir dos trechos, na ORDEM DE REPRODUÇÃO: 1º trecho =
+    hook, último = payoff, miolo = setup (primeira metade) e tension (segunda).
+    O autor ajusta os tempos no clip.yaml; o builder não exige mais declarar
+    hook/setup/tension/payoff à mão em corte extenso evidente (ERRO
+    `fases_obrigatorias` da rodada guillaume). Se o 1º trecho é longo demais para
+    gancho, o hook é cortado em HOOK_MAX_S e o resto do trecho vira setup.
+    Devolve [] se a lista gerada não valida (nunca grava phases inválido)."""
+    if len(segs) < 2 or speed <= 0:
+        return []
+    bounds, t = [], 0.0
+    for a, b in segs:
+        t += max(0.0, b - a) / speed
+        bounds.append(t)
+    n = len(segs)
+    mid = list(range(1, n - 1))
+    cut = (len(mid) + 1) // 2                     # setup fica com a metade (teto) do miolo
+    roles = ["hook"] + ["setup"] * cut + ["tension"] * (len(mid) - cut) + ["payoff"]
+    if bounds[0] > HOOK_MAX_S + HOOK_TOL_S:      # 1º trecho longo: hook nos primeiros HOOK_MAX_S
+        roles = ["hook", "setup"] + roles[1:]
+        edges = [0.0, HOOK_MAX_S, bounds[0]] + bounds[1:]
+    else:
+        edges = [0.0] + bounds
+    brutas = [{"role": r, "start": round(edges[i], 3), "end": round(edges[i + 1], 3)}
+              for i, r in enumerate(roles) if edges[i + 1] > edges[i]]
+    out: list[dict] = []
+    for p in brutas:                              # comprime papéis repetidos adjacentes
+        if out and out[-1]["role"] == p["role"]:
+            out[-1]["end"] = p["end"]
+        else:
+            out.append(dict(p))
+    from core.phases import validate_phases
+    return [] if validate_phases(out, bounds[-1]) else out
 
 
 def normalize_segments(segs: list[tuple[float, float]], eps: float = 0.02, max_word_overlap: float = 0.35) -> list[tuple[float, float]]:

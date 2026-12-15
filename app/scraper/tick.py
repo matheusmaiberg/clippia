@@ -43,7 +43,12 @@ from .shelf import (
     ler_registros_jsonl,
     pasta_da_campanha,
 )
-from .sources.contentrewards import ContentRewardsCollector, CollectResult, canonical_campaign_url
+from .sources.contentrewards import (
+    ContentRewardsCollector,
+    CollectResult,
+    canonical_campaign_url,
+    external_id_from_url,
+)
 from .sources.discover import DiscoverCard, coletar_discover
 from .vault import SnapshotVault, _atomic_write
 from .writers.index import write_index
@@ -57,7 +62,7 @@ CONTADORES_INICIAIS = (
     "skip_existente", "skip_promovida", "skip_tombstone",
     "teto_detalhe_excedido", "teto_novas_pastas_excedido",
     "group_match_divergente",
-    "cpm_abaixo_piso", "orcamento_restante_baixo", "progresso_alto",
+    "cpm_abaixo_piso", "cpm_desconhecido", "orcamento_restante_baixo", "progresso_alto",
     "status_inativo", "budget_missing", "orcamento_total_fora_da_faixa",
     "purged", "purge_refused", "purge_falhou",
     "skipped_locked", "skipped_browser_unavailable",
@@ -139,9 +144,16 @@ def _campos_do_resultado(resultado: CollectResult) -> _Campos:
 
 
 def _faltam_campos(campos: _Campos) -> bool:
-    """Campo que o filtro precisa e não tem: só detalhe decide (nunca chute)."""
+    """Campo que o filtro precisa e não tem: só detalhe decide (nunca chute).
+
+    CPM 0 conta como ausente (rodada guillaume P1): payload real sem campo
+    de CPM (sem cpmMaxRateCents/terms/payout com rate) parseia ``None`` e
+    card sintético pode trazer 0 — nos dois casos só o detalhe pode provar
+    um CPM; 0 nunca é "abaixo do piso" comprovado.
+    """
     return (
         campos.cpm_max_rate_cents is None
+        or campos.cpm_max_rate_cents == 0
         or campos.budget_total_cents is None
         or campos.budget_spent_cents is None
         or campos.status is None
@@ -161,14 +173,21 @@ def _motivo_filtro(campos: _Campos, config: ScraperConfig) -> str | None:
         return "orcamento_total_fora_da_faixa"
     if campos.status not in config.status_in:
         return "status_inativo"
-    if campos.cpm_max_rate_cents is None or campos.cpm_max_rate_cents < config.cpm_max_min_cents:
-        # CPM ausente pós-detalhe: piso não comprovado conta como abaixo do piso.
+    cpm_desconhecido = campos.cpm_max_rate_cents is None or campos.cpm_max_rate_cents == 0
+    if not cpm_desconhecido and campos.cpm_max_rate_cents < config.cpm_max_min_cents:
         return "cpm_abaixo_piso"
     if campos.budget_remaining_cents < config.budget_remaining_min_cents:
         return "orcamento_restante_baixo"
     if (campos.budget_progress_bps is not None
             and campos.budget_progress_bps > config.budget_progress_max_bps):
         return "progresso_alto"
+    if cpm_desconhecido:
+        # CPM desconhecido pós-detalhe (P1, rodada guillaume): ausente/0 não
+        # é piso furado comprovado — os demais filtros já passaram. O
+        # chamador conta ``cpm_desconhecido`` e deixa a campanha entrar
+        # como candidata (triagem humana na prateleira); só CPM real
+        # abaixo do piso barra.
+        return "cpm_desconhecido"
     return None
 
 
@@ -570,7 +589,11 @@ class _Tick:
                     contadores["skip_tombstone"] += 1
                     return
         motivo = _motivo_filtro(campos, self.config)
-        if motivo is not None:
+        if motivo == "cpm_desconhecido":
+            # P1: desconhecido ≠ reprovado — conta à parte e segue p/ criação
+            # como candidata (os demais filtros já passaram acima).
+            contadores["cpm_desconhecido"] += 1
+        elif motivo is not None:
             contadores[motivo] += 1
             return
         assert coleta is not None
@@ -750,3 +773,82 @@ def run_tick(
                  fetcher=fetcher, clock=moment_clock, dry_run=dry_run, run_id=run_id,
                  started_at=agora)
     return tick.executar()
+
+
+def external_id_do_target(target: str) -> str:
+    """UUID do target (URL CR ou id puro); sem UUID = erro nomeado, zero escrita."""
+    texto = str(target or "").strip()
+    achado = external_id_from_url(texto) or external_id_from_url(f"/c/campaigns/{texto}")
+    if achado is None:
+        raise ValueError(f"target_invalido: sem UUID de campanha (URL CR ou id puro): {target!r}")
+    return validar_id(achado)
+
+
+def validar_id(external_id: str) -> str:
+    """Valida o id como nome de pasta da prateleira (erro nomeado do shelf)."""
+    from .shelf import validar_external_id
+
+    return validar_external_id(external_id)
+
+
+def run_collect_url(
+    shelf_root: Path | str,
+    target: str,
+    *,
+    config: ScraperConfig | None = None,
+    provider: BrowserProvider,
+    fetcher: Fetcher | None = None,
+    clock: Callable[[], datetime] | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Coleta de UMA URL explícita do usuário p/ a prateleira (P3, rodada guillaume).
+
+    URL colada pelo humano é intenção explícita: NÃO passa pelo filtro RF20
+    de descoberta (nem CPM, nem teto de pastas novas) — o ``_Tick`` é usado
+    só como motor de coleta/persistência (vault snapshot/atual/histórico,
+    projeção ``campanha.yaml``, ``decisao.yaml`` candidata, brief, capa) e o
+    índice é regenerado ao fim. Dedupe: pasta já existente ⇒ relatório
+    ``ja_existente`` com **zero escrita e zero navegação** (nem o provider é
+    tocado). Sem cadeado do tick: a escrita é pontual/atômica por arquivo
+    (mesma superfície do ``decide``); um tick concorrente pode regenerar o
+    índice por cima, sem corromper a pasta criada aqui.
+    """
+    raiz = Path(shelf_root)
+    external_id = external_id_do_target(target)
+    pasta = pasta_da_campanha(raiz, external_id)
+    if pasta.is_dir():
+        return {
+            "external_id": external_id,
+            "status": "ja_existente",
+            "pasta": str(pasta),
+            "dry_run": dry_run,
+            "index_changed": False,
+            "warnings": [],
+        }
+    moment_clock = clock or (lambda: datetime.now().astimezone())
+    agora = moment_clock()
+    tick = _Tick(raiz, config or ScraperConfig(), provider=provider, fetcher=fetcher,
+                 clock=moment_clock, dry_run=dry_run,
+                 run_id=f"collect-{agora:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}",
+                 started_at=agora)
+    coleta = tick._coletar(external_id, canonical_campaign_url(external_id))
+    try:
+        tick._persistir_coleta(pasta, coleta)
+    except Exception:
+        if not dry_run:
+            shutil.rmtree(pasta, ignore_errors=True)  # parcial deste collect não fica
+        raise
+    if not dry_run:
+        tick._regenerar_indice()
+    resultado = coleta.resultado
+    return {
+        "external_id": external_id,
+        "status": "dry_run" if dry_run else "coletada",
+        "pasta": str(pasta),
+        "titulo": resultado.campaign.title,
+        "snapshot_ref": resultado.snapshot_ref,
+        "snapshot_path": str(resultado.snapshot_path),
+        "dry_run": dry_run,
+        "index_changed": tick.result.index_changed,
+        "warnings": list(tick.result.warnings) + list(resultado.warnings),
+    }

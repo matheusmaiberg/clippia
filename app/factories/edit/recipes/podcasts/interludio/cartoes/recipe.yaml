@@ -24,7 +24,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 name: podcasts/interludio/cartoes
 remove:
 - interludes

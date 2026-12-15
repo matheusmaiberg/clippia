@@ -95,9 +95,24 @@ def resolve_bed_assets(recipe: dict, c: Campaign) -> tuple["graph.AssetView | No
 
 def audio_findings(recipe: dict, tl, c: Campaign) -> list[dict]:
     """Achados de `sfx_cues`/`music_bed` pelo MESMO caminho do render (`graph.audio_plan`): o pré-voo lê o que o render vai ler."""
+    out_sfx: list[dict] = []
+    for s in recipe.get("sfx") or []:                        # rodada guillaume: SFX da receita ausente só estourava no render
+        bruto = s.get("file") if isinstance(s, dict) else None
+        if not bruto:
+            continue
+        try:
+            resolvido = recipe_mod.resolve_path(str(bruto), c)
+        except (Exception, SystemExit) as exc:               # SystemExit/OSError nomeados, nunca silencioso
+            out_sfx.append({"nivel": "ERRO", "codigo": "sfx_ausente", "t": 0.0,
+                            "msg": f"sfx da receita não resolvido: {bruto} ({exc})"})
+            continue
+        if not Path(resolvido).exists():
+            out_sfx.append({"nivel": "ERRO", "codigo": "sfx_ausente", "t": 0.0,
+                            "msg": f"sfx da receita ausente: {resolvido} (declarado como {bruto})"})
     if not (recipe.get("sfx_cues") or isinstance(recipe.get("music_bed"), dict)):
-        return []
+        return out_sfx
     assets, out = resolve_bed_assets(recipe, c)
+    out = out_sfx + out
     try:
         ap = graph.audio_plan(recipe, tl, Path("fonte.mp4"), [], None, assets=assets)
         _merge_findings(out, ap.findings)
@@ -747,13 +762,13 @@ def demote_previous(out_dir: Path, rname_full: str, previous_version: str, campa
     return info
 
 
-def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, work: Path, rn: str, legacy_dir: Path | None = None) -> tuple[list[list[float]] | None, list[str]]:
+def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, work: Path, rn: str, legacy_dir: Path | None = None) -> tuple[list[list[float]] | None, list[str], dict | None]:
     """Face tracking (`recipe.tracking.enabled`): carrega/valida/recalcula `<rn>.track.json` e devolve as chaves `[t, cx]` do graph.
     O track.json é efêmero de trabalho (`work`, cache de render); se só existir o legado flat em
     `_fontes/`, ele é semeado uma vez para `work` (fallback de leitura, sem cópia dupla permanente).
     Desligar num clipe: `"overrides": {"tracking": {"enabled": false}}` no clip.json."""
     if not recipe.get("tracking", {}).get("enabled"):
-        return None, []
+        return None, [], None
     from factories.vision import track as T
     target = work / f"{rn}.track.json"
     if not target.exists() and legacy_dir is not None:
@@ -766,7 +781,7 @@ def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, work: Pa
     doc = T.track_for_clip(c, spec, recipe, src, tl, target)
     m = doc.get("metricas", {})
     logevt.step("face tracking", blocos=m.get("blocos"), chaves=len(doc["chaves"]), deteccao=m.get("deteccao"), terco_central=m.get("terco_central"), ec=m.get("ec"))
-    return doc["chaves"], [f"[{a.split(':')[0]}] {a.split(':', 1)[1].strip()}" if ":" in a else a for a in doc.get("avisos", [])]
+    return doc["chaves"], [f"[{a.split(':')[0]}] {a.split(':', 1)[1].strip()}" if ":" in a else a for a in doc.get("avisos", [])], doc
 
 
 def trim_alpha(src: Path, dst: Path) -> Path:
@@ -924,7 +939,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
 
     def _hash_atual() -> str:
         return content_hash(spec, recipe.get("name") or rname_full, recipe.get("version"),
-                            asset_digests(spec, _resolver_ref))
+                            asset_digests(spec, _resolver_ref), recipe.get("encode"))
 
     def _barrar_identica(rotulo: str) -> str:
         h = _hash_atual()
@@ -1031,10 +1046,19 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     vpl = spec.get("visual_plan") or {}
     fixes = vpl.get("caption_fixes", {}) if recipe.get("overlay") else {}
     words_cap = advanced.apply_caption_fixes(words, fixes)
+    trk, wtrk, track_doc = resolve_track(c, spec, recipe, tl, src, work, rn, legacy_dir=fonts)
+    face_anchor = None
+    _fa = (recipe.get("captions") or {}).get("face_anchor") or {}
+    if _fa.get("enabled") and track_doc:
+        from . import faceplace
+        face_anchor = faceplace.anchor(track_doc, recipe)
+        _adj = faceplace.adjust_crop_keys(track_doc, recipe)   # modo gaze: o crop recebe as chaves já deslocadas
+        if _adj:
+            trk = _adj
     write_text(work / ass_name, captions.build_ass(words_cap, tl, recipe, spec.get("hook", []),
                                                    cards_mod.style_lines(recipe["captions"]["font"]) if cs else None,
                                                    cards_mod.ass_events(cs, tl.speed, recipe["canvas"]["w"], ccfg["card_top"], ccfg["card_h"], cov) if cs else None,
-                                                   vpl.get("caption_cards") or []))
+                                                   vpl.get("caption_cards") or [], face_anchor=face_anchor))
     ovl, ometa = None, {}
     eng = recipe.get("overlay", {}).get("engine")
     if eng == "hyperframes":
@@ -1057,7 +1081,6 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
             warns.append(f"interlúdios caíram para {ometa['nivel_entregue']}: {ometa.get('erro', '')[:120]}")
     broll, music, wx = resolve_extras(spec, recipe, tl, c, output_root(out_dir), broll_md)
     warns += wx
-    trk, wtrk = resolve_track(c, spec, recipe, tl, src, work, rn, legacy_dir=fonts)
     warns += wtrk
     blocos_sem_rosto = [re.search(r"\[tracking_(?:multirosto|sem_rosto)\] bloco ([\d.]+)-([\d.]+)s fica em cx=[\d.]+ \(padrão\)", w) for w in wtrk]
     sem_rosto = sum(float(m[2]) - float(m[1]) for m in blocos_sem_rosto if m)

@@ -50,22 +50,39 @@ def _word_in_range(words: list[dict], old: float, new: float) -> bool:
     return any(w["s"] >= lo - 0.01 and w["e"] <= hi + 0.01 and w["e"] - w["s"] > 0.02 for w in words)
 
 
+def _inside_word(words: list[dict], c: float, eps: float = 0.02) -> bool:
+    """`c` cai no INTERIOR de uma palavra (fora da folga de borda)? Cortar aí come fonema."""
+    return any(w["s"] + eps < c < w["e"] - eps for w in words)
+
+
 def snap(au: Audio, words: list[dict], t: float, side: str, window_s: float = 0.12, margin_db: float = 10.0,
          step_s: float = 0.005) -> tuple[float, bool, float]:
-    """-> (borda nova, lado mantido ficou em silêncio?, energia do lado mantido). Sem vale a borda NÃO se move."""
+    """-> (borda nova, lado mantido ficou em silêncio?, energia do lado mantido). Sem vale a borda NÃO se move.
+
+    Nunca pousa no interior de uma palavra: se `t` está dentro de uma palavra (ex.:
+    `--segs` manual no meio dela), a busca EXPANDE até cobrir a palavra inteira e o
+    silêncio seguinte, ou recua ao silêncio anterior — cortar no meio ("swimming."
+    virando "for", final truncado) vira palavra inteira mantida ou palavra inteira fora.
+    Em empate de vale, prefere EXPANDIR (manter a palavra) a recuar (descartá-la)."""
     thr = au.threshold(margin_db)
     orig = kept_db(au, t, side)
-    best_t, best_db = t, orig
-    n = int(window_s / step_s)
-    for k in range(-n, n + 1):
-        c = t + k * step_s
-        if c < 0 or _word_in_range(words, t, c):
-            continue
-        d = kept_db(au, c, side)
-        if d < best_db - 1e-6:
-            best_t, best_db = c, d
-    if best_db > thr:
+    lo, hi = t - window_s, t + window_s
+    for w in words:                               # borda dentro de palavra: abre a janela até fora dela
+        if w["s"] + 0.02 < t < w["e"] - 0.02:
+            lo = min(lo, w["s"] - 0.05)
+            hi = max(hi, w["e"] + 0.05)
+    cands = []                                    # (c, db, expandir) — nunca dentro de palavra
+    c = lo
+    while c <= hi + 1e-9:
+        if c >= 0 and not _inside_word(words, c) and not _word_in_range(words, t, c):
+            cands.append((c, kept_db(au, c, side), (c - t) if side == "end" else (t - c)))
+        c += step_s
+    quietos = [x for x in cands if x[1] <= thr]
+    if not quietos:
         return round(t, 3), False, orig
+    # Entre os vales (<= limiar), EXPANDIR (manter mais fala) vence o vale mais fundo:
+    # ruído entre dois silêncios não decide manter ou descartar a palavra da borda.
+    best_t, best_db, _ = max(quietos, key=lambda x: (x[2], -x[1]))
     return round(best_t, 3), True, best_db
 
 

@@ -20,7 +20,7 @@ from core.atomicio import read_json, write_json
 from .ports import FaceDetector
 
 SCHEMA = "track/1"
-ALGO = 4    # muda quando a conta das chaves muda (degrau no meio do frame, filtro de falso positivo, multirosto por bloco): invalida track.json antigo
+ALGO = 6    # muda quando a conta das chaves muda (degrau no meio do frame, filtro de falso positivo, multirosto por bloco, nose_dx, nose_dy): invalida track.json antigo
 SAMPLE_W, SAMPLE_H = 640, 360
 DEFAULTS = {
     "enabled": False, "detector": "mediapipe-blaze-full", "alvo": "nariz", "amostra_fps": 0,
@@ -245,7 +245,7 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
                  cuts_by_seg: list[list[float]], cameras_pre: list[tuple[float, float, float]] | None = None) -> dict:
     """detect_rows[i] = {"t": [...], "faces": [[{score,nx,w}...], ...]} do segmento i (tempos da ORIGEM). Pura: sem I/O.
     `cameras_pre` (janelas de câmera na linha concatenada) valem nos blocos sem rosto/multirosto; sem janela, `default_cx`.
-    -> {chaves [[t_concat, cx]], blocos, metricas, avisos}."""
+    -> {chaves [[t_concat, cx, nose_dx, nose_dy]] (desvios do nariz vs centro do rosto escolhido, normalizados; 0 sem rosto), blocos, metricas, avisos}."""
     cams = cameras_pre or []
     lo, hi = janela_px / 2, src_w - janela_px / 2
     keys: list[list[float]] = []
@@ -302,9 +302,16 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
             kept = rdp(bt, traj, float(p["rdp_eps_px"]))
             ini = meio if (si > 0 or a > 0) else 0.0         # só o início/fim do CLIPE ficam no tempo exato
             fim = meio if (si < nseg - 1 or b < len(ts)) else 0.0
+            def _nd(j, chave_nariz, chave_centro, chave_dim):
+                f = chosen[a + j] if a + j < len(chosen) else None
+                if origem == "rosto" and f and f.get(chave_dim) and chave_nariz in f and chave_centro in f:
+                    return float((f[chave_nariz] - f[chave_centro]) / f[chave_dim])
+                return 0.0
+            ndx = [_nd(j, "nx", "cx", "w") for j in range(len(bt))]   # nariz − centro do rosto (x), pela largura
+            ndy = [_nd(j, "ny", "cy", "h") for j in range(len(bt))]   # idem em y, pela altura
             for i in kept:
-                keys.append([round(off + float(bt[i]) - ts0 - (ini if i == 0 else 0.0), 4), round(float(traj[i]), 2)])
-            keys.append([round(off + t_end - ts0 - fim, 4), round(float(traj[-1]), 2)])
+                keys.append([round(off + float(bt[i]) - ts0 - (ini if i == 0 else 0.0), 4), round(float(traj[i]), 2), round(ndx[i], 3), round(ndy[i], 3)])
+            keys.append([round(off + t_end - ts0 - fim, 4), round(float(traj[-1]), 2), round(ndx[-1], 3), round(ndy[-1], 3)])
             blocos.append({"de": round(float(bt[0]), 3), "ate": round(t_end, 3), "origem": origem, "deteccao": round(det, 3)})
             starts.append(len(traj_all))
             nose_all += [v for v in bx]
@@ -333,8 +340,8 @@ def _dedupe(keys: list[list[float]]) -> list[list[float]]:
 def _monotonic(keys: list[list[float]]) -> list[list[float]]:
     """Garante t não decrescente (o `track_expr` descarta pares invertidos). Inversões vêm de arredondamento (1e-4) nas costuras."""
     out: list[list[float]] = []
-    for t, x in keys:
-        out.append([max(t, out[-1][0]) if out else t, x])
+    for k in keys:
+        out.append([max(k[0], out[-1][0]) if out else k[0], k[1], *k[2:]])
     return out
 
 

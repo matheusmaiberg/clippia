@@ -33,14 +33,43 @@ captions:
   font: Arial
   highlight: false
   hold_after_s: 0.35
+  kinetic:
+    enabled: true
+    emphasis_color: E5322D
+    emphasis_font: Georgia
+    emphasis_rule: longest
+    pop_ms: 120
+  face_anchor:
+    dev_clamp_px: 120
+    enabled: true
+    face_half_px: 155
+    face_side: gaze
+    gap_px: 12
+    grid_cols:
+    - 0.2
+    - 0.35
+    - 0.5
+    - 0.65
+    - 0.8
+    grid_rows:
+    - 0.12
+    - 0.26
+    - 0.4
+    - 0.54
+    - 0.68
+    nose_center: true
+    side: auto
   margin_r: 64
   margin_v: 414
   max_chars: 22
   min_event_s: 0.08
   outline: 2
   shadow: 3
-  size: 44
-  words_per_group: 3
+  size: 75
+  stack_cycle:
+  - vertical
+  - arc
+  words_per_group: 4
 color_grade:
   blacks: -15
   contrast: 25
@@ -84,7 +113,7 @@ descricao: 'Elegant (Inside Deal / Ryan Serhant, ref 01_ronanmohapatra 299k): fu
 encode:
   audio_bitrate: 160k
   crf: 20
-  preset: veryfast
+  preset: fast
 end_fade:
   audio_s: 0.6
   video_s: 0.6
@@ -148,7 +177,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 layout:
   type: standard
 music:
@@ -176,7 +205,7 @@ speed: 1.0
 tracking:
   enabled: true
   preset: agil
-version: 5
+version: 13
 voice_process:
   compressor_attack_ms: 10
   compressor_makeup_db: 2

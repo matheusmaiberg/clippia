@@ -364,12 +364,132 @@
      "pattern": "^[0-9A-Fa-f]{2}$",
      "description": "alfa ASS da sombra (00 opaco .. FF transparente)"
     },
+    "color": {
+     "type": "string",
+     "pattern": "^#?[0-9A-Fa-f]{6}$",
+     "description": "cor primária do texto da legenda RRGGBB (default FFFFFF)"
+    },
+    "stack": {
+     "enum": [
+      "horizontal",
+      "vertical",
+      "arc"
+     ],
+     "description": "layout do grupo: vertical empilha uma palavra por linha; arc distribui as palavras num arco leve ao redor da âncora (só com kinetic)"
+    },
+    "stack_cycle": {
+     "type": "array",
+     "items": {
+      "enum": [
+       "horizontal",
+       "vertical",
+       "arc"
+      ]
+     },
+     "description": "rotação de layout por frase (índice do grupo mod tamanho da lista); vence o stack"
+    },
+    "arc_step_deg": {
+     "type": "number",
+     "description": "passo angular entre palavras no modo arc (graus)"
+    },
+    "outline_color": {
+     "type": "string",
+     "pattern": "^#?[0-9A-Fa-f]{6}$",
+     "description": "cor do contorno da legenda RRGGBB (default 000000)"
+    },
     "color_cycle": {
      "type": "array",
      "items": {
       "type": "string",
       "pattern": "^#?[0-9A-Fa-f]{6}$"
      }
+    },
+    "kinetic": {
+     "type": "object",
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "emphasis_font": {
+       "type": "string"
+      },
+      "emphasis_color": {
+       "type": "string",
+       "pattern": "^#?[0-9A-Fa-f]{6}$"
+      },
+      "emphasis_rule": {
+       "enum": [
+        "longest",
+        "last",
+        "none"
+       ]
+      },
+      "pop_ms": {
+       "type": "integer"
+      }
+     },
+     "additionalProperties": false,
+     "description": "frase se montando palavra a palavra; ênfase permanente em emphasis_font/cor (vence highlight/cycle)"
+    },
+    "face_anchor": {
+     "type": "object",
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "y": {
+       "type": "number"
+      },
+      "y_frac": {
+       "type": "number"
+      },
+      "dev_clamp_px": {
+       "type": "number"
+      },
+      "face_side": {
+       "enum": [
+        "fixed",
+        "gaze"
+       ]
+      },
+      "face_third_frac": {
+       "type": "number"
+      },
+      "grid_cols": {
+       "type": "array",
+       "items": {
+        "type": "number"
+       }
+      },
+      "grid_rows": {
+       "type": "array",
+       "items": {
+        "type": "number"
+       }
+      },
+      "shift_px": {
+       "type": "number"
+      },
+      "nose_center": {
+       "type": "boolean",
+       "description": "âncora de legenda no nariz (centro do rosto + nose_dx da chave) em vez do centro do rosto"
+      },
+      "gap_px": {
+       "type": "number"
+      },
+      "face_half_px": {
+       "type": "number"
+      },
+      "side": {
+       "enum": [
+        "auto",
+        "right",
+        "left"
+       ]
+      }
+     },
+     "additionalProperties": false,
+     "description": "legenda ao lado do rosto (cx do tracking -> \\pos por grupo; y fixo da receita; sem track/expaco cai na posição padrão)"
     }
    },
    "required": [
@@ -425,6 +545,7 @@
     "eyebrow_gap_size": {"type": "number"},
     "line1_font": {"type": "string"},
     "line1_size": {"type": "number"},
+    "line1_color": {"type": "string", "pattern": "^#?[0-9A-Fa-f]{6}$"},
     "line2_font": {"type": "string"},
     "line2_size": {"type": "number"},
     "line2_color": {"type": "string"},

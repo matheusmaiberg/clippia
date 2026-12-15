@@ -26,12 +26,13 @@ def register(sub: argparse._SubParsersAction) -> None:
     p_add.add_argument("--campaign", required=True)
     p_add.add_argument("--clip", required=True, help="ID do clipe (ex: C14)")
     p_add.add_argument("--platform", required=True, choices=("tiktok", "instagram", "youtube", "x", "facebook"))
-    p_add.add_argument("--status", required=True, choices=("posted", "scheduled", "planned"))
+    p_add.add_argument("--status", required=True, choices=("posted", "scheduled", "planned", "draft"))
     p_add.add_argument("--url", default="", help="URL do post (obrigatório para posted/scheduled)")
     p_add.add_argument("--datetime", default="", help="Data/hora ISO 8601 local (ex: 2026-12-03T22:00)")
     p_add.add_argument("--tz", default="", help="Timezone IANA (ex: America/Sao_Paulo)")
     p_add.add_argument("--views", type=int, default=0)
     p_add.add_argument("--earnings", type=float, default=0.0)
+    p_add.add_argument("--postiz-id", default="", dest="postiz_id", help="Id do post no servidor Postiz (vínculo p/ releaseURL/CR futuro)")
     p_add.add_argument("--cloud-url", default="", dest="cloud_url")
     p_add.add_argument("--obs", default="")
     p_add.set_defaults(fn=cmd_add)
@@ -43,6 +44,10 @@ def register(sub: argparse._SubParsersAction) -> None:
     p_update.add_argument("--platform", required=True, choices=("tiktok", "instagram", "youtube", "x", "facebook"))
     p_update.add_argument("--views", type=int)
     p_update.add_argument("--earnings", type=float)
+    p_update.add_argument("--postiz-id", default=None, dest="postiz_id", help="Id do post no Postiz (vínculo; casa a linha exata quando já gravado)")
+    p_update.add_argument("--url", default=None, help="URL pública (releaseURL do Postiz entra aqui na publicação)")
+    p_update.add_argument("--status", default=None, choices=("posted", "scheduled", "planned", "draft"))
+    p_update.add_argument("--datetime", default=None, help="Data/hora ISO 8601 do post")
     p_update.set_defaults(fn=cmd_update)
 
     # validate
@@ -145,23 +150,10 @@ def cmd_init(a) -> None:
     tracking_path = c.tracking_path
     if tracking_path.exists():
         raise SystemExit(f"tracking.md já existe: {tracking_path}")
-    tracking_path.parent.mkdir(parents=True, exist_ok=True)
-    from .models import GlobalConfig, TrackingData
-    from datetime import datetime
-    # Influenciador: pai da campanha; no layout antigo, o pai de `campanhas/`.
-    influenciador = c.influenciador or "unknown"
-    gc = GlobalConfig(
-        campanha=c.name,
-        influenciador=influenciador,
-        criado_em=datetime.now().date().isoformat(),
-        atualizado_em=datetime.now().isoformat(timespec="seconds"),
-        pasta_base=str(c.root),
-    )
-    data = TrackingData(global_config=gc)
+    # Defaults do front-matter moram em TrackingFile.create (fonte única,
+    # reusada pela escrita automática do post-send quando o arquivo não existe).
     from .tracking import TrackingFile
-    tf = TrackingFile(c)
-    tf.data = data
-    tf.save()
+    TrackingFile.create(c)
     print(f"tracking.md criado: {tracking_path}")
 
 
@@ -176,20 +168,28 @@ def cmd_add(a) -> None:
     tf = TrackingFile(c)
     tf.load()
 
-    # Se o clipe não existe, criar entrada básica
-    clip_exists = any(clip.clip_id == a.clip for clip in tf.data.clips)
-    if not clip_exists:
-        # Tentar inferir título da pasta cortes/<id>/
+    # Se o clipe não existe, criar entrada básica (casa também por número:
+    # "C002", "002" e o C002 já gravado são o mesmo clipe)
+    import re
+    def _num(ref):
+        m = re.fullmatch(r"[Cc]?(\d+)", str(ref).strip())
+        return int(m.group(1)) if m else None
+    clip_entry = next((clip for clip in tf.data.clips
+                       if _num(clip.clip_id) is not None and _num(clip.clip_id) == _num(a.clip)), None)
+    if clip_entry is None:
+        # Título: sufixo da pasta cortes/<NNN Título>/ (parse_clip_ref.title);
+        # sem título na pasta, cai no stem do primeiro .md/.mp4 (legado).
         titulo = a.clip
         try:
             cr = parse_clip_ref(c.root, a.clip)
-            corte_dir = clip_dir(c, cr.folder.name)
-            if corte_dir.exists():
-                # Procurar por arquivos .md ou .mp4 para inferir título
-                for f in corte_dir.iterdir():
-                    if f.suffix in (".md", ".mp4"):
-                        titulo = f.stem
-                        break
+            titulo = cr.title or titulo
+            if not cr.title:
+                corte_dir = clip_dir(c, cr.folder.name)
+                if corte_dir.exists():
+                    for f in corte_dir.iterdir():
+                        if f.suffix in (".md", ".mp4"):
+                            titulo = f.stem
+                            break
         except SystemExit:
             pass
         clip_entry = ClipEntry(clip_id=a.clip, titulo=titulo)
@@ -207,12 +207,19 @@ def cmd_add(a) -> None:
         tz = zoneinfo.ZoneInfo(a.tz)
         dt = datetime.fromisoformat(a.datetime).replace(tzinfo=tz)
         datetime_post = dt.isoformat()
+    elif a.datetime:
+        # planned/draft: datetime opcional; com tz anexa, com offset no valor usa como está
+        dt = datetime.fromisoformat(a.datetime.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=zoneinfo.ZoneInfo(a.tz) if a.tz else zoneinfo.ZoneInfo("UTC"))
+        datetime_post = dt.isoformat()
     else:
         datetime_post = ""
 
     pub = PlatformPost(
         plataforma=a.platform,
         status=a.status,
+        postiz_id=getattr(a, "postiz_id", "") or "",
         url_post=a.url,
         datetime_post=datetime_post,
         views=a.views,
@@ -220,7 +227,7 @@ def cmd_add(a) -> None:
         cloud_url=a.cloud_url,
         obs=a.obs,
     )
-    tf.add_publicacao(a.clip, pub)
+    tf.add_publicacao(clip_entry.clip_id, pub)
     print(f"Publicação adicionada: {a.clip} {a.platform} {a.status}")
 
 
@@ -229,7 +236,9 @@ def cmd_update(a) -> None:
     from .tracking import TrackingFile
     tf = TrackingFile(c)
     tf.load()
-    tf.update_metricas(a.clip, a.platform, a.views, a.earnings)
+    tf.update_metricas(a.clip, a.platform, a.views, a.earnings,
+                       postiz_id=getattr(a, "postiz_id", None), url_post=getattr(a, "url", None),
+                       status=getattr(a, "status", None), datetime_post=getattr(a, "datetime", None))
     print(f"Métricas atualizadas: {a.clip} {a.platform}")
 
 
@@ -326,7 +335,8 @@ def cmd_summary(a) -> None:
         if not clip.publicacoes:
             print("  (sem publicações)")
         for pub in clip.publicacoes:
-            print(f"  {pub.plataforma:12} {pub.status:10} views={pub.views:>8} earnings={pub.earnings:>7.2f} seq={pub.seq}")
+            extra = f" postiz_id={pub.postiz_id}" if pub.postiz_id else ""
+            print(f"  {pub.plataforma:12} {pub.status:10} views={pub.views:>8} earnings={pub.earnings:>7.2f} seq={pub.seq}{extra}")
 
 
 def cmd_ics(a) -> None:
@@ -360,15 +370,25 @@ def cmd_missing(a) -> None:
     all_clips = scan_cortes(c)
     platform = a.platform
 
-    # Clipes que têm publicação nessa plataforma com status posted/scheduled
+    # Clipes que têm publicação nessa plataforma com status posted/scheduled.
+    # Compara por NÚMERO do clipe: scan_cortes emite C02 e o tracking pode ter
+    # C002 (mesmo clipe) — draft/planned não contam (continuam faltando).
+    import re as _re
+    def _num(ref):
+        m = _re.fullmatch(r"[Cc]?(\d+)", str(ref).strip())
+        return int(m.group(1)) if m else None
+    nums_with_platform = set()
     clips_with_platform = set()
     for clip in tf.data.clips:
         for pub in clip.publicacoes:
             if pub.plataforma == platform and pub.status in ("posted", "scheduled"):
                 clips_with_platform.add(clip.clip_id)
+                n = _num(clip.clip_id)
+                if n is not None:
+                    nums_with_platform.add(n)
                 break
 
-    missing = [clip_id for clip_id in all_clips if clip_id not in clips_with_platform]
+    missing = [clip_id for clip_id in all_clips if _num(clip_id) not in nums_with_platform]
 
     print(f"=== Clipes sem postagem em {platform} ({c.name}) ===")
     print(f"Total de clipes em cortes/: {len(all_clips)}")

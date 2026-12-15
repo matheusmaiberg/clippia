@@ -1,0 +1,15 @@
+# Perfil de identidade (versionado): só dados públicos/operacionais.
+# Dados da máquina (perfil do navegador, item_ids) ficam no .local.yaml
+# ao lado, ignorado pelo git. Senhas nunca ficam em YAML (ver README.md).
+schema: clippia/profiles/1
+id: double-coverage
+name: Double Coverage
+local_config: double-coverage.local.yaml
+accounts:
+  google:
+    email: maildoublecoverage@gmail.com
+  x:
+    username: maildoublecov
+    handle: "@maildoublecov"
+    url: https://x.com/maildoublecov
+    email: maildoublecoverage@gmail.com

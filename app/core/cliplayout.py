@@ -148,11 +148,33 @@ def clip_dir(c: Campaign, ref: str) -> Path:
     return cr.folder
 
 
+def remove_empty_clip_folder(folder: Path) -> bool:
+    """Rollback de tentativa falida: remove `folder` SÓ se ele não tem nenhum arquivo
+    (só subpastas vazias, de baixo para cima) e o nome é padrão de clipe reconhecido.
+    Pasta com qualquer conteúdo nunca é tocada. Devolve True se removeu."""
+    folder = Path(folder)
+    if not folder.is_dir() or not layout_of(folder):
+        return False
+    try:
+        if any(p.is_file() for p in folder.rglob("*")):
+            return False
+        for sub in sorted((p for p in folder.rglob("*") if p.is_dir()),
+                          key=lambda p: len(p.parts), reverse=True):
+            sub.rmdir()
+        folder.rmdir()
+        return True
+    except OSError:
+        return False
+
+
 def layout_of(folder: Path) -> str:
     """Retorna "novo" se pasta tem padrão NNN Título, "legado" se C##, "" se não é clipe."""
     name = folder.name
-    # Novo: 3 dígitos + espaço + título (sem hífen)
-    if re.match(r"^\d{3} .+", name):
+    # Novo: 3 dígitos + espaço + título (sem hífen); NNN puro também é novo
+    # (folder_name sem título gera "002" — sem isto a pasta vazia de uma tentativa
+    # falida envenenava o id para sempre: `_resolve_by_number` achava a pasta e
+    # `_from_existing_folder` a rejeitava como "não é um clipe válido").
+    if re.match(r"^\d{3}(?: .+)?$", name):
         return "novo"
     # Legado: C seguido de dígitos
     if re.match(r"^C\d+$", name):
@@ -294,6 +316,29 @@ def sole_version_spec(clip_folder: Path) -> Path | None:
     achados = [spec_path(vdir) for vdir in sorted((p for p in fontes.iterdir() if p.is_dir()), key=lambda p: p.name)
                if has_spec(vdir)]
     return achados[0] if len(achados) == 1 else None
+
+
+def versoes_spec_sem_saida(clip_folder: Path) -> list[Path]:
+    """Candidatos a spec órfão (dry-run de limpeza, RODADA 9-E): diretórios
+    `_fontes/<v>/` (letra ou vN) com spec (`clip.yaml|json`) mas SEM `saida.json`
+    — build/`--preflight-only` que nunca renderizou. NÃO inclui a versão única
+    sem-promoção (`sole_version_spec`, fluxo faces/track pré-render) nem legado
+    direto em `_fontes/`. Só LISTA candidatos; apagar é decisão/ comando futuro
+    (ver PRD guillaume §Rodada 9-E: reter promovida + mais recente sem-saida)."""
+    if layout_of(clip_folder) != "novo":
+        return []
+    fontes = clip_folder / _settings().naming.clipes["metadados"]
+    if not fontes.is_dir():
+        return []
+    achados = [vdir for vdir in sorted((p for p in fontes.iterdir() if p.is_dir()), key=lambda p: p.name)
+               if (re.fullmatch(r"[a-z]", vdir.name) or re.fullmatch(r"v\d+", vdir.name))
+               and has_spec(vdir) and not (vdir / "saida.json").is_file()]
+    if len(achados) == 1 and promoted_clip(clip_folder) is None and not any(
+            (fontes / v.name / "saida.json").is_file() for v in [achados[0]]):
+        # Sem nenhuma versão renderizada, o spec único é o fluxo pré-render legítimo.
+        if not any((p / "saida.json").is_file() for p in fontes.iterdir() if p.is_dir()):
+            return []
+    return achados
 
 
 def promoted_clip(clip_folder: Path) -> tuple[Path, dict, Path | None] | None:
@@ -464,11 +509,38 @@ def asset_digests(spec: dict, resolve: Callable[[str], Path | None] | None = Non
     return sorted(out)
 
 
-def content_hash(spec: dict, recipe_name: str, recipe_version: object, digests: list[str]) -> str:
-    """Chave de identidade (B-lite): hash canônico do spec efetivo + receita (nome/versão) + digests dos assets."""
+_ENGINE_MARKER_CACHE: str | None = None
+
+
+def engine_marker() -> str:
+    """Marcador de versão do motor de render p/ a identidade: sha1[:12] dos bytes de
+    `captions.py`+`graph.py` (o que desenha legenda/grafo; encode já entra via bloco).
+    Sem ele, um fix de captions.py gerava spec "idêntico" e a guarda de identidade
+    BARRava o re-render que corrigiria o clipe (rodada guillaume R4-1). Comentário
+    nesses arquivos também muda o marcador — direção segura: libera re-render, nunca
+    reaproveita MP4 velho como se fosse novo. Cache por processo (leitura 1x)."""
+    global _ENGINE_MARKER_CACHE
+    if _ENGINE_MARKER_CACHE is None:
+        raiz_edit = Path(__file__).resolve().parents[1] / "factories" / "edit"
+        partes = []
+        for nome in ("captions.py", "graph.py"):
+            p = raiz_edit / nome
+            partes.append(p.read_bytes() if p.is_file() else nome.encode("utf-8"))
+        _ENGINE_MARKER_CACHE = hashlib.sha1(b"\0".join(partes)).hexdigest()[:12]
+    return _ENGINE_MARKER_CACHE
+
+
+def content_hash(spec: dict, recipe_name: str, recipe_version: object, digests: list[str], encode: dict | None = None,
+                 engine: str | None = None) -> str:
+    """Chave de identidade (B-lite): hash canônico do spec efetivo + receita (nome/versão/encode) + digests dos assets.
+    O bloco `encode` (preset/crf) entra no hash: troca só-de-encode gera versão nova em vez de ser barrada como idêntica.
+    `engine` (default: `engine_marker()` dos arquivos do motor) entra igual: fix de
+    captions/graph muda o hash e libera re-render em vez de barrar como idêntico."""
     material = {
         "spec": spec,
         "recipe": [str(recipe_name or ""), str(recipe_version if recipe_version is not None else "")],
+        "encode": dict(encode or {}),
+        "engine": str(engine if engine is not None else engine_marker()),
         "assets": list(digests),
     }
     blob = json.dumps(material, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
@@ -494,21 +566,25 @@ def find_identical_version(clip_folder: Path, novo_hash: str, resolve: Callable[
                 saida = json.loads(saida_path.read_text(encoding="utf-8-sig"))
             except (OSError, ValueError):
                 saida = {}
-        h = str(saida.get("content_hash") or "")
-        if not h:
-            cj = spec_path(vdir)
-            if not cj.is_file():
-                continue
+        # Compat: vale o hash guardado OU o recomputado (snapshot traz o encode da época) —
+        # assim versão antiga com hash pré-encode continua casando se o encode não mudou,
+        # e deixa de casar (re-render permitido) quando o encode mudou.
+        candidatos = {str(saida.get("content_hash") or "")}
+        cj = spec_path(vdir)
+        if cj.is_file():
             try:
                 spec_old = read_spec(cj)
             except (OSError, ValueError, SystemExit):
-                continue
-            rec_name, rec_ver = str(saida.get("recipe") or spec_old.get("recipe") or ""), ""
-            rec = read_recipe_snapshot(vdir)
-            if rec:
-                rec_name, rec_ver = str(rec.get("name") or rec_name), rec.get("version")
-            h = content_hash(spec_old, rec_name, rec_ver, asset_digests(spec_old, resolve))
-        if h != novo_hash:
+                spec_old = None
+            if spec_old is not None:
+                rec_name, rec_ver = str(saida.get("recipe") or spec_old.get("recipe") or ""), ""
+                rec = read_recipe_snapshot(vdir)
+                enc_old = None
+                if rec:
+                    rec_name, rec_ver = str(rec.get("name") or rec_name), rec.get("version")
+                    enc_old = rec.get("encode")
+                candidatos.add(content_hash(spec_old, rec_name, rec_ver, asset_digests(spec_old, resolve), enc_old))
+        if novo_hash not in candidatos:
             continue
         mp4_disp = ""
         raw = Path(str(saida.get("mp4") or ""))

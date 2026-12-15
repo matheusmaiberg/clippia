@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.cliplayout import promoted_clip  # noqa: E402
+from core.cliplayout import promoted_clip, sole_version_spec  # noqa: E402
 from core.paths import Campaign  # noqa: E402
 from factories.campaign import postsend as PS  # noqa: E402
 from factories.edit import cli as edit_cli  # noqa: E402
@@ -104,6 +104,31 @@ class PromotedSelectionTests(unittest.TestCase):
         self.assertIn("TEXTO PROMOVIDO #DoubleCoverage", text)
         self.assertNotIn("TEXTO RASCUNHO", text)
         self.assertIn("DRY-RUN: nada enviado", text)
+
+
+class SoleVersionSpecTests(unittest.TestCase):
+    """Rodada guillaume: spec sem render (sem saida.json) era invisível a faces/track."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.folder = Path(self.tmp.name) / "cortes" / "001 Teste"
+        vdir = self.folder / "_fontes" / "b"
+        vdir.mkdir(parents=True)
+        (vdir / "clip.yaml").write_text("schema: clip/1\n", encoding="utf-8")
+
+    def test_unica_versao_sem_saida_e_resolvida(self):
+        self.assertIsNone(promoted_clip(self.folder))
+        achado = sole_version_spec(self.folder)
+        self.assertIsNotNone(achado)
+        self.assertEqual(achado.name, "clip.yaml")
+        self.assertEqual(achado.parent.name, "b")
+
+    def test_duas_versoes_sem_promocao_nao_adivinha(self):
+        vdir2 = self.folder / "_fontes" / "c"
+        vdir2.mkdir(parents=True)
+        (vdir2 / "clip.json").write_text("{}", encoding="utf-8")
+        self.assertIsNone(sole_version_spec(self.folder))
 
 
 if __name__ == "__main__":

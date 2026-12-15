@@ -18,19 +18,27 @@ def _brolls_do_clip_existente(c: Campaign, cid: str) -> list[dict] | None:
     Sem esta preservação, os B-rolls configurados no clip.json são descartados e não entram no
     filtro ffmpeg (não aparecem no MP4 final).
     """
-    from core.cliplayout import clip_dir
+    from core.cliplayout import parse_clip_ref
 
-    out_dir = clip_dir(c, cid)
+    # Sem criar a pasta: montar_spec roda ANTES de validar/persistir — criar aqui
+    # deixava pasta vazia de tentativa falida envenenando o id (rodada guillaume).
+    try:
+        out_dir = parse_clip_ref(c.root, cid).folder
+    except SystemExit:
+        return None
+    if not out_dir.is_dir():
+        return None
 
-    # Layout novo: _fontes/<v>/clip.json (pega a versão mais recente por nome de pasta)
+    # Layout novo: _fontes/<v>/clip.yaml|json (pega a versão mais recente por nome de pasta)
+    from core.cliplayout import read_spec as _read_spec_broll, spec_path as _spec_path_broll
     for vdir in sorted(out_dir.glob("_fontes/*")):
-        cj = vdir / "clip.json"
+        cj = _spec_path_broll(vdir)
         if cj.is_file():
             try:
-                spec_antigo = read_json(cj)
+                spec_antigo = _read_spec_broll(cj)
                 if spec_antigo.get("broll"):
                     return spec_antigo["broll"]
-            except Exception:
+            except (Exception, SystemExit):
                 continue
 
     # Legado: clip.json na raiz ou <receita>-<v>.clip.json
@@ -178,6 +186,16 @@ def montar_spec(c, a, momento: dict | None = None):
                                                     min_gap_s=float(da_cfg.get("min_gap_s", 0.45)))
         if dead_air_report:
             warns.append(f"tempo morto cortado: {sum(r['removido_s'] for r in dead_air_report):.1f}s em {len(dead_air_report)} silêncio(s)")
+    if not getattr(a, "no_camera", False) and not cams and recipe.get("tracking", {}).get("enabled"):
+        # Câmeras automáticas (P0, rodada guillaume): receita com tracking e
+        # spec sem janelas roda a MESMA detecção do `faces --write` sobre os
+        # trechos finais (pós-snap/dead_air) — zero leitura manual de frames.
+        # Falha vira SystemExit nomeado com o comando manual exato (autocam).
+        from factories.vision import autocam
+        cams, _warns_auto = autocam.detectar_janelas(
+            src, [tuple(s) for s in segs], recipe,
+            comando_manual=autocam.comando_manual_faces(c.name, clip=(a.id or "?")))
+        warns += [f"câmeras automáticas: {len(cams)} janela(s) detectada(s)"] + list(_warns_auto)
     triggers = []
     for t in a.say:
         phrase, _, fpath = t.partition("=")
@@ -199,6 +217,16 @@ def montar_spec(c, a, momento: dict | None = None):
     if m and m.get("parts"):
         from factories.edit.timeline import Timeline
         spec["phases"] = RS.phases_for_parts(idx, words, m["parts"], recipe["cut_rules"], Timeline([tuple(s) for s in segs], recipe["speed"]).final_dur)
+    elif len(segs) >= 4:
+        # Corte estendido sem parts (ex.: --segs/--units): phases default plausível
+        # (1º=hook, último=payoff, miolo=setup/tension) em vez de exigir declaração
+        # manual (ERRO fases_obrigatorias). O autor ajusta os tempos no clip.yaml.
+        from factories.edit.timeline import Timeline
+        _finale = Timeline([tuple(s) for s in segs], recipe["speed"]).final_dur
+        if _finale >= 40.0:
+            _ph = RS.phases_default([tuple(s) for s in segs], recipe["speed"])
+            if _ph:
+                spec["phases"] = _ph
     # parts_map: unidade/segmento de ORIGEM -> faixa na ORDEM FINAL (inclui cold open), para
     # truncar por unidade/faixa final sem converter segundos brutos na mão (que erram com cold open).
     spec["parts_map"] = _parts_map(idx, segs, recipe["speed"], m)
@@ -232,6 +260,15 @@ def montar_spec(c, a, momento: dict | None = None):
             spec["broll"] = broll_antigos
             logevt.step("brolls preservados do clip anterior", cid=cid, qtd=len(broll_antigos))
 
+    # Template de clipe da campanha (bloco "clip" do campanha.json): eyebrow/
+    # watermark/hashtags/keywords/caption que o autor preenchia à mão em cada
+    # spec. Só preenche o que falta — explícito do autor vence (ClipTemplate.aplicar).
+    from core.policy import FilePolicy
+    _tpl_clip = FilePolicy().load(c).clip_template
+    if not _tpl_clip.vazio():
+        _aplicados_tpl = _tpl_clip.aplicar(spec)
+        if _aplicados_tpl:
+            logevt.step("template de clipe da campanha aplicado", clip=cid, campos=_aplicados_tpl)
     logevt.step("spec montado", episodio=a.episode, clip=cid, receita=a.recipe, trechos=len(segs),
                 source=spec.get("source", "") or None)
     if snap_report:

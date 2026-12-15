@@ -18,7 +18,35 @@ class TrackingFile:
     """Manipula tracking.md com parse/render via markdown-it-py + atomic write."""
 
     PLATAFORMAS_VALIDAS = ("tiktok", "instagram", "youtube", "x", "facebook")
-    STATUS_VALIDOS = ("posted", "scheduled", "planned")
+    # draft = rascunho criado no Postiz (post-send --draft): NÃO conta como postado
+    # (summary/missing/ics só olham posted+scheduled) e não exige URL pública.
+    STATUS_VALIDOS = ("posted", "scheduled", "planned", "draft")
+
+    @classmethod
+    def create(cls, campaign: core_paths.Campaign) -> "TrackingFile":
+        """TrackingFile pronto p/ escrita: carrega o tracking.md existente ou o
+        inicializa com os MESMOS defaults do `campaign-tracking init`
+        (fonte única — cmd_init e o post-send reusam daqui, sem duplicar).
+        Ponto de integração Content Rewards (futuro, fora de escopo aqui): depois
+        que o Postiz publica, o vínculo p/ submeter o link é
+        tracking (clip+plataforma, status posted) -> postiz_id -> releaseURL do
+        servidor; um submitter de CR leria `url_post`/`postiz_id` deste arquivo
+        pós-publicação (releaseURL entra em url_post via update)."""
+        tf = cls(campaign)
+        if tf.path.exists():
+            tf.load()
+            return tf
+        tf.path.parent.mkdir(parents=True, exist_ok=True)
+        gc = GlobalConfig(
+            campanha=campaign.name,
+            influenciador=getattr(campaign, "influenciador", "") or "unknown",
+            criado_em=datetime.now().date().isoformat(),
+            atualizado_em=datetime.now().isoformat(timespec="seconds"),
+            pasta_base=str(campaign.root),
+        )
+        tf.data = TrackingData(global_config=gc, clips=[])
+        tf.save()
+        return tf
 
     def __init__(self, campaign: core_paths.Campaign):
         self.campaign = campaign
@@ -182,6 +210,8 @@ class TrackingFile:
             return None
 
         status = row_dict.get("Status", "").strip().lower()
+        # Coluna Postiz ID: ausente em arquivos antigos -> "" (retrocompatibilidade).
+        postiz_id = row_dict.get("Postiz ID", "").strip()
         url_post = row_dict.get("URL Post", "").strip()
         datetime_post = row_dict.get("Data/Hora Post (ISO 8601)", "").strip()
         views_str = row_dict.get("Views", "0").strip()
@@ -206,6 +236,7 @@ class TrackingFile:
         return PlatformPost(
             plataforma=plataforma,
             status=status,
+            postiz_id=postiz_id,
             url_post=url_post,
             datetime_post=datetime_post,
             views=views,
@@ -235,10 +266,10 @@ class TrackingFile:
             lines.append("**Publicações:**")
             lines.append("")
             # Tabela markdown
-            lines.append("| Plataforma | Status | URL Post | Data/Hora Post (ISO 8601) | Views | Earnings (USD) | Seq | Cloud URL | Obs |")
-            lines.append("|---|---|---|---|---|---|---|---|---|")
+            lines.append("| Plataforma | Status | URL Post | Data/Hora Post (ISO 8601) | Views | Earnings (USD) | Seq | Postiz ID | Cloud URL | Obs |")
+            lines.append("|---|---|---|---|---|---|---|---|---|---|")
             for pub in clip.publicacoes:
-                lines.append(f"| {pub.plataforma} | {pub.status} | {pub.url_post} | {pub.datetime_post} | {pub.views} | {pub.earnings:.2f} | {pub.seq} | {pub.cloud_url} | {pub.obs} |")
+                lines.append(f"| {pub.plataforma} | {pub.status} | {pub.url_post} | {pub.datetime_post} | {pub.views} | {pub.earnings:.2f} | {pub.seq} | {pub.postiz_id} | {pub.cloud_url} | {pub.obs} |")
             lines.append("")
             if clip.metricas_agregadas:
                 lines.append("**Métricas Agregadas:**")
@@ -263,36 +294,67 @@ class TrackingFile:
             raise ValueError(f"Status inválido: {pub.status}")
         if pub.status in ("posted", "scheduled") and not pub.datetime_post:
             raise ValueError(f"datetime_post obrigatório para status {pub.status}")
-        # Verificar se já existe publicação nessa plataforma
-        existing = next((p for p in clip.publicacoes if p.plataforma == pub.plataforma), None)
+        same_platform = [p for p in clip.publicacoes if p.plataforma == pub.plataforma]
+        if pub.postiz_id:
+            # Postiz: a mesma postiz_id já registrada = re-run idempotente (não duplica).
+            if any(p.postiz_id == pub.postiz_id for p in clip.publicacoes):
+                return
+            # Post novo no servidor (--again): entrada NOVA com seq seguinte,
+            # preservando a anterior (histórico draft -> scheduled/posted/repost).
+            pub.seq = (max(p.seq for p in same_platform) + 1) if same_platform else 1
+            clip.publicacoes.append(pub)
+            self.save()
+            return
+        # Sem postiz_id (CLI manual legado): uma linha por plataforma, substitui a anterior.
+        existing = same_platform[0] if same_platform else None
         if existing:
             # Update: incrementa seq se posted/scheduled
             if pub.status in ("posted", "scheduled"):
                 pub.seq = existing.seq + 1
             else:
                 pub.seq = existing.seq
-            # Substitui
-            clip.publicacoes = [p if p.plataforma != pub.plataforma else pub for p in clip.publicacoes]
+            # Substitui a primeira linha da plataforma
+            idx = clip.publicacoes.index(existing)
+            clip.publicacoes[idx] = pub
         else:
-            # Novo: seq = 1 se posted/scheduled, 0 se planned
+            # Novo: seq = 1 se posted/scheduled, 0 se planned/draft sem vínculo Postiz
             pub.seq = 1 if pub.status in ("posted", "scheduled") else 0
             clip.publicacoes.append(pub)
         self.save()
 
-    def update_metricas(self, clip_id: str, plataforma: str, views: int = None, earnings: float = None) -> None:
-        """Atualiza métricas de uma publicação existente"""
+    def update_metricas(self, clip_id: str, plataforma: str, views: int = None, earnings: float = None,
+                        postiz_id: str = None, url_post: str = None, status: str = None,
+                        datetime_post: str = None) -> None:
+        """Atualiza uma publicação existente (métricas e, opcionalmente, o vínculo
+        Postiz: postiz_id/url_post/status — é por aqui que a releaseURL entra em
+        url_post quando o Postiz publica um draft, p/ o futuro submitter de CR)."""
         if self.data is None:
             self.load()
         clip = next((c for c in self.data.clips if c.clip_id == clip_id), None)
         if clip is None:
             raise ValueError(f"Clipe {clip_id} não encontrado")
-        pub = next((p for p in clip.publicacoes if p.plataforma == plataforma), None)
-        if pub is None:
+        candidates = [p for p in clip.publicacoes if p.plataforma == plataforma]
+        if not candidates:
             raise ValueError(f"Publicação {plataforma} não encontrada no clipe {clip_id}")
+        pub = None
+        if postiz_id:
+            pub = next((p for p in candidates if p.postiz_id == postiz_id), None)
+        if pub is None:  # sem vínculo (ou id ainda não gravado): a mais recente da plataforma
+            pub = candidates[-1]
         if views is not None:
             pub.views = views
         if earnings is not None:
             pub.earnings = earnings
+        if postiz_id is not None:
+            pub.postiz_id = postiz_id
+        if url_post is not None:
+            pub.url_post = url_post
+        if status is not None:
+            if status not in self.STATUS_VALIDOS:
+                raise ValueError(f"Status inválido: {status}")
+            pub.status = status
+        if datetime_post is not None:
+            pub.datetime_post = datetime_post
         self.save()
 
     def validate(self) -> list[str]:
@@ -315,7 +377,9 @@ class TrackingFile:
                     errors.append(f"Clipe {clip.clip_id}: plataforma inválida {pub.plataforma}")
                 if pub.status not in self.STATUS_VALIDOS:
                     errors.append(f"Clipe {clip.clip_id}: status inválido {pub.status}")
-                if pub.status in ("posted", "scheduled") and not pub.url_post:
+                # URL pública só existe depois de publicado: posted exige; scheduled
+                # (agendado no Postiz, releaseURL null até publicar) e draft/planned não.
+                if pub.status == "posted" and not pub.url_post:
                     errors.append(f"Clipe {clip.clip_id} {pub.plataforma}: URL obrigatória para {pub.status}")
                 if pub.status in ("posted", "scheduled") and not pub.datetime_post:
                     errors.append(f"Clipe {clip.clip_id} {pub.plataforma}: datetime_post obrigatório para {pub.status}")

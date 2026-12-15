@@ -30,8 +30,9 @@ DEFAULT_STALE_AFTER_HOURS = 3.0
 # passo 1, "teto configurado"). Tick horário → 2h cobre um run morto sem
 # esperar a janela de stale do índice.
 DEFAULT_LOCK_MAX_AGE_HOURS = 2.0
-# F1: adaptador live do Edge pareado (CDP). Sem seção ``browser:`` no YAML =
-# estes defaults; ``user_data_dir`` vazio = só attach (nunca launch chutado).
+# F1: adaptador live do Edge (CDP). Sem seção ``browser:`` no YAML =
+# estes defaults; ``user_data_dir`` vazio = launch dedicado com o
+# ``profile_dir`` do F12 (nunca o perfil principal do usuário).
 DEFAULT_BROWSER_PORT = 9222
 DEFAULT_BROWSER_LAUNCH = True
 DEFAULT_BROWSER_STARTUP_TIMEOUT_MS = 15_000

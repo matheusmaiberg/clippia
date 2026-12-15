@@ -23,7 +23,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 name: podcasts/interludio/simples
 remove:
 - interludes
@@ -126,6 +126,6 @@ steps:
   params:
     audio_bitrate: 160k
     crf: 20
-    preset: veryfast
+    preset: fast
   type: render
 version: 2

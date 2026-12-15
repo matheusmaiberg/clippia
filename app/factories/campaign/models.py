@@ -29,7 +29,8 @@ class GlobalConfig:
 class PlatformPost:
     """Uma linha da tabela de publicações"""
     plataforma: str  # tiktok, instagram, youtube, x, facebook
-    status: str  # posted, scheduled, planned
+    status: str  # posted, scheduled, planned, draft (rascunho no Postiz, ainda não publicado)
+    postiz_id: str = ""  # id do post no servidor Postiz (vínculo clip+plataforma -> Postiz; releaseURL vira url_post na publicação)
     url_post: str = ""
     datetime_post: str = ""  # ISO 8601 com offset: "2026-12-03T22:00-03:00"
     views: int = 0

@@ -268,9 +268,11 @@ O tick monta o provider nesta ordem: (1) Playwright dedicado, quando
 `profile_dir` existe em disco **e** o pacote é importável — a factory sonda
 a abertura com `garantir_contexto()` (probe que mantém o contexto aberto
 p/ reuso; falha na probe descarta, declara o fallback no relatório e cai
-p/ o próximo); (2) Edge pareado (F1); (3) nenhum dos dois → só a
-manutenção local roda, com `skipped_browser_unavailable` no relatório e
-exit 0. Sessão expirada **no meio** do run segue sem failover (handoff). Live, o tick recebe o
+p/ o próximo); (2) Edge via CDP (F1): anexa à instância já aberta na porta
+ou sobe a dedicada com `--user-data-dir` = `user_data_dir` explícito ou o
+`profile_dir` (encerrada no fim do run; sessão persiste no diretório);
+(3) nenhum dos dois → só a manutenção local roda, com
+`skipped_browser_unavailable` no relatório e exit 0. Sessão expirada **no meio** do run segue sem failover (handoff). Live, o tick recebe o
 `HttpFetcher` concreto p/ briefs/capa. Nada de retry cego em nenhum dos
 adaptadores: sessão expirada/bot-check e perfil travado viram erro nomeado
 por run — rodar o `login` de novo é a recuperação, não um loop.

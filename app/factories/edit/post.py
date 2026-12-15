@@ -199,6 +199,33 @@ def _com_creditos(desc: str, creditos: list[dict]) -> str:
     return desc.rstrip("\n") + "\n\n" + linha
 
 
+def _plataformas_com_caption(spec: dict, policy) -> dict:
+    """`plataformas` do post/1 com a legenda POR PLATAFORMA do molde da campanha.
+
+    Precedência: (1) `caption_short` EXPLÍCITA do autor/IA no spec — se existe e
+    é diferente da genérica renderizada (`caption_tpl`), é autoral e NENHUM
+    override IG/TT é gerado (caem para a `legenda_curta`); (2) template declarado
+    em `clip.caption_by_platform` (instagram/tiktok no schema post/1) — vale
+    quando a `caption_short` falta ou é igual à genérica (caso do `aplicar()`);
+    (3) genérica do `aplicar()`. Plataforma sem chave não ganha override.
+    Policy sem `clip_template` (testes/simples) = só YouTube.
+    """
+    plataformas: dict = {"youtube": {"visibilidade": "private"}}        # Q8
+    tpl = getattr(policy, "clip_template", None)
+    mapa = tpl.caption_map() if tpl is not None and hasattr(tpl, "caption_map") else {}
+    if not mapa:
+        return plataformas
+    autoral = str(spec.get("caption_short") or "")
+    if autoral and autoral != tpl.caption_for(spec, None):
+        return plataformas
+    for pl in ("instagram", "tiktok"):
+        if pl in mapa:
+            txt = tpl.caption_for(spec, pl)
+            if txt:
+                plataformas[pl] = {"legenda": txt}
+    return plataformas
+
+
 def seed(spec: dict, policy, *, words: list[dict], creditos: list[dict], base: dict, agora: str, recipe: dict,
          gerado_por: str = "render") -> dict:
     """`post/1` inicial e determinístico a partir do clip.json (campos SEO do clip primeiro; o que faltar vem de `seo.compose`).
@@ -224,8 +251,17 @@ def seed(spec: dict, policy, *, words: list[dict], creditos: list[dict], base: d
     hashtags = _dedup_hashtags(tags) or _dedup_hashtags(comp()["hashtags"])
     linha_tags = " ".join("#" + h for h in hashtags)
     legenda = spec.get("caption_short") or f"{titulo} {linha_tags}".strip()
+    if not spec.get("caption_short"):                      # rodada guillaume: seed sem caption gerava só o título
+        _handles = [str(h).strip().lstrip("@") for h in (getattr(policy, "handles", ()) or ()) if str(h).strip()]
+        if _handles:
+            _follow = "Follow " + " and ".join("@" + h for h in _handles) + " for more"
+            if _follow not in legenda:
+                legenda = f"{legenda}\n{_follow}".strip()
     if spec.get("description_yt"):
         desc = spec["description_yt"]
+    elif getattr(policy, "clip_template", None) is not None and hasattr(policy.clip_template, "description_yt_for") \
+            and policy.clip_template.description_yt_for(spec):
+        desc = policy.clip_template.description_yt_for(spec)
     else:
         desc = comp()["description"] + ("\n\n" + linha_tags if linha_tags else "")
     creditos = copy.deepcopy(list(creditos))
@@ -242,7 +278,7 @@ def seed(spec: dict, policy, *, words: list[dict], creditos: list[dict], base: d
         "hashtags": hashtags,
         "cta": {"pergunta": spec.get("cta_question") or comp()["pinned_comment"], "fixar": True},
         "creditos": creditos,
-        "plataformas": {"youtube": {"visibilidade": "private"}},        # Q8
+        "plataformas": _plataformas_com_caption(spec, policy),
         "checklist": list(getattr(policy, "checklist", ()) or ()),
     })
     out["origem"] = {"gerado_por": gerado_por, "em": agora, "conteudo_sha1": conteudo_sha1(out)}
@@ -270,7 +306,7 @@ def to_post(pk: dict, spec: dict, policy, *, creditos: list[dict], base: dict, o
         "hashtags": _dedup_hashtags(list(getattr(policy, "hashtags_base", ()) or ()) + list(pk.get("hashtags") or [])),
         "cta": {"pergunta": pk.get("cta_question") or "", "fixar": True},
         "creditos": creditos,
-        "plataformas": {"youtube": {"visibilidade": "private"}},
+        "plataformas": _plataformas_com_caption(spec, policy),
         "checklist": list(getattr(policy, "checklist", ()) or ()),
     }
     alt = titles[1:6]

@@ -28,7 +28,7 @@ from core.atomicio import read_json
 
 DEFAULTS = {"hashtags_base": [], "marcas_bloqueadas": [], "injetar_regras": False, "perfil": "", "episodio_url": "", "seo_foco": [],
             "t_min": None, "imagem_negativa_criterio": "", "speaker_aliases": {}, "exige_apresentador": False, "apresentador": "", "apresentador_min_share": 0.2,
-            "peso_60s": None, "swarm": {}, "marca_dagua": "arquivo", "checklist": [], "falantes": [], "fontes": {}, "fontes_offset_s": {}, "sinais": {}}
+            "peso_60s": None, "swarm": {}, "marca_dagua": "arquivo", "handles": [], "checklist": [], "falantes": [], "fontes": {}, "fontes_offset_s": {}, "sinais": {}}
 
 
 def load(c) -> dict:
@@ -61,6 +61,7 @@ def _policy_as_dict(policy: CampaignPolicy) -> dict:
         "regras_text": policy.regras_text,
         "exclusoes": [[a, b] for a, b in policy.exclusoes],
         "marca_dagua": policy.marca_dagua,
+        "handles": list(policy.handles),
         "checklist": list(policy.checklist),
         "falantes": list(policy.falantes),
         "fontes": dict(policy.fontes),

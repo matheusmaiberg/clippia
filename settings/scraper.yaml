@@ -25,9 +25,9 @@ tick:
 
 browser:                            # F1: adaptador live do Edge pareado (CDP)
   port: 9222                        # --remote-debugging-port do Edge pareado
-  user_data_dir: ""                 # dir do perfil pareado; vazio = só attach (sem launch)
+  user_data_dir: ""                 # dir do perfil pareado explícito; vazio = usa profile_dir no launch
   edge_exe: ""                      # vazio = procura msedge.exe nos caminhos padrão
-  launch: true                      # sobe o Edge pareado se o CDP não responder (requer user_data_dir)
+  launch: true                      # sobe o Edge dedicado se o CDP não responder (user_data_dir ou profile_dir)
   startup_timeout_ms: 15000
   profile_dir: "data/browser-profile"  # F12: perfil dedicado Playwright (sessão do CR; login via `scraper login`)
   channel: "msedge"                    # canal Chromium do Playwright (usa o Edge instalado, sem `playwright install`)

@@ -167,6 +167,29 @@ class CampanhaJsonTests(unittest.TestCase):
         self.assertEqual(final["hashtags_base"], ["#Tag", "Tag", "Nova"])
         self.assertEqual(final["postiz"], {"group": "g1", "platforms": ["instagram"]})
 
+    def test_seed_marca_dagua_en_e_pt_preserva_chaves(self):
+        # Rodada guillaume: brief EN/PT proibindo logo semeia nenhuma só se ausente.
+        from scraper.writers.campanha_json import brief_proibe_marca, seed_marca_dagua
+
+        for texto in ("No logos or watermarks on screen.", "Sem logo ou marca d'água na tela."):
+            self.assertTrue(brief_proibe_marca(texto), texto)
+        self.assertFalse(brief_proibe_marca("Use o logo da campanha no fim."))
+        p = self._seed({"hashtags_base": ["X"], "postiz": {"group": "g"}})
+        res = seed_marca_dagua(self.root, "No watermarks on screen please.")
+        self.assertTrue(res.semeada)
+        final = json.loads(p.read_text(encoding="utf-8"))
+        self.assertEqual(final["marca_dagua"], "nenhuma")
+        self.assertEqual(final["hashtags_base"], ["X"])
+        self.assertEqual(final["postiz"], {"group": "g"})
+        # Valor curado nunca é sobrescrito; sem proibição, nada muda.
+        self._seed({"marca_dagua": "arquivo", "hashtags_base": []})
+        res2 = seed_marca_dagua(self.root, "Sem marca d'água na tela.")
+        self.assertFalse(res2.semeada)
+        self.assertEqual(json.loads(p.read_text(encoding="utf-8"))["marca_dagua"], "arquivo")
+        antes = p.read_bytes()
+        self.assertFalse(seed_marca_dagua(self.root, "Texto qualquer.").semeada)
+        self.assertEqual(p.read_bytes(), antes)
+
     def test_hashtags_base_invalida_recusa_sem_tocar(self):
         p = self._seed({"hashtags_base": "não-é-lista", "postiz": {"group": "g"}})
         antes = p.read_bytes()
@@ -425,6 +448,24 @@ class RegrasMdTests(unittest.TestCase):
         self.assertIn("em inglês", texto)
         self.assertIn("gerados por IA", texto)
         self.assertIn("Pré-voo", texto)
+
+    def test_brief_text_do_snapshot_primeiro_com_conteudo(self):
+        from factories.scraper.cli import _brief_text_do_snapshot
+
+        self.assertEqual(_brief_text_do_snapshot({"briefs": [{"text": "  "}, {"text": "Brief do gdoc."}]}),
+                         "Brief do gdoc.")
+        self.assertIsNone(_brief_text_do_snapshot({"briefs": []}))
+        self.assertIsNone(_brief_text_do_snapshot({}))
+        self.assertIsNone(_brief_text_do_snapshot({"briefs": [{"sem_texto": 1}]}))
+
+    def test_payout_sem_taxa_no_snapshot_nao_imprime_usd_zero(self):
+        from scraper.models import Payout
+        from scraper.writers.regras_md import render_regras_md
+
+        self.campaign.payout = [Payout(platform="youtube", cpm_cents=0)]
+        texto = render_regras_md(self.campaign)
+        self.assertIn("youtube: taxa não confirmada no snapshot", texto)
+        self.assertNotIn("US$ 0.00 por 1K", texto)
 
     def test_regras_gerado_e_atualizado_na_mesma_pagina(self):
         res1 = self.write_projections(self.root, self.campaign)
@@ -690,6 +731,25 @@ class CliProjectTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as ctx:
                     _carregar_snapshot(str(snap))
                 self.assertIn("queries", str(ctx.exception))
+
+    def test_snapshot_lista_com_null_filtra_none(self):
+        # Rodada guillaume: submissions/summary/campaign=[null] não pode rejeitar o snapshot.
+        from factories.scraper.cli import _carregar_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snap = Path(tmp) / "snap.json"
+            snap.write_text(json.dumps({
+                "queries": {
+                    "submissions/summary/campaign": [None],
+                    "campaigns/detail": [None, {"id": "x"}],
+                    "vazia": [None, None],
+                },
+                "captured_at": CAPTURED,
+            }), encoding="utf-8")
+            dados = _carregar_snapshot(str(snap))
+            self.assertEqual(dados["queries"]["submissions/summary/campaign"], [])
+            self.assertEqual(dados["queries"]["campaigns/detail"], [{"id": "x"}])
+            self.assertEqual(dados["queries"]["vazia"], [])
 
     def test_i4_warnings_parse_impressos_no_relatorio(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -565,6 +565,31 @@ class EpisodeUrlTests(unittest.TestCase):
         self.assertEqual(legado.episodes[0].url, "")
 
 
+class DownloadDetalheTests(unittest.TestCase):
+    """Rodada guillaume: falha do yt-dlp grava a cauda do stderr no manifesto."""
+
+    def test_falha_grava_detalhe_sanitizado_no_manifesto(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "campanha"
+            root.mkdir()
+            erro = DownloadError(
+                "yt_dlp_falhou",
+                "yt-dlp falhou (código 1): ERROR: unable to download video data: "
+                "HTTP Error 403: Forbidden sig=SEGREDO123 clique bloqueado")
+            fake = FakeDownloader({("youtube", YT): erro})
+            plan = plan_downloads(root, [ep()])
+            res = apply_downloads(root, plan, confirm_sha1=plan.plan_sha1,
+                                  adapters={"youtube": fake})
+            self.assertEqual(res.entries[0].status, "failed:yt_dlp_falhou")
+            self.assertIn("HTTP Error 403", res.entries[0].detalhe)
+            self.assertNotIn("SEGREDO123", res.entries[0].detalhe)
+            manifesto = json.loads(
+                (res.journal_path / "manifesto.json").read_text(encoding="utf-8"))
+            detalhe = manifesto["resultados"][0]["detalhe"]
+            self.assertIn("Forbidden", detalhe)
+            self.assertNotIn("SEGREDO123", detalhe)
+
+
 class CliDownloadTests(unittest.TestCase):
     def _snapshot(self, pasta: Path) -> Path:
         golden = Path(__file__).resolve().parent / "golden" / "scraper"

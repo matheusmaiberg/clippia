@@ -12,6 +12,7 @@ destruir conteúdo curado.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -83,3 +84,61 @@ def merge_hashtags(
     return HashtagMergeResult(
         path=path, added=added, hashtags=hashtags_finais, created=created, changed=changed
     )
+
+
+# Rodada guillaume: brief que proíbe logo/marca d'água semeia "nenhuma" — sem
+# isto o default "arquivo" do policy bloqueia o render da campanha inteira.
+_PROIBE_MARCA = re.compile(
+    r"(?:\b(?:no|without|never|do not|don't|sem|nunca|proibid\w*)\b[^.\n]{0,40}?"
+    r"(?:watermark|logo|marca\s*d'?agua|on\s*screen|na\s*tela)"
+    r"|(?:watermark|logo|marca\s*d'?agua)\s*(?:on\s*screen|na\s*tela|proibid\w*))",
+    re.IGNORECASE,
+)
+
+
+def brief_proibe_marca(rules_text: str | None) -> bool:
+    """True se o texto do brief manda NÃO usar logo/marca d'água na tela (PT/EN)."""
+    return bool(rules_text and _PROIBE_MARCA.search(rules_text))
+
+
+@dataclass(frozen=True)
+class MarcaDaguaSeedResult:
+    path: Path
+    semeada: bool
+    marca_dagua: str | None
+
+
+def seed_marca_dagua(
+    campaign_root: Path | str,
+    rules_text: str | None,
+    *,
+    dry_run: bool = False,
+) -> MarcaDaguaSeedResult:
+    """Semeia `"marca_dagua": "nenhuma"` SÓ se o brief proibir e a chave estiver
+    ausente/vazia. Nunca força por cima de valor curado; demais chaves intactas.
+    Sem proibição no texto: não toca no arquivo (nem cria)."""
+    root = Path(campaign_root)
+    path = root / ".clippia" / "campanha.json"
+    if not brief_proibe_marca(rules_text):
+        atual = None
+        if path.is_file():
+            try:
+                atual = json.loads(path.read_text(encoding="utf-8-sig")).get("marca_dagua")
+            except (OSError, ValueError):
+                atual = None
+        return MarcaDaguaSeedResult(path=path, semeada=False, marca_dagua=atual)
+    dados: dict = {}
+    if path.is_file():
+        try:
+            dados = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"campanha.json ilegível, nada foi escrito: {path}: {exc}") from exc
+        if not isinstance(dados, dict):
+            raise ValueError(f"campanha.json deve ser um objeto JSON: {path}")
+    if dados.get("marca_dagua"):
+        return MarcaDaguaSeedResult(path=path, semeada=False, marca_dagua=str(dados["marca_dagua"]))
+    if not dry_run:
+        dados["marca_dagua"] = "nenhuma"
+        texto = json.dumps(dados, ensure_ascii=False, indent=2) + "\n"
+        _atomic_write(path, texto.encode("utf-8"), replace=True)
+    return MarcaDaguaSeedResult(path=path, semeada=True, marca_dagua="nenhuma")

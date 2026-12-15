@@ -91,7 +91,9 @@ def register(sub) -> None:
     sp.add_argument("--campaign", default=""); sp.add_argument("--episode", default="episodio")
     sp.add_argument("--name", default="", help="nome-base dos arquivos de saída (padrão: o episódio)")
     sp.add_argument("--model", default="medium.en"); sp.add_argument("--threads", type=int, default=4)
-    sp.add_argument("--batched", action="store_true")
+    sp.add_argument("--batched", action="store_true",
+                    help="pipeline batched (~26%% mais rápido no slice de 45s da rodada guillaume: 17s vs 23s de bloco), "
+                         "MAS funde segmentos e muda palavras — NÃO é o default; use só em experimento (--tag)")
     sp.add_argument("--limit", type=float, default=0, help="só os N primeiros segundos (teste; não sobrescreve o episodio.*)")
     sp.add_argument("--hotwords", default="", help="nomes do episódio (initial_prompt/hotwords do Whisper)")
     sp.add_argument("--block", type=float, default=300, help="tamanho do bloco em s")

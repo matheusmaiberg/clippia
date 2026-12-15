@@ -59,7 +59,7 @@ def _run_render(findings: list[dict], interludes: bool = False, recipe_extra: di
             st.enter_context(mock.patch.object(render, "validate_interludes", lambda *a, **k: (iseq, [], {})))
             st.enter_context(mock.patch.object(render, "make_interludes", lambda *a, **k: (None, [], inter_info)))
             st.enter_context(mock.patch.object(render, "resolve_extras", lambda *a, **k: ([], None, [])))
-            st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [])))
+            st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [], None)))
             st.enter_context(mock.patch.object(render, "probe_video", lambda p: {"w": 1920, "h": 1080}))
             st.enter_context(mock.patch.object(render.advanced, "apply_caption_fixes", lambda w, f: w))
             st.enter_context(mock.patch.object(render.captions, "build_ass", lambda *a, **k: ""))
@@ -105,7 +105,7 @@ def _run_render_real(findings: list[dict], loudnorm: bool = False) -> dict:
             st.enter_context(mock.patch.object(render, "validate_interludes", lambda *a, **k: ([], [], {})))
             st.enter_context(mock.patch.object(render, "make_interludes", lambda *a, **k: (None, [], {})))
             st.enter_context(mock.patch.object(render, "resolve_extras", lambda *a, **k: ([], None, [])))
-            st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [])))
+            st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [], None)))
             st.enter_context(mock.patch.object(render, "probe_video", lambda p: {"w": 1920, "h": 1080}))
             st.enter_context(mock.patch.object(render.advanced, "apply_caption_fixes", lambda w, f: w))
             st.enter_context(mock.patch.object(render.captions, "build_ass", lambda *a, **k: ""))
@@ -171,6 +171,31 @@ class TestRenderRealCueBed(unittest.TestCase):
         self.assertEqual(len(textos), 3, textos)
         for t in textos:
             self.assertIn(t, info["warnings"])
+
+
+class TestSfxAusentePreflight(unittest.TestCase):
+    """Rodada guillaume: sfx[].file da receita inexistente = ERRO nomeado no pré-voo, não no render."""
+
+    def test_sfx_inexistente_vira_erro_nomeado(self):
+        from factories.edit.timeline import Timeline
+        r = {"sfx": [{"file": "{assets}/sons/riser/fantasma.mp3", "at_s": 0.0}]}
+        c = SimpleNamespace(cache_dir=Path(tempfile.gettempdir()))
+        with mock.patch.object(render.recipe_mod, "resolve_path", lambda f, c: Path("/tmp") / "fantasma.mp3"):
+            pf = render.audio_findings(r, Timeline([(0.0, 6.0)], 1.0), c)
+        erros = [f for f in pf if f["codigo"] == "sfx_ausente" and f["nivel"] == "ERRO"]
+        self.assertEqual(len(erros), 1, pf)
+        self.assertIn("fantasma.mp3", erros[0]["msg"])
+
+    def test_sfx_existente_sem_erro(self):
+        from factories.edit.timeline import Timeline
+        with tempfile.TemporaryDirectory() as td:
+            arq = Path(td) / "riser.mp3"
+            arq.write_bytes(b"x")
+            r = {"sfx": [{"file": "{assets}/riser.mp3", "at_s": 0.0}]}
+            c = SimpleNamespace(cache_dir=Path(tempfile.gettempdir()))
+            with mock.patch.object(render.recipe_mod, "resolve_path", lambda f, c: arq):
+                pf = render.audio_findings(r, Timeline([(0.0, 6.0)], 1.0), c)
+            self.assertEqual([f for f in pf if f["codigo"] == "sfx_ausente"], [])
 
 
 class TestGFonteEffectsSinteticos(unittest.TestCase):
@@ -376,7 +401,7 @@ def _run_render_em(root: Path, out_dir: Path, spec: dict, version_letter: str, l
         st.enter_context(mock.patch.object(render, "validate_interludes", lambda *a, **k: ([], [], {})))
         st.enter_context(mock.patch.object(render, "make_interludes", lambda *a, **k: (None, [], {})))
         st.enter_context(mock.patch.object(render, "resolve_extras", lambda *a, **k: ([], None, [])))
-        st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [])))
+        st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [], None)))
         st.enter_context(mock.patch.object(render, "probe_video", lambda p: {"w": 1920, "h": 1080}))
         st.enter_context(mock.patch.object(render.advanced, "apply_caption_fixes", lambda w, f: w))
         st.enter_context(mock.patch.object(render.captions, "build_ass", lambda *a, **k: ""))

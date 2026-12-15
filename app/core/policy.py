@@ -20,6 +20,142 @@ from core.settings import load as _settings
 
 
 @dataclass(frozen=True)
+class ClipTemplate:
+    """Template de clipe da campanha (bloco `"clip"` de `.clippia/campanha.json`).
+
+    Substitui os overrides/campos SEO que o autor editava à mão em cada
+    `clip.yaml` (rodada guillaume): eyebrow fixo, watermark desligado, hashtags/
+    keywords base e legenda montada de um molde. Ausente = template vazio =
+    nada aplicado. `eyebrow=None` = molde sem eyebrow ("" é eyebrow vazio
+    explícito); `tem_watermark=False` = molde não mexe no watermark
+    (`watermark_file=None` com `tem_watermark=True` = desligar: file null).
+    Explícito do autor SEMPRE vence: `aplicar` só preenche o que falta no spec.
+    """
+
+    eyebrow: str | None = None
+    tem_watermark: bool = False
+    watermark_file: str | None = None
+    hashtags: tuple[str, ...] = ()
+    keywords: tuple[str, ...] = ()
+    caption_tpl: str = ""
+    # Legenda por plataforma (ex.: instagram/tiktok com o @ certo de cada uma):
+    # pares (plataforma minúscula, template com os mesmos placeholders do
+    # `caption_tpl`). Plataforma sem par cai para `caption_tpl`; sem nenhum
+    # dos dois, quem deriva é o comportamento atual do seed.
+    caption_by_platform: tuple[tuple[str, str], ...] = ()
+    description_yt_tpl: str = ""          # molde da descrição do YouTube ({hook}/{title}/...)
+
+    def vazio(self) -> bool:
+        return (self.eyebrow is None and not self.tem_watermark and not self.hashtags
+                and not self.keywords and not self.caption_tpl
+                and not self.caption_by_platform and not self.description_yt_tpl)
+
+    def caption_tpl_for(self, plataforma: str | None = None) -> str:
+        """Template da plataforma; sem chave declarada, o genérico `caption_tpl`."""
+        if plataforma:
+            alvo = str(plataforma).strip().lower()
+            for nome, tpl in self.caption_by_platform:
+                if nome == alvo and tpl:
+                    return tpl
+        return self.caption_tpl
+
+    def caption_map(self) -> dict[str, str]:
+        """`caption_by_platform` como dict (plataforma -> template declarado)."""
+        return {nome: tpl for nome, tpl in self.caption_by_platform if tpl}
+
+    @staticmethod
+    def _valores(spec: dict) -> dict[str, str]:
+        return {
+            "hook": " ".join(str(h) for h in (spec.get("hook") or []) if str(h).strip()),
+            "title": str(spec.get("title") or ""),
+            "name": str(spec.get("nome") or ""),
+            "nome": str(spec.get("nome") or ""),
+            "cta": str(spec.get("cta_question") or ""),
+        }
+
+    def render_tpl(self, tpl: str, spec: dict) -> str:
+        """Substitui `{hook}`/`{title}`/`{name}`/`{nome}`/`{cta}` pelos valores do spec."""
+        valores = self._valores(spec)
+        return re.sub(r"\{(\w+)\}", lambda m: valores.get(m.group(1), m.group(0)), tpl or "")
+
+    def caption_for(self, spec: dict, plataforma: str | None = None) -> str | None:
+        """Legenda renderizada da plataforma (declarada ou genérica); None sem molde."""
+        tpl = self.caption_tpl_for(plataforma)
+        return self.render_tpl(tpl, spec) if tpl else None
+
+    def description_yt_for(self, spec: dict) -> str | None:
+        """Descrição do YouTube renderizada do molde; None sem molde declarado."""
+        return self.render_tpl(self.description_yt_tpl, spec) if self.description_yt_tpl else None
+
+    def aplicar(self, spec: dict) -> list[str]:
+        """Preenche no spec o que o molde declara e o autor NÃO declarou.
+        Devolve os campos aplicados (p/ log/teste). Não toca em campo explícito
+        (nem que seja ""/[] declarado à mão — presença da chave manda)."""
+        aplicados: list[str] = []
+        if self.eyebrow is not None:
+            ov = spec.setdefault("overrides", {})
+            hook = ov.setdefault("hook", {})
+            if "eyebrow" not in hook:
+                hook["eyebrow"] = self.eyebrow
+                aplicados.append("overrides.hook.eyebrow")
+        if self.tem_watermark:
+            ov = spec.setdefault("overrides", {})
+            wm = ov.setdefault("watermark", {})
+            if isinstance(wm, dict) and "file" not in wm:
+                wm["file"] = self.watermark_file
+                aplicados.append("overrides.watermark.file")
+        if self.hashtags and not spec.get("hashtags"):
+            spec["hashtags"] = list(self.hashtags)
+            aplicados.append("hashtags")
+        if self.keywords and not spec.get("keywords"):
+            spec["keywords"] = list(self.keywords)
+            aplicados.append("keywords")
+        if self.caption_tpl and not spec.get("caption_short"):
+            spec["caption_short"] = self.render_tpl(self.caption_tpl, spec)
+            aplicados.append("caption_short")
+        if self.description_yt_tpl and not spec.get("description_yt"):
+            spec["description_yt"] = self.render_tpl(self.description_yt_tpl, spec)
+            aplicados.append("description_yt")
+        return aplicados
+
+
+def clip_template_de(cfg: dict) -> ClipTemplate:
+    """Bloco `"clip"` do campanha.json -> ClipTemplate (ausente/ilegível = vazio)."""
+    bloco = (cfg or {}).get("clip")
+    if not isinstance(bloco, dict):
+        return ClipTemplate()
+    wm = bloco.get("watermark", None)
+    tem_wm = "watermark" in bloco
+    wm_file = wm.get("file") if isinstance(wm, dict) else wm
+    if wm_file is not None and not isinstance(wm_file, str):
+        wm_file = str(wm_file)
+    return ClipTemplate(
+        eyebrow=str(bloco["eyebrow"]) if isinstance(bloco.get("eyebrow"), str) else None,
+        tem_watermark=tem_wm,
+        watermark_file=wm_file,
+        hashtags=tuple(t.strip().lstrip("#") for t in (bloco.get("hashtags") or []) if str(t).strip()),
+        keywords=tuple(str(k) for k in (bloco.get("keywords") or []) if str(k).strip()),
+        caption_tpl=str(bloco.get("caption_tpl") or ""),
+        caption_by_platform=_caption_by_platform_de(bloco.get("caption_by_platform")),
+        description_yt_tpl=str(bloco.get("description_yt_tpl") or ""),
+    )
+
+
+def _caption_by_platform_de(bruto) -> tuple[tuple[str, str], ...]:
+    """Mapa plataforma->template do bloco `clip`; ausente/não-dict = (). Entrada
+    inválida (chave vazia, valor não-string ou vazio) é ignorada — nunca quebra
+    campanha existente, que pode nem declarar a chave nova."""
+    if not isinstance(bruto, dict):
+        return ()
+    pares = []
+    for nome, tpl in bruto.items():
+        nome = str(nome).strip().lower()
+        if nome and isinstance(tpl, str) and tpl.strip():
+            pares.append((nome, tpl))
+    return tuple(pares)
+
+
+@dataclass(frozen=True)
 class CampaignPolicy:
     """Dados da campanha. Defaults preservam o comportamento legado das campanhas antigas."""
 
@@ -30,12 +166,14 @@ class CampaignPolicy:
     regras_text: str = ""
     exclusoes: tuple[tuple[float, float], ...] = ()
     marca_dagua: str = "arquivo"          # "arquivo" (legado) | "nenhuma" (campanha sem logo)
+    handles: tuple[str, ...] = ()         # @handles da campanha p/ CTA no seed sem caption_short; ausente = nenhum
     checklist: tuple[str, ...] = ()        # vazio = nenhum item; sem checklist legado global
     falantes: tuple[str, ...] = ()         # rótulos na ordem das câmeras; vazio = legado/cameras.json
     fontes: tuple[tuple[str, str], ...] = ()   # (episódio, caminho relativo ao root da campanha)
     fontes_offset_s: tuple[tuple[str, float], ...] = ()
     fontes_sha1: tuple[str, ...] = field(default_factory=tuple)
     preroll_tts_max_s: float = 0.0       # 0 = proibido; exceção explícita no REGRAS.md, com teto absoluto de 5 s
+    clip_template: ClipTemplate = field(default_factory=ClipTemplate)  # bloco "clip" do campanha.json; vazio = legado
 
     def fonte(self, episode: str) -> str:
         for ep, path in self.fontes:
@@ -105,10 +243,15 @@ class FilePolicy:
             regras_text=regras,
             exclusoes=ranges,
             marca_dagua=str(cfg.get("marca_dagua") or "arquivo"),
+            handles=tuple(str(h).strip().lstrip("@") for h in (
+                (cfg.get("handles") or []) if isinstance(cfg.get("handles"), list)
+                else ([cfg.get("handle")] if cfg.get("handle") else [])
+            ) if str(h).strip()),
             checklist=tuple(str(x) for x in (cfg.get("checklist") or [])),
             falantes=tuple(str(x).upper() for x in (cfg.get("falantes") or [])),
             fontes=fontes,
             fontes_offset_s=offsets,
             fontes_sha1=hashes,
             preroll_tts_max_s=preroll_tts_limit(regras),
+            clip_template=clip_template_de(cfg),
         )

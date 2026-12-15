@@ -24,6 +24,7 @@ from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import yaml
 
@@ -35,6 +36,7 @@ from scraper.browser_edge import (  # noqa: E402
     StdlibWebSocketTransport,
     _encode_ws_frame,
     _read_ws_frame,
+    construir_provider_edge,
 )
 from scraper.config import ScraperConfig, ScraperConfigError, load_scraper_config  # noqa: E402
 from scraper.tick import run_tick  # noqa: E402
@@ -687,6 +689,170 @@ class WsStdlibTests(unittest.TestCase):
         with self.assertRaises(BrowserSessionError) as ctx:
             StdlibWebSocketTransport("https://127.0.0.1:9222/devtools")
         self.assertEqual(ctx.exception.code, "browser_transporte_invalido")
+
+
+class ConstruirProviderEdgeTests(unittest.TestCase):
+    """Factory F1: attach primeiro; sem CDP, launch dedicado com o profile_dir."""
+
+    def _exe_fake(self, tmp):
+        exe = Path(tmp) / "msedge.exe"
+        exe.write_bytes(b"fake")
+        return exe
+
+    def _cfg(self, exe, **kw):
+        base = {
+            "browser_edge_exe": str(exe),
+            "browser_launch": True,
+            "browser_startup_timeout_ms": 5_000,
+            "browser_profile_dir": "data/browser-profile",
+            "browser_user_data_dir": "",
+        }
+        return ScraperConfig(**{**base, **kw})
+
+    def _launcher(self, http, comandos, proc, *, sobe_http=True):
+        def launcher(cmd):
+            comandos.append(list(cmd))
+            if sobe_http:
+                http.ligado = True
+            return proc
+
+        return launcher
+
+    def _fabrica(self, url):
+        return TransporteFakeCDP(RoteadorCDP())
+
+    def test_attach_recusado_e_perfil_ausente_sobe_com_profile_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            perfil = Path(tmp) / "browser-profile"  # ausente: Edge cria no launch
+            http = HttpFake(ligado=False)
+            comandos: list[list[str]] = []
+            proc = ProcFake()
+            prov = construir_provider_edge(
+                self._cfg(self._exe_fake(tmp), browser_profile_dir=str(perfil)),
+                http_json=http,
+                launcher=self._launcher(http, comandos, proc),
+                transport_factory=self._fabrica, poll_interval_s=0.001)
+            self.assertEqual(len(comandos), 1)
+            self.assertIn("--remote-debugging-port=9222", comandos[0])
+            self.assertIn(f"--user-data-dir={perfil.resolve()}", comandos[0])
+            self.assertIsNotNone(prov._client)  # anexou após subir
+            prov.close()
+            self.assertTrue(proc.terminou)  # só a instância que subimos encerra
+
+    def test_cdp_ja_no_ar_anexa_sem_lancar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            http = HttpFake(ligado=True)
+            comandos: list[list[str]] = []
+            prov = construir_provider_edge(
+                self._cfg(self._exe_fake(tmp),
+                          browser_profile_dir=str(Path(tmp) / "p")),
+                http_json=http,
+                launcher=self._launcher(http, comandos, ProcFake()),
+                transport_factory=self._fabrica, poll_interval_s=0.001)
+            self.assertEqual(comandos, [])  # idempotente: nenhuma instância nova
+            self.assertIsNotNone(prov._client)
+            prov.close()
+
+    def test_launch_timeout_degrada_nomeado_e_encerra_a_instancia(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            http = HttpFake(ligado=False)
+            comandos: list[list[str]] = []
+            proc = ProcFake()
+            with self.assertRaises(BrowserSessionError) as ctx:
+                construir_provider_edge(
+                    self._cfg(self._exe_fake(tmp),
+                              browser_profile_dir=str(Path(tmp) / "p"),
+                              browser_startup_timeout_ms=150),
+                    http_json=http,
+                    launcher=self._launcher(http, comandos, proc, sobe_http=False),
+                    transport_factory=self._fabrica, poll_interval_s=0.001)
+            self.assertEqual(ctx.exception.code, "browser_indisponivel")
+            self.assertEqual(len(comandos), 1)
+            self.assertTrue(proc.terminou)  # sem órfão a cada tick
+
+    def test_launch_explodindo_degrada_nomeado_sem_excecao_crua(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def launcher_ruim(cmd):
+                raise OSError("spawn falhou (fake)")
+
+            with self.assertRaises(BrowserSessionError) as ctx:
+                construir_provider_edge(
+                    self._cfg(self._exe_fake(tmp),
+                              browser_profile_dir=str(Path(tmp) / "p")),
+                    http_json=HttpFake(ligado=False), launcher=launcher_ruim,
+                    transport_factory=self._fabrica, poll_interval_s=0.001)
+            self.assertEqual(ctx.exception.code, "browser_indisponivel")
+
+    def test_user_data_dir_explicito_vence_o_profile_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            explicito = Path(tmp) / "pareado-explicito"
+            http = HttpFake(ligado=False)
+            comandos: list[list[str]] = []
+            prov = construir_provider_edge(
+                self._cfg(self._exe_fake(tmp),
+                          browser_user_data_dir=str(explicito),
+                          browser_profile_dir=str(Path(tmp) / "outro-perfil")),
+                http_json=http,
+                launcher=self._launcher(http, comandos, ProcFake()),
+                transport_factory=self._fabrica, poll_interval_s=0.001)
+            self.assertIn(f"--user-data-dir={explicito}", comandos[0])
+            self.assertFalse(any("outro-perfil" in item for item in comandos[0]))
+            prov.close()
+
+    def test_sem_user_data_dir_nem_profile_dir_segue_so_attach(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            comandos: list[list[str]] = []
+            with self.assertRaises(BrowserSessionError) as ctx:
+                construir_provider_edge(
+                    self._cfg(self._exe_fake(tmp), browser_profile_dir=""),
+                    http_json=HttpFake(ligado=False),
+                    launcher=self._launcher(HttpFake(ligado=False), comandos, ProcFake()),
+                    transport_factory=self._fabrica, poll_interval_s=0.001)
+            self.assertEqual(ctx.exception.code, "browser_indisponivel")
+            self.assertEqual(comandos, [])
+
+    def test_provider_live_perfil_ausente_cai_no_launch_dedicado(self):
+        # Cadeia real do tick/collect: factory Playwright recusa (perfil
+        # ausente, sem mock) -> fallback Edge recebe profile_dir como diretorio.
+        from factories.scraper import cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            perfil = Path(tmp) / "browser-profile"  # ausente de proposito
+            cfg = self._cfg(self._exe_fake(tmp), browser_profile_dir=str(perfil))
+            inst: list = []
+
+            class EdgeFake:
+                def __init__(self, **kw):
+                    self.kw = kw
+                    self.conectado = False
+                    inst.append(self)
+
+                def connect(self):
+                    self.conectado = True
+
+            with mock.patch("scraper.browser_edge.EdgeBrowserProvider", EdgeFake):
+                escolhido = cli._construir_provider_live(cfg)
+            self.assertIs(escolhido, inst[0])
+            self.assertEqual(inst[0].kw["user_data_dir"], perfil.resolve())
+            self.assertTrue(inst[0].kw["launch"])
+            self.assertTrue(inst[0].conectado)
+
+    def test_profile_dir_principal_recusado_sem_lancar(self):
+        local = os.environ.get("LOCALAPPDATA")
+        if not local:
+            self.skipTest("LOCALAPPDATA ausente")
+        principal = Path(local) / "Microsoft" / "Edge" / "User Data"
+        with tempfile.TemporaryDirectory() as tmp:
+            comandos: list[list[str]] = []
+            with self.assertRaises(BrowserSessionError) as ctx:
+                construir_provider_edge(
+                    self._cfg(self._exe_fake(tmp),
+                              browser_profile_dir=str(principal)),
+                    http_json=HttpFake(ligado=False),
+                    launcher=self._launcher(HttpFake(ligado=False), comandos, ProcFake()),
+                    transport_factory=self._fabrica, poll_interval_s=0.001)
+            self.assertEqual(ctx.exception.code, "browser_indisponivel")
+            self.assertEqual(comandos, [])  # nunca o perfil do usuário
 
 
 class ConfigBrowserTests(unittest.TestCase):

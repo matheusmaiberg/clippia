@@ -79,7 +79,7 @@ def validar_spec_estrito(spec: dict) -> None:
         raise SystemExit("spec inválido na montagem (clip/1 estrito): " + "; ".join(f["msg"] for f in erros))
 
 
-def _persistir_spec(c: Campaign, spec: dict, out_dir: Path, version: str = "", recipe_name: str = "", recipe_version: object = "") -> Path:
+def _persistir_spec(c: Campaign, spec: dict, out_dir: Path, version: str = "", recipe_name: str = "", recipe_version: object = "", recipe_encode: dict | None = None) -> Path:
     """Grava o spec em `_fontes/<v>/clip.yaml` canônico (layout novo; legado `clip.json`) ANTES do
     pré-voo — inclusive com `--preflight-only`, que continua sem renderizar. Versão -a/-b...:
     nunca sobrescreve spec de versão já ENTREGUE (mp4 `*-<v>.mp4` na raiz do clipe nem pasta
@@ -113,7 +113,7 @@ def _persistir_spec(c: Campaign, spec: dict, out_dir: Path, version: str = "", r
         def _resolve(ref: str):
             return _RDg.resolve_broll_file(ref, c, _RDg.output_root(out_dir), spec.get("episode", ""))
         novo_hash = content_hash(spec, recipe_name or str(spec.get("recipe") or ""), recipe_version,
-                                 asset_digests(spec, _resolve))
+                                 asset_digests(spec, _resolve), recipe_encode)
         hit = find_identical_version(out_dir, novo_hash, _resolve)
         if hit:
             hv, hmp4 = hit

@@ -243,7 +243,7 @@ def _split_video_layout(recipe: dict, tl: Timeline, cx: str, cy: str, vclips: li
     cv, ly, speed = recipe["canvas"], recipe["layout"], tl.speed
     W, H, vh = cv["w"], cv["h"], ly["video_h"]
     ph_h, wf = H - vh, ly["work_fps"]
-    fg = _split_top(recipe, tl, cx, cy) + [f"color=c={ly['bg']}:s={W}x{ph_h}:d={tl.pre_dur:.3f}:r={wf}[pb0]"]
+    fg = _split_top(recipe, tl, cx, cy) + [f"color=c={ly.get('bg') or 'black'}:s={W}x{ph_h}:d={tl.pre_dur:.3f}:r={wf}[pb0]"]
     inputs: list[list[str]] = []
     for k, v in enumerate(vclips):
         s, e = v["start"] * speed, v["end"] * speed
@@ -260,7 +260,7 @@ def _split_video_layout(recipe: dict, tl: Timeline, cx: str, cy: str, vclips: li
 def _split_cards_layout(recipe: dict, tl: Timeline, cx: str, cy: str) -> list[str]:
     """Layout split-cards: podcast em cima; embaixo só o fundo liso (os cartões são eventos do ASS, desenhados por cima)."""
     cv, ly = recipe["canvas"], recipe["layout"]
-    return _split_top(recipe, tl, cx, cy) + [f"color=c={ly['bg']}:s={cv['w']}x{cv['h'] - ly['video_h']}:d={tl.pre_dur:.3f}[pb0]", "[vtop][pb0]vstack=inputs=2[bg]"]
+    return _split_top(recipe, tl, cx, cy) + [f"color=c={ly.get('bg') or 'black'}:s={cv['w']}x{cv['h'] - ly['video_h']}:d={tl.pre_dur:.3f}[pb0]", "[vtop][pb0]vstack=inputs=2[bg]"]
 
 
 def _split_layout(recipe: dict, tl: Timeline, cx: str, cy: str, photos: list[dict], pidx0: int) -> tuple[list[str], list[list[str]]]:
@@ -825,6 +825,7 @@ def _mask_frame_lines(recipe: dict, tl: Timeline, assets: AssetView | None) -> l
               "corner_radius": int(cfg.get("corner_radius", 42)),
               "enabled_open": bool(ao.get("enabled", False)),
               "anim_duration": float(ao.get("duration_s", 0.5)),
+              "bg_color": str((recipe.get("layout") or {}).get("bg") or "black"),   # knob layout.bg; sem declarar = preto (legado)
               "bars_top": False, "offset_y": int(cfg.get("offset_y", 0))}   # barras de abertura reaplicadas por cima da grade/moldura (_curtain_lines)
     params["start_height"] = int(ao.get("start_height", round(box_w * 9 / 16 / 2) * 2))   # 16:9 da largura da janela
     out = ef.build(params, _efx_ctx(recipe, tl, "V10", "pre", {}, assets))
@@ -846,8 +847,10 @@ def _frame_overlay_lines(recipe: dict, tl: Timeline) -> list[str]:
     r = int(((recipe.get("framing") or {}).get("mask") or {}).get("corner_radius", 42))
     dist = (f"hypot(max(max({r}-(X-{x0})-0.5,X+0.5-({x0 + bw - r})),0),"
             f"max(max({r}-(Y-{y0})-0.5,Y+0.5-({y0 + bh - r})),0))")
-    return [f"color=c=black:s={W}x{H}:r={fps}:d=0.04,format=yuva420p,"
-            f"geq=lum='16':cb='128':cr='128':a='255*gt({dist},{r})',loop=loop=-1:size=1:start=0[frk]"]
+    bg = str((recipe.get("layout") or {}).get("bg") or "black")
+    lum_bg = 235 if bg.strip().lower() in ("white", "0xffffff", "0xfff", "#ffffff") else 16
+    return [f"color=c={bg}:s={W}x{H}:r={fps}:d=0.04,format=yuva420p,"
+            f"geq=lum='{lum_bg}':cb='128':cr='128':a='255*gt({dist},{r})',loop=loop=-1:size=1:start=0[frk]"]
 
 
 def _curtain_lines(recipe: dict, tl: Timeline) -> list[str]:
@@ -870,10 +873,11 @@ def _curtain_lines(recipe: dict, tl: Timeline) -> list[str]:
         return []
     u = f"min(t/{d:.3f},1)"
     e = f"({u}*{u}*{u}*({u}*(6*{u}-15)+10))"   # smootherstep: arranca e pousa macio
+    bg = str((recipe.get("layout") or {}).get("bg") or "black")
     return [
-        f"color=c=black:s={bw}x{bar}:r={fps}:d={d + 0.1:.3f}[ct]",
+        f"color=c={bg}:s={bw}x{bar}:r={fps}:d={d + 0.1:.3f}[ct]",
         f"[{ 'LAST' }][ct]overlay=x={x0}:y='{y0}-{bar}*{e}':eof_action=repeat:enable='lt(t,{d + 0.05:.3f})':format=auto[cur1]",
-        f"color=c=black:s={bw}x{bar}:r={fps}:d={d + 0.1:.3f}[cb]",
+        f"color=c={bg}:s={bw}x{bar}:r={fps}:d={d + 0.1:.3f}[cb]",
         f"[cur1][cb]overlay=x={x0}:y='{y0 + bh - bar}+{bar}*{e}':eof_action=repeat:enable='lt(t,{d + 0.05:.3f})':format=auto[cur2]",
     ]
 

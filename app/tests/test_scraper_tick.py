@@ -28,7 +28,7 @@ from scraper.config import ScraperConfig, ScraperConfigError, load_scraper_confi
 from scraper.models import Agency, Budget, Campaign, Payout  # noqa: E402
 from scraper.ports import FetchResponse  # noqa: E402
 from scraper.sources.discover import coletar_discover  # noqa: E402
-from scraper.tick import _Campos, _motivo_filtro, run_tick  # noqa: E402
+from scraper.tick import _Campos, _faltam_campos, _motivo_filtro, run_tick  # noqa: E402
 
 BASE = "https://contentrewards.com"
 FUSO = timezone(timedelta(hours=-3))
@@ -467,6 +467,29 @@ class MotivoFiltroOrcamentoTotalTests(unittest.TestCase):
         # total fora da faixa + paused: faixa é checada antes do status
         self.assertEqual(_motivo_filtro(self.campos(499_999, status="paused"), cfg),
                          "orcamento_total_fora_da_faixa")
+
+    def test_cpm_desconhecido_nao_eh_abaixo_do_piso(self):
+        """Rodada guillaume P1: payload real sem CPM (None) ou 0 = desconhecido.
+
+        Passa pelos demais filtros (restante/progresso) e só então vira
+        ``cpm_desconhecido``; CPM real abaixo do piso continua barrando.
+        """
+        cfg = ScraperConfig()  # piso CPM default >= 100¢ nos casos abaixo
+        self.assertEqual(_motivo_filtro(self.campos(500_000, cpm_max_rate_cents=None), cfg),
+                         "cpm_desconhecido")
+        self.assertEqual(_motivo_filtro(self.campos(500_000, cpm_max_rate_cents=0), cfg),
+                         "cpm_desconhecido")
+        self.assertEqual(_motivo_filtro(self.campos(500_000, cpm_max_rate_cents=50), cfg),
+                         "cpm_abaixo_piso")
+        # CPM 0/ausente força o detalhe (só ele pode provar um CPM)
+        self.assertTrue(_faltam_campos(self.campos(500_000, cpm_max_rate_cents=0)))
+        self.assertTrue(_faltam_campos(self.campos(500_000, cpm_max_rate_cents=None)))
+        self.assertFalse(_faltam_campos(self.campos(500_000, cpm_max_rate_cents=125)))
+        # desconhecido não fura a fila: restante baixo continua barrando antes
+        self.assertEqual(
+            _motivo_filtro(self.campos(500_000, spent=499_000, restante=1_000,
+                                       cpm_max_rate_cents=None), cfg),
+            "orcamento_restante_baixo")
 
     def test_faixa_vem_da_config_nao_constante_hardcoded(self):
         cfg = replace(ScraperConfig(), budget_total_min_cents=600_000,

@@ -12,6 +12,7 @@ aliases:
   sledgehammer: "podcast/tom-segura/sledgehammer"
   inside-deal: "podcast/inside-deal/ryan-serhant"
   sean-omalley: "podcast/double-coverage/sean-omalley"
+  guillaume-dulude: "podcast/guillaume-dulude/dr-guillaume-dulude"
 
 # Domínio de uso de cada campanha (enum em core/asset_schema.py: DOMAINS).
 # assets-find/split/broll_reuse filtram os assets por ele; campanha sem entrada aqui
@@ -25,3 +26,11 @@ domains:
   shannon-briggs: combat-sports
   sean-omalley: combat-sports
   inside-deal: business
+  guillaume-dulude: entertainment
+
+# Grupo (customer) do Postiz por campanha (apelido -> nome/id do grupo), lido pelo
+# post-send/postiz-accounts quando campanha.json NÃO declara postiz.group
+# (que continua tendo precedência). Sem entrada, vale o nome do influenciador.
+postiz_groups:
+  inside-deal: business
+  guillaume-dulude: business
