@@ -412,7 +412,24 @@
     },
     "font": {
      "type": "string"
-    }
+    },
+    "align": {"type": "integer"},
+    "top_y": {"type": "number"},
+    "margin_l": {"type": "number"},
+    "margin_r": {"type": "number"},
+    "eyebrow": {"type": "string"},
+    "eyebrow_size": {"type": "number"},
+    "eyebrow_color": {"type": "string"},
+    "eyebrow_dot_color": {"type": "string"},
+    "eyebrow_spacing": {"type": "number"},
+    "eyebrow_gap_size": {"type": "number"},
+    "line1_font": {"type": "string"},
+    "line1_size": {"type": "number"},
+    "line2_font": {"type": "string"},
+    "line2_size": {"type": "number"},
+    "line2_color": {"type": "string"},
+    "line2_italic": {"type": "boolean"},
+    "shadow": {"type": "number"}
    },
    "required": [
     "enabled",
@@ -491,7 +508,8 @@
     },
     "position": {
      "enum": [
-      "bottom-center"
+      "bottom-center",
+      "top-center"
      ]
     },
     "width": {
@@ -499,6 +517,9 @@
      "exclusiveMinimum": 0
     },
     "margin_bottom": {
+     "type": "number"
+    },
+    "margin_top": {
      "type": "number"
     },
     "crop_alpha": {
