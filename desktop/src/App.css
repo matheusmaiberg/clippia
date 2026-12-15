@@ -433,3 +433,45 @@ button.side-item { cursor: pointer; }
 }
 .config-salvo strong { color: var(--ok); }
 .config-acoes { justify-content: flex-end; }
+
+/* Biblioteca: itens CAMPAIGNS clicáveis + tela de detalhe da promovida. */
+button.side-item.promovida-botao { cursor: pointer; }
+button.side-item.promovida-botao:hover { background: var(--raised); }
+.promovida-nome {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.promovida-num { flex: none; font-variant-numeric: tabular-nums; }
+.detalhe-voltar { align-self: flex-start; }
+.detalhe-cabecalho { display: flex; gap: 16px; align-items: flex-start; }
+.detalhe-capa {
+  width: 88px; height: 88px; flex: none; border-radius: var(--r-card); overflow: hidden;
+  background: var(--raised); border: 1px solid var(--line-soft); box-shadow: var(--shadow-card);
+}
+.detalhe-capa img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.detalhe-capa-vazia {
+  width: 100%; height: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(160deg, var(--raise2), var(--well));
+}
+.detalhe-titulo { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.detalhe-titulo h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; }
+.detalhe-rel { margin: 0; color: var(--dim); font-size: 12.5px; word-break: break-all; }
+.chip-mini { padding: 1px 8px; font-size: 11px; }
+.secao-topo { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.secao-topo h2 { margin: 0; }
+.item-lista { display: flex; flex-direction: column; }
+.item-linha {
+  display: flex; align-items: center; gap: 12px; min-width: 0;
+  padding: 8px 2px; border-top: 1px solid var(--line-soft);
+}
+.item-linha:first-child { border-top: 0; padding-top: 0; }
+.item-principal { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.item-nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.item-meta { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fonte-url {
+  max-width: 320px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .detalhe-cabecalho { flex-direction: column; }
+  .fonte-url { max-width: 100%; }
+}

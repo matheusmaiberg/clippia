@@ -525,6 +525,9 @@ fn sniff_capa(dados: &[u8]) -> Option<&'static str> {
         Some("image/png")
     } else if dados.len() >= 12 && &dados[0..4] == b"RIFF" && &dados[8..12] == b"WEBP" {
         Some("image/webp")
+    } else if dados.len() >= 4 && dados[0] == 0 && dados[1] == 0 && dados[2] == 1 && dados[3] == 0 {
+        // `folder.ico` da raiz da campanha promovida (Biblioteca).
+        Some("image/x-icon")
     } else {
         None
     }
@@ -994,42 +997,78 @@ fn vault_code_cached() -> String {
 /// <campanha> com `documentos/campanha.yaml` — detecção barata por nome,
 /// sem descer em bruto/ nem abrir vídeos. Teto de 50 nomes.
 fn promovidas(saida_root: &Path) -> Vec<String> {
-    let mut nomes: Vec<String> = Vec::new();
+    let mut nomes: Vec<String> = varredura_promovidas(saida_root)
+        .iter()
+        .filter_map(|(segs, _)| segs.last().cloned())
+        .collect();
+    nomes.sort();
+    nomes.dedup();
+    nomes
+}
+
+/// Varredura ÚNICA das promovidas (Biblioteca): devolve `(segmentos, pasta)`
+/// por campanha com marcador, ordenada pelo `rel`, teto de 50. `promovidas`
+/// (nomes p/ `ler_estado`) e `biblioteca_de` (itens ricos) compartilham isto.
+fn varredura_promovidas(saida_root: &Path) -> Vec<(Vec<String>, PathBuf)> {
+    const TETO: usize = 50;
+    let mut achados: Vec<(Vec<String>, PathBuf)> = Vec::new();
     if !saida_root.is_dir() {
-        return nomes;
+        return achados;
     }
+    // Raiz canônica uma vez (junction legítima NA raiz resolve aqui); cada
+    // nível só desce/entrega campanha cujo canônico fica sob ela. Campanha
+    // juncionada p/ fora é PULADA desta varredura compartilhada — some de
+    // `ler_biblioteca` e de `promovidas`/`ler_estado` juntos (nunca entra
+    // lista de fora como promovida); campanhas legítimas (canônico dentro)
+    // não mudam. O detalhe da mesma pasta recusa nomeado via
+    // `caminho_campanha_biblioteca` (`caminho_fora_da_prateleira`).
+    let Ok(raiz_canonica) = std::fs::canonicalize(saida_root) else {
+        return achados;
+    };
+    let sob_raiz = |p: &Path| canonico_sob_raiz(&raiz_canonica, p).is_some();
     fn eh_campanha(p: &Path) -> bool {
         p.join("documentos").join("campanha.yaml").is_file()
     }
+    fn nome_de(p: &Path) -> String {
+        p.file_name().unwrap_or_default().to_string_lossy().to_string()
+    }
+    fn rel_de(segs: &[String]) -> String {
+        segs.join("/")
+    }
     if let Ok(l1) = std::fs::read_dir(saida_root) {
         for tipo in l1.flatten() {
-            let tipo = tipo.path();
-            if !tipo.is_dir() {
+            let tipo_p = tipo.path();
+            if !tipo_p.is_dir() || !sob_raiz(&tipo_p) {
                 continue;
             }
-            if eh_campanha(&tipo) {
-                nomes.push(tipo.file_name().unwrap_or_default().to_string_lossy().to_string());
+            let seg1 = vec![nome_de(&tipo_p)];
+            if eh_campanha(&tipo_p) {
+                achados.push((seg1, tipo_p));
                 continue;
             }
-            if let Ok(l2) = std::fs::read_dir(&tipo) {
+            if let Ok(l2) = std::fs::read_dir(&tipo_p) {
                 for inf in l2.flatten() {
-                    let inf = inf.path();
-                    if !inf.is_dir() {
+                    let inf_p = inf.path();
+                    if !inf_p.is_dir() || !sob_raiz(&inf_p) {
                         continue;
                     }
-                    if eh_campanha(&inf) {
-                        nomes.push(inf.file_name().unwrap_or_default().to_string_lossy().to_string());
+                    let seg2 = vec![seg1[0].clone(), nome_de(&inf_p)];
+                    if eh_campanha(&inf_p) {
+                        achados.push((seg2, inf_p));
                         continue;
                     }
-                    if let Ok(l3) = std::fs::read_dir(&inf) {
+                    if let Ok(l3) = std::fs::read_dir(&inf_p) {
                         for camp in l3.flatten() {
-                            let camp = camp.path();
-                            if camp.is_dir() && eh_campanha(&camp) {
-                                nomes.push(camp.file_name().unwrap_or_default().to_string_lossy().to_string());
+                            let camp_p = camp.path();
+                            if camp_p.is_dir() && sob_raiz(&camp_p) && eh_campanha(&camp_p) {
+                                let mut segs = seg2.clone();
+                                segs.push(nome_de(&camp_p));
+                                achados.push((segs, camp_p));
                             }
-                            if nomes.len() >= 50 {
-                                nomes.sort();
-                                return nomes;
+                            if achados.len() >= TETO {
+                                achados.sort_by_key(|(s, _)| rel_de(s));
+                                achados.truncate(TETO);
+                                return achados;
                             }
                         }
                     }
@@ -1037,9 +1076,9 @@ fn promovidas(saida_root: &Path) -> Vec<String> {
             }
         }
     }
-    nomes.sort();
-    nomes.dedup();
-    nomes
+    achados.sort_by_key(|(s, _)| rel_de(s));
+    achados.dedup_by(|a, b| a.0 == b.0);
+    achados
 }
 
 fn ler_estado_interno() -> Result<Estado, String> {
@@ -1310,6 +1349,32 @@ fn caminho_sob_a_raiz(shelf_root: &Path, caminho: &Path) -> Result<PathBuf, Stri
     Ok(alvo)
 }
 
+/// Canônico de `caminho` só se ele ficar sob `raiz_canonica` (já
+/// canonicalizada); ausente/ilegível/fora = `None`. Base das varreduras da
+/// Biblioteca: a raiz passada é a pasta da campanha CANÔNICA (resolvida sob
+/// `roots.saida`), então junction/symlink de sub-raiz ou arquivo p/ fora da
+/// campanha não passa — mesmo quando o alvo está dentro de `roots.saida` mas
+/// fora desta campanha. Junction legítima na própria raiz não quebra: quem
+/// chama canonicaliza a raiz antes (como `caminho_sob_a_raiz`).
+fn canonico_sob_raiz(raiz_canonica: &Path, caminho: &Path) -> Option<PathBuf> {
+    let alvo = std::fs::canonicalize(caminho).ok()?;
+    alvo.starts_with(raiz_canonica).then_some(alvo)
+}
+
+/// Sub-raiz (`cortes`/`documentos`/`transcricao`) canônica sob a pasta
+/// canônica da campanha; ausente ou juncionada p/ fora = `None` (vazia).
+fn sub_raiz_canonica(pasta_canonica: &Path, nome: &str) -> Option<PathBuf> {
+    canonico_sob_raiz(pasta_canonica, &pasta_canonica.join(nome))
+}
+
+/// `true` quando a sub-raiz existe lexicalmente mas o canônico não fica sob
+/// a campanha (junction p/ fora): o detalhe trata como vazia + warning
+/// nomeado, em vez de sumir em silêncio.
+fn sub_raiz_existe_fora(pasta_canonica: &Path, nome: &str) -> bool {
+    let p = pasta_canonica.join(nome);
+    (p.is_dir() || p.is_symlink()) && sub_raiz_canonica(pasta_canonica, nome).is_none()
+}
+
 /// Leitura do brief resolvida SOB a pasta da campanha (id validado, teto de
 /// tamanho com corte nomeado). Ausente/vazio = presente=false + código
 /// `brief_ausente`; pasta inexistente e id inválido = erro nomeado.
@@ -1440,6 +1505,679 @@ fn abrir_pasta_campanha(external_id: String) -> Result<(), String> {
 fn abrir_pasta_prateleira() -> Result<(), String> {
     let (shelf_root, _) = carregar_raizes()?;
     abrir_pasta_prateleira_com(&shelf_root, spawn_explorer)
+}
+
+// ---------------------------------------------------------------------------
+// Biblioteca: campanhas promovidas sob `roots.saida` (Cortes/) — SÓ LEITURA.
+// `ler_biblioteca` (sidebar), `ler_detalhe_campanha` (tela de detalhe) e
+// `abrir_item_campanha` (Explorer). Nenhum arquivo de campanha é escrito,
+// apagado ou renomeado por aqui; `rel` é validado segmento a segmento no
+// Rust. Garantia real (pós-fix junction): a pasta da campanha é
+// canonicalizada e exigida sob a raiz canônica `roots.saida`
+// (`caminho_sob_a_raiz`/`varredura_promovidas` — campanha juncionada p/ fora
+// é pulada da lista e recusada no detalhe), e cada sub-raiz
+// (`cortes`/`documentos`/`transcricao`) e arquivo lido (capa, YAMLs) só é
+// aberto se o canônico ficar sob a pasta CANÔNICA da campanha
+// (`canonico_sob_raiz`/`sub_raiz_canonica`); sub-raiz juncionada p/ fora
+// conta como vazia + warning nomeado, capa symlink p/ fora = sem capa.
+// Junction legítima na própria raiz `roots.saida` não quebra: a checagem é
+// sempre contra a raiz canonicalizada.
+// ---------------------------------------------------------------------------
+
+const CLIPES_TETO: usize = 500;
+const LISTA_TOPO_TETO: usize = 100;
+
+#[derive(Serialize, Clone, Debug)]
+pub struct BibliotecaItem {
+    pub rel: String,
+    pub tipo: String,
+    pub influenciador: String,
+    pub campanha: String,
+    pub nome_exibicao: String,
+    pub num_clipes: usize,
+    pub capa_data_uri: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct FonteUi {
+    pub id: String,
+    pub tipo: String,
+    pub arquivo: String,
+    pub url: String,
+    pub offset: Option<f64>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct ClipeUi {
+    /// Relativo à raiz da campanha, com `/` (ex.: `cortes/C01/clipe.mp4`).
+    pub relativo: String,
+    pub nome: String,
+    pub tamanho_bytes: u64,
+    /// mtime epoch (s); 0 = indisponível.
+    pub modificado: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct ArquivoUi {
+    pub nome: String,
+    pub tamanho_bytes: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct DetalheCampanha {
+    pub rel: String,
+    pub tipo: String,
+    pub influenciador: String,
+    pub campanha: String,
+    pub nome_exibicao: String,
+    pub titulo: String,
+    pub agencia: String,
+    pub categoria: String,
+    pub status: String,
+    pub external_id: String,
+    pub capa_data_uri: Option<String>,
+    pub warnings: Vec<String>,
+    // Origem na prateleira (`.clippia/campanha.json`); ausente = presente=false.
+    pub origem_presente: bool,
+    pub origem_external_id: String,
+    pub origem_status: String,
+    pub origem_source: String,
+    pub origem_nome: String,
+    pub origem_episodio_url: String,
+    // Fontes (`documentos/fontes.yaml`): `ok` | `fontes_ausentes` | `fontes_ilegivel`.
+    pub fontes_estado: String,
+    pub fontes: Vec<FonteUi>,
+    pub clipes: Vec<ClipeUi>,
+    pub clipes_truncado: bool,
+    pub clipes_total: usize,
+    pub documentos: Vec<ArquivoUi>,
+    pub transcricao: Vec<String>,
+    pub transcricao_total: usize,
+}
+
+/// Um segmento de `rel` é nome de pasta, nunca caminho: sem separador,
+/// absoluto, drive, `.`/`..` ou controle. Espaços internos (pasta de clipe
+/// com título) são aceitos — só traversal é recusado.
+fn segmento_campanha_valido(seg: &str) -> bool {
+    if seg.is_empty() || seg.len() > 200 || seg == "." || seg == ".." {
+        return false;
+    }
+    if seg.trim() != seg {
+        return false;
+    }
+    !seg.chars().any(|c| matches!(c, '/' | '\\' | ':' | '\0') || (c as u32) < 0x20 || (c as u32) == 0x7f)
+}
+
+/// `rel` da Biblioteca: 1–3 segmentos (tipo/influenciador/campanha; níveis
+/// superiores só pela tolerância histórica da varredura). Qualquer outra
+/// forma = `caminho_fora_da_prateleira` nomeado, antes de tocar o disco.
+fn validar_rel_biblioteca(rel: &str) -> Result<Vec<String>, String> {
+    let erro = || {
+        format!(
+            "caminho_fora_da_prateleira: rel {rel:?} recusado (esperados 1–3 segmentos tipo/influenciador/campanha, sem .. nem absoluto)"
+        )
+    };
+    if rel.is_empty() || rel.starts_with('/') || rel.starts_with('\\') {
+        return Err(erro());
+    }
+    let normalizado = rel.replace('\\', "/");
+    let segs: Vec<String> = normalizado.split('/').map(|s| s.to_string()).collect();
+    if segs.is_empty() || segs.len() > 3 || !segs.iter().all(|s| segmento_campanha_valido(s)) {
+        return Err(erro());
+    }
+    Ok(segs)
+}
+
+fn mtime_epoch(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// YAML lido sob a raiz: ausente = `None` sem warning; presente mas
+/// fora da raiz/ilegível = `None` + warning nomeado (nunca derruba a tela).
+fn ler_yaml_sob_raiz(
+    raiz: &Path,
+    caminho: &Path,
+    codigo_ilegivel: &str,
+    warnings: &mut Vec<String>,
+) -> Option<Value> {
+    if !caminho.is_file() && !caminho.is_symlink() {
+        return None;
+    }
+    if caminho_sob_a_raiz(raiz, caminho).is_err() {
+        warnings.push(codigo_ilegivel.to_string());
+        return None;
+    }
+    match std::fs::read_to_string(caminho).ok().and_then(|t| yaml_valor(&t).ok()) {
+        Some(v) => Some(v),
+        None => {
+            warnings.push(codigo_ilegivel.to_string());
+            None
+        }
+    }
+}
+
+fn texto_primeiro(doc: &Value, chaves: &[&str]) -> String {
+    for k in chaves {
+        let t = texto_de(doc.get(*k));
+        if !t.trim().is_empty() {
+            return t;
+        }
+    }
+    String::new()
+}
+
+/// Agência no `campanha.yaml` real é mapa (`agency: {name, slug, ...}`);
+/// tolera também string simples.
+fn agencia_de(doc: &Value) -> String {
+    for k in ["agency", "agencia"] {
+        match doc.get(k) {
+            Some(Value::String(s)) if !s.trim().is_empty() => return s.clone(),
+            Some(Value::Object(_)) => {
+                let t = texto_primeiro(
+                    doc.get(k).unwrap_or(&Value::Null),
+                    &["name", "nome", "title", "titulo"],
+                );
+                if !t.trim().is_empty() {
+                    return t;
+                }
+            }
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+/// Capa da campanha promovida: `folder.ico` ou `capa.jpg|png|webp` na raiz
+/// da campanha, mesmo teto/sniff das capas da prateleira. Ico vai como
+/// `image/x-icon` (a UI trata `<img>` que não renderizar como placeholder).
+fn capa_biblioteca(pasta: &Path) -> Option<String> {
+    // Pasta canonicalizada; candidato só é lido se o canônico ficar sob ela
+    // — `folder.ico`/`capa.*` symlink p/ fora da campanha = sem capa
+    // (placeholder), conteúdo externo nunca é lido.
+    let pasta_canonica = std::fs::canonicalize(pasta).ok()?;
+    for nome in ["folder.ico", "capa.jpg", "capa.png", "capa.webp"] {
+        let caminho = pasta_canonica.join(nome);
+        if caminho.is_file() {
+            let Some(canonico) = canonico_sob_raiz(&pasta_canonica, &caminho) else {
+                continue;
+            };
+            let meta = std::fs::metadata(&canonico).ok()?;
+            if meta.len() > CAPA_MAX_BYTES {
+                return None;
+            }
+            let dados = std::fs::read(&canonico).ok()?;
+            return sniff_capa(&dados)
+                .map(|mime| format!("data:{mime};base64,{}", base64_encode(&dados)));
+        }
+    }
+    None
+}
+
+/// Contagem barata de clipes: `.mp4` sob `cortes/` fora de qualquer
+/// `_fontes`, recursiva, parando ao passar do teto (nunca abre vídeo).
+fn contar_clipes_campanha(pasta: &Path) -> usize {
+    // `cortes/` só é percorrido se o canônico ficar sob a pasta canônica da
+    // campanha — junction p/ fora = 0 sem abrir nada de fora. Subpastas
+    // juncionadas idem (canônico conferido antes de descer; visitados evita
+    // ciclo de junction interna apontando p/ ancestral dentro da campanha).
+    let Ok(pasta_canonica) = std::fs::canonicalize(pasta) else {
+        return 0;
+    };
+    let Some(cortes) = sub_raiz_canonica(&pasta_canonica, "cortes") else {
+        return 0;
+    };
+    let mut total = 0usize;
+    let mut pilha = vec![cortes];
+    let mut visitados = std::collections::HashSet::new();
+    while let Some(dir) = pilha.pop() {
+        if !visitados.insert(dir.clone()) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let nome = e.file_name().to_string_lossy().to_string();
+            let ft = match e.file_type() {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+            if ft.is_dir() || ft.is_symlink() {
+                if nome != "_fontes" {
+                    if let Some(canonico) = canonico_sob_raiz(&pasta_canonica, &e.path()) {
+                        if canonico.is_dir() {
+                            pilha.push(canonico);
+                        }
+                    }
+                }
+            } else if ft.is_file() && nome.to_lowercase().ends_with(".mp4") {
+                if canonico_sob_raiz(&pasta_canonica, &e.path()).is_some() {
+                    total += 1;
+                    if total > CLIPES_TETO {
+                        return total;
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+/// Varredura de clipes do detalhe: recursiva fora de `_fontes`, teto
+/// defensivo (coleta até `teto`; a contagem total segue até o fim da árvore).
+fn varrer_clipes(pasta: &Path, teto: usize) -> (Vec<ClipeUi>, bool, usize) {
+    // Mesma disciplina de `contar_clipes_campanha`: `cortes/` e subpastas só
+    // descem se o canônico ficar sob a pasta canônica da campanha; junction
+    // p/ fora = lista vazia/total 0 (o warning nomeado fica no chamador).
+    let Ok(pasta_canonica) = std::fs::canonicalize(pasta) else {
+        return (Vec::new(), false, 0);
+    };
+    let Some(cortes) = sub_raiz_canonica(&pasta_canonica, "cortes") else {
+        return (Vec::new(), false, 0);
+    };
+    let mut coletados: Vec<ClipeUi> = Vec::new();
+    let mut total = 0usize;
+    let mut pilha = vec![cortes];
+    let mut visitados = std::collections::HashSet::new();
+    while let Some(dir) = pilha.pop() {
+        if !visitados.insert(dir.clone()) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let nome = e.file_name().to_string_lossy().to_string();
+            let ft = match e.file_type() {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+            if ft.is_dir() || ft.is_symlink() {
+                if nome != "_fontes" {
+                    if let Some(canonico) = canonico_sob_raiz(&pasta_canonica, &e.path()) {
+                        if canonico.is_dir() {
+                            pilha.push(canonico);
+                        }
+                    }
+                }
+            } else if ft.is_file() && nome.to_lowercase().ends_with(".mp4") {
+                if canonico_sob_raiz(&pasta_canonica, &e.path()).is_none() {
+                    continue;
+                }
+                total += 1;
+                if coletados.len() < teto {
+                    let caminho = e.path();
+                    let meta = e.metadata().ok();
+                    let relativo = caminho
+                        .strip_prefix(&pasta_canonica)
+                        .map(|p| {
+                            p.components()
+                                .map(|c| c.as_os_str().to_string_lossy().to_string())
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        })
+                        .unwrap_or_else(|_| nome.clone());
+                    coletados.push(ClipeUi {
+                        relativo,
+                        nome: nome.clone(),
+                        tamanho_bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+                        modificado: meta.as_ref().map(mtime_epoch).unwrap_or(0),
+                    });
+                }
+            }
+        }
+    }
+    coletados.sort_by(|a, b| a.relativo.cmp(&b.relativo));
+    let truncado = total > teto;
+    (coletados, truncado, total)
+}
+
+/// Topo de UMA sub-raiz da campanha (`documentos`/`transcricao`): só abre a
+/// sub-raiz se o canônico ficar sob a pasta canônica da campanha (junction
+/// p/ fora = vazia, warning no chamador) e só lista arquivo cujo canônico
+/// também fica sob a campanha (symlink de arquivo p/ fora é pulado).
+fn listar_arquivos_topo(pasta: &Path, sub_raiz: &str, teto: usize) -> (Vec<ArquivoUi>, usize) {
+    let mut achados: Vec<ArquivoUi> = Vec::new();
+    let mut total = 0usize;
+    let Ok(pasta_canonica) = std::fs::canonicalize(pasta) else {
+        return (achados, total);
+    };
+    let Some(dir) = sub_raiz_canonica(&pasta_canonica, sub_raiz) else {
+        return (achados, total);
+    };
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            if !e.path().is_file()
+                || canonico_sob_raiz(&pasta_canonica, &e.path()).is_none()
+            {
+                continue;
+            }
+            total += 1;
+            if achados.len() < teto {
+                achados.push(ArquivoUi {
+                    nome: e.file_name().to_string_lossy().to_string(),
+                    tamanho_bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
+                });
+            }
+        }
+    }
+    achados.sort_by(|a, b| a.nome.cmp(&b.nome));
+    (achados, total)
+}
+
+fn biblioteca_de(saida_root: &Path) -> Vec<BibliotecaItem> {
+    let mut itens = Vec::new();
+    for (segs, pasta) in varredura_promovidas(saida_root) {
+        // Defesa em profundidade além do filtro da varredura compartilhada:
+        // pasta fora da raiz canônica = item PULADO da lista (comportamento
+        // escolhido — `BibliotecaItem` não tem campo de warnings e lista não
+        // deve levar item cujo conteúdo não pode ser lido; o rastro fica na
+        // varredura compartilhada e no erro nomeado do detalhe). Legítimas
+        // (canônico sob a raiz, incl. junction na própria raiz) passam iguais.
+        let Ok(pasta_canonica) = caminho_sob_a_raiz(saida_root, &pasta) else {
+            continue;
+        };
+        let mut avisos_ign: Vec<String> = Vec::new();
+        let titulo = ler_yaml_sob_raiz(
+            &pasta_canonica,
+            &pasta_canonica.join("documentos").join("campanha.yaml"),
+            "campanha_yaml_ilegivel",
+            &mut avisos_ign,
+        )
+        .map(|doc| texto_primeiro(&doc, &["title", "titulo", "nome", "name"]))
+        .unwrap_or_default();
+        let ultimo = segs.last().cloned().unwrap_or_default();
+        itens.push(BibliotecaItem {
+            rel: segs.join("/"),
+            tipo: segs.first().cloned().unwrap_or_default(),
+            influenciador: if segs.len() >= 3 {
+                segs.get(1).cloned().unwrap_or_default()
+            } else {
+                String::new()
+            },
+            campanha: if segs.len() >= 3 {
+                ultimo.clone()
+            } else if segs.len() == 2 {
+                ultimo.clone()
+            } else {
+                String::new()
+            },
+            nome_exibicao: if titulo.trim().is_empty() { ultimo } else { titulo },
+            num_clipes: contar_clipes_campanha(&pasta_canonica),
+            capa_data_uri: capa_biblioteca(&pasta_canonica),
+        });
+    }
+    itens
+}
+
+#[tauri::command]
+fn ler_biblioteca() -> Result<Vec<BibliotecaItem>, String> {
+    let (_, saida_root) = carregar_raizes()?;
+    Ok(biblioteca_de(&saida_root))
+}
+
+/// Pasta da campanha sob a raiz de saída: rel validado, existência e
+/// canonicalização sob a raiz (`caminho_sob_a_raiz` fail-closed).
+fn caminho_campanha_biblioteca(
+    saida_root: &Path,
+    rel: &str,
+) -> Result<(PathBuf, Vec<String>), String> {
+    let segs = validar_rel_biblioteca(rel)?;
+    let mut pasta = saida_root.to_path_buf();
+    for s in &segs {
+        pasta.push(s);
+    }
+    if !pasta.is_dir() {
+        return Err(format!("pasta_inexistente: campanha {rel:?} não existe na Biblioteca"));
+    }
+    caminho_sob_a_raiz(saida_root, &pasta)?;
+    Ok((pasta, segs))
+}
+
+fn ler_fontes_biblioteca(pasta: &Path, warnings: &mut Vec<String>) -> (Vec<FonteUi>, String) {
+    // Sob a pasta CANÔNICA da campanha (não só sob `roots.saida`):
+    // `documentos/` juncionado p/ fora (ou `fontes.yaml` symlink p/ fora da
+    // campanha) = `fontes_ilegivel` nomeado, conteúdo não lido.
+    let Ok(pasta_canonica) = std::fs::canonicalize(pasta) else {
+        warnings.push("fontes_ilegivel".to_string());
+        return (Vec::new(), "fontes_ilegivel".to_string());
+    };
+    let caminho = pasta_canonica.join("documentos").join("fontes.yaml");
+    if !caminho.is_file() && !caminho.is_symlink() {
+        return (Vec::new(), "fontes_ausentes".to_string());
+    }
+    if caminho_sob_a_raiz(&pasta_canonica, &caminho).is_err() {
+        warnings.push("fontes_ilegivel".to_string());
+        return (Vec::new(), "fontes_ilegivel".to_string());
+    }
+    let texto = match std::fs::read_to_string(&caminho) {
+        Ok(t) => t,
+        Err(_) => {
+            warnings.push("fontes_ilegivel".to_string());
+            return (Vec::new(), "fontes_ilegivel".to_string());
+        }
+    };
+    let doc = match yaml_valor(&texto) {
+        Ok(d) => d,
+        Err(_) => {
+            warnings.push("fontes_ilegivel".to_string());
+            return (Vec::new(), "fontes_ilegivel".to_string());
+        }
+    };
+    // Schema `clippia/fontes/1` (`app/core/sources.py` + writers/fontes.py):
+    // `fontes:` id -> {arquivo, offset_s, tipo, video_id?, url/link?}.
+    if doc.get("schema").and_then(|v| v.as_str()) != Some("clippia/fontes/1") {
+        warnings.push("fontes_ilegivel".to_string());
+        return (Vec::new(), "fontes_ilegivel".to_string());
+    }
+    let mapa = match doc.get("fontes") {
+        Some(Value::Object(m)) => m.clone(),
+        _ => {
+            warnings.push("fontes_ilegivel".to_string());
+            return (Vec::new(), "fontes_ilegivel".to_string());
+        }
+    };
+    let mut fontes: Vec<FonteUi> = Vec::new();
+    for (id, entrada) in &mapa {
+        if !matches!(entrada, Value::Object(_)) {
+            warnings.push(format!("fontes_entrada_invalida:{id}"));
+            continue;
+        }
+        let offset = match entrada.get("offset_s") {
+            Some(Value::Number(n)) => n.as_f64(),
+            Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
+            _ => None,
+        };
+        fontes.push(FonteUi {
+            id: id.clone(),
+            tipo: texto_de(entrada.get("tipo")),
+            arquivo: texto_de(entrada.get("arquivo")),
+            url: texto_primeiro(entrada, &["url", "link", "youtube_id", "video_id"]),
+            offset,
+        });
+    }
+    fontes.sort_by(|a, b| a.id.cmp(&b.id));
+    (fontes, "ok".to_string())
+}
+
+fn detalhe_de(saida_root: &Path, rel: &str) -> Result<DetalheCampanha, String> {
+    let (pasta, segs) = caminho_campanha_biblioteca(saida_root, rel)?;
+    // Pasta canônica sob `roots.saida` (já validada acima): toda leitura
+    // abaixo exige canônico sob ELA — sub-raiz/arquivo juncionado p/ fora da
+    // campanha é vazio + warning nomeado, nunca conteúdo servido.
+    let pasta_canonica = caminho_sob_a_raiz(saida_root, &pasta)?;
+    let mut warnings: Vec<String> = Vec::new();
+
+    // Identidade: `documentos/campanha.yaml` tolerante (ausente/ilegível =
+    // warning nomeado, nunca tela derrubada).
+    let caminho_camp = pasta_canonica.join("documentos").join("campanha.yaml");
+    let doc_camp = if caminho_camp.is_file() || caminho_camp.is_symlink() {
+        ler_yaml_sob_raiz(&pasta_canonica, &caminho_camp, "campanha_yaml_ilegivel", &mut warnings)
+    } else {
+        warnings.push("campanha_yaml_ausente".to_string());
+        None
+    };
+    let (titulo, agencia, categoria, status, external_id) = match &doc_camp {
+        Some(doc) => (
+            texto_primeiro(doc, &["title", "titulo", "nome", "name"]),
+            agencia_de(doc),
+            texto_primeiro(doc, &["category", "categoria"]),
+            texto_primeiro(doc, &["status_text", "status"]),
+            texto_primeiro(doc, &["external_id"]),
+        ),
+        None => (String::new(), String::new(), String::new(), String::new(), String::new()),
+    };
+    let ultimo = segs.last().cloned().unwrap_or_default();
+    let nome_exibicao = if titulo.trim().is_empty() { ultimo.clone() } else { titulo.clone() };
+
+    // Origem na prateleira: `.clippia/campanha.json` (só strings conhecidas).
+    let mut origem = (false, String::new(), String::new(), String::new(), String::new(), String::new());
+    if let Some(doc) = ler_yaml_sob_raiz(
+        &pasta_canonica,
+        &pasta_canonica.join(".clippia").join("campanha.json"),
+        "origem_ilegivel",
+        &mut warnings,
+    ) {
+        // O arquivo é JSON; `ler_yaml_sob_raiz` parseia YAML, que lê JSON.
+        origem = (
+            true,
+            texto_primeiro(&doc, &["external_id"]),
+            texto_primeiro(&doc, &["status"]),
+            texto_primeiro(&doc, &["source"]),
+            texto_primeiro(&doc, &["nome"]),
+            texto_primeiro(&doc, &["episodio_url", "url"]),
+        );
+    }
+
+    let (fontes, fontes_estado) = ler_fontes_biblioteca(&pasta_canonica, &mut warnings);
+    // Sub-raiz juncionada p/ fora da campanha: vazia + warning nomeado
+    // (`<sub>_fora_da_campanha`), nada de fora contado/listado.
+    for sub in ["cortes", "documentos", "transcricao"] {
+        if sub_raiz_existe_fora(&pasta_canonica, sub) {
+            warnings.push(format!("{sub}_fora_da_campanha"));
+        }
+    }
+    let (clipes, clipes_truncado, clipes_total) = varrer_clipes(&pasta_canonica, CLIPES_TETO);
+    let (documentos, _doc_total) =
+        listar_arquivos_topo(&pasta_canonica, "documentos", LISTA_TOPO_TETO);
+    let (transcricao_arqs, transcricao_total) =
+        listar_arquivos_topo(&pasta_canonica, "transcricao", LISTA_TOPO_TETO);
+
+    Ok(DetalheCampanha {
+        rel: segs.join("/"),
+        tipo: if segs.len() >= 3 { segs[0].clone() } else { segs[0].clone() },
+        influenciador: if segs.len() >= 3 { segs[1].clone() } else { String::new() },
+        campanha: if segs.len() >= 2 { ultimo.clone() } else { String::new() },
+        nome_exibicao,
+        titulo,
+        agencia,
+        categoria,
+        status,
+        external_id,
+        capa_data_uri: capa_biblioteca(&pasta_canonica),
+        warnings,
+        origem_presente: origem.0,
+        origem_external_id: origem.1,
+        origem_status: origem.2,
+        origem_source: origem.3,
+        origem_nome: origem.4,
+        origem_episodio_url: origem.5,
+        fontes_estado,
+        fontes,
+        clipes,
+        clipes_truncado,
+        clipes_total,
+        documentos,
+        transcricao: transcricao_arqs.iter().map(|a| a.nome.clone()).collect(),
+        transcricao_total,
+    })
+}
+
+#[tauri::command]
+fn ler_detalhe_campanha(rel: String) -> Result<DetalheCampanha, String> {
+    let (_, saida_root) = carregar_raizes()?;
+    detalhe_de(&saida_root, &rel)
+}
+
+/// Sub-relativo de um clipe dentro da campanha (`cortes/C01/x.mp4`):
+/// segmentos validados como no `rel`, sem absoluto/drive/`..`.
+fn validar_sub_relativo(sub: &str) -> Result<Vec<String>, String> {
+    let erro = || format!("caminho_fora_da_prateleira: sub-relativo {sub:?} recusado");
+    if sub.is_empty() || sub.starts_with('/') || sub.starts_with('\\') {
+        return Err(erro());
+    }
+    let normalizado = sub.replace('\\', "/");
+    let segs: Vec<String> = normalizado.split('/').map(|s| s.to_string()).collect();
+    if segs.is_empty() || !segs.iter().all(|s| segmento_campanha_valido(s)) {
+        return Err(erro());
+    }
+    Ok(segs)
+}
+
+/// Resolve o alvo do Explorer ANTES de qualquer spawn (padrão F4):
+/// inexistente = `pasta_inexistente` nomeado, zero `explorer.exe`.
+/// Devolve `(caminho canônico, selecionar)` — `selecionar=true` só p/ clipe
+/// (`explorer.exe /select,<arquivo>`, o usuário dá play no app padrão).
+fn resolver_alvo_item(
+    saida_root: &Path,
+    rel: &str,
+    alvo: &str,
+    sub_relativo: Option<&str>,
+) -> Result<(PathBuf, bool), String> {
+    let (pasta, _segs) = caminho_campanha_biblioteca(saida_root, rel)?;
+    match alvo {
+        "pasta_campanha" => Ok((caminho_sob_a_raiz(saida_root, &pasta)?, false)),
+        "pasta_documentos" | "pasta_transcricao" => {
+            let nome = if alvo == "pasta_documentos" { "documentos" } else { "transcricao" };
+            let alvo_p = pasta.join(nome);
+            if !alvo_p.is_dir() {
+                return Err(format!("pasta_inexistente: {} não existe nesta campanha", alvo_p.display()));
+            }
+            Ok((caminho_sob_a_raiz(saida_root, &alvo_p)?, false))
+        }
+        "pasta_clipe" => {
+            let sub = sub_relativo.ok_or_else(|| {
+                "alvo_invalido: pasta_clipe exige sub_relativo do clipe".to_string()
+            })?;
+            let segs = validar_sub_relativo(sub)?;
+            if !segs
+                .last()
+                .is_some_and(|s| s.to_lowercase().ends_with(".mp4"))
+            {
+                return Err(format!("alvo_invalido: {sub:?} não é clipe .mp4"));
+            }
+            let mut alvo_p = pasta.clone();
+            for s in &segs {
+                alvo_p.push(s);
+            }
+            if !alvo_p.is_file() {
+                return Err(format!("pasta_inexistente: clipe {sub:?} não existe nesta campanha"));
+            }
+            Ok((caminho_sob_a_raiz(saida_root, &alvo_p)?, true))
+        }
+        outro => Err(format!(
+            "alvo_invalido: {outro:?} (esperado pasta_campanha|pasta_documentos|pasta_transcricao|pasta_clipe)"
+        )),
+    }
+}
+
+fn spawn_explorer_select(caminho: &Path) -> Result<(), String> {
+    Command::new("explorer.exe")
+        .arg(format!("/select,{}", caminho.display()))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("explorer_falhou: não consegui selecionar {} no Explorer ({e})", caminho.display()))
+}
+
+#[tauri::command]
+fn abrir_item_campanha(rel: String, alvo: String, sub_relativo: Option<String>) -> Result<(), String> {
+    let (_, saida_root) = carregar_raizes()?;
+    let (caminho, selecionar) = resolver_alvo_item(&saida_root, &rel, &alvo, sub_relativo.as_deref())?;
+    if selecionar {
+        spawn_explorer_select(&caminho)
+    } else {
+        spawn_explorer(&caminho)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2178,7 +2916,10 @@ pub fn run() {
             abrir_pasta_campanha,
             abrir_pasta_prateleira,
             ler_config_scraper,
-            salvar_config_scraper
+            salvar_config_scraper,
+            ler_biblioteca,
+            ler_detalhe_campanha,
+            abrir_item_campanha
         ])
         .run(tauri::generate_context!())
         .expect("erro ao rodar o app Clippia Studio");
@@ -2888,5 +3629,296 @@ browser:                            # seção browser comentada
         assert_eq!(atual.browser_port, 9222);
         assert_eq!(atual.browser_startup_timeout_ms, 15_000); // ausente na fixture -> default inserido no save
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // --- Biblioteca: árvore tmp espelhando Cortes real (só leitura) ---
+
+    fn montar_campanha_biblioteca(nome: &str) -> (PathBuf, PathBuf) {
+        let raiz = tmp_shelf(nome);
+        let pasta = raiz.join("podcast").join("inside-deal").join("ryan-serhant");
+        std::fs::create_dir_all(pasta.join("documentos")).unwrap();
+        std::fs::create_dir_all(pasta.join("transcricao")).unwrap();
+        std::fs::create_dir_all(pasta.join(".clippia")).unwrap();
+        std::fs::write(
+            pasta.join("documentos").join("campanha.yaml"),
+            "schema: clippia/scraper/campaign/1\ntitle: Inside Deal X Ryan Clipping\nstatus_text: Participando\nexternal_id: ext-123\ncategory: Business Podcast\nagency:\n  name: ClipUp Official\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pasta.join("documentos").join("fontes.yaml"),
+            "schema: clippia/fontes/1\nfontes:\n  ep1:\n    arquivo: raw.mp4\n    offset_s: 0\n    tipo: download\n  ep2:\n    arquivo: x.mp4\n    offset_s: 12.5\n    url: https://youtu.be/abc123\n",
+        )
+        .unwrap();
+        std::fs::write(pasta.join("documentos").join("REGRAS.md"), "# regras\n").unwrap();
+        std::fs::write(pasta.join("transcricao").join("ep1.txt"), "ola\n").unwrap();
+        std::fs::write(
+            pasta.join(".clippia").join("campanha.json"),
+            r#"{"external_id":"ext-123","status":"active","nome":"ryan-serhant"}"#,
+        )
+        .unwrap();
+        let c01 = pasta.join("cortes").join("C01");
+        std::fs::create_dir_all(&c01).unwrap();
+        std::fs::write(c01.join("clipe-a.mp4"), b"video-a").unwrap();
+        let fontes_dir = c01.join("_fontes");
+        std::fs::create_dir_all(&fontes_dir).unwrap();
+        std::fs::write(fontes_dir.join("ignorado.mp4"), b"fonte").unwrap();
+        (raiz, pasta)
+    }
+
+    #[test]
+    fn biblioteca_lista_e_detalhe_completo_sem_fontes() {
+        let (raiz, _pasta) = montar_campanha_biblioteca("biblioteca-completa");
+        let itens = biblioteca_de(&raiz);
+        assert_eq!(itens.len(), 1);
+        assert_eq!(itens[0].rel, "podcast/inside-deal/ryan-serhant");
+        assert_eq!(itens[0].nome_exibicao, "Inside Deal X Ryan Clipping");
+        assert_eq!(itens[0].num_clipes, 1); // _fontes fora da contagem
+
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.tipo, "podcast");
+        assert_eq!(d.influenciador, "inside-deal");
+        assert_eq!(d.campanha, "ryan-serhant");
+        assert_eq!(d.agencia, "ClipUp Official");
+        assert_eq!(d.status, "Participando");
+        assert_eq!(d.external_id, "ext-123");
+        assert!(d.origem_presente);
+        assert_eq!(d.origem_external_id, "ext-123");
+        assert_eq!(d.fontes_estado, "ok");
+        assert_eq!(d.fontes.len(), 2);
+        assert_eq!(d.fontes[0].id, "ep1");
+        assert_eq!(d.fontes[0].arquivo, "raw.mp4");
+        assert_eq!(d.fontes[1].url, "https://youtu.be/abc123");
+        assert_eq!(d.fontes[1].offset, Some(12.5));
+        assert_eq!(d.clipes.len(), 1);
+        assert_eq!(d.clipes[0].relativo, "cortes/C01/clipe-a.mp4");
+        assert!(!d.clipes_truncado);
+        assert!(d.documentos.iter().any(|a| a.nome == "REGRAS.md"));
+        assert_eq!(d.transcricao, vec!["ep1.txt".to_string()]);
+        assert_eq!(d.transcricao_total, 1);
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn biblioteca_sem_marcador_nao_lista() {
+        let raiz = tmp_shelf("biblioteca-sem-marcador");
+        std::fs::create_dir_all(raiz.join("podcast").join("inf").join("camp")).unwrap();
+        assert!(biblioteca_de(&raiz).is_empty());
+        assert!(promovidas(&raiz).is_empty());
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn detalhe_rel_traversal_recusado() {
+        let (raiz, _pasta) = montar_campanha_biblioteca("biblioteca-traversal");
+        for rel in ["../fora", "podcast/../../fora", "/absoluto", "a/b/c/d", "podcast//ryan"] {
+            let e = detalhe_de(&raiz, rel).unwrap_err();
+            assert!(e.contains("caminho_fora_da_prateleira"), "{rel}: {e}");
+        }
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn detalhe_fontes_ausente_e_ilegivel_nomeados() {
+        let (raiz, pasta) = montar_campanha_biblioteca("biblioteca-fontes");
+        // Ausente: estado nomeado, sem derrubar nem panic.
+        std::fs::remove_file(pasta.join("documentos").join("fontes.yaml")).unwrap();
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.fontes_estado, "fontes_ausentes");
+        assert!(d.fontes.is_empty());
+        // Ilegível (sintaxe) e schema outro: mesmo estado nomeado.
+        std::fs::write(pasta.join("documentos").join("fontes.yaml"), "\tfontes: [").unwrap();
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.fontes_estado, "fontes_ilegivel");
+        std::fs::write(
+            pasta.join("documentos").join("fontes.yaml"),
+            "schema: outro/9\nfontes:\n  ep1:\n    arquivo: raw.mp4\n",
+        )
+        .unwrap();
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.fontes_estado, "fontes_ilegivel");
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn clipes_teto_trunca_com_contagem_e_ignora_fontes() {
+        let (raiz, pasta) = montar_campanha_biblioteca("biblioteca-teto");
+        let c02 = pasta.join("cortes").join("C02");
+        std::fs::create_dir_all(&c02).unwrap();
+        for i in 0..5 {
+            std::fs::write(c02.join(format!("c{i}.mp4")), b"x").unwrap();
+        }
+        // 1 (C01) + 5 (C02) = 6 clipes fora de _fontes; teto 3 coleta 3.
+        let (coletados, truncado, total) = varrer_clipes(&pasta, 3);
+        assert_eq!(coletados.len(), 3);
+        assert!(truncado);
+        assert_eq!(total, 6);
+        assert_eq!(CLIPES_TETO, 500);
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn abrir_item_resolve_validado_sem_spawn() {
+        let (raiz, _pasta) = montar_campanha_biblioteca("biblioteca-abrir");
+        let rel = "podcast/inside-deal/ryan-serhant";
+        let (alvo, sel) = resolver_alvo_item(&raiz, rel, "pasta_campanha", None).unwrap();
+        assert!(!sel && alvo.ends_with("ryan-serhant"));
+        let (alvo, sel) =
+            resolver_alvo_item(&raiz, rel, "pasta_clipe", Some("cortes/C01/clipe-a.mp4")).unwrap();
+        assert!(sel && alvo.ends_with("clipe-a.mp4"));
+        // Traversal no sub-relativo, alvo desconhecido e inexistente: nomeados.
+        let e = resolver_alvo_item(&raiz, rel, "pasta_clipe", Some("../fora.mp4")).unwrap_err();
+        assert!(e.contains("caminho_fora_da_prateleira"), "{e}");
+        let e = resolver_alvo_item(&raiz, rel, "apagar_tudo", None).unwrap_err();
+        assert!(e.contains("alvo_invalido"), "{e}");
+        let e = resolver_alvo_item(&raiz, rel, "pasta_clipe", Some("cortes/C01/nao-tem.mp4")).unwrap_err();
+        assert!(e.contains("pasta_inexistente"), "{e}");
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[cfg(windows)]
+    fn mklink_j(link: &Path, alvo: &Path) {
+        let st = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(alvo)
+            .status()
+            .unwrap();
+        assert!(st.success(), "mklink /J falhou nesta máquina");
+    }
+
+    #[cfg(windows)]
+    fn remover_junction(link: &Path) {
+        let _ = Command::new("cmd").args(["/C", "rmdir"]).arg(link).status();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn biblioteca_cortes_junction_fora_nao_conta_nem_lista() {
+        let (raiz, pasta) = montar_campanha_biblioteca("biblioteca-cortes-fora");
+        let fora = tmp_shelf("biblioteca-cortes-fora-alvo");
+        let fora_c01 = fora.join("C01");
+        std::fs::create_dir_all(&fora_c01).unwrap();
+        std::fs::write(fora_c01.join("externo.mp4"), b"video-fora").unwrap();
+        // `cortes/` vira junction p/ fora da raiz (some o clipe legítimo).
+        std::fs::remove_dir_all(pasta.join("cortes")).unwrap();
+        mklink_j(&pasta.join("cortes"), &fora);
+
+        let itens = biblioteca_de(&raiz);
+        assert_eq!(itens.len(), 1);
+        assert_eq!(itens[0].num_clipes, 0);
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert!(d.clipes.is_empty());
+        assert_eq!(d.clipes_total, 0);
+        assert!(d.warnings.iter().any(|w| w == "cortes_fora_da_campanha"), "{:?}", d.warnings);
+
+        remover_junction(&pasta.join("cortes"));
+        let _ = std::fs::remove_dir_all(&raiz);
+        let _ = std::fs::remove_dir_all(&fora);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn biblioteca_documentos_e_transcricao_junction_fora_vazios() {
+        let (raiz, pasta) = montar_campanha_biblioteca("biblioteca-docs-fora");
+        let fora_docs = tmp_shelf("biblioteca-docs-fora-alvo");
+        std::fs::write(fora_docs.join("campanha.yaml"), "title: Fora\n").unwrap();
+        std::fs::write(fora_docs.join("segredo.md"), "fora\n").unwrap();
+        std::fs::write(
+            fora_docs.join("fontes.yaml"),
+            "schema: clippia/fontes/1\nfontes:\n  x:\n    arquivo: y.mp4\n",
+        )
+        .unwrap();
+        let fora_tr = tmp_shelf("biblioteca-transc-fora-alvo");
+        std::fs::write(fora_tr.join("ep-fora.txt"), "ola\n").unwrap();
+        std::fs::remove_dir_all(pasta.join("documentos")).unwrap();
+        std::fs::remove_dir_all(pasta.join("transcricao")).unwrap();
+        mklink_j(&pasta.join("documentos"), &fora_docs);
+        mklink_j(&pasta.join("transcricao"), &fora_tr);
+
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert!(d.documentos.is_empty(), "{:?}", d.documentos);
+        assert!(d.transcricao.is_empty());
+        assert_eq!(d.transcricao_total, 0);
+        assert_eq!(d.fontes_estado, "fontes_ilegivel");
+        assert_eq!(d.titulo, "");
+        assert!(d.warnings.iter().any(|w| w == "documentos_fora_da_campanha"), "{:?}", d.warnings);
+        assert!(d.warnings.iter().any(|w| w == "transcricao_fora_da_campanha"), "{:?}", d.warnings);
+
+        remover_junction(&pasta.join("documentos"));
+        remover_junction(&pasta.join("transcricao"));
+        let _ = std::fs::remove_dir_all(&raiz);
+        let _ = std::fs::remove_dir_all(&fora_docs);
+        let _ = std::fs::remove_dir_all(&fora_tr);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn biblioteca_capa_symlink_fora_fica_sem_capa() {
+        let (raiz, pasta) = montar_campanha_biblioteca("biblioteca-capa-fora");
+        let fora = tmp_shelf("biblioteca-capa-fora-alvo");
+        let alvo_capa = fora.join("externa.png");
+        std::fs::write(&alvo_capa, b"\x89PNG\r\n\x1a\nrest").unwrap();
+        let link = pasta.join("folder.ico");
+        std::os::windows::fs::symlink_file(&alvo_capa, &link).unwrap();
+
+        let itens = biblioteca_de(&raiz);
+        assert_eq!(itens.len(), 1);
+        assert_eq!(itens[0].capa_data_uri, None);
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.capa_data_uri, None);
+
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&raiz);
+        let _ = std::fs::remove_dir_all(&fora);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn biblioteca_campanha_junction_fora_pulada_da_lista_e_promovidas() {
+        // Comportamento escolhido: pulada da varredura compartilhada (some de
+        // `ler_biblioteca` E de `promovidas`); legítima vizinha segue igual.
+        let raiz = tmp_shelf("biblioteca-camp-fora");
+        let inf = raiz.join("podcast").join("inf");
+        let ok = inf.join("camp-ok");
+        std::fs::create_dir_all(ok.join("documentos")).unwrap();
+        std::fs::write(ok.join("documentos").join("campanha.yaml"), "title: Ok\n").unwrap();
+        let fora = tmp_shelf("biblioteca-camp-fora-alvo");
+        std::fs::create_dir_all(fora.join("documentos")).unwrap();
+        std::fs::write(fora.join("documentos").join("campanha.yaml"), "title: Fora\n").unwrap();
+        std::fs::create_dir_all(fora.join("cortes")).unwrap();
+        std::fs::write(fora.join("cortes").join("x.mp4"), b"video-fora").unwrap();
+        mklink_j(&inf.join("camp-fora"), &fora);
+
+        let itens = biblioteca_de(&raiz);
+        assert_eq!(itens.len(), 1, "{:?}", itens.iter().map(|i| &i.rel).collect::<Vec<_>>());
+        assert_eq!(itens[0].rel, "podcast/inf/camp-ok");
+        assert_eq!(promovidas(&raiz), vec!["camp-ok".to_string()]);
+        let e = detalhe_de(&raiz, "podcast/inf/camp-fora").unwrap_err();
+        assert!(e.contains("caminho_fora_da_prateleira"), "{e}");
+
+        remover_junction(&inf.join("camp-fora"));
+        let _ = std::fs::remove_dir_all(&raiz);
+        let _ = std::fs::remove_dir_all(&fora);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn biblioteca_raiz_junction_legitima_segue_listando() {
+        // Junction NA raiz `roots.saida` (p/ tmp real): canônico resolve dos
+        // dois lados — lista/detalhe iguais ao caso normal.
+        let (raiz, _pasta) = montar_campanha_biblioteca("biblioteca-raiz-junction");
+        let alias = tmp_shelf("biblioteca-raiz-junction-alias");
+        std::fs::remove_dir_all(&alias).unwrap();
+        mklink_j(&alias, &raiz);
+
+        let itens = biblioteca_de(&alias);
+        assert_eq!(itens.len(), 1);
+        assert_eq!(itens[0].num_clipes, 1);
+        let d = detalhe_de(&alias, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.clipes.len(), 1);
+        assert_eq!(d.clipes[0].relativo, "cortes/C01/clipe-a.mp4");
+
+        remover_junction(&alias);
+        let _ = std::fs::remove_dir_all(&raiz);
     }
 }
