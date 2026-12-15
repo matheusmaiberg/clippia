@@ -108,10 +108,11 @@ class MakeIds(Base):
     def test_make_ids_gera_clip_simple_plus(self):
         out, _ = self.rodar()
         r = out[0]
-        spec = json.loads(Path(r["spec"]).read_text(encoding="utf-8"))
+        from core.cliplayout import read_spec as _rs_sp
+        spec = _rs_sp(Path(r["spec"]))
         self.assertEqual(spec["recipe"], "podcasts/simple/plus")
         p = Path(r["spec"])
-        self.assertEqual((p.name, p.parent.name, p.parent.parent.name), ("clip.json", "a", "_fontes"))
+        self.assertEqual((p.name, p.parent.name, p.parent.parent.name), ("clip.yaml", "a", "_fontes"))
         self.assertRegex(p.parent.parent.parent.name, r"^\d{3} ")                  # cortes/<NNN Título>/
         self.assertTrue(Path(r["broll_md"]).is_file())
 
@@ -128,7 +129,8 @@ class MakeIds(Base):
         out, _ = self.rodar()
         dur_txt = Path(out[0]["broll_md"]).read_text(encoding="utf-8")
         h, rows = BP.parse_doc(dur_txt)
-        spec = json.loads(Path(out[0]["spec"]).read_text(encoding="utf-8"))
+        from core.cliplayout import read_spec as _rs_sp2
+        spec = _rs_sp2(Path(out[0]["spec"]))
         rec = R.load(make.SIMPLE_PLUS)
         dur = sum(b - a for a, b in spec["segments"]) / rec["speed"]
         self.assertGreaterEqual(len(rows), 5)
@@ -193,7 +195,8 @@ class MakeIds(Base):
         rows[0].update(arquivo="canelo.mp4", src_start=3.0, status="ok")
         md.write_bytes(BP.render(rows, h).encode("utf-8"))
         spec_p = Path(out[0]["spec"])
-        spec = json.loads(spec_p.read_text(encoding="utf-8"))
+        from core.cliplayout import read_spec as _rs_sp3
+        spec = _rs_sp3(spec_p)
         spec["segments"][0][1] -= 0.01                                                    # fim do corte mexeu: outra linha do tempo, mesmos pontos
         spec_p.write_text(json.dumps(spec), encoding="utf-8")
         out2, ctx2 = self.rodar()

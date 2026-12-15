@@ -95,12 +95,13 @@ def _saida_mp4_path(clip_folder: Path, saida: str, version: str, layout: str) ->
 
 
 def _saida_clip_json_path(clip_folder: Path, version: str, saida: str, layout: str) -> Path:
-    """clip.json exato usado no render (congelado na versão)."""
+    """Spec exato usado no render (congelado na versão): `clip.yaml` novo OU `clip.json` legado."""
+    from core.cliplayout import spec_path as _sp
     if layout == "novo":
-        return version_dir(clip_folder, version) / "clip.json"
+        return _sp(version_dir(clip_folder, version))
     from core.settings import load as settings
     metadados = settings().naming.clipes["metadados"]
-    return clip_folder / metadados / "clip.json"
+    return _sp(clip_folder / metadados)
 
 
 def _versao_saida(clip_folder: Path, saida: str, layout: str) -> str:
@@ -161,7 +162,8 @@ def avaliar_estado(
     mp4_sha1 = sha1_file(mp4_path)
 
     clip_json_path = _saida_clip_json_path(clip_folder, version, saida, layout)
-    clip_json_sha1 = sha1_file(clip_json_path) if clip_json_path.exists() else ""
+    from core.cliplayout import spec_sha1 as _spec_sha1
+    clip_json_sha1 = _spec_sha1(clip_json_path) if clip_json_path.exists() else ""
 
     review_path = _review_path(clip_folder, version, saida)
     existente = _ler_review(review_path)

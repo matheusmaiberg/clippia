@@ -80,8 +80,9 @@ class PersistirSpec(unittest.TestCase):
             out = self._clip_dir(Path(t))
             p = helpers._persistir_spec(None, {"schema": "clip/1", "id": "C005"}, out, "")
             self.assertTrue(p.is_file())
-            self.assertEqual((p.name, p.parent.name), ("clip.json", "a"))
-            self.assertEqual(read_json(p)["id"], "C005")
+            self.assertEqual((p.name, p.parent.name), ("clip.yaml", "a"))
+            from core.cliplayout import read_spec as _rs_pc
+            self.assertEqual(_rs_pc(p)["id"], "C005")
 
     def test_nunca_sobrescreve_entregue(self):
         with tempfile.TemporaryDirectory() as t:
@@ -91,8 +92,9 @@ class PersistirSpec(unittest.TestCase):
             p2 = helpers._persistir_spec(None, {"schema": "clip/1", "id": "C005", "mark": 2}, out, "a")
             self.assertNotEqual(p1, p2)
             self.assertEqual(p2.parent.name, "b")
-            self.assertEqual(read_json(p1)["mark"], 1)                # entregue intacto
-            self.assertEqual(read_json(p2)["mark"], 2)
+            from core.cliplayout import read_spec as _rs_pc2
+            self.assertEqual(_rs_pc2(p1)["mark"], 1)                # entregue intacto
+            self.assertEqual(_rs_pc2(p2)["mark"], 2)
 
 
 class PartsMap(unittest.TestCase):
@@ -250,7 +252,8 @@ class MakeIdsEstado(Base):
         self.assertEqual(out2[0]["cid"], cid1)                       # retry: MESMO id/pasta
         pastas2 = sorted(p.name for p in self.c.cortes.iterdir() if p.is_dir())
         self.assertEqual(pastas1, pastas2)                           # nenhum id queimado
-        spec = read_json(Path(out2[0]["spec"]))
+        from core.cliplayout import read_spec as _rs_pc3
+        spec = _rs_pc3(Path(out2[0]["spec"]))
         self.assertEqual(spec["moment_id"], self.moment["id"])
 
     def _ask_ok(self, capability, prompt_id, user, validate, **kw):

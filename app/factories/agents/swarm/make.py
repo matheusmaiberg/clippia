@@ -33,10 +33,14 @@ def fontes(c: Campaign, cid: str) -> Path:
 
 
 def find_draft(c: Campaign, cid: str) -> Path:
-    for n in ("clip-ai-draft.json", "clip.json"):
-        if (fontes(c, cid) / n).exists():
-            return fontes(c, cid) / n
-    raise SystemExit(f"{cid}: nem clip-ai-draft.json nem clip.json em {fontes(c, cid)}")
+    fd = fontes(c, cid)
+    if (fd / "clip-ai-draft.json").exists():
+        return fd / "clip-ai-draft.json"
+    from core.cliplayout import spec_path as _sp_cp
+    sp = _sp_cp(fd)
+    if sp.exists():
+        return sp
+    raise SystemExit(f"{cid}: nem clip-ai-draft.json nem clip.yaml/clip.json em {fd}")
 
 
 def resolve_path(c: Campaign, raw) -> Path:
@@ -88,7 +92,8 @@ def write_plan(c: Campaign, ctx, cid: str, n: int, draft_path: Path | None = Non
     """Nome do plano é derivado do spec de entrada; a CLI nunca escolhe nome nem diretório."""
     from .agentes import visual_planner as VP
     draft_path = draft_path or find_draft(c, cid)
-    draft = read_json(draft_path)
+    from core.cliplayout import read_spec as _rs_wp
+    draft = _rs_wp(draft_path)
     emap = load_episode_map(c, run)
     story = VP.story_text_for(ctx, draft, emap)
     res = VP.plan_clip(ctx, draft, cid, n, story, log)
@@ -180,14 +185,15 @@ def score(c: Campaign, cid: str, rn: str) -> dict:
 
 # ---------------------------------------------------------------- um clipe
 def make_one(c: Campaign, ctx, client, item: dict, a, run: Path, log=print) -> dict:
+    from core.cliplayout import read_spec as _rs_mo
     cid, draft = item["cid"], resolve_path(c, item["draft"])
-    recipe = a.recipe or (ADV if item.get("advanced") else item.get("recipe") or read_json(draft).get("recipe"))
+    recipe = a.recipe or (ADV if item.get("advanced") else item.get("recipe") or _rs_mo(draft).get("recipe"))
     adv = recipe == ADV
     mdir = run / "make"
     mdir.mkdir(exist_ok=True)
     stf = mdir / f"{cid}.json"
     version = a.version or ("s" if not adv else "s")
-    key = sha1_json({"draft": read_json(draft), "recipe": recipe, "render": bool(a.render), "version": version, "visual": bool(a.visual), "candidates": a.candidates})
+    key = sha1_json({"draft": _rs_mo(draft), "recipe": recipe, "render": bool(a.render), "version": version, "visual": bool(a.visual), "candidates": a.candidates})
     old = read_json(stf) if stf.exists() else {}
     st = old if old.get("key") == key else {"key": key, "steps": {}}
     r0 = client.budget.session
@@ -437,10 +443,11 @@ def _descobrir_folder_existente(c: Campaign, titulo: str, mid: str) -> tuple[str
     vazia de uma falha antiga nunca vence a `005 m315` com preflight). None = alocar id novo."""
     from core.cliplayout import scan_clips
     por_titulo = []
+    from core.cliplayout import read_spec as _rs_cp, spec_files as _sf_cp
     for cr in scan_clips(c.root):
-        for cj in sorted(cr.folder.rglob("clip.json")):
+        for cj in _sf_cp(cr.folder):
             try:
-                if read_json(cj).get("moment_id") == mid:
+                if _rs_cp(cj).get("moment_id") == mid:
                     return f"C{cr.number:02d}", cr.folder, cr.number
             except Exception:
                 continue
@@ -502,9 +509,10 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
             res["cid"] = cid
             ns = Namespace(campaign=c.name, episode=ep, id=cid, name=titulo, recipe=recipe_nome, segs=None, units=None, moment=mid, run=None, hook="", title="",
                            say=[], cards="", cta="", no_camera=no_camera, no_snap=False, version=versao)
-            spec_p = artifact(folder, cid, versao, "clip.json")
+            from core.cliplayout import spec_path as _sp_cp, read_spec as _rs_cp
+            spec_p = _sp_cp(version_dir(folder, versao))
             if spec_p.is_file():
-                spec = read_json(spec_p)                              # re-execução: o clip.json da versão fica como está (pode ter edição do usuário)
+                spec = _rs_cp(spec_p)                              # re-execução: o spec da versão fica como está (pode ter edição do usuário)
                 recipe = R.load(spec.get("recipe") or recipe_nome, spec.get("overrides"))
                 from factories.edit.api import resolve as RS
                 words = RS.load_words(c, spec.get("episode", ep))
@@ -512,7 +520,11 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
                     from factories.edit.api import camera as _cam
                     spec = {**spec, "camera_decision": "no_camera", "no_camera": True,
                             "camera_refs_faltantes": spec.get("camera_refs_faltantes") or _cam.refs_faltantes(c.cameras)}
-                    write_json(spec_p, spec, indent=1)                # decisão explícita tardia, sem tocar versão entregue
+                    if spec_p.suffix == ".yaml":                   # decisão explícita tardia, sem tocar versão entregue
+                        from core.yamlstrict import write_canonical as _wc_cp
+                        _wc_cp(spec_p, spec)
+                    else:
+                        write_json(spec_p, spec, indent=1)
                 elif no_camera and spec.get("camera_decision") != "no_camera":
                     res["motivos"].append("aviso: spec existente já tem versão entregue; --no-camera não foi gravado nele (não sobrescrever entregue)")
             else:
@@ -520,8 +532,11 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
                 spec.setdefault("moment_id", mid)
                 if refs := referentes_do_momento(c, ep, run, spec):
                     spec["referents"] = refs                       # ficha do episode_map: o pré-voo desambigua pronomes por ela
+                from factories.edit.api import helpers as _Hmk
+                _Hmk.validar_spec_estrito(spec)
                 spec_p.parent.mkdir(parents=True, exist_ok=True)
-                write_json(spec_p, spec, indent=1)
+                from core.yamlstrict import write_canonical as _wc_cp
+                _wc_cp(spec_p, spec)
                 res["motivos"] += [f"aviso: {w}" for w in warns[:4]]
             # F4: cache no-op — mesmo spec+receita+versão reutiliza MP4/score da execução anterior.
             render_key = sha1_json({"spec": spec, "recipe": recipe_nome, "version": versao})
@@ -583,9 +598,10 @@ def pick_spec(c: Campaign, cid: str) -> Path:
     fd = fontes(c, cid)
     if cid in ("C24", "C25", "C26", "C27"):
         return fd / "clip-ai-draft.json"
-    cand = [p for p in fd.glob("clip*.json") if not re.match(r"clip-(i|adv)", p.name) and ".post" not in p.name]
+    cand = [p for p in list(fd.glob("clip*.json")) + list(fd.glob("clip*.yaml"))
+            if not re.match(r"clip-(i|adv)", p.name) and ".post" not in p.name]
     if not cand:
-        raise SystemExit(f"{cid}: sem clip*.json em {fd}")
+        raise SystemExit(f"{cid}: sem clip*.yaml/clip*.json em {fd}")
     return max(cand, key=lambda p: p.stat().st_mtime)
 
 

@@ -173,6 +173,112 @@ def version_dir(clip_folder: Path, version: str) -> Path:
     return clip_folder / metadados
 
 
+SPEC_YAML = "clip.yaml"
+SPEC_JSON = "clip.json"
+RECIPE_YAML = "recipe.yaml"
+
+
+def spec_path(vdir: Path) -> Path:
+    """Resolver único do spec de uma versão: `clip.yaml` (novo) OU `clip.json` legado.
+
+    Sem nenhum dos dois, devolve `clip.yaml` (alvo de escrita nova)."""
+    vdir = Path(vdir)
+    for nome in (SPEC_YAML, SPEC_JSON):
+        p = vdir / nome
+        if p.is_file():
+            return p
+    return vdir / SPEC_YAML
+
+
+def has_spec(vdir: Path) -> bool:
+    vdir = Path(vdir)
+    return (vdir / SPEC_YAML).is_file() or (vdir / SPEC_JSON).is_file()
+
+
+def spec_files(root: Path) -> list[Path]:
+    """Todos os specs sob `root` (clip.yaml novo + clip.json legado), ordenados."""
+    root = Path(root)
+    if not root.is_dir():
+        return []
+    return sorted([p for p in root.rglob(SPEC_YAML)] + [p for p in root.rglob(SPEC_JSON)])
+
+
+def read_spec(path: Path) -> dict:
+    """Lê spec em YAML (estrito) ou JSON legado conforme a extensão. Erro vira SystemExit nomeado."""
+    from core import yamlstrict as YS
+    try:
+        data = YS.load_file(Path(path))
+    except YS.StrictYamlError as e:
+        raise SystemExit(str(e)) from e
+    if not isinstance(data, dict):
+        raise SystemExit(f"{path}: $: spec precisa ser um objeto, veio {type(data).__name__}")
+    return data
+
+
+def recipe_snapshot_path(vdir: Path) -> Path:
+    """Receita congelada da versão: `recipe.yaml` (novo) ou `<rn>.recipe.json` legado (primeiro, ordenado)."""
+    vdir = Path(vdir)
+    novo = vdir / RECIPE_YAML
+    if novo.is_file():
+        return novo
+    legacy = sorted(vdir.glob("*.recipe.json"))
+    return legacy[0] if legacy else novo
+
+
+def read_recipe_snapshot(vdir: Path) -> dict | None:
+    """Receita resolvida congelada da versão (YAML novo ou JSON legado); None se não existe."""
+    p = recipe_snapshot_path(vdir)
+    if not p.is_file():
+        return None
+    return read_spec(p)
+
+
+def spec_sha1(path: Path) -> str:
+    """Sha de auditoria do spec (`clip_json_sha1`): YAML novo = sha1 dos bytes canônicos;
+    JSON legado = sha1 dos bytes do arquivo (como sempre foi)."""
+    path = Path(path)
+    if path.suffix.lower() in (".yaml", ".yml"):
+        from core import yamlstrict as YS
+        return YS.canonical_sha1(read_spec(path))
+    from core.hashing import sha1_file
+    return sha1_file(path)
+
+
+def _record(clip_folder: Path, vdir: Path) -> tuple[Path, dict, Path | None] | None:
+    """``(spec, saida, MP4 na raiz)`` de UMA versão ``_fontes/<v>/``; None sem spec/saida legível.
+
+    O spec é `clip.yaml` (novo) ou `clip.json` legado, resolvido por `spec_path`."""
+    sp = spec_path(vdir)
+    saida_path = vdir / "saida.json"
+    if not sp.is_file() or not saida_path.is_file():
+        return None
+    try:
+        saida = json.loads(saida_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    mp4 = None
+    raw_mp4 = Path(str(saida.get("mp4") or ""))
+    if raw_mp4.is_file() and raw_mp4.parent.resolve() == clip_folder.resolve():
+        mp4 = raw_mp4
+    recipe = str(saida.get("recipe") or "")
+    if mp4 is None and recipe:
+        candidate = clip_folder / f"{Path(recipe).name}.mp4"
+        if candidate.is_file():
+            mp4 = candidate
+    return (sp, saida, mp4)
+
+
+def version_clip(clip_folder: Path, version: str) -> tuple[Path, dict, Path | None] | None:
+    """``(spec, saida, MP4 na raiz)`` da versão pedida (``_fontes/<version>/``); None se ela não tem spec+saida."""
+    if layout_of(clip_folder) != "novo":
+        return None
+    v = (version or "").strip()
+    if not v or "/" in v or "\\" in v or ".." in Path(v).parts:
+        return None
+    fontes = clip_folder / _settings().naming.clipes["metadados"]
+    return _record(clip_folder, fontes / v)
+
+
 def promoted_clip(clip_folder: Path) -> tuple[Path, dict, Path | None] | None:
     """Versão efetivamente promovida: ``(clip.json, saida, MP4 na raiz)``.
 
@@ -185,23 +291,9 @@ def promoted_clip(clip_folder: Path) -> tuple[Path, dict, Path | None] | None:
     fontes = clip_folder / _settings().naming.clipes["metadados"]
     records: list[tuple[Path, dict, Path | None]] = []
     for vdir in sorted((p for p in fontes.iterdir() if p.is_dir()), key=lambda p: p.name) if fontes.is_dir() else []:
-        spec_path, saida_path = vdir / "clip.json", vdir / "saida.json"
-        if not spec_path.is_file() or not saida_path.is_file():
-            continue
-        try:
-            saida = json.loads(saida_path.read_text(encoding="utf-8-sig"))
-        except (OSError, ValueError):
-            continue
-        mp4 = None
-        raw_mp4 = Path(str(saida.get("mp4") or ""))
-        if raw_mp4.is_file() and raw_mp4.parent.resolve() == clip_folder.resolve():
-            mp4 = raw_mp4
-        recipe = str(saida.get("recipe") or "")
-        if mp4 is None and recipe:
-            candidate = clip_folder / f"{Path(recipe).name}.mp4"
-            if candidate.is_file():
-                mp4 = candidate
-        records.append((spec_path, saida, mp4))
+        rec = _record(clip_folder, vdir)
+        if rec is not None:
+            records.append(rec)
     promoted = [r for r in records if r[2] is not None]
     if not promoted:
         promoted = [r for r in records if r[1].get("promovida") is True]
@@ -230,7 +322,7 @@ def artifact(clip_folder: Path, ref: str, version: str, name: str) -> Path:
 
     # Arquivos que SEMPRE vão para _fontes/<v>/ no layout novo
     METADATA_FILES = {
-        "clip.json", "recipe.json", "filter.txt", "filter.final.txt",
+        "clip.json", "clip.yaml", "recipe.json", "recipe.yaml", "filter.txt", "filter.final.txt",
         "loudnorm.json", "loudnorm.measured.json", "track.json",
         "saida.json", "preflight.md", "review.json", "score.json", "broll.md"
     }
@@ -387,21 +479,17 @@ def find_identical_version(clip_folder: Path, novo_hash: str, resolve: Callable[
                 saida = {}
         h = str(saida.get("content_hash") or "")
         if not h:
-            cj = vdir / "clip.json"
+            cj = spec_path(vdir)
             if not cj.is_file():
                 continue
             try:
-                spec_old = json.loads(cj.read_text(encoding="utf-8-sig"))
-            except (OSError, ValueError):
+                spec_old = read_spec(cj)
+            except (OSError, ValueError, SystemExit):
                 continue
             rec_name, rec_ver = str(saida.get("recipe") or spec_old.get("recipe") or ""), ""
-            for rp in sorted(vdir.glob("*.recipe.json")):
-                try:
-                    rec = json.loads(rp.read_text(encoding="utf-8-sig"))
-                except (OSError, ValueError):
-                    continue
+            rec = read_recipe_snapshot(vdir)
+            if rec:
                 rec_name, rec_ver = str(rec.get("name") or rec_name), rec.get("version")
-                break
             h = content_hash(spec_old, rec_name, rec_ver, asset_digests(spec_old, resolve))
         if h != novo_hash:
             continue

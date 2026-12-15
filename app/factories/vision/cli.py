@@ -26,10 +26,14 @@ def cmd_faces(a) -> None:
         raise SystemExit(f"--clip deve ser um id C## (ex.: C24), número (ex.: 1), ou 'NNN Título'; veio {a.clip!r}: {e}")
     out_dir = clip_dir(c, cr.folder.name)
     metadados = out_dir / settings().naming.clipes["metadados"]
-    spec_path = metadados / "clip.json"
+    from core.cliplayout import spec_path as _sp_vis, read_spec as _rs_vis, promoted_clip as _pc_vis
+    spec_path = _sp_vis(metadados)
+    if not spec_path.exists():
+        _prom = _pc_vis(out_dir)
+        spec_path = _prom[0] if _prom else spec_path
     if not spec_path.exists():
         raise SystemExit(f"clip {a.clip} não encontrado em {metadados}")
-    spec = read_json(spec_path)
+    spec = _rs_vis(spec_path)
     recipe = R.load(a.recipe or spec.get("recipe", "gaming/split-uefn"))
     fr = recipe.get("framing", {})
     roi = tuple(float(x) for x in a.roi.split(",")) if a.roi else tuple(fr.get("webcam_roi") or ())
@@ -66,7 +70,11 @@ def cmd_faces(a) -> None:
     write_json(out, doc, indent=1)
     if a.write:
         spec["cameras"] = windows
-        write_json(spec_path, spec, indent=1)
+        if spec_path.suffix == ".yaml":
+            from core.yamlstrict import write_canonical as _wc_vis
+            _wc_vis(spec_path, spec)
+        else:
+            write_json(spec_path, spec, indent=1)
     print(f"{a.clip}: {len(samples)} amostras, {len(windows)} janelas, {len(warns)} avisos -> {out}")
     for w in warns[:5]:
         print("  aviso:", w)
@@ -91,15 +99,20 @@ def cmd_track(a) -> None:
         raise SystemExit(f"--clip deve ser um id C## (ex.: C01), número (ex.: 1), ou 'NNN Título'; veio {a.clip!r}: {e}")
     out_dir = clip_dir(c, cr.folder.name)
     metadados = out_dir / settings().naming.clipes["metadados"]
-    spec_f = metadados / "clip.json"
-    if not spec_f.exists():                                  # clipes novos: `<receita>.clip.json` (um por versão)
+    from core.cliplayout import spec_path as _sp_vis2, read_spec as _rs_vis2, promoted_clip as _pc_vis2
+    spec_f = _sp_vis2(metadados)
+    if not spec_f.exists():                                  # layout novo: spec da versão promovida; legado: `<receita>.clip.json`
+        _prom2 = _pc_vis2(out_dir)
+        if _prom2:
+            spec_f = _prom2[0]
+    if not spec_f.exists():
         found = sorted(metadados.glob("*.clip.json"))
         if a.recipe:
             found = [f for f in found if f.name == f"{output_stem(a.recipe, '')}.clip.json"] or found
         if len(found) != 1:
-            raise SystemExit(f"{a.clip}: esperava 1 clip.json em {metadados}, achei {[f.name for f in found] or 'nenhum'}; use --recipe")
+            raise SystemExit(f"{a.clip}: esperava 1 spec (clip.yaml/clip.json) em {metadados}, achei {[f.name for f in found] or 'nenhum'}; use --recipe")
         spec_f = found[0]
-    spec = read_json(spec_f)
+    spec = _rs_vis2(spec_f)
     rname = a.recipe or spec["recipe"]
     recipe = R.load(rname, spec.get("overrides"))
     if not recipe.get("tracking", {}).get("enabled"):

@@ -1023,10 +1023,10 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
 
     # Escrever arquivos duráveis em _fontes/<v>/ com nomes fixos (layout novo)
     if layout == "novo":
-        # clip.json
-        write_json(vdir / "clip.json", spec, indent=1)
-        # recipe.json congelada
-        write_json(vdir / f"{rn}.recipe.json", recipe, indent=1)
+        # clip.yaml canônico + recipe.yaml resolvida congelada (PRD receitas-yaml-camadas §7.4)
+        from core.yamlstrict import write_canonical
+        write_canonical(vdir / "clip.yaml", spec)
+        write_canonical(vdir / "recipe.yaml", recipe)
     else:
         # Legado: nomes com prefixo da receita
         write_json(vdir / ("clip.json" if not version else f"clip-{version}.json"), spec, indent=1)
@@ -1107,9 +1107,10 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     
     # Calcular SHA1s para saida.json
     from core.hashing import sha1_file
+    from core.cliplayout import spec_path as _spec_path, spec_sha1 as _spec_sha1
     mp4_sha1 = sha1_file(mp4)
-    clip_json_path = vdir / "clip.json"
-    clip_json_sha1 = sha1_file(clip_json_path) if clip_json_path.exists() else ""
+    clip_json_path = _spec_path(vdir)
+    clip_json_sha1 = _spec_sha1(clip_json_path) if clip_json_path.exists() else ""
     
     # Promoção para raiz (layout novo): move <receita>-<v>.mp4, <receita>-<v>.md, post.md para raiz do clipe
     if layout == "novo":
@@ -1142,6 +1143,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
             "recipe": rn,
             "mp4_sha1": mp4_sha1,
             "clip_json_sha1": clip_json_sha1,
+            "spec": clip_json_path.name,
             "content_hash": spec_content_hash,
             "promoted_at": datetime.now().isoformat(timespec="seconds"),
             "previous_version": previous_version,

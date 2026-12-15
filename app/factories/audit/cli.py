@@ -13,7 +13,7 @@ from core.paths import Campaign
 from core.policy import FilePolicy
 from core.settings import load as settings
 from factories.edit import recipe as R
-from core.cliplayout import clip_dir, parse_clip_ref, promoted_clip
+from core.cliplayout import clip_dir, parse_clip_ref, promoted_clip, read_spec, spec_path
 
 from . import audit
 
@@ -50,12 +50,19 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint
         for base in recipe_dirs + [fonts]:
             for rp in sorted(base.glob("*.recipe.json")):
                 rn = rp.name[:-len(".recipe.json")]
-                sp = base / "clip.json" if base != fonts else base / f"{rn}.clip.json"
+                sp = spec_path(base) if base != fonts else base / f"{rn}.clip.json"
                 if sp.exists():
                     cand.append((sp, rp, rn))
+            # snapshot novo: recipe.yaml + clip.yaml na mesma _fontes/<v>/
+            rp_novo = base / "recipe.yaml"
+            if rp_novo.is_file():
+                sp_novo = spec_path(base)
+                if sp_novo.is_file():
+                    from core.naming import short_name as _sn
+                    cand.append((sp_novo, rp_novo, _sn(spec.get("recipe", "")) if spec.get("recipe") else ""))
         if a.recipe:
-            cand = [x for x in cand if canonical(read_json(x[1]).get("name", "")) == canonical(a.recipe)] or cand
-        use = next((x for x in cand if canonical(read_json(x[0]).get("recipe", "")) == canonical(spec.get("recipe", ""))), None)
+            cand = [x for x in cand if canonical(read_spec(x[1]).get("name", "")) == canonical(a.recipe)] or cand
+        use = next((x for x in cand if canonical(read_spec(x[0]).get("recipe", "")) == canonical(spec.get("recipe", ""))), None)
         spec_path, recipe_path, rn = use or (cand[0] if cand else (None, None, ""))
         if spec_path is None:
             from core.cliplayout import clip_dir, parse_clip_ref
@@ -66,13 +73,17 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint
             else:
                 clip_folder = clip_dir(c, cr.folder.name)
                 spec_path = clip_folder / "clip.json"
-            spec_path = fonts / "clip.json" if (fonts / "clip.json").exists() else spec_path
+            _sp_fonts = spec_path(fonts)
+            spec_path = _sp_fonts if _sp_fonts.exists() else spec_path
             recipe_path, rn = None, ""
     if not spec_path or not Path(spec_path).exists():
-        raise SystemExit(f"spec não encontrado para {a.clip}: use --spec <clip.json>")
+        raise SystemExit(f"spec não encontrado para {a.clip}: use --spec <clip.yaml|clip.json>")
     spec_path = Path(spec_path)
     if recipe_path is None or not Path(recipe_path).exists():
-        recipe_path = R.RECIPES_ROOT / str(spec.get("recipe", "")) / "recipe.json"
+        try:
+            recipe_path = R.recipe_file(str(spec.get("recipe", "")))
+        except SystemExit:
+            recipe_path = R.RECIPES_ROOT / str(spec.get("recipe", "")) / "recipe.yaml"
     version_preflight = spec_hint.parent / "preflight.md" if spec_hint else None
     # Primário: versionado em `_fontes/<v>/` (durável novo); fallback: flat legado em `_fontes/`.
     default_preflight = version_preflight if (version_preflight and version_preflight.exists()) else fonts / "preflight.md"
@@ -119,13 +130,14 @@ def cmd_clip_audit(a) -> None:
         raise SystemExit(f"clipe {a.clip!r} não encontrado em {c.cortes}")
     fonts = clip_dir / settings().naming.clipes["metadados"]
     promoted = promoted_clip(clip_dir)
-    spec_p = _input(c, a.spec, "--spec") or (promoted[0] if promoted else (fonts / "clip.json" if (fonts / "clip.json").exists() else clip_dir / "clip.json"))
+    _sp_fonts = spec_path(fonts)
+    spec_p = _input(c, a.spec, "--spec") or (promoted[0] if promoted else (_sp_fonts if _sp_fonts.exists() else clip_dir / "clip.json"))
     if not spec_p.exists():
         raise SystemExit(f"spec não encontrado: {spec_p}")
-    spec = read_json(spec_p)
+    spec = read_spec(spec_p)
     spec_p, recipe_p, preflight_p, score_p, rn = _resolve_inputs(c, a, fonts, spec, spec_hint=spec_p)
-    spec = read_json(spec_p)
-    recipe = read_json(recipe_p) if recipe_p.exists() else R.load(spec.get("recipe", ""), spec.get("overrides"))
+    spec = read_spec(spec_p)
+    recipe = read_spec(recipe_p) if recipe_p.exists() else R.load(spec.get("recipe", ""), spec.get("overrides"))
     policy = FilePolicy().load(c)
     cfg = _cfg(c)
     if getattr(a, "refresh_preflight", False):
