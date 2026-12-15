@@ -40,5 +40,6 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
                 lines.append(f"[{last}][{nome}]overlay=x=0:y='{y}':eof_action=repeat:"
                              f"enable='lt(t,{d + 0.05:.3f})':format=auto[m{nome}]")
                 last = f"m{nome}"
-    lines.append(f"[{last}]pad={W}:{H}:{(W - bw) // 2}:{(H - bh) // 2}:color=black,setsar=1[bg]")
+    oy = int(params.get("offset_y", 0))
+    lines.append(f"[{last}]pad={W}:{H}:{(W - bw) // 2}:{max(0, (H - bh) // 2 + oy)}:color=black,setsar=1[bg]")
     return FxOut(filters=lines, inputs=[], out="[bg]", exprs={}, events=[], findings=[])

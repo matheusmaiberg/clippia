@@ -12,10 +12,18 @@
       "type": "string",
       "enum": [
         "bottom-center",
+        "top-center",
         "full"
       ],
       "default": "bottom-center",
-      "description": "bottom-center = logo pequeno centrado embaixo; full = PNG tela cheia 1080x1920"
+      "description": "bottom-center = logo pequeno centrado embaixo; top-center = logo pequeno centrado no topo (margin_top); full = PNG tela cheia 1080x1920"
+    },
+    "margin_top": {
+      "type": "float",
+      "minimum": 0,
+      "default": 0,
+      "x-fmt": ".0f",
+      "description": "Margem superior do logo (para top-center)"
     },
     "width": {
       "type": "float",
