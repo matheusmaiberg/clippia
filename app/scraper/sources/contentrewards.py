@@ -1,8 +1,10 @@
 """Collector Content Rewards sobre ``BrowserProvider`` (único dono de URL/DOM do CR).
 
 Fluxo de coleta: navega a URL canônica, espera a condição ("Orçamento"/
-"Budget" no texto ou payload de budget no HTML), lê HTML/texto/links, extrai as queries
-embutidas, grava snapshot imutável + ``atual.json`` no ``SnapshotStore``
+"Budget" no texto ou payload de budget no HTML), busca o detalhe via API
+(``GET /api/campaign/campaigns/{id}`` — fonte real pós-2026-12-15, ver
+``collect``) com fallback para as queries embutidas no HTML, lê
+HTML/texto/links, grava snapshot imutável + ``atual.json`` no ``SnapshotStore``
 injetado e devolve o ``Campaign`` normalizado. Bot-check/2FA é sinalizado
 pelo adaptador do browser; aqui, condição ausente vira ``CollectionError``
 nomeado, sem escrita e sem retry em loop.
@@ -12,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import re
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -20,7 +23,7 @@ from urllib.parse import parse_qs, urlparse
 
 from ..models import Campaign, Episode
 from ..parse.campaign import SubmissionsSummary, detect_locale, parse_campaign
-from ..parse.embedded import extract_queries
+from ..parse.embedded import diagnostico_extracao, extract_queries_with_warnings
 from ..parse.episodes import (
     extract_episode_refs,
     merge_episode_refs,
@@ -40,11 +43,17 @@ _UUID_RE = re.compile(
 
 
 class CollectionError(RuntimeError):
-    """Falha nomeada da coleta; ``code`` é estável para log/testes."""
+    """Falha nomeada da coleta; ``code`` é estável para log/testes.
 
-    def __init__(self, code: str, message: str):
+    ``diagnostic`` é o resumo só-nomes/contagens da falha (sem HTML cru,
+    sem URL com query): o tick o anexa ao warning ``coleta_falhou:<id>:<code>``
+    sem trocar o código — ``_codigo`` segue lendo só ``exc.code``.
+    """
+
+    def __init__(self, code: str, message: str, *, diagnostic: str = ""):
         super().__init__(message)
         self.code = code
+        self.diagnostic = diagnostic
 
 
 @dataclass(frozen=True)
@@ -142,6 +151,28 @@ def _sanitize_links(links) -> list[dict[str, str]]:
     return sanitize_links(links)
 
 
+def _detalhe_api_valido(dados: Mapping, external_id: str) -> bool:
+    """Forma do detalhe da API: ``configuration``+``metrics`` presentes e
+    NÃO-vazios (Mappings com len>0); com ``id``, ele casa o alvo.
+
+    A guarda rejeita por desenho a resposta do discover/search
+    (``data.results`` sem id de campanha no topo) e o payload raso
+    (``id``+``cpmMaxRateCents``+``metrics`` sem ``configuration``, ou
+    ``configuration`` vazio) se um provider os devolver para a URL de
+    detalhe — nesse caso quem manda é o poll embedded abaixo, que pode
+    trazer o detalhe bom. Sem ``id``, vale o mesmo par estrutural.
+    """
+    configuration = dados.get("configuration")
+    metrics = dados.get("metrics")
+    if not (isinstance(configuration, Mapping) and len(configuration) > 0):
+        return False
+    if not (isinstance(metrics, Mapping) and len(metrics) > 0):
+        return False
+    if "id" in dados:
+        return str(dados.get("id") or "") == external_id
+    return True
+
+
 def _resolve_target(target: str, base_url: str) -> tuple[str, str, bool]:
     """(external_id, url canônica, grouped) a partir de URL ou UUID puro."""
     text = (target or "").strip()
@@ -171,10 +202,18 @@ class ContentRewardsCollector:
         postiz_reader: PostizReader | None = None,
         postiz_cfg: Mapping | None = None,
         influenciador: str = "",
+        monotonic: Callable[[], float] | None = None,
+        sleep: Callable[[float], None] | None = None,
+        payload_poll_interval_s: float = 0.35,
     ):
         self._browser = browser
         self._store = store
         self._clock = clock or (lambda: datetime.now().astimezone())
+        # Relógio monotônico + sleep injetáveis: o poll do payload usa deadline
+        # total sem sono real em teste (costura, não é flag de CLI).
+        self._monotonic = monotonic or time.monotonic
+        self._sleep = sleep or time.sleep
+        self._payload_poll_s = max(float(payload_poll_interval_s), 0.001)
         self._base_url = base_url
         self._timeout_ms = timeout_ms
         self._fetcher = fetcher
@@ -215,21 +254,90 @@ class ContentRewardsCollector:
                     f"(sessão/bot-check?): {url}",
                 ) from None
 
-        document = self._browser.html()
+        # Fonte real do detalhe (recon 2026-12-15, pós-refutação do poll):
+        # o HTML embutido traz só queries companheiras (intake/status,
+        # summary, disclaimer, perfil) — campaigns/detail NÃO é dehydrated
+        # no documento, nem no body nem no html integral (contagens
+        # idênticas body×html nos ids falhos) e a página não chama API de
+        # detalhe (RSC). O detalhe parseável vem de
+        # GET /api/campaign/campaigns/{id} na sessão (mesmo prefixo do
+        # discover/search): {data: {...}} com o shape de campaigns/detail,
+        # alimentando o parse_campaign atual sem parser novo. Ordem
+        # explícita: API -> embedded (poll abaixo, como antes) ->
+        # payload_ausente nomeado. A sessão/bot-check já foi decidida acima
+        # (wait_for_text/probe), antes desta etapa.
+        detalhe_api: Mapping | None = None
+        api_diagnostico = "api_detalhe=fetch_json_ausente"
+        fetch_json = getattr(self._browser, "fetch_json", None)
+        if callable(fetch_json):
+            try:
+                resposta = fetch_json(
+                    f"{self._base_url.rstrip('/')}/api/campaign/campaigns/{external_id}")
+            except Exception as exc:  # porta externa: forma/código, nunca o corpo
+                api_diagnostico = (
+                    f"api_detalhe={getattr(exc, 'code', '') or type(exc).__name__}")
+            else:
+                dados = None
+                if isinstance(resposta, Mapping):
+                    bruto = resposta.get("data")
+                    dados = bruto if isinstance(bruto, Mapping) else resposta
+                if (
+                    isinstance(dados, Mapping) and len(dados) > 0
+                    and _detalhe_api_valido(dados, external_id)
+                ):
+                    detalhe_api = dados
+                    api_diagnostico = "api_detalhe=ok"
+                else:
+                    api_diagnostico = "api_detalhe=forma_invalida"
+
+        if detalhe_api is not None:
+            # Uma leitura do documento: as queries companheiras embutidas
+            # seguem no snapshot/parse; o detalhe da API entra como
+            # campaigns/detail (o _last_mapping do parse o prefere).
+            document = self._browser.html()
+            queries, _ = extract_queries_with_warnings(document)
+            queries["campaigns/detail"] = [detalhe_api]
+        else:
+            # Poll do payload embedded (smoke 2026-12-15: payload RSC pode
+            # entrar depois do wait_for_text). Reextrai a cada ~350ms até
+            # Mapping NÃO-VAZIO em campaigns/detail OU no fallback
+            # campaigns/discover-card (stub RSC {"data": {}} -> [{}] não basta:
+            # pararia o poll e persistiria um esqueleto via write_current, F2),
+            # com deadline total = o mesmo timeout do navigate/wait deste fluxo
+            # (nenhum número mágico novo). Estourou -> uma única falha nomeada.
+            def _has_payload(q: Mapping) -> bool:
+                return any(
+                    isinstance(v, Mapping) and len(v) > 0
+                    for name in ("campaigns/detail", "campaigns/discover-card")
+                    for v in q.get(name, [])
+                )
+
+            deadline = self._monotonic() + max(timeout, 0) / 1000.0
+            while True:
+                document = self._browser.html()
+                queries, extract_warnings = extract_queries_with_warnings(document)
+                if _has_payload(queries):
+                    break
+                restante = deadline - self._monotonic()
+                if restante <= 0:
+                    # Nada é gravado — um atual.json bom anterior continua
+                    # válido (rollback da F2 no plano). Diagnóstico só
+                    # nomes/contagens: âncoras, allowlist, warnings e o
+                    # desfecho da API de detalhe (só o código).
+                    diagnostico = (
+                        diagnostico_extracao(document, queries, extract_warnings)
+                        + f";{api_diagnostico}"
+                    )
+                    raise CollectionError(
+                        "payload_ausente",
+                        "nenhum payload campaigns/detail ou discover-card extraível "
+                        f"do HTML após poll de {max(timeout, 0)}ms: {url} [{diagnostico}]",
+                        diagnostic=diagnostico,
+                    )
+                self._sleep(min(self._payload_poll_s, restante))
+
         text = self._browser.inner_text()
         links = _sanitize_links(self._browser.links())
-        queries = extract_queries(document)
-        def _has_payload(name: str) -> bool:
-            return any(isinstance(v, Mapping) for v in queries.get(name, []))
-
-        if not _has_payload("campaigns/detail") and not _has_payload("campaigns/discover-card"):
-            # HTML fora do formato esperado: nada é gravado — um atual.json
-            # bom anterior continua válido (rollback da F2 no plano).
-            raise CollectionError(
-                "payload_ausente",
-                "nenhum payload campaigns/detail ou discover-card extraível do HTML: "
-                f"{url}",
-            )
 
         stamp = captured_at[:19].replace(":", "")  # 2026-12-14T021114 (sem fuso)
         snapshot_id = f"{stamp}_{external_id[:8]}"

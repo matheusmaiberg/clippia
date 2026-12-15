@@ -82,6 +82,8 @@ def projecao_campanha(
     """
     import yaml
 
+    if cpm_max_rate_cents is None:
+        cpm_max_rate_cents = getattr(campaign, "cpm_max_rate_cents", None)
     if cpm_max_rate_cents is None and campaign.payout:
         candidatos = [row.cpm_cents for row in campaign.payout]
         candidatos += [pais.cpm_cents for row in campaign.payout for pais in row.by_country]
@@ -266,6 +268,24 @@ class CapaResult:
     warnings: list[str] = field(default_factory=list)
 
 
+_URL_COM_QUERY_RE = re.compile(r"(https?://[^\s?'\"]+)\?[^\s'\"]*")
+_TEXTO_SIMPLES_RE = re.compile(r"[^\w\s.,:;/_()@%+\-]")
+
+
+def _mensagem_capa_saneada(exc: BaseException) -> str:
+    """Mensagem da falha de capa em texto simples, sem query de URL/segredo.
+
+    A query string de qualquer URL some inteira (``?ouid=...`` nunca entra
+    no warning), controles e sinais fora de texto simples são removidos,
+    espaços colapsam e o resultado trunca em ~200 chars.
+    """
+    texto = _URL_COM_QUERY_RE.sub(r"\1", str(exc))
+    texto = re.sub(r"\S+=\S+", " ", texto)  # resto de query/segredo fora de URL
+    texto = _TEXTO_SIMPLES_RE.sub(" ", texto)
+    texto = " ".join(texto.split())
+    return texto[:200].strip()
+
+
 def capa_existente(pasta: Path | str) -> Path | None:
     """Primeiro ``capa.<ext gerenciada>`` presente na pasta, se houver."""
     for ext in _EXTS_CAPA:
@@ -303,7 +323,11 @@ def atualizar_capa(
         resposta = fetcher.get(cover_url)
     except Exception as exc:
         codigo = str(getattr(exc, "code", "") or type(exc).__name__)
-        return CapaResult(path=existente, warnings=[f"capa_fetch_falhou:{codigo}"])
+        mensagem = _mensagem_capa_saneada(exc)
+        aviso = f"capa_fetch_falhou:{codigo}"
+        if mensagem and mensagem != codigo:
+            aviso = f"{aviso}:{mensagem}"
+        return CapaResult(path=existente, warnings=[aviso])
     if getattr(resposta, "status", None) != 200:
         return CapaResult(
             path=existente,

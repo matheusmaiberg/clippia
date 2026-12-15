@@ -61,15 +61,35 @@ def html_from_queries(queries: dict, campaign_id: str, *, escaped: bool) -> str:
 
 
 class FakeProvider:
-    """BrowserProvider offline: serve HTML/texto/links fixos e registra chamadas."""
+    """BrowserProvider offline: serve HTML/texto/links fixos e registra chamadas.
 
-    def __init__(self, *, html: str = "", text: str = "", links=None):
+    ``html_seq`` serve snapshots em sequência (o último repete): modela o
+    payload RSC entrando no HTML DEPOIS do wait_for_text (smoke 2026-12-15).
+    """
+
+    def __init__(self, *, html: str = "", text: str = "", links=None, html_seq=None,
+                 api_detalhe=None, api_erro=None):
         self._html = html
+        self._seq = list(html_seq or [])
         self._text = text
         self._links = list(links or [])
+        # Fonte real do detalhe (recon 2026-12-15): GET da API via fetch_json.
+        # Sem fixture configurada, levanta como um provider sem a rota — o
+        # collector cai para o embedded como antes (testes F2 intactos).
+        self._api_detalhe = api_detalhe
+        self._api_erro = api_erro
         self.navigated: list[str] = []
         self.text_waits: list = []
         self.html_calls = 0
+        self.fetch_calls: list[tuple[str, object]] = []
+
+    def fetch_json(self, url, payload=None):
+        self.fetch_calls.append((url, payload))
+        if self._api_erro is not None:
+            raise self._api_erro
+        if self._api_detalhe is None:
+            raise RuntimeError("fetch_json fake sem detalhe configurado")
+        return self._api_detalhe
 
     def navigate(self, url: str, *, timeout_ms: int = 30_000) -> None:
         self.navigated.append(url)
@@ -92,7 +112,24 @@ class FakeProvider:
 
     def html(self, selector: str = "body") -> str:
         self.html_calls += 1
+        if self._seq:
+            return self._seq[min(self.html_calls - 1, len(self._seq) - 1)]
         return self._html
+
+
+class RelogioMono:
+    """monotonic/sleep falsos: o relógio só anda pelo sleep pedido (sem sono real)."""
+
+    def __init__(self):
+        self.agora = 0.0
+        self.sleeps: list[float] = []
+
+    def __call__(self) -> float:
+        return self.agora
+
+    def sleep(self, segundos: float) -> None:
+        self.sleeps.append(segundos)
+        self.agora += segundos
 
 
 class Locator:
@@ -103,10 +140,10 @@ class Locator:
         return self.root
 
 
-def make_collector(provider, root: Path, captured: str = "2026-12-14T02:11:14-03:00"):
+def make_collector(provider, root: Path, captured: str = "2026-12-14T02:11:14-03:00", **kw):
     vault = SnapshotVault(Locator(root))
     moment = datetime.fromisoformat(captured)
-    collector = ContentRewardsCollector(provider, vault, clock=lambda: moment)
+    collector = ContentRewardsCollector(provider, vault, clock=lambda: moment, **kw)
     return collector, vault
 
 
@@ -212,10 +249,17 @@ class CollectTests(unittest.TestCase):
             html="<html><body>Orçamento budgetCents sem payload estruturado</body></html>",
             text="Orçamento",
         )
-        collector2, _ = make_collector(bad, self.root, captured="2026-12-14T03:00:00-03:00")
+        relogio = RelogioMono()
+        collector2, _ = make_collector(
+            bad, self.root, captured="2026-12-14T03:00:00-03:00",
+            timeout_ms=700, monotonic=relogio, sleep=relogio.sleep,
+        )
         with self.assertRaises(CollectionError) as ctx:
             collector2.collect("ryan-serhant", RYAN_URL)
         self.assertEqual(ctx.exception.code, "payload_ausente")
+        # Diagnóstico só nomes/contagens: sem o texto cru do HTML.
+        self.assertIn("anchors_queryKey=0", str(ctx.exception))
+        self.assertNotIn("sem payload estruturado", str(ctx.exception))
         self.assertEqual(hashlib.sha1(atual.read_bytes()).hexdigest(), before_hash)
         self.assertEqual(
             sorted((vault.root("ryan-serhant") / "snapshots").glob("*.json")), snapshots_before
@@ -252,12 +296,290 @@ class CollectTests(unittest.TestCase):
         self.assertIn("https://crusercontent.com/org/img.webp", [m.url for m in result.campaign.materials])
 
     def test_sem_condicao_nem_payload_falha_nomeada_sem_escrever(self):
+        # (d) sessão/bot segue nomeado ANTES do poll: probe único de HTML,
+        # nenhum sleep de poll, nenhuma escrita.
+        relogio = RelogioMono()
         provider = FakeProvider(html="<html><body>Entrar</body></html>", text="Entrar")
-        collector, vault = make_collector(provider, self.root)
+        collector, vault = make_collector(
+            provider, self.root, timeout_ms=700, monotonic=relogio, sleep=relogio.sleep)
         with self.assertRaises(CollectionError) as ctx:
             collector.collect("ryan-serhant", RYAN_URL)
         self.assertEqual(ctx.exception.code, "condicao_nao_atingida")
+        self.assertEqual(provider.html_calls, 1)  # só o probe
+        self.assertEqual(relogio.sleeps, [])
         self.assertFalse((vault.root("ryan-serhant") / "atual.json").exists())
+
+    def test_payload_so_na_terceira_captura_coleta_ok(self):
+        # (a) o texto passa na hora, mas o payload só entra na 3ª leitura
+        # do HTML: o poll acha sem declarar payload_ausente.
+        relogio = RelogioMono()
+        bom = html_from_queries(load_queries("2026-12-14T021114_queries.json"), RYAN_ID, escaped=True)
+        vazio = "<html><body>Orçamento $3.362 / $5.000</body></html>"
+        provider = FakeProvider(html_seq=[vazio, vazio, bom], text=INNER_PT)
+        collector, _ = make_collector(
+            provider, self.root, timeout_ms=5_000, monotonic=relogio, sleep=relogio.sleep)
+        result = collector.collect("ryan-serhant", RYAN_URL)
+        self.assertEqual(result.campaign.external_id, RYAN_ID)
+        self.assertEqual(provider.html_calls, 3)
+        self.assertEqual(len(relogio.sleeps), 2)
+
+    def test_payload_vazio_nao_para_poll_e_so_vazio_da_payload_ausente(self):
+        # Stub RSC {"data": {}} nas duas chaves -> [{}] não é payload: o
+        # poll não para no vazio (sucessão no real na 3ª leitura) e, se só
+        # o vazio aparecer, payload_ausente após o deadline como hoje
+        # (sem sobrescrever o atual bom — ruling F2).
+        relogio = RelogioMono()
+        bom = html_from_queries(load_queries("2026-12-14T021114_queries.json"), RYAN_ID, escaped=True)
+        vazio = html_from_queries(
+            {"campaigns/detail": {}, "campaigns/discover-card": {}}, RYAN_ID, escaped=True
+        )
+        provider = FakeProvider(html_seq=[vazio, vazio, bom], text=INNER_PT)
+        collector, vault = make_collector(
+            provider, self.root, timeout_ms=5_000, monotonic=relogio, sleep=relogio.sleep)
+        result = collector.collect("ryan-serhant", RYAN_URL)
+        self.assertEqual(result.campaign.external_id, RYAN_ID)
+        self.assertEqual(provider.html_calls, 3)
+        self.assertEqual(len(relogio.sleeps), 2)
+
+        atual = vault.root("ryan-serhant") / "atual.json"
+        before_hash = hashlib.sha1(atual.read_bytes()).hexdigest()
+        relogio2 = RelogioMono()
+        so_vazio = FakeProvider(html=vazio, text=INNER_PT)
+        collector2, _ = make_collector(
+            so_vazio, self.root, captured="2026-12-14T03:00:00-03:00",
+            timeout_ms=700, monotonic=relogio2, sleep=relogio2.sleep)
+        with self.assertRaises(CollectionError) as ctx:
+            collector2.collect("ryan-serhant", RYAN_URL)
+        self.assertEqual(ctx.exception.code, "payload_ausente")
+        self.assertEqual(len(relogio2.sleeps), 2)  # 0ms -> 350 -> 700: estourou
+        self.assertEqual(hashlib.sha1(atual.read_bytes()).hexdigest(), before_hash)
+
+    def test_payload_nunca_aparece_falha_com_diagnostico_apos_deadline(self):
+        # (b) nunca aparece: payload_ausente após o deadline (relógio falso,
+        # 700ms), com contagens/warnings — e sem segredo/HTML cru na mensagem.
+        relogio = RelogioMono()
+        sem_data = (
+            '<html><body>Orçamento ouid=viewer-secret-123'
+            '<script>{"queryKey":["campaigns/detail",{}],"state":{}}</script>'
+            "</body></html>"
+        )
+        provider = FakeProvider(html=sem_data, text=INNER_PT)
+        collector, vault = make_collector(
+            provider, self.root, timeout_ms=700, monotonic=relogio, sleep=relogio.sleep)
+        with self.assertRaises(CollectionError) as ctx:
+            collector.collect("ryan-serhant", RYAN_URL)
+        exc = ctx.exception
+        self.assertEqual(exc.code, "payload_ausente")
+        self.assertIn("anchors_queryKey=1", exc.diagnostic)
+        self.assertIn("campaigns/detail", exc.diagnostic)
+        self.assertIn("query_sem_data", exc.diagnostic)
+        self.assertIn(exc.diagnostic, str(exc))
+        self.assertNotIn("viewer-secret-123", str(exc))
+        self.assertNotIn("viewer-secret-123", exc.diagnostic)
+        self.assertEqual(len(relogio.sleeps), 2)  # 0ms -> 350 -> 700: estourou
+        self.assertFalse((vault.root("ryan-serhant") / "atual.json").exists())
+
+    def _resposta_api_detalhe_ryan(self):
+        # Formato NOVO descoberto no recon (sintético: fixture golden Ryan
+        # embrulhada no envelope {success, data} da API — nada cru da sessão).
+        detalhe = load_queries("2026-12-14T021114_queries.json")["campaigns/detail"]
+        return {"success": True, "data": detalhe}
+
+    def test_detalhe_via_api_quando_embedded_so_tem_companheiras(self):
+        # Recon 2026-12-15: o HTML dos ids falhos só traz queries companheiras
+        # (sem detail/card embutido); o detalhe parseável vem da API. Sucesso
+        # via API com UMA leitura de HTML (companheiras), sem poll.
+        companheiras = html_from_queries(
+            {"campaign-intake/status": {"joined": False},
+             "campaign-disclaimer": {"text": "Aviso"}},
+            RYAN_ID, escaped=True)
+        provider = FakeProvider(
+            html=companheiras, text=INNER_PT,
+            api_detalhe=self._resposta_api_detalhe_ryan())
+        collector, vault = make_collector(provider, self.root)
+        result = collector.collect("ryan-serhant", RYAN_URL)
+
+        self.assertEqual(
+            provider.fetch_calls,
+            [(f"https://contentrewards.com/api/campaign/campaigns/{RYAN_ID}", None)])
+        self.assertEqual(provider.html_calls, 1)  # companheiras: sem poll
+        campaign = result.campaign
+        self.assertEqual((campaign.budget.spent_cents, campaign.budget.total_cents), (336230, 500000))
+        self.assertEqual(result.cpm_max_rate_cents, 125)
+        self.assertNotIn("campaign_detail_ausente_usando_discover_card", result.warnings)
+        snapshot = json.loads(result.snapshot_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            snapshot["queries"]["campaigns/detail"][0]["id"], RYAN_ID)
+        self.assertIn("campaign-intake/status", snapshot["queries"])
+        self.assertTrue((vault.root("ryan-serhant") / "atual.json").exists())
+
+    def test_api_detalhe_falhou_cai_para_poll_embedded(self):
+        # API fora (código nomeado) não derruba a coleta: o poll embedded
+        # atual segue como fallback e acha o payload na 2ª leitura.
+        class ErroApi(RuntimeError):
+            code = "browser_http_500"
+
+        relogio = RelogioMono()
+        bom = html_from_queries(
+            load_queries("2026-12-14T021114_queries.json"), RYAN_ID, escaped=True)
+        vazio = "<html><body>Orçamento $3.362 / $5.000</body></html>"
+        provider = FakeProvider(
+            html_seq=[vazio, bom], text=INNER_PT, api_erro=ErroApi("HTTP 500"))
+        collector, _ = make_collector(
+            provider, self.root, timeout_ms=5_000, monotonic=relogio, sleep=relogio.sleep)
+        result = collector.collect("ryan-serhant", RYAN_URL)
+        self.assertEqual(result.campaign.external_id, RYAN_ID)
+        self.assertEqual(len(provider.fetch_calls), 1)
+        self.assertEqual(provider.html_calls, 2)
+        self.assertEqual(len(relogio.sleeps), 1)
+
+    def test_api_forma_invalida_e_embedded_vazio_da_payload_ausente(self):
+        # Resposta com forma do discover/search (data.results, sem id de
+        # detalhe) NÃO é aceita como detalhe; embedded vazio -> o mesmo
+        # payload_ausente nomeado, agora com o desfecho da API no diagnóstico.
+        relogio = RelogioMono()
+        forma_search = {"success": True, "data": {"results": [{"campaign": {"id": RYAN_ID}}]}}
+        provider = FakeProvider(
+            html="<html><body>Orçamento</body></html>", text=INNER_PT,
+            api_detalhe=forma_search)
+        collector, vault = make_collector(
+            provider, self.root, timeout_ms=700, monotonic=relogio, sleep=relogio.sleep)
+        with self.assertRaises(CollectionError) as ctx:
+            collector.collect("ryan-serhant", RYAN_URL)
+        self.assertEqual(ctx.exception.code, "payload_ausente")
+        self.assertIn("api_detalhe=forma_invalida", ctx.exception.diagnostic)
+        self.assertFalse((vault.root("ryan-serhant") / "atual.json").exists())
+
+    def test_api_detalhe_guarda_exige_configuration_e_metrics_nao_vazios(self):
+        # Guarda apertada (unidade): completo (id+cfg+metrics não-vazios)
+        # aceito; sem configuration, configuration vazio, metrics vazio ou
+        # id divergente recusados; sem id, o par cfg+metrics não-vazios vale.
+        from scraper.sources.contentrewards import _detalhe_api_valido
+
+        completo = {"id": RYAN_ID, "configuration": {"budget": 1},
+                    "metrics": {"budgetSpentCents": 1}}
+        self.assertTrue(_detalhe_api_valido(completo, RYAN_ID))
+        self.assertTrue(_detalhe_api_valido(
+            {"configuration": {"budget": 1}, "metrics": {"m": 1}}, RYAN_ID))
+        self.assertFalse(_detalhe_api_valido(
+            {"id": RYAN_ID, "cpmMaxRateCents": 125, "metrics": {"m": 1}}, RYAN_ID))
+        self.assertFalse(_detalhe_api_valido(
+            {"id": RYAN_ID, "configuration": {}, "metrics": {"m": 1}}, RYAN_ID))
+        self.assertFalse(_detalhe_api_valido(
+            {"id": RYAN_ID, "configuration": {"b": 1}, "metrics": {}}, RYAN_ID))
+        self.assertFalse(_detalhe_api_valido(
+            {**completo, "id": SEAN_ID}, RYAN_ID))
+        self.assertFalse(_detalhe_api_valido(
+            {"configuration": {}, "metrics": {"m": 1}}, RYAN_ID))
+
+    def test_api_detalhe_raso_ou_cfg_vazio_cai_para_poll_embedded(self):
+        # Payload raso da API (id certo + metrics, sem configuration) e
+        # configuration vazia NÃO suprem o detalhe: cai p/ o poll embedded
+        # e o sucesso/budget vêm do embedded (2ª leitura), não do raso.
+        casos = {
+            "raso_sem_configuration": {
+                "id": RYAN_ID, "cpmMaxRateCents": 125,
+                "metrics": {"budgetSpentCents": 1}},
+            "configuration_vazia": {
+                "id": RYAN_ID, "configuration": {}, "cpmMaxRateCents": 125,
+                "metrics": {"budgetSpentCents": 1}},
+        }
+        bom = html_from_queries(
+            load_queries("2026-12-14T021114_queries.json"), RYAN_ID, escaped=True)
+        vazio = "<html><body>Orçamento $3.362 / $5.000</body></html>"
+        for nome, dados in casos.items():
+            with self.subTest(caso=nome):
+                relogio = RelogioMono()
+                provider = FakeProvider(
+                    html_seq=[vazio, bom], text=INNER_PT,
+                    api_detalhe={"success": True, "data": dados})
+                collector, vault = make_collector(
+                    provider, self.root / nome, timeout_ms=5_000,
+                    monotonic=relogio, sleep=relogio.sleep)
+                result = collector.collect("ryan-serhant", RYAN_URL)
+                self.assertEqual(result.campaign.external_id, RYAN_ID)
+                self.assertEqual(len(provider.fetch_calls), 1)
+                self.assertEqual(provider.html_calls, 2)  # poll embedded, sem atalho
+                self.assertEqual(len(relogio.sleeps), 1)
+                # Budget do embedded (o raso não tem total p/ dar 500000):
+                self.assertEqual(
+                    (result.campaign.budget.spent_cents,
+                     result.campaign.budget.total_cents), (336230, 500000))
+                self.assertTrue(
+                    (vault.root("ryan-serhant") / "atual.json").exists())
+
+    def test_fallback_discover_card_e_cpm_explicito_persistido(self):
+        # (c) só discover-card (sem detail): coleta vale pelo fallback, e o
+        # CPM explícito do payload (payout vazio) persiste no atual.json —
+        # é o caminho que o índice relê (CPM null do smoke 2026-12-15).
+        card = {
+            "id": RYAN_ID,
+            "name": "Cartão Sem Detalhe",
+            "status": "active",
+            "cpmMaxRateCents": 125,
+            "organization": {"name": "Agência Teste"},
+            "contentCategories": [{"name": "Podcast"}],
+            "metrics": {"creatorCount": 42, "budgetSpentCents": 100_000},
+            "configuration": {
+                "budget": 500_000,
+                "content": {"category": "Podcast", "description": "Descrição pública"},
+                "rules": {"caption": {"hashtags": []}, "source": {"links": []}},
+            },
+        }
+        provider = FakeProvider(
+            html=html_from_queries({"campaigns/discover-card": card}, RYAN_ID, escaped=False),
+            text=INNER_PT,
+        )
+        collector, vault = make_collector(provider, self.root)
+        result = collector.collect("ryan-serhant", RYAN_URL)
+        self.assertIn("campaign_detail_ausente_usando_discover_card", result.warnings)
+        self.assertEqual(result.campaign.payout, [])
+        self.assertEqual(result.cpm_max_rate_cents, 125)
+        atual = json.loads((vault.root("ryan-serhant") / "atual.json").read_text(encoding="utf-8"))
+        self.assertEqual(atual["cpm_max_rate_cents"], 125)
+        relido = Campaign.from_json((vault.root("ryan-serhant") / "atual.json").read_text(encoding="utf-8"))
+        self.assertEqual(relido.cpm_max_rate_cents, 125)
+        from scraper.shelf import projecao_campanha
+        import yaml
+        proj = yaml.safe_load(projecao_campanha(relido))
+        self.assertEqual(proj["cpm_max_rate_cents"], 125)
+
+    def test_diagnostico_no_warning_do_tick_sem_trocar_codigo(self):
+        # Item 2: _codigo segue só exc.code (payload_ausente estável);
+        # o diagnóstico entra no restante do warning coleta_falhou:<id>:<code>.
+        from scraper.tick import _aviso_coleta, _codigo
+
+        exc = CollectionError(
+            "payload_ausente", "msg", diagnostic="anchors_queryKey=0;warnings=-")
+        self.assertEqual(_codigo(exc), "payload_ausente")
+        aviso = _aviso_coleta(RYAN_ID, exc)
+        self.assertTrue(aviso.startswith(f"coleta_falhou:{RYAN_ID}:payload_ausente|"))
+        self.assertIn("anchors_queryKey=0", aviso)
+        exc2 = CollectionError("condicao_nao_atingida", "msg")
+        self.assertEqual(_aviso_coleta(RYAN_ID, exc2), f"coleta_falhou:{RYAN_ID}:condicao_nao_atingida")
+
+    def test_capa_falhou_inclui_mensagem_saneada_sem_query(self):
+        # Item 3: warning de capa ganha a mensagem saneada (sem query/segredo,
+        # truncada), mesmo comportamento: pasta sem capa, refresh tenta de novo.
+        from scraper.shelf import atualizar_capa, capa_existente
+
+        class FetcherQuebrado:
+            def get(self, url):
+                raise RuntimeError(
+                    "HTTP 403 for https://crusercontent.com/x/capa.webp?ouid=viewer-secret-123 "
+                    + "detalhe " * 60)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+            resultado = atualizar_capa(pasta, "https://crusercontent.com/x/capa.webp?ouid=segredo", FetcherQuebrado())
+            self.assertEqual(len(resultado.warnings), 1)
+            aviso = resultado.warnings[0]
+            self.assertTrue(aviso.startswith("capa_fetch_falhou:RuntimeError:"))
+            self.assertNotIn("viewer-secret-123", aviso)
+            self.assertNotIn("ouid=", aviso)
+            self.assertIn("https://crusercontent.com/x/capa.webp", aviso)
+            self.assertLessEqual(len(aviso.split(":", 2)[2]), 200)
+            self.assertIsNone(capa_existente(pasta))
 
 
 class DiscoverTests(unittest.TestCase):

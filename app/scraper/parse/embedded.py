@@ -250,6 +250,56 @@ def extract_queries(
     return queries
 
 
+def extract_queries_with_warnings(
+    document: str,
+    *,
+    allowlist: Sequence[str] = ALLOWED_QUERY_KEYS,
+    max_window_chars: int = _DEFAULT_WINDOW_CHARS,
+) -> tuple[dict[str, list[Any]], list[str]]:
+    """Como ``extract_queries``, mas preserva os warnings do extrator.
+
+    Quem descarta o segundo elemento (``extract_queries``) perde a razão
+    nomeada de cada âncora rejeitada (``query_sem_data``, JSON inválido,
+    janela incompleta) — o diagnóstico do ``payload_ausente`` precisa deles.
+    """
+    return _extract(document, allowlist, max_window_chars)
+
+
+def diagnostico_extracao(
+    document: str,
+    queries: Mapping[str, list[Any]],
+    warnings: Sequence[str],
+) -> str:
+    """Resumo só-nomes/contagens p/ diagnóstico — nunca HTML cru nem URL.
+
+    Conta as âncoras ``"queryKey"`` (a forma escapada ``\\"queryKey\\"``
+    contém a crua como substring, então uma contagem cobre as duas sem
+    dobrar), lista as chaves da allowlist presentes no documento (forma
+    cheia ``"campaigns/detail"`` ou segmentada ``"campaigns","detail"``,
+    crua ou escapada), as contagens de payload de detalhe/discover-card e
+    os códigos de warning únicos do extrator.
+    """
+    presentes: list[str] = []
+    for name in ALLOWED_QUERY_KEYS:
+        segmentada = '","'.join(name.split("/"))
+        formas = (
+            f'"{name}"',
+            f'\\"{name}\\"',
+            f'"{segmentada}"',
+            f'\\"{segmentada}\\"',
+        )
+        if any(forma in document for forma in formas):
+            presentes.append(name)
+    unicos = list(dict.fromkeys(warnings))
+    return (
+        f"anchors_queryKey={document.count(_RAW_ANCHOR)};"
+        f"allowlist_present={','.join(presentes) or '-'};"
+        f"payloads=campaigns/detail:{len(queries.get('campaigns/detail', []))},"
+        f"campaigns/discover-card:{len(queries.get('campaigns/discover-card', []))};"
+        f"warnings={','.join(unicos) or '-'}"
+    )
+
+
 def _first_mapping(queries: Mapping[str, list[Any]], name: str) -> Mapping[str, Any]:
     for value in reversed(queries.get(name, [])):
         if isinstance(value, Mapping):

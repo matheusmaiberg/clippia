@@ -234,6 +234,19 @@ def _codigo(exc: BaseException) -> str:
     return str(getattr(exc, "code", "") or type(exc).__name__)
 
 
+def _aviso_coleta(external_id: str, exc: BaseException) -> str:
+    """``coleta_falhou:<id>:<codigo>`` estável; diagnóstico vai depois de ``|``.
+
+    O código segue sendo só ``_codigo(exc)`` (prefixo idêntico ao de hoje);
+    o resumo só-nomes/contagens que a coleta anexou (``exc.diagnostic``,
+    ex.: ``payload_ausente``) entra no restante do mesmo warning — campo
+    que o tick já registra — sem código novo por card.
+    """
+    base = f"coleta_falhou:{external_id}:{_codigo(exc)}"
+    diagnostico = str(getattr(exc, "diagnostic", "") or "")
+    return f"{base}|{diagnostico}" if diagnostico else base
+
+
 def caminho_lock(shelf_root: Path | str) -> Path:
     """Caminho do cadeado do tick na prateleira (fonte única do nome)."""
     return Path(shelf_root) / "runs" / ".tick.lock"
@@ -463,8 +476,7 @@ class _Tick:
                 # (a coleta foi em memória; nada foi publicado pela metade além
                 # do que o vault já gravou atomicamente, se algo gravou).
                 self.result.counters["refresh_failed"] += 1
-                self.result.warnings.append(
-                    f"coleta_falhou:{folder.external_id}:{_codigo(exc)}")
+                self.result.warnings.append(_aviso_coleta(folder.external_id, exc))
                 continue
             self.result.counters["refreshed"] += 1
             self.result.refreshed.append(folder.external_id)
@@ -478,7 +490,7 @@ class _Tick:
                 assert self.provider is not None
                 listing = coletar_discover(self.provider, term)
             except Exception as exc:
-                self.result.warnings.append(f"coleta_falhou:discover:{_codigo(exc)}")
+                self.result.warnings.append(_aviso_coleta("discover", exc))
                 return True
             self.result.warnings.extend(listing.warnings)
             for card in listing.cards:
@@ -542,7 +554,7 @@ class _Tick:
                 coleta = self._coletar(external_id, card.url, contar_detalhe=True)
             except Exception as exc:
                 contadores["coleta_falhou"] += 1
-                self.result.warnings.append(f"coleta_falhou:{external_id}:{_codigo(exc)}")
+                self.result.warnings.append(_aviso_coleta(external_id, exc))
                 return
             campos = _campos_do_resultado(coleta.resultado)
         # Tombstone confirmado pelo detalhe (agrupado/totais refeitos aqui).
@@ -566,7 +578,7 @@ class _Tick:
             self._persistir_coleta(pasta, coleta, resurrected_from=resurrect)
         except Exception as exc:
             contadores["coleta_falhou"] += 1
-            self.result.warnings.append(f"coleta_falhou:{external_id}:{_codigo(exc)}")
+            self.result.warnings.append(_aviso_coleta(external_id, exc))
             if not self.dry_run:
                 # Pasta parcial criada NESTE run não fica: sem projeção/decisão
                 # ela viraria quebrada eterna (dedupe por is_dir bloquearia a
