@@ -19,6 +19,7 @@ Critérios de aceite por fase (PRD §10). Um gate só fecha com evidência no re
 
 ## G2 — Specs `clip.yaml` + snapshot + resolver único (F2)
 - [ ] Todo escritor de spec novo grava `clip.yaml` canônico + `recipe.yaml` resolvida + `saida.json` em `_fontes/<v>/`, escrita atômica.
+  - **Exceção aceita (fix round 1):** o layout legado do render e o derivado do `cmd_seams` (`clip-<v>.json`) continuam JSON por compat de layout legado; toda escrita nova é layout novo em YAML. Reescritas tardias (`vision --write`, `--no-camera` do swarm) preservam o formato de spec já validado (montagem + freeze) sem revalidar — detalhe e justificativa na seção "Divergências e exceções aceitas" do plano.
 - [ ] `cliplayout` é o único resolver de spec (`clip.yaml` OU `clip.json` legado); `promoted_clip`, `version_clip`, audit, post e fases passam por ele.
 - [ ] `clip_json_sha1` de spec novo = sha1 dos bytes canônicos (ordenado/LF/UTF-8); legado = bytes do arquivo; ambos verify ok nos testes.
 - [ ] Amostras sintéticas de `clip.json` legado abrem em promoted/audit/post; nenhum clipe real em `Cortes/` tocado.

@@ -118,6 +118,22 @@ pré-existente for separável, stage seletivo por hunk (patch); quando insepará
 **listar no report** o que é pré-existente vs. novo. Report final lista: commits, testes
 (RED/GREEN e suíte), goldens alterados e por quê, hunks pré-existentes embutidos, pendências.
 
+## Divergências e exceções aceitas (fix round 1, 2026-12-14)
+
+- **Layout legado continua JSON (aceite explícito):** o caminho legado do `render.py`
+  (`clip.json`/`<rn>.clip.json`) e o derivado do `cmd_seams` (`clip-<v>.json`) seguem JSON
+  como compat de layout legado. Escrita nova de spec é o layout novo (`_fontes/<v>/clip.yaml`).
+- **Reescritas tardias preservam formato sem revalidar:** `vision --write` (grava `cameras`)
+  e o `--no-camera` tardio do swarm `make` operam sobre spec já montado — validado na montagem
+  (`edit clip`/`swarm make`) e no freeze do render — e só acrescentam campos do schema
+  (`cameras`, `camera_decision`, `no_camera`). Preservam o formato do arquivo (YAML canônico
+  se `.yaml`, JSON se legado); não revalidam a cada escrita.
+- **`_persistir_spec` não valida (primitiva de gravação):** fixtures de teste persistem specs
+  parciais sintéticos. A validação estrita mora na montagem (`cmd_clip`, `make_ids`) e no
+  freeze do `render.py` (spec efetivo completo, antes de gravar qualquer formato).
+- **`write_plan` migrado:** a saída é spec clip/1 consumido por preflight/render — gravada como
+  `clip-adv-swarm.yaml` canônico desde o fix round 1 (antes JSON).
+
 ## Apêndice A — Tabela de presets (preenchido na F3)
 
 Regra: nome = família visual + no máximo um traço. Acessórios (hook ligado, broll, grade,
