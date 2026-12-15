@@ -4,6 +4,7 @@ Espelha o comportamento ANTERIOR de cada chamador (Z / offset -03:00 / naive /
 inválido-vazio), exceto `campaign/cli`, cuja preservação do offset existente é
 correcção nomeada (o antigo `.replace(tzinfo=tz)` sobrescrevia offsets).
 """
+import importlib.util
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -88,6 +89,7 @@ class TrackingValidaFormato(unittest.TestCase):
         self.assertEqual(len(erros), 1)
 
 
+@unittest.skipUnless(importlib.util.find_spec("icalendar"), "icalendar ausente (CI mínimo)")
 class IcsNaiveLocal(unittest.TestCase):
     def test_primeiro_post_e_evento_naive_local(self):
         from factories.campaign.ics_generator import _find_first_post, _make_publication_event
