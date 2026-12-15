@@ -748,3 +748,176 @@ Só os 3 Important do review (rulings F12-I1/I2/I3 do controlador); minors defer
 
 **Concerns:** (1) O probe só roda na factory live do tick: `provider=`/`provider_factory=` injetados (costura de teste/smoke) não são sondados por desenho — o chamador que injeta é o dono da escolha. (2) O handler de redirect atua no opener default; opener injetado com redirect próprio continua responsabilidade de quem injeta (o pré-check de host da URL inicial vale sempre). (3) `inet_aton` normaliza também octal (`0177.0.0.1`) — aceito por tabela (mesmo resolvedor do SO). (4) Smoke live do probe contra Playwright real segue do controlador (perfil travado real → fallback declarado no relatório do tick real).
 Task F12: fix round 1/5 (3 addressed, 0 open — sem commit nesta rodada)
+
+## Bugfix `payload_ausente` (smoke 2026-12-15)
+
+Contexto da rodada: smoke real 1/20 aprovou (19/20 `payload_ausente` mesmo após `wait_for_text` passar — o texto renderiza antes do payload RSC entrar no HTML); poll de reextração a cada ~350ms com deadline monotônico de 30s (= timeout do navigate/wait, sem número mágico novo) em `campaigns/detail` ou no fallback `campaigns/discover-card`; diagnóstico só-nomes/contagens no erro (âmcoras `queryKey`, allowlist presente, warnings do extrator — nunca HTML cru/segredo); capa com mensagem saneada no warning; CPM aditivo `cpm_max_rate_cents` persistido no `atual.json` (caminho que o índice relê); suíte scraper em 369 testes na entrada desta correção; dry-run live pendente de CDP (rodada seguinte — sem Edge real nesta fatia).
+
+**Custo do poll:** o deadline do poll é aditivo aos timeouts de navigate/wait (pior caso por coleta ~120-150s; run todo-falho com tetos atuais ~40-75min; cenário típico pós-texto ~30s×20 ≈ 10min — medir no dry-run live).
+
+**Correção pontual (`_has_payload`, `app/scraper/sources/contentrewards.py`):** a condição aceitava qualquer `Mapping`, inclusive o stub RSC vazio `{"data": {}}` (extrator devolve `[{}]`): um stub vazio encerrava o poll e `parse_campaign` persistia esqueleto via `write_current`, o que o ruling F2 proíbe. Condição corrigida para exigir valor não-vazio nos dois canais: `isinstance(v, Mapping) and len(v) > 0` (`campaigns/detail` E `campaigns/discover-card`). Deadline/intervalo/códigos inalterados.
+
+**Teste novo (`test_scraper_collector.py`, +1):** `test_payload_vazio_nao_para_poll_e_so_vazio_da_payload_ausente` — sequência `[vazio, vazio, real]` (vazio = `{"data": {}}` nas duas chaves) sucede na 3ª leitura sem parar no stub; e HTML só com vazio → `payload_ausente` após o deadline (700ms, relógio falso) sem sobrescrever o `atual.json` bom anterior.
+
+**Verificação:** `test_scraper_collector.py` → `Ran 14 tests — OK` (13+1 novo); suíte `test_scraper_*.py` completa → `Ran 370 tests — OK` (369+1). Sem commit, sem tick/decide/Edge reais (dry-run live via CDP é rodada seguinte).
+
+Task bugfix payload_ausente: correção do stub vazio registrada (seção criada nesta fatia — o Revisor-1 apontou que ela não existia; tail terminava em "F12 fix round 1")
+
+### Revalidação live do smoke (2026-12-15 01:35–01:46) — hipótese do poll REFUTADA
+
+- **Pré-condição:** CDP do Edge pareado OK (`Edg/159`, sessão logada persistida no
+  perfil); `GET /json/version` exit 0 às 01:35:16. Prateleira antes: 1 pasta
+  (`85899e19…` SKO Compounds, sem `brief.txt`/`capa.*`, CPM `null` no índice) +
+  `index.yaml` + 5 runs; agregado `Hash-Arvore` antes =
+  `C4C5A025…17600` (12 arquivos).
+- **Dry-run:** `clippia --compact scraper tick --dry-run` (run
+  `20261215T013531-50a792a4`, exit 0, ~10min11s de poll): `descobertas=32
+  criadas=0 atualizadas=1 falhas=20 detalhes=20 refresh=1 cpm_abaixo_piso=4
+  orcamento_restante_baixo=7 skip_existente=1`. **Sucesso de detalhe 0/20**
+  (baseline pré-bugfix: 1/20) — nenhuma melhora.
+- **Diagnóstico agregado (só nomes/contagens):** 19× um único padrão
+  `payload_ausente|anchors_queryKey=0;allowlist_present=campaigns/detail,campaign-disclaimer;payloads=campaigns/detail:0,campaigns/discover-card:0;warnings=-`
+  (ex.: cards `485fd01a…`, `06e54c90…`) + 1× `browser_navegacao_falhou`
+  (`8cca0d41…`). Zero âncoras `"queryKey"` nos 19, payload 0 nos dois canais
+  mesmo após o deadline de 30s, nenhum warning do extrator.
+- **Leitura:** `anchors_queryKey=0` sistêmico (19/19, allowlist presente)
+  sugere payload fora do body/401 — **refuta a hipótese do poll** (o payload
+  não estava atrasado no HTML; ele nunca aparece nesse HTML). Não é o ramo
+  "anchors>0 + allowlist ⇒ timing/formato residual". Próxima rodada deve
+  investigar a fonte real do payload (resposta de rede/`fetch_json` vs HTML),
+  não mais espera no body.
+- **Gate:** tick real **NÃO rodado** — `payload_ausente` segue maioria
+  esmagadora (19/20 fetches), sem o critério "virar minoria". Rendimento:
+  discover/sessão OK (32), detalhe 0% — causa raiz fora do poll, a caçar.
+- **Zero escrita do dry-run:** hash depois byte-idêntico ao antes (agregado
+  `C4C5A025…17600`, diff arquivo a arquivo vazio, inclusive sem log novo em
+  `runs/`) — evidência live do G1.3.
+
+### Fonte real do detalhe — recon, fix e revalidação live (2026-12-15 01:50–01:52)
+
+Continuação direta da seção acima: hipótese do poll refutada → causa real
+caçada com o adapter existente (attach CDP, target próprio, `launch=False`;
+`/json/version` OK `Edg/159` no início e no fim) em 3 ids reais — a criada
+`85899e19…` e as falhas `485fd01a…`/`06e54c90…`.
+
+- **HTML integral × body: empate (head refutado).** `html("html")` ×
+  `html("body")` com payloads idênticos nos 3 ids: o embutido traz só queries
+  companheiras (`campaign-intake/status`, `submissions/summary/campaign`,
+  `campaign-disclaimer`, `organizations/public-profile`) e, só no `85899e19`,
+  `campaigns/discover-card` (o 1/20 do smoke). Nos ids falhos, detalhe/card
+  = 0 nos dois — o payload **não está** fora do body; ele nunca é dehydrated
+  no documento (a página não chama API de campanha: recursos `/api/` =
+  support-threads/app-version; o detalhe chega via RSC sem queryKey).
+- **API de detalhe via `fetch_json` (5 candidatos, 1 id falho):**
+  `GET /api/campaign/campaigns/{id}` ✅ 200 `{success, data:{…}}` com o shape
+  de `campaigns/detail` (configuration/metrics/banner/payoutModel/
+  referenceMaterial dentro de `data`); `…/campaigns/detail/{id}`,
+  `…/campaigns/{id}/detail` e `…/campaign/campaign/{id}` = 404;
+  `POST …/discover/search` com query=id devolve cards (shape conhecido,
+  inferior ao detalhe). O shape da vencedora alimenta o `parse_campaign`
+  **atual** sem parser novo: nos 3 ids, budget/payout (CPM por plataforma)/
+  materiais parsearam do `data` (com e sem as companheiras embutidas).
+- **Fix mínimo (`app/scraper/sources/contentrewards.py`):** ordem explícita
+  API → embedded → `payload_ausente`: após a condição de sessão, tenta
+  `GET /api/campaign/campaigns/{id}` pelos `fetch_json` (guarda
+  `_detalhe_api_valido`: `id` casa o alvo ou par configuration+metrics —
+  rejeita a forma do discover/search); vindo, injeta como
+  `campaigns/detail` sobre **uma** leitura do HTML (companheiras preservadas
+  no snapshot) e pula o poll; falhou/ausente/forma inválida, o poll embedded
+  atual roda intacto e o `payload_ausente` ganha `api_detalhe=<código|forma_invalida|fetch_json_ausente>`
+  no diagnóstico (só nomes). Default da porta `html()` não mudou (outros
+  consumidores: discover/submissions seguem no body).
+- **Testes (+3 sintéticos no formato novo, `test_scraper_collector.py`):**
+  sucesso via API quando o embedded só tem companheiras (1 leitura, sem
+  `campaign_detail_ausente_usando_discover_card`); API falhou →
+  fallback no poll embedded (2ª leitura); forma discover/search + embedded
+  vazio → `payload_ausente` com `api_detalhe=forma_invalida`. Fake de tick
+  do adapter (`test_scraper_browser_edge.py`) atualizado p/ registrar a rota
+  GET do detalhe e asserir POST discover + GET detalhe. Suíte scraper:
+  **373 tests OK** (370+3); `test_arquitetura.py` 17 OK.
+- **Dry-run live (run `20261215T015051-6345e18c`, 27,5s vs 10min11s antes):**
+  `descobertas=32 criadas=10 atualizadas=1 falhas=0 detalhes=10 refresh=1
+  cpm_abaixo_piso=3 skip_existente=1 teto_novas_pastas_excedido=18` — detalhe
+  **10/10 tentados + refresh, 0 falhas** (antes: 0/20; baseline smoke: 1/20;
+  os 18 restantes batem no teto de pastas novas, sem fetch de detalhe). Hash
+  da prateleira antes/depois **idêntico** (`057e81293bf6d338`, 12 arquivos).
+- **Gate cumprido → tick real 1× (run `20261215T015128-d450de9f`):**
+  `created=10 refreshed=1 detail_fetches=10 refresh_fetches=1 coleta_falhou=0`.
+  Pastas novas: `485fd01a` (Clip The Other Side of Hard…), `06e54c90` (Astra
+  Podcast Clipping), `8cca0d41`, `82467670`, `cfdca3fe` (Gurudev Podcast
+  Clipping), `3df6bfd8`, `d19077f3`, `1ccf8238`, `3cf464b7`, `1845ff40` +
+  refresh da `85899e19` ($10M PEPTIDE COMPANY…). Índice com
+  `cpm_max_cents` preenchido nas 11 (100–300; `85899e19` saiu do null → 125).
+  **Sem brief** (artefato de promote — não rodado por regra) e **sem capa**:
+  todas as pastas com `capa_fetch_falhou:TypeError:OpenerDirector object is
+  not callable` (bug do fetcher concreto de capa, pré-existente ao smoke —
+  fora do escopo desta fatia; fica como pendência nomeada).
+- Nada de decide/promote/download/clip/render; `app/core/settings.py`
+  (conflito alheio) intocado; nada apagado em `data/campaigns/`; sem commit.
+
+### Rodada dupla final — guarda do detalhe apertada + fetcher de capa/brief (2026-12-15 ~02:00)
+
+Continuação direta da seção acima: os dois achados nomeados pelo revisor
+(payload raso aceito pela guarda + `OpenerDirector not callable` em
+11/11 capas e 6 briefs live) viraram fixes mínimos, sem mudar a ordem
+API→embedded nem códigos existentes.
+
+- **Fix A — guarda mais estrita** (`app/scraper/sources/contentrewards.py`,
+  `_detalhe_api_valido`): detalhe válido só com `configuration` E `metrics`
+  presentes e NÃO-vazios (Mappings com `len>0`) **e**, quando `id` está
+  presente, `id` casando o alvo (divergente segue recusado). Sem `id`,
+  exige o mesmo par não-vazio. Antes, `{id certo, cpmMaxRateCents, metrics}`
+  sem `configuration` era aceito e pulava o poll embedded bom.
+- **Fix B — `HttpFetcher` usa a API do opener** (`app/scraper/sources/http.py`):
+  o default `build_opener()` devolve um `OpenerDirector` (não chamável);
+  `get` agora abre via `opener.open(request, timeout=...)` (helper
+  `_abrir`), mantendo aceito o opener chamável estilo `urlopen` (fakes
+  existentes). Contrato `Fetcher.get`→`FetchResponse` e códigos
+  (`http_falha_fetch`/`http_host_privado`/`http_url_invalida`) preservados;
+  timeout repassado igual. Blindagem no mesmo caminho: `int(status)`
+  (resposta e `HTTPError`) virou `_status_int` — status ausente/não-numérico
+  = `http_falha_fetch` nomeado, nunca `TypeError`/`ValueError` cru
+  (`_headers_de` já tratava `None`/sem-`.items()`).
+- **Testes (+6):** collector — guarda unitária (completo aceito; sem
+  `configuration`, `configuration:{}`, `metrics:{}` e id divergente
+  recusados; sem-id com par não-vazio aceito) e integração: payload raso
+  e `configuration` vazia caem p/ o poll embedded (sucesso na 2ª leitura,
+  `html_calls=2`, budget 336230/500000 do embedded); o completo segue
+  pulando o poll (`html_calls=1`, teste anterior intacto). Browser-live —
+  fake estilo `OpenerDirector` (só `.open`, registra `open(req, timeout=)`)
+  devolve `FetchResponse` certo (status/body/headers/timeout); `URLError`
+  e `OSError` via `.open` = `http_falha_fetch`; default concreto é
+  `OpenerDirector` com `.open` e não-chamável (construção sem rede);
+  status inválido = erro nomeado. O teste de capa saneada
+  (`capa_fetch_falhou:RuntimeError:` sem query/segredo) segue verde.
+  **Suíte `test_scraper_*.py`: 379 tests OK** (373+6); `test_arquitetura.py`: 17 OK.
+- **Revalidação live** (CDP `/json/version` OK `Edg/159` no início;
+  hash da árvore `data/campaigns/` antes = 74 arquivos):
+  - **Dry-run 1×** (run `20261215T015856-a5d75b8c`): `descobertas=31
+    criadas=10 atualizadas=11 falhas=0 detalhes=10 refresh=11
+    cpm_abaixo_piso=4 orcamento_restante_baixo=2 teto_novas_pastas_excedido=5`.
+    Hash depois **idêntico** (74 arquivos, diff vazio, sem log novo em
+    `runs/`) — G1.3 PASSA live; capa/brief não são escritos em dry-run,
+    logo o fetcher de capa/brief não é exercitado com escrita aqui.
+  - **Tick real 1×** (run `20261215T020010-e98aec9c`): mesmos contadores
+    (`created=10 refreshed=11 detail_fetches=10 refresh_fetches=11
+    coleta_falhou=0 refresh_failed=0 cpm_abaixo_piso=4
+    orcamento_restante_baixo=2 teto_novas_pastas_excedido=5
+    skip_existente=10`), `index.yaml` regenerado (log do run em `runs/`
+    contado à parte: 1 arquivo novo). Hash depois = 178 arquivos
+    (138 linhas novas/alteradas, 34 só-de-antes — atualizações das 11
+    pastas antigas + índice).
+  - **Capas/briefs:** antes 0 capas e 0 briefs nas 11 pastas; agora
+    **21/21 pastas com `capa.*`** (10 criadas + 11 atualizadas ganharam
+    capa nesta rodada) e **11/21 com `brief.txt`** (7 das criadas + 4 das
+    atualizadas). **Zero `capa_fetch_falhou` restante.** Resta 1
+    `brief_fetch_failed:docs.google.com` (`1845ff40…`, Guidelines doc —
+    warning nomeado preservado, sem mensagem crua; as outras 9 pastas
+    sem brief não têm warning). CPM no índice preenchido nas
+    21 (100–300¢, 0 `null`).
+  - Prateleira ao fim: **21 pastas candidatas** (todas
+    `decision: candidata` no índice). Sem segundo tick real nesta
+    rodada (teto de 10 novas/run respeitado: 5 seguem adiadas por
+    `teto_novas_pastas_excedido`); nada de
+    decide/promote/download/clip/render; `app/core/settings.py` intocado;
+    nada apagado; sem commit.
