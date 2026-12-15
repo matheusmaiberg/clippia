@@ -190,7 +190,8 @@ class Saidas(Base):
                 mock.patch.object(VP, "build_spec", lambda draft, plan: {"schema": "clip/1", "recipe": VP.RECIPE, "plan": plan}):
             r = make.write_plan(self.c, ctx, cid, 1, draft_path=spec, run=self.run, log=lambda *x: None)
         out = Path(r["spec"])
-        _Gold.check(self, "visual_plan", {"retorno": _keys(r, 0), "arquivos": [out.name, Path(r["md"]).name], "spec": _keys(json.loads(out.read_text(encoding="utf-8")), 0),
+        from core.cliplayout import read_spec as _rs_vp
+        _Gold.check(self, "visual_plan", {"retorno": _keys(r, 0), "arquivos": [out.name, Path(r["md"]).name], "spec": _keys(_rs_vp(out), 0),
                                           "md_cabecalho": Path(r["md"]).read_text(encoding="utf-8").splitlines()[0]})
 
 

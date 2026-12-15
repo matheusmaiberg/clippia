@@ -765,7 +765,7 @@ def register(sub) -> None:
     sp_metrics.set_defaults(fn=cmd_metrics)
 
     # swarm visual-plan
-    sp_visual_plan = swarm_sub.add_parser("visual-plan", help="plano visual (visual_plan/1) do nível avançado escrito por modelos free e validado pelo código -> cortes/C##/<metadados>/clip-adv-swarm.json")
+    sp_visual_plan = swarm_sub.add_parser("visual-plan", help="plano visual (visual_plan/1) do nível avançado escrito por modelos free e validado pelo código -> cortes/C##/<metadados>/clip-adv-swarm.yaml")
     _add_global_args(sp_visual_plan, required_campaign=True, add_session_limit=False)
     sp_visual_plan.add_argument("--clip", required=True, help="id do clipe (ex.: C24); lê <metadados>/clip-ai-draft.json ou clip.json")
     sp_visual_plan.add_argument("--candidates", type=int, default=1, help="N planos com N modelos diferentes; escolhe pela pontuação do código")

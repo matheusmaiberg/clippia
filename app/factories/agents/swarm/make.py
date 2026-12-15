@@ -99,9 +99,10 @@ def write_plan(c: Campaign, ctx, cid: str, n: int, draft_path: Path | None = Non
     res = VP.plan_clip(ctx, draft, cid, n, story, log)
     spec = VP.build_spec(draft, res["plan"])
     plan_name = f"{draft_path.stem.split('-')[0]}-adv-swarm"
-    out = fontes(c, cid) / f"{plan_name}.json"
+    out = fontes(c, cid) / f"{plan_name}.yaml"
     md = out.with_suffix(".md")
-    write_json(out, spec, indent=1)
+    from core.yamlstrict import write_canonical as _wc_plan
+    _wc_plan(out, spec)
     write_text(md, plan_report_md(cid, res, out))
     return {"spec": str(out), "md": str(md), **{k: res[k] for k in ("chosen", "candidatos", "stats", "requests", "findings")}, "erros": sum(1 for f in res["findings"] if f["nivel"] == "ERRO")}
 

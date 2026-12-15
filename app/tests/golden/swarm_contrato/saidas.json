@@ -105,7 +105,7 @@
  },
  "visual_plan": {
   "arquivos": [
-   "clip-adv-swarm.json",
+   "clip-adv-swarm.yaml",
    "clip-adv-swarm.md"
   ],
   "md_cabecalho": "# Plano visual do swarm: 001",
