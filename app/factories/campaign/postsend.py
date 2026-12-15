@@ -368,11 +368,45 @@ def _cr_perfil(a) -> Path:
     return Path(__file__).resolve().parents[3] / ".clippia" / "edge-cr-profile"
 
 
+def _cr_id_yaml(c) -> str:
+    """`external_id` (id direto, preferido) ou UUID de `url` em documentos/campanha.yaml; ausente/ilegível/sem url = "" (segue p/ o próximo fallback)."""
+    get = getattr(c, "documento", None)
+    if callable(get):
+        p = Path(get("campanha.yaml"))
+    elif getattr(c, "root", None):
+        p = Path(c.root) / "documentos" / "campanha.yaml"
+    elif getattr(c, "documentos", None):
+        p = Path(c.documentos) / "campanha.yaml"
+    else:
+        return ""
+    if not p.is_file():
+        return ""
+    try:
+        import yaml
+
+        dados = yaml.safe_load(p.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return ""
+    if not isinstance(dados, dict):
+        return ""
+    uuid_re = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+    for k in ("external_id", "campaign_id", "campaignId", "id"):
+        v = str(dados.get(k) or "").strip()
+        if v:
+            m = uuid_re.search(v)
+            return m.group(0) if m else v
+    m = re.search(r"/campaigns/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", str(dados.get("url") or ""))
+    return m.group(1) if m else ""
+
+
 def _cr_campaign_id(a, c) -> str:
-    """UUID da campanha no Content Rewards: --campaign-id ou contentrewards.* em campanha.json."""
+    """Resolução do UUID: --campaign-id > documentos/campanha.yaml (external_id/url) > contentrewards.* em campanha.json."""
     flag = str(getattr(a, "campaign_id", "") or "").strip()
     if flag:
         return flag
+    yaml_id = _cr_id_yaml(c)
+    if yaml_id:
+        return yaml_id
     from core.atomicio import read_json
     get = getattr(c, "config", None)
     cfg = {}
@@ -390,7 +424,8 @@ def _cr_campaign_id(a, c) -> str:
         if v and k != "url":
             return v
     raise SystemExit("submissão automática exige o id da campanha do Content Rewards: "
-                       "--campaign-id <uuid> ou contentrewards.campaign_id (ou .url) em campanha.json")
+                       "--campaign-id <uuid> ou external_id/url em documentos/campanha.yaml "
+                       "ou contentrewards.campaign_id (ou .url) em campanha.json")
 
 
 def _cr_dt(raw):
@@ -777,7 +812,7 @@ def add_parser(sub) -> None:
         r.add_argument("--tiktok-url", default="", help="link manual do TikTok publicado fora do Postiz (TikTok Studio) — resolve a pendência tiktok")
         r.add_argument("--submit", action="store_true", help="após coletar, submete cada link publicado no Content Rewards pela API dentro da página logada (perfil Edge dedicado; sem IA no loop)")
         r.add_argument("--dry-run", action="store_true", help="com --submit (ou sozinho): só monta e imprime os POSTs que seriam enviados, sem submeter")
-        r.add_argument("--campaign-id", default="", help="UUID da campanha no Content Rewards (ou contentrewards.campaign_id/.url em campanha.json)")
+        r.add_argument("--campaign-id", default="", help="UUID da campanha no Content Rewards (ou documentos/campanha.yaml: external_id/url, ou contentrewards.campaign_id/.url em campanha.json)")
         r.add_argument("--login", action="store_true", help="login ÚNICO manual: abre o perfil Edge dedicado na campanha e espera você entrar (e-mail/Google) até --login-timeout")
         r.add_argument("--login-timeout", type=int, default=180, help="segundos esperando o login manual (padrão 180)")
         r.add_argument("--headless", action="store_true", help="submissão sem janela visível (exige login já feito no perfil)")
