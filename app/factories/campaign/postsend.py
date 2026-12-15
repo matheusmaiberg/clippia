@@ -18,6 +18,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from factories.campaign import contentrewards as _CRN
+
 RUN = subprocess.run
 SLEEP = time.sleep
 PLATAFORMAS = ("youtube", "tiktok", "instagram", "facebook", "x")   # contrato post/1 + fallback de legenda curta
@@ -342,30 +344,27 @@ def cmd_post_send(a, campanha=None) -> None:
         print(f"agendado {pl} -> {reg_p}")
 
 
-CR_PRAZO_MIN = 30                 # regra do usuário: clipe cadastrado no Content Rewards até envio+30min
-CR_ESPERA_PADRAO_S = 180          # --wait padrão do coletor (polling curto, nunca infinito)
-CR_INTERVALO_PADRAO_S = 15
-CR_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{6,}$")
+# Núcleo CR em factories/campaign/contentrewards.py; daqui só o adapter CLI
+# (Postiz via _postiz/RUN, argv/flags, prints) e os seams/aliases _cr_* abaixo.
+CR_PRAZO_MIN = _CRN.CR_PRAZO_MIN
+CR_ESPERA_PADRAO_S = _CRN.CR_ESPERA_PADRAO_S
+CR_INTERVALO_PADRAO_S = _CRN.CR_INTERVALO_PADRAO_S
+CR_VIDEO_ID = _CRN.CR_VIDEO_ID
 CR_SUBMIT = None   # seam de teste: callable(cid, itens, **kw) -> {plano, resultados}; None = crsubmit real
 CR_LOGIN = None    # seam de teste: callable(cid, **kw) -> bool
 
 
 def _cr_submeter_real(cid, itens, **kw):
-    from factories.campaign import crsubmit
-    return crsubmit.submeter(cid, itens, **kw)
+    return _CRN.submeter(cid, itens, **kw)
 
 
 def _cr_login_real(cid, **kw):
-    from factories.campaign import crsubmit
-    return crsubmit.garantir_login(cid, **kw)
+    return _CRN.login(cid, **kw)
 
 
 def _cr_perfil(a) -> Path:
     """Perfil persistente do Edge dedicado ao Content Rewards (login único do usuário)."""
-    override = str(getattr(a, "cr_profile", "") or "")
-    if override:
-        return Path(override)
-    return Path(__file__).resolve().parents[3] / ".clippia" / "edge-cr-profile"
+    return _CRN.perfil_padrao(str(getattr(a, "cr_profile", "") or ""))
 
 
 def _cr_id_yaml(c) -> str:
@@ -379,106 +378,24 @@ def _cr_id_yaml(c) -> str:
         p = Path(c.documentos) / "campanha.yaml"
     else:
         return ""
-    if not p.is_file():
-        return ""
-    try:
-        import yaml
-
-        dados = yaml.safe_load(p.read_text(encoding="utf-8-sig"))
-    except Exception:
-        return ""
-    if not isinstance(dados, dict):
-        return ""
-    uuid_re = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-    for k in ("external_id", "campaign_id", "campaignId", "id"):
-        v = str(dados.get(k) or "").strip()
-        if v:
-            m = uuid_re.search(v)
-            return m.group(0) if m else v
-    m = re.search(r"/campaigns/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})", str(dados.get("url") or ""))
-    return m.group(1) if m else ""
+    return _CRN.id_do_campanha_yaml(p)
 
 
 def _cr_campaign_id(a, c) -> str:
     """Resolução do UUID: --campaign-id > documentos/campanha.yaml (external_id/url) > contentrewards.* em campanha.json."""
     flag = str(getattr(a, "campaign_id", "") or "").strip()
-    if flag:
+    if flag:      # curto-circuito como antes: flag vence sem ler yaml/json (nem que estejam ilegíveis)
         return flag
-    yaml_id = _cr_id_yaml(c)
-    if yaml_id:
-        return yaml_id
-    from core.atomicio import read_json
-    get = getattr(c, "config", None)
-    cfg = {}
-    if callable(get):
-        p = get("campanha.json")
-        cfg = read_json(p) if p.exists() else {}
-    cr = cfg.get("contentrewards") if isinstance(cfg, dict) else None
-    cr = cr if isinstance(cr, dict) else {}
-    uuid_re = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-    for k in ("campaign_id", "campaignId", "id", "url"):
-        v = str(cr.get(k) or "").strip()
-        m = uuid_re.search(v)
-        if m:
-            return m.group(0)
-        if v and k != "url":
-            return v
-    raise SystemExit("submissão automática exige o id da campanha do Content Rewards: "
-                       "--campaign-id <uuid> ou external_id/url em documentos/campanha.yaml "
-                       "ou contentrewards.campaign_id (ou .url) em campanha.json")
+    root = getattr(c, "root", None)
+    if root is not None:
+        return _CRN.resolver_campaign_id(Path(root), flag, campanha_json=_campanha_cfg(c))
+    return _CRN._id_final(flag, _cr_id_yaml(c), _campanha_cfg(c))
 
 
-def _cr_dt(raw):
-    """ISO do registro/lista -> datetime ciente em UTC (None se vazio/inválido)."""
-    if not raw:
-        return None
-    try:
-        d = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
-
-
-def _cr_deadline(raw) -> dict:
-    """Envio (posts[].data do post-send) + 30min, em UTC (Z) e horário local (com offset)."""
-    d = _cr_dt(raw)
-    if d is None:
-        return {}
-    fim = d + timedelta(minutes=CR_PRAZO_MIN)
-    return {"envio_utc": d.strftime("%Y-%m-%dT%H:%M:%SZ"), "envio_local": d.astimezone().isoformat(timespec="seconds"),
-            "deadline_utc": fim.strftime("%Y-%m-%dT%H:%M:%SZ"), "deadline_local": fim.astimezone().isoformat(timespec="seconds")}
-
-
-def _cr_post_id(entry: dict) -> str:
-    """postId gravado pelo post-send em posts[].resposta ([{postId, integration}] ou {id})."""
-    r = entry.get("resposta")
-    itens = r if isinstance(r, list) else [r] if isinstance(r, dict) else []
-    for it in itens:
-        if isinstance(it, dict) and (it.get("integration") in (None, entry.get("integracao"))):
-            pid = str(it.get("postId") or it.get("id") or "")
-            if pid:
-                return pid
-    for it in itens:
-        if isinstance(it, dict):
-            pid = str(it.get("postId") or it.get("id") or "")
-            if pid:
-                return pid
-    return ""
-
-
-def _cr_url(pl: str, item: dict) -> tuple:
-    """(url pública|None, fonte) de um item PUBLISHED do posts:list. Só monta URL canônica
-    quando o releaseId mapeia inequivocamente (YouTube Shorts/Facebook reel); Instagram
-    (releaseId numérico != shortcode) e TikTok/X (precisam de username) viram pendente."""
-    rel_url = str(item.get("releaseURL") or "")
-    rid = str(item.get("releaseId") or "")
-    if pl == "youtube" and CR_VIDEO_ID.match(rid):
-        return f"https://www.youtube.com/shorts/{rid}", "canônica youtube.com/shorts/<releaseId>"
-    if rel_url:
-        return rel_url, "releaseURL do Postiz (posts:list)"
-    if pl == "facebook" and rid.isdigit():
-        return f"https://www.facebook.com/reel/{rid}", "canônica facebook.com/reel/<releaseId>"
-    return None, ""
+_cr_dt = _CRN.parse_dt
+_cr_deadline = _CRN.prazo_de
+_cr_post_id = _CRN.post_id
+_cr_url = _CRN.url_publica
 
 
 def _cr_missing_url(post_id: str):
@@ -514,43 +431,7 @@ def _cr_missing_url(post_id: str):
     return busca(achados)
 
 
-def _cr_plataforma(entry: dict, item, tiktok_url: str = "", erro_consulta: str = "") -> dict:
-    """Estado de UMA plataforma: link público (com fonte) ou pendência com motivo.
-    `item` é o post do posts:list (match por postId; fallback integração+data)."""
-    pl = str(entry.get("plataforma") or "?")
-    out = {"plataforma": pl, "integracao": entry.get("integracao", ""), "post_id": _cr_post_id(entry),
-           "state": "", "url": "", "release_id": "", "release_url": "", "fonte": "",
-           "published_at": str(entry.get("data") or ""), "erro_postiz": "", "terminal": False, **_cr_deadline(entry.get("data"))}
-    item = item if isinstance(item, dict) else None
-    if item is not None:
-        out["state"] = str(item.get("state") or "")
-        out["release_id"] = str(item.get("releaseId") or "")
-        out["release_url"] = str(item.get("releaseURL") or "")
-        out["erro_postiz"] = str(item.get("error") or "")
-        if item.get("publishDate"):
-            out["published_at"] = str(item["publishDate"])
-    if pl == "tiktok" and tiktok_url:      # TikTok manual (TikTok Studio) enquanto o app não é aprovado no Postiz
-        out.update(url=tiktok_url, fonte="manual (--tiktok-url)", status="publicado")
-        return out
-    estado = out["state"].upper()
-    if item is None:
-        out.update(status="pendente", motivo=erro_consulta or f"post {out['post_id'] or '?'} ausente no posts:list")
-        return out
-    if estado == "ERROR":
-        out.update(status="pendente", terminal=True,
-                   motivo=f"{pl}: ERROR {out['erro_postiz']}".strip() if out["erro_postiz"] else f"{pl}: ERROR")
-        return out
-    if estado != "PUBLISHED":
-        out.update(status="pendente", motivo=f"{pl}: state={out['state'] or '?'} (aguardando publicar; publishDate={entry.get('data')})")
-        return out
-    url, fonte = _cr_url(pl, item)
-    if url:
-        out.update(url=url, fonte=fonte, status="publicado")
-        return out
-    out.update(status="pendente",
-               motivo=(f"{pl}: PUBLISHED sem releaseURL/link resolvível (releaseId={out['release_id']!r}); "
-                       "link pendente de resolução — não montar URL no chute"))
-    return out
+_cr_plataforma = _CRN.estado_plataforma
 
 
 def _cr_listar(reg_posts: list) -> list:
@@ -569,52 +450,16 @@ def _cr_listar(reg_posts: list) -> list:
     return [i for i in (data or []) if isinstance(i, dict)]
 
 
-def _cr_item(items: list, entry: dict):
-    pid = _cr_post_id(entry)
-    for it in items:
-        if pid and str(it.get("id") or "") == pid:
-            return it
-    for it in items:      # sem postId no registro: casa integração + publishDate = data do envio
-        integ = it.get("integration") or {}
-        if str(integ.get("id") or "") == str(entry.get("integracao") or "") and str(it.get("publishDate") or "") == str(entry.get("data") or ""):
-            return it
-    return None
+_cr_item = _CRN.item_correspondente
 
 
 def _cr_coletar(reg_posts: list, wait_s: int, intervalo_s: int, tiktok_url: str) -> tuple:
     """Polling curto até publicar ou --wait acabar (nunca infinito); ERROR é terminal e não queima o wait.
-    -> (plataformas {pl: dict}, pendentes {pl: motivo})."""
-    plataformas, pendentes, tentativas_missing = {}, {}, set()
-    fim = time.monotonic() + max(0, wait_s)
-    n = 0
-    while True:
-        n += 1
-        erro = ""
-        try:
-            items = _cr_listar(reg_posts)
-        except (Exception, SystemExit) as e:  # consulta falhou (_json levanta SystemExit): pendência narrável, retenta até o wait
-            items, erro = [], f"consulta ao Postiz falhou: {e}"
-        plataformas, pendentes = {}, {}
-        for entry in reg_posts:
-            pl = str(entry.get("plataforma") or "?")
-            st = _cr_plataforma(entry, _cr_item(items, entry), tiktok_url, erro)
-            if st["status"] == "pendente" and st["state"].upper() == "PUBLISHED" and st["post_id"] and st["post_id"] not in tentativas_missing:
-                tentativas_missing.add(st["post_id"])
-                url = _cr_missing_url(st["post_id"])
-                if url:
-                    st.update(url=url, fonte="posts:missing (posts:list sem releaseURL)", status="publicado")
-                    st.pop("motivo", None)
-            plataformas[pl] = st
-            if st["status"] == "pendente":
-                pendentes[pl] = st["motivo"]
-        print(f"[contentrewards] tentativa {n}: publicados={sorted(p for p, s in plataformas.items() if s['status'] == 'publicado')} pendentes={sorted(pendentes)}")
-        if not pendentes or all(plataformas[p].get("terminal") for p in pendentes):
-            break
-        restante = fim - time.monotonic()
-        if restante <= 0:
-            break
-        SLEEP(min(max(1, intervalo_s), restante))
-    return plataformas, pendentes
+    -> (plataformas {pl: dict}, pendentes {pl: motivo}). Adapter fino sobre o núcleo:
+    `consultar`/`missing_url` são o Postiz real (`_postiz` via RUN) e `dormir` é o SLEEP do módulo."""
+    coletado = _CRN.coletar(reg_posts, consultar=_cr_listar, wait_s=wait_s, intervalo_s=intervalo_s,
+                             tiktok_url=tiktok_url, dormir=SLEEP, missing_url=_cr_missing_url)
+    return coletado["plataformas"], coletado["pendentes"]
 
 
 def cmd_contentrewards(a, campanha=None) -> dict:
@@ -651,8 +496,7 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         raise SystemExit(f"registro {reg_p} sem posts (nada para coletar)")
     if getattr(a, "login", False):
         cid_login = _cr_campaign_id(a, c)
-        fn_login = CR_LOGIN or _cr_login_real
-        ok_login = bool(fn_login(cid_login, perfil=_cr_perfil(a),
+        ok_login = bool(_CRN.login(cid_login, transporte=CR_LOGIN, perfil=_cr_perfil(a),
                                    timeout_s=float(getattr(a, "login_timeout", 180) or 180)))
         dados_login = {"schema": "contentrewards/1", "clip": str(a.clip).upper(), "login": ok_login,
                        "campaign_id": cid_login, "perfil": str(_cr_perfil(a))}
@@ -665,10 +509,10 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         e.dados = dados_login
         raise e
     tiktok_url = str(getattr(a, "tiktok_url", "") or "")
-    plataformas, pendentes = _cr_coletar(reg_posts, wait_s, intervalo_s, tiktok_url)
-    links = {p: s["url"] for p, s in plataformas.items() if s.get("url")}
-    datas = [d for d in (_cr_dt(p.get("data")) for p in reg_posts) if d is not None]
-    prazo = _cr_deadline(min(datas).isoformat() if datas else "")
+    coletado = _CRN.coletar(reg_posts, consultar=_cr_listar, wait_s=wait_s, intervalo_s=intervalo_s,
+                             tiktok_url=tiktok_url, dormir=SLEEP, missing_url=_cr_missing_url)
+    plataformas, pendentes, links = coletado["plataformas"], coletado["pendentes"], coletado["links"]
+    prazo = {k: coletado[k] for k in ("envio_utc", "envio_local", "deadline_utc", "deadline_local") if k in coletado}
     dados = {"schema": "contentrewards/1", "clip": clip_id, "campanha": str(getattr(c, "name", "") or ""),
              "registro": str(reg_p), **prazo, "deadline": prazo.get("deadline_utc", ""),
              "plataformas": plataformas, "links": links, "pendentes": pendentes,
@@ -693,9 +537,10 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         ledger = reg.get("contentrewards_submissoes") or []
         ledger_norm = {crsubmit.normalizar_url(x.get("url", "")) for x in ledger
                        if isinstance(x, dict) and x.get("ok") and x.get("url")}
-        itens = [(p, plataformas[p]["url"]) for p in plataformas if plataformas[p].get("url")]
+        itens = _CRN.montar_plano(coletado, cid)
+        itens_tuplas = [(i["platform"], i["url"]) for i in itens]   # crsubmit.planejar fala tuplas, como sempre
         if getattr(a, "dry_run", False):
-            plano = crsubmit.planejar(itens, cid, ledger_norm=ledger_norm)
+            plano = crsubmit.planejar(itens_tuplas, cid, ledger_norm=ledger_norm)
             dados["modo_submissao"] = "dry-run"
             dados["submissoes"] = [{**{k: i[k] for k in ("plataforma", "url", "acao", "motivo")}, "corpo": i["corpo"]} for i in plano]
             for i in plano:
@@ -706,10 +551,9 @@ def cmd_contentrewards(a, campanha=None) -> dict:
             print("DRY-RUN: nada enviado (submissão real só sem --dry-run).")
         else:
             dados["modo_submissao"] = "submit"
-            fn_submit = CR_SUBMIT or _cr_submeter_real
             try:
-                saida = fn_submit(cid, itens, perfil=_cr_perfil(a),
-                                  headless=bool(getattr(a, "headless", False)), ledger_norm=ledger_norm)
+                saida = _CRN.submeter(cid, itens, transporte=CR_SUBMIT, perfil=_cr_perfil(a),
+                                      headless=bool(getattr(a, "headless", False)), ledger_norm=ledger_norm)
             except Exception as exc:
                 eh_login = type(exc).__name__ == "LoginNecessario" or getattr(exc, "codigo", "") == "login_necessario"
                 dados["submissoes"] = []

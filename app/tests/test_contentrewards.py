@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.paths import Campaign  # noqa: E402
 from factories.campaign import postsend as PS  # noqa: E402
+from factories.campaign import contentrewards as CRN  # noqa: E402
 
 DATA = "2026-12-14T17:56:13.000Z"
 YT_ID = "fRUKgpnpzoU"
@@ -324,6 +325,54 @@ class Helpers(unittest.TestCase):
         self.assertEqual(st["status"], "pendente")
         self.assertFalse(st["terminal"])
         self.assertIn("QUEUE", st["motivo"])
+
+
+class NucleoDesacoplado(unittest.TestCase):
+    """factories/campaign/contentrewards.py usado só com Path/dicts/callables (sem Campaign, sem subprocesso)."""
+
+    YAML_ID = "0c325871-d6b5-48e5-a19b-1f8f75a4839c"
+    JSON_ID = "11111111-2222-4333-8444-555555555555"
+    FLAG_ID = "22222222-3333-4444-8555-666666666666"
+
+    def test_resolver_id_so_com_path_e_dict(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "campanha"
+            (root / "documentos").mkdir(parents=True)
+            yaml_p = root / "documentos" / "campanha.yaml"
+            yaml_p.write_text(f"external_id: {self.YAML_ID}\nurl: https://contentrewards.com/c/campaigns/{self.JSON_ID}\n", encoding="utf-8")
+            self.assertEqual(CRN.resolver_campaign_id(root), self.YAML_ID)                    # external_id direto vence a url
+            self.assertEqual(CRN.resolver_campaign_id(root, self.FLAG_ID), self.FLAG_ID)     # flag vence tudo
+            yaml_p.write_text(f"url: https://contentrewards.com/c/campaigns/{self.YAML_ID}\n", encoding="utf-8")
+            self.assertEqual(CRN.resolver_campaign_id(root), self.YAML_ID)                    # UUID da url
+            yaml_p.unlink()
+            cfg = {"contentrewards": {"campaign_id": self.JSON_ID}}
+            self.assertEqual(CRN.resolver_campaign_id(root, "", campanha_json=cfg), self.JSON_ID)  # dict do chamador
+            with self.assertRaises(SystemExit) as cm:
+                CRN.resolver_campaign_id(root, "", campanha_json={})
+            for trecho in ("--campaign-id <uuid>", "documentos/campanha.yaml", "campanha.json"):
+                self.assertIn(trecho, str(cm.exception))
+
+    def test_coletar_com_consultar_fake_e_montar_plano_submeter(self):
+        esperas = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            coletado = CRN.coletar(REG["posts"], consultar=lambda _reg: ITENS, wait_s=0, intervalo_s=15,
+                                    dormir=esperas.append)
+        self.assertEqual(coletado["links"]["youtube"], f"https://www.youtube.com/shorts/{YT_ID}")
+        self.assertEqual(coletado["estado"]["tiktok"], "pendente")
+        self.assertIn("App not approved", coletado["pendentes"]["tiktok"])
+        self.assertEqual(coletado["deadline_utc"], "2026-12-14T18:26:13Z")
+        self.assertEqual(coletado["deadline"], coletado["deadline_utc"])
+        plano = CRN.montar_plano(coletado, self.YAML_ID)
+        self.assertEqual({i["platform"] for i in plano}, {"youtube", "instagram", "facebook"})  # sem pendente
+        capturado = {}
+
+        def fake(cid, itens, **kw):
+            capturado.update(cid=cid, itens=itens, kw=kw)
+            return {"plano": [], "resultados": []}
+
+        CRN.submeter(self.YAML_ID, plano, transporte=fake, perfil=Path("perfil-x"))
+        self.assertEqual(capturado["itens"], [(i["platform"], i["url"]) for i in plano])        # dict -> tuplas p/ o transporte
+        self.assertEqual(capturado["kw"]["perfil"], Path("perfil-x"))
 
 
 if __name__ == "__main__":
