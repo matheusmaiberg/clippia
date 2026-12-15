@@ -28,7 +28,7 @@ RECIPE = {
     "encode": {"preset": "x", "crf": 18, "audio_bitrate": "128k"},
 }
 _LOAD_REAL = render.recipe_mod.load
-SPEC = {"id": "C01", "recipe": "podcasts/cheio", "segments": [[0.0, 6.0]]}
+SPEC = {"schema": "clip/1", "id": "C01", "recipe": "podcasts/cheio", "segments": [[0.0, 6.0]]}
 
 
 def _run_render(findings: list[dict], interludes: bool = False, recipe_extra: dict | None = None, real_build: bool = False) -> dict:

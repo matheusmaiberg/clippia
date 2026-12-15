@@ -41,6 +41,16 @@ TP_LIMIT = -1.0           # teto de pico verdadeiro do MP4 entregue (o AAC depoi
 LN_KEYS = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
 
 
+def _validar_spec_freeze(spec: dict) -> None:
+    """Validação estrita (clip/1) do spec completo montado, ANTES de gravar o congelado.
+
+    Última porteira do freeze: montagem (edit clip/swarm make) já valida na origem; aqui o
+    spec efetivo (pós-congelamentos do render) é revalidado — chave desconhecida/obrigatório
+    ausente = ERRO nomeado, nada é gravado."""
+    from .helpers import validar_spec_estrito
+    validar_spec_estrito(spec)
+
+
 def parse_loudnorm_json(stderr: str) -> dict | None:
     """O loudnorm imprime o JSON em VÁRIAS linhas (`{` ... `}`) no stderr: pega o último bloco e valida as chaves. `-inf` (silêncio) = inválido."""
     lines = stderr.splitlines()
@@ -1020,6 +1030,8 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     # Guarda de identidade nº2: com o spec efetivo final (pós-congelamentos), antes de gravar/encodar.
     if layout == "novo" and not dry and not contact_sheet:
         spec_content_hash = _barrar_identica("guarda de identidade (spec efetivo)")
+
+    _validar_spec_freeze(spec)
 
     # Escrever arquivos duráveis em _fontes/<v>/ com nomes fixos (layout novo)
     if layout == "novo":
