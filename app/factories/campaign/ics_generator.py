@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from icalendar import Calendar, Event
+from core.timeparse import parse_iso
 from .models import TrackingData, ClipEntry, PlatformPost, GlobalConfig
 
 
@@ -103,9 +104,8 @@ def _find_first_post(data: TrackingData) -> Optional[tuple[ClipEntry, PlatformPo
     for clip in data.clips:
         for pub in clip.publicacoes:
             if pub.status in ('posted', 'scheduled') and pub.datetime_post:
-                try:
-                    dt = datetime.fromisoformat(pub.datetime_post.replace('Z', '+00:00'))
-                except ValueError:
+                dt = parse_iso(pub.datetime_post, naive="local")
+                if dt is None:
                     continue
                 if first_dt is None or dt < first_dt:
                     first_dt = dt
@@ -115,7 +115,9 @@ def _find_first_post(data: TrackingData) -> Optional[tuple[ClipEntry, PlatformPo
 
 def _make_campaign_started_event(first: tuple[ClipEntry, PlatformPost], tz_default: str, campaign_name: str) -> Event:
     clip, pub = first
-    dt = datetime.fromisoformat(pub.datetime_post.replace('Z', '+00:00'))
+    dt = parse_iso(pub.datetime_post, naive="local")
+    if dt is None:
+        raise ValueError(f"datetime_post inválido: {pub.datetime_post!r}")
     # Converter para UTC para evitar TZID inválido (icalendar serializa timezone local como TZID não-IANA)
     dt_utc = dt.astimezone(timezone.utc)
     ev = Event()
@@ -130,7 +132,9 @@ def _make_campaign_started_event(first: tuple[ClipEntry, PlatformPost], tz_defau
 
 def _make_publication_event(clip: ClipEntry, pub: PlatformPost, gc: GlobalConfig) -> Event:
     """Cria VEVENT para uma publicação."""
-    dt_local = datetime.fromisoformat(pub.datetime_post.replace('Z', '+00:00'))
+    dt_local = parse_iso(pub.datetime_post, naive="local")
+    if dt_local is None:
+        raise ValueError(f"datetime_post inválido: {pub.datetime_post!r}")
     dt_utc = dt_local.astimezone(timezone.utc)
     dt_end = dt_utc + timedelta(minutes=15)
     

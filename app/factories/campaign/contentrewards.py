@@ -18,6 +18,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from core.timeparse import parse_iso as _parse_iso
+
 CR_PRAZO_MIN = 30                 # regra do usuário: clipe cadastrado no Content Rewards até envio+30min
 CR_ESPERA_PADRAO_S = 180          # --wait padrão do coletor (polling curto, nunca infinito)
 CR_INTERVALO_PADRAO_S = 15
@@ -124,11 +126,8 @@ def parse_dt(raw):
     """ISO do registro/lista -> datetime ciente em UTC (None se vazio/inválido)."""
     if not raw:
         return None
-    try:
-        d = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+    d = _parse_iso(raw if isinstance(raw, (str, datetime)) else str(raw), naive="utc")
+    return d.astimezone(timezone.utc) if d is not None else None
 
 
 def prazo_de(raw) -> dict:
