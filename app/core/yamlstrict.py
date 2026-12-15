@@ -103,6 +103,10 @@ def _check_text_fields(node: Any, source: str, path: str = "$") -> None:
     if isinstance(node, dict):
         for k, v in node.items():
             sub = f"{path}.{k}"
+            if k == "campos_sha1":
+                # Mapa {campo: hash12} do post/1 (metadado de máquina): chaves como
+                # `hashtags` colidem com TEXT_*_KEYS por desenho; validado pelo schema post/1.
+                continue
             if k in TEXT_SCALAR_KEYS:
                 if v is not None and not isinstance(v, str):
                     raise _err(source, sub, f"campo de texto veio {v!r} ({type(v).__name__}); ponha entre aspas")

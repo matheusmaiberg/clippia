@@ -2,7 +2,7 @@
   "schema": "factory/1",
   "nome": "edit",
   "camada": "edicao",
-  "descricao": "Monta, renderiza e mede clipes: momento/unidades/trechos -> clip.json -> <receita>.mp4 + .md, pré-voo, emendas e scorecard (motor de edição na mesma pasta: recipes/, styles/)",
+  "descricao": "Monta, renderiza e mede clipes: momento/unidades/trechos -> clip.json -> <receita>[-<v>].mp4 + post.md (só SEO), pré-voo, emendas e scorecard (motor de edição na mesma pasta: recipes/, styles/)",
   "entradas": [
     "runs/<id>/moments.json",
     "cuts/C##/_fontes/clip*.json",
@@ -10,7 +10,9 @@
     "docs/planejamento/03_estilo/metas.json"
   ],
   "saidas": [
-    "cuts/C##/<receita>[-<v>].mp4/.md",
+    "cuts/C##/<receita>[-<v>].mp4",
+    "cuts/C##/post.md",
+    "cuts/C##/_fontes/post.yaml",
     "cuts/C##/_fontes/*",
     "_fontes/<receita>.score.json"
   ],
@@ -23,6 +25,8 @@
     "recipe",
     "clip-score",
     "post-seo",
+    "post-build",
+    "post-check",
     "clip-rename",
     "cortes-migrate",
     "clip-review"

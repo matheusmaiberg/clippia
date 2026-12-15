@@ -853,7 +853,8 @@ def cmd_tick(a, *, provider=None, fetcher=None, clock=None, shelf_root=None,
     )
     motivos = [
         nome for nome in ("cpm_abaixo_piso", "orcamento_restante_baixo", "progresso_alto",
-                          "status_inativo", "budget_missing", "skip_tombstone",
+                          "status_inativo", "budget_missing", "orcamento_total_fora_da_faixa",
+                          "skip_tombstone",
                           "skip_promovida", "skip_existente", "teto_detalhe_excedido",
                           "teto_novas_pastas_excedido")
         if c.get(nome)

@@ -122,12 +122,44 @@ class PostPolicyTests(unittest.TestCase):
         p = SimpleNamespace(hashtags_base=("fortnitecreative", "uefn"))
         self.assertEqual(post.hashtags(SPEC, RECIPE, policy=p), "#fortnitecreative #uefn")
 
-    def test_checklist_vem_da_policy_sem_vazar_double_coverage(self):
+    def test_make_md_so_seo_sem_checklist_nem_plataformas(self):
+        # post.md = só o pacote SEO: hashtags da policy, sem checklist, sem seções por
+        # plataforma (TikTok/Reels/X), sem cabeçalho técnico (duração/trechos) e sem CTA.
         p = SimpleNamespace(hashtags_base=("fortnitecreative", "uefn"), checklist=("- [ ] English only",))
-        md = post.make_md(SPEC, RECIPE, "split", 10.0, [(0.0, 10.0)], policy=p)
+        spec = {**SPEC, "cta_question": "Which line would you cross?"}
+        md = post.make_md(spec, RECIPE, "split", 10.0, [(0.0, 10.0)], policy=p)
         self.assertIn("#fortnitecreative", md)
-        self.assertIn("- [ ] English only", md)
+        self.assertNotIn("- [ ] English only", md)
         self.assertNotIn("#DoubleCoverage", md)
+        self.assertNotIn("## TikTok", md)
+        self.assertNotIn("## Instagram Reels", md)
+        self.assertNotIn("## YouTube Shorts", md)
+        self.assertNotIn("trechos da origem", md)
+        self.assertNotIn("Which line would you cross?", md)
+
+    def test_make_md_com_campos_seo_imprime_o_pacote(self):
+        spec = {**SPEC, "caption_short": "Legenda curta aqui",
+                "description_yt": "Descrição completa do vídeo.",
+                "keywords": ["respect", "boundaries"], "hashtags": ["respect"]}
+        md = post.make_md(spec, RECIPE, "split", 10.0, [(0.0, 10.0)])
+        self.assertIn("## Pacote de postagem (SEO)", md)
+        self.assertIn("Legenda curta aqui", md)
+        self.assertIn("Descrição completa do vídeo.", md)
+        self.assertIn("respect, boundaries", md)
+
+    def test_make_md_spec_antigo_sem_seo_cai_pra_titulo_e_tags(self):
+        # Sem description_yt/caption_short/keywords o seo_block é "" — o post.md
+        # legado montava título+tags; o fallback mantém esse mínimo (não fica vazio).
+        md = post.make_md(SPEC, RECIPE, "split", 10.0, [(0.0, 10.0)])
+        self.assertIn("## Pacote de postagem (SEO)", md)
+        self.assertIn("Test title", md)
+        self.assertIn("#fortnite", md)
+
+    def test_make_md_mantem_creditos_obrigatorios(self):
+        spec = {**SPEC, "description_yt": "Descrição."}
+        md = post.make_md(spec, RECIPE, "split", 10.0, [(0.0, 10.0)], ["Foto: alguém (CC BY)"])
+        self.assertIn("## Créditos de imagem", md)
+        self.assertIn("- Foto: alguém (CC BY)", md)
 
 
 class SourceTests(unittest.TestCase):

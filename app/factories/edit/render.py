@@ -1,13 +1,13 @@
-"""clip.json + receita -> <receita>.mp4 e <receita>.md na pasta do clipe; intermediários na pasta de metadados configurada.
+"""clip.json + receita -> <receita>-<v>.mp4 na pasta do clipe; intermediários na pasta de metadados configurada.
 
 Layout da pasta do clipe (raiz só com o que vai para fora):
-    <clipe>/<receita>.mp4  <receita>.md     (um par por receita: dá para renderizar várias receitas do mesmo clipe)
+    <clipe>/<receita>-<v>.mp4               (um MP4 promovido por receita: dá para renderizar várias receitas do mesmo clipe)
     <clipe>/_fontes/<v>/clip.json          conteúdo (compartilhado entre receitas)
     <clipe>/_fontes/<v>/<receita>.recipe.json  cópia da receita usada (reprodutível mesmo se a receita mudar depois)
     <clipe>/_fontes/<v>/<receita>.ass  <receita>.filter.txt
     <clipe>/_fontes/<v>/loudnorm.json, loudnorm.measured.json, track.json, saida.json,
                                preflight.md, review.json, score.json
-    <clipe>/post.md  -> um por clipe (não por versão)
+    <clipe>/post.md  -> um por clipe (não por versão), só o pacote SEO
 Nunca escreve na pasta bruto/.
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ from core.paths import Campaign
 from core.policy import FilePolicy
 from core.settings import load as settings
 
-from . import advanced, captions, cards as cards_mod, compliance, contact_sheet as contact_mod, graph, post, recipe as recipe_mod, resolve, scorecard, sfx_bus, title_overlay
+from . import advanced, captions, cards as cards_mod, compliance, contact_sheet as contact_mod, graph, post, post_io, recipe as recipe_mod, resolve, scorecard, sfx_bus, title_overlay
 from .timeline import Timeline
 from factories.effects.core.conflicts import mesclar_achados
 
@@ -611,6 +611,80 @@ def credits_for(files: list[Path]) -> list[str]:
     return out
 
 
+def creditos_for(spec: dict, *, foto_files: list[Path], pop_files: list[Path], broll_files: list[Path],
+                 vsrc_credit: str | None) -> list[dict]:
+    """Créditos estruturados do `post/1` (`creditos[]`): foto/pop reusam `credits_for` (mesma omissão de
+    PD/CC0/sem licença e mesmo formato de linha) com `licenca` do sidecar; broll lê primeiro o `credito`
+    do sidecar do manifesto do episódio e, sem ele, o sidecar do arquivo resolvido do mesmo jeito;
+    `vsrc_credit` vira o item de vídeo. Dedup por `texto` na lista toda.
+    Entradas aceitam `Path` ou o dict resolvido (`{"file": ...}`, como `photos`/`pops` do render)."""
+    from factories.assets import api
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def _add(item: dict) -> None:
+        if item["texto"] not in seen:
+            seen.add(item["texto"]); out.append(item)
+
+    def _path_of(entry) -> Path:
+        return Path(entry["file"]) if isinstance(entry, dict) else Path(entry)
+
+    def _fonte(f: Path) -> tuple[str, dict]:
+        m = api.meta.load(f)
+        if m is None and f.parent.name == "recortes":                 # mesma herança de foto-mãe do `credits_for`
+            m = next((api.meta.load(o) for o in f.parent.parent.glob(f.stem + ".*") if o.suffix.lower() in (".jpg", ".png") and api.meta.load(o)), None)
+        src = (m or {}).get("source") or {}
+        return src.get("license", ""), src
+
+    def _sem_licenca(lic: str) -> bool:
+        return not lic or bool(re.match(r"^(public domain|pd\b|pd-|cc0)", lic, re.I))
+
+    for files in (foto_files, pop_files):                              # texto/omissão vêm do `credits_for`; aqui só a licença de cada linha
+        paths = [_path_of(f) for f in (files or [])]
+        linhas = credits_for(paths)
+        if not linhas:
+            continue
+        lic_por_linha: dict[str, str] = {}
+        for f in paths:
+            lic, src = _fonte(f)
+            if _sem_licenca(lic):
+                continue
+            linha = f"Photo: {src.get('author') or 'unknown'} / {src.get('site', 'Wikimedia Commons')} / {lic} ({src.get('page', '')})"
+            lic_por_linha.setdefault(linha, lic)
+        for linha in linhas:
+            item: dict = {"texto": linha, "tipo": "foto"}
+            if lic_por_linha.get(linha):
+                item["licenca"] = lic_por_linha[linha]
+            _add(item)
+    for entry in (broll_files or []):
+        f = _path_of(entry)
+        if f.parent.name == "broll":                                   # episódio: assets/<ep>/broll/<arq> + _manifest/<arq>.meta.json (video-meta/1)
+            sidecar = f.parent.parent / "_manifest" / (f.name + ".meta.json")
+            if sidecar.is_file():
+                try:
+                    m = read_json(sidecar)
+                except (OSError, ValueError):
+                    m = None                                           # sidecar ilegível: sem crédito do episódio → fallback abaixo (nunca derruba o render)
+                m = m if isinstance(m, dict) else {}
+                defaults = m.get("defaults") if isinstance(m.get("defaults"), dict) else {}
+                credito = str(m.get("credito") or "").strip()
+                licenca = str(defaults.get("licenca") or "").strip()
+                if credito and not (licenca and re.match(r"^(public domain|pd\b|pd-|cc0)", licenca, re.I)):
+                    item_b: dict = {"texto": credito, "tipo": "broll"}
+                    if licenca:
+                        item_b["licenca"] = licenca
+                    _add(item_b)
+                    continue                                           # sem crédito do episódio utilizável: cai para o fallback abaixo
+        lic, src = _fonte(f)                                           # fallback: sidecar do arquivo resolvido, como nas fotos
+        if _sem_licenca(lic):
+            continue
+        texto = f"B-roll: {src.get('author') or 'unknown'} / {src.get('site', 'Wikimedia Commons')} / {lic} ({src.get('page', '')})"
+        _add({"texto": texto, "tipo": "broll", "licenca": lic})
+    if vsrc_credit:
+        _add({"texto": f"Video: {vsrc_credit}", "tipo": "video"})
+    return out
+
+
 def output_root(p: Path) -> Path:
     """Pasta de saída do clipe: sobe enquanto o último componente for a pasta de metadados configurada.
 
@@ -625,10 +699,10 @@ def output_root(p: Path) -> Path:
     return p
 
 
-def promoted_paths(out_dir: Path, rname_full: str, version: str) -> tuple[Path, Path]:
-    """Caminhos promovidos na raiz do clipe: `<receita>-<v>.mp4` e `.md` (a versão entra uma única vez)."""
-    rn = output_stem(rname_full, version)
-    return out_dir / f"{rn}.mp4", out_dir / f"{rn}.md"
+def promoted_paths(out_dir: Path, rname_full: str, version: str) -> Path:
+    """Caminho do MP4 promovido na raiz do clipe: `<receita>-<v>.mp4` (a versão entra uma
+    única vez). Não há mais `.md` por versão: o texto de postagem vive só no `post.md`."""
+    return out_dir / f"{output_stem(rname_full, version)}.mp4"
 
 
 def previous_version_in(out_dir: Path, rname_full: str, skip: str = "") -> str:
@@ -807,7 +881,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     - Pasta do clipe: `NNN Título/` (congelada no primeiro render)
     - Versão: `_fontes/<v>/` onde `<v>` = letra única por clipe (a, b, c...)
     - Arquivos em `_fontes/<v>/` com nomes fixos
-    - Promoção para raiz após render bem-sucedido: `<receita>-<v>.mp4`, `<receita>-<v>.md`, `post.md`
+    - Promoção para raiz após render bem-sucedido: `<receita>-<v>.mp4`, `post.md`
     - `saida.json` registra: version, recipe, mp4_sha1, clip_json_sha1, content_hash, promoted_at,
       previous_version, previous_mp4_sha1, previous_mp4_cache (anterior rebaixada no cache por sha1)
     - Intermediários efêmeros (`.ass`, filtros, track, corpo, score) moram em
@@ -1123,30 +1197,55 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     mp4_sha1 = sha1_file(mp4)
     clip_json_path = _spec_path(vdir)
     clip_json_sha1 = _spec_sha1(clip_json_path) if clip_json_path.exists() else ""
-    
-    # Promoção para raiz (layout novo): move <receita>-<v>.mp4, <receita>-<v>.md, post.md para raiz do clipe
+
+    def _post_no_render(spec_path: Path) -> None:
+        """`_fontes/post.yaml` (um por clipe) + `post.md` derivado (F3); nunca derruba o render.
+
+        Existente nunca é sobrescrito (`ensure` só cria); achado vira warning
+        `[post_stale]`/`[post_invalido]` e `.md` manual (sem cabeçalho válido)
+        fica intacto com `[post_md_manual]`."""
+        try:
+            creditos = creditos_for(spec, foto_files=[Path(p["file"]) for p in photos],
+                                    pop_files=[Path(p["file"]) for p in pops],
+                                    broll_files=[Path(b["file"]) for b in broll],
+                                    vsrc_credit=vsrc.get("credit"))
+            post_do_clipe, _criado, achados = post_io.ensure(c, out_dir, spec, version, spec_path, policy, words, creditos)
+        except SystemExit as e:
+            warns.append(f"[post_invalido] {e}")
+            return
+        except Exception as e:
+            warns.append(f"[post_invalido] {type(e).__name__}: {e}")
+            return
+        for f in achados or []:
+            cod = str(f.get("codigo") or "post")
+            prefixo = "post_invalido" if cod == "post_invalido" else "post_stale" if cod.startswith("post_stale") else cod
+            caminho, msg = f.get("caminho") or "", f.get("msg") or ""
+            warns.append(f"[{prefixo}] {caminho}: {msg}" if caminho else f"[{prefixo}] {msg}")
+        if post_do_clipe is None or any(f.get("codigo") == "post_invalido" for f in (achados or [])):
+            return
+        try:
+            r = post_io.write_md(out_dir, post_do_clipe)
+        except Exception as e:
+            warns.append(f"[post_invalido] post.md derivado nao gravado: {type(e).__name__}: {e}")
+            return
+        if not r.get("escrito") and r.get("motivo") == "post_md_manual":
+            warns.append(f"[post_md_manual] post.md manual (sem cabecalho valido) nao foi tocado: {out_dir / 'post.md'}")
+
+    # Promoção para raiz (layout novo): move <receita>-<v>.mp4 para raiz do clipe; post.yaml/post.md derivados logo após o saida.json
     if layout == "novo":
-        # Rebaixa a anterior: MP4 -> cache recuperável por sha1 (sem TTL), .md -> _fontes/<v>/.
+        # Rebaixa a anterior: MP4 -> cache recuperável por sha1 (sem TTL); o `.md` por
+        # versão legado (renders antigos) -> _fontes/<v>/, para sair da raiz.
         # Invariante: exatamente 1 MP4 promovido visível na raiz a partir daqui.
         previous_version = previous_version_in(out_dir, rname_full, skip=version)
         demote_info = demote_previous(out_dir, rname_full, previous_version, campaign_root=_camp_root) or {}
 
         # Promover nova versão para raiz (a versão já entra no stem: não concatenar de novo)
-        promoted_mp4, recipe_md = promoted_paths(out_dir, rname_full, version)
+        promoted_mp4 = promoted_paths(out_dir, rname_full, version)
         if mp4.resolve() != promoted_mp4.resolve():
             shutil.move(str(mp4), str(promoted_mp4))
 
-        # Gerar .md da receita
-        write_text(recipe_md, post.make_md(spec, recipe, rn, tl.final_dur, segs, [], policy=policy))
-        
-        # post.md (um por clipe, só cria se não existe)
-        post_md = out_dir / "post.md"
-        if not post_md.exists():
-            cred = credits_for([Path(p["file"]) for p in pops] + [Path(p["file"]) for p in photos])
-            if vsrc.get("credit"):
-                cred.append(f"Video: {vsrc['credit']}")
-            write_text(post_md, post.make_md(spec, recipe, rn, tl.final_dur, segs, cred, policy=policy))
-        
+        # post.yaml/post.md (F3): depois do saida.json, via `_post_no_render` abaixo
+
         # Escrever saida.json em _fontes/<v>/
         from datetime import datetime
         saida = {
@@ -1164,7 +1263,8 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
             "layout": "novo"
         }
         write_json(vdir / "saida.json", saida, indent=1)
-        
+        _post_no_render(clip_json_path)
+
         # Atualizar info com caminhos promovidos
         info["mp4"] = str(promoted_mp4)
         info["promoted"] = True
@@ -1174,15 +1274,9 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
         info["previous_mp4_cache"] = demote_info.get("previous_mp4_cache", "")
         info["content_hash"] = spec_content_hash
     else:
-        # Legado: arquivos já estão na raiz
-        cred = credits_for([Path(p["file"]) for p in pops] + [Path(p["file"]) for p in photos])
-        if vsrc.get("credit"):
-            cred.append(f"Video: {vsrc['credit']}")
-        post_md = out_dir / "post.md"                                   # texto de postagem: UM por clipe (não por versão de vídeo); o render só cria se ainda não existir
-        if not post_md.exists():
-            write_text(post_md, post.make_md(spec, recipe, rn, tl.final_dur, segs, cred, policy=policy))
-        if cred:                                                        # créditos de imagem variam por vídeo: ficam ao lado do spec dele
-            write_text(fonts / f"{rn}.creditos.txt", "\n".join(cred))
+        # Legado: arquivos já estão na raiz; créditos vivem no post.yaml (F3), não mais em `<rn>.creditos.txt`
+        legado_spec = vdir / ("clip.json" if not version else f"clip-{version}.json")
+        _post_no_render(legado_spec if legado_spec.exists() else clip_json_path)
     
     info["wall_s"] = round(time.perf_counter() - t0, 1)
     

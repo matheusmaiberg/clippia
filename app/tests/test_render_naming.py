@@ -26,16 +26,16 @@ class RenderNamingTests(unittest.TestCase):
         self.out.mkdir()
 
     def test_versao_a_nao_duplica_no_nome(self):
-        mp4, md = render.promoted_paths(self.out, RECEITA, "a")
+        # Só o MP4 é promovido: o `<receita>-<v>.md` por versão saiu (o texto de
+        # postagem vive só no post.md, pacote SEO).
+        mp4 = render.promoted_paths(self.out, RECEITA, "a")
         self.assertEqual(mp4.name, "cheio-limpa-a.mp4")
-        self.assertEqual(md.name, "cheio-limpa-a.md")
         self.assertEqual(mp4.parent, self.out)
         self.assertFalse((self.out / "cheio-limpa-a-a.mp4").exists())
 
     def test_versao_v1_nao_duplica_no_nome(self):
-        mp4, md = render.promoted_paths(self.out, RECEITA, "v1")
+        mp4 = render.promoted_paths(self.out, RECEITA, "v1")
         self.assertEqual(mp4.name, "cheio-limpa-v1.mp4")
-        self.assertEqual(md.name, "cheio-limpa-v1.md")
 
     def test_detecta_versao_anterior_sem_versao_no_regex(self):
         (self.out / "cheio-limpa-a.mp4").write_bytes(b"a")
@@ -66,11 +66,10 @@ class RenderNamingTests(unittest.TestCase):
         self.assertFalse((self.out / "cheio-limpa-a.md").exists())
 
         # Promoção da versão b vai para a raiz.
-        promovido, md_b = render.promoted_paths(self.out, RECEITA, "b")
+        promovido = render.promoted_paths(self.out, RECEITA, "b")
         self.assertEqual(promovido.name, "cheio-limpa-b.mp4")
         self.assertTrue(promovido.exists())
         self.assertFalse((self.out / "cheio-limpa-b-b.mp4").exists())
-        self.assertFalse(md_b.exists())                          # .md é gerado pelo render
 
     def test_versao_numerica_rebaixada_para_cache_mp4(self):
         (self.out / "cheio-limpa-v1.mp4").write_bytes(b"v1")

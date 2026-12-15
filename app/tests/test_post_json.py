@@ -221,6 +221,7 @@ class Golden(unittest.TestCase):
         p, _ = self._par("completo")
         md = post.render_md(p)
         primeira, corpo = md.split("\n", 1)
+        self.assertIn("_fontes/post.yaml", primeira)
         self.assertIn(f"json_sha1={sha1_json(p)}", primeira)
         self.assertIn(f"corpo_sha1={sha1_text(corpo)}", primeira)
         self.assertIn("--campaign david-benavidez --clip C08", primeira)
@@ -952,7 +953,7 @@ class NaoTemChamadorDeProducao(unittest.TestCase):
 
     def test_so_testes_e_os_proprios_modulos(self):
         app = Path(__file__).resolve().parents[1]
-        dono = {"post.py", "validar.py", "compliance.py"}
+        dono = {"post.py", "validar.py", "compliance.py", "post_io.py", "postpack.py"}
         achados = []
         for p in app.rglob("*.py"):
             if "tests" in p.parts or "__pycache__" in p.parts or p.name in dono:

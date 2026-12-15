@@ -28,7 +28,7 @@ from scraper.config import ScraperConfig, ScraperConfigError, load_scraper_confi
 from scraper.models import Agency, Budget, Campaign, Payout  # noqa: E402
 from scraper.ports import FetchResponse  # noqa: E402
 from scraper.sources.discover import coletar_discover  # noqa: E402
-from scraper.tick import run_tick  # noqa: E402
+from scraper.tick import _Campos, _motivo_filtro, run_tick  # noqa: E402
 
 BASE = "https://contentrewards.com"
 FUSO = timezone(timedelta(hours=-3))
@@ -281,6 +281,8 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual((cfg.cpm_max_min_cents, cfg.budget_remaining_min_cents,
                           cfg.budget_progress_max_bps, cfg.status_in),
                          (100, 50_000, 9000, ("active",)))
+        self.assertEqual((cfg.budget_total_min_cents, cfg.budget_total_max_cents),
+                         (500_000, 10_000_000))
         self.assertEqual((cfg.max_new_folders_per_run, cfg.max_detail_fetches_per_run,
                           cfg.max_refresh_fetches_per_run, cfg.stale_after_hours),
                          (10, 20, 30, 3))
@@ -289,6 +291,9 @@ class ConfigTests(unittest.TestCase):
         raiz = Path(__file__).resolve().parents[2]
         cfg = load_scraper_config(raiz / "settings" / "scraper.yaml")
         self.assertEqual(cfg.cpm_max_min_cents, 100)
+        self.assertEqual((cfg.budget_total_min_cents, cfg.budget_total_max_cents),
+                         (500_000, 10_000_000))
+        self.assertEqual(cfg.searches, ("podcast", "gaming", "business"))
         paths = yaml.safe_load((raiz / "settings" / "paths.yaml").read_text(encoding="utf-8"))
         self.assertEqual(paths["roots"]["prateleira"], "data/campaigns")
 
@@ -299,6 +304,13 @@ class ConfigTests(unittest.TestCase):
                 ({"filters": {"cpm_max_min_cents": "cem"}}, "cpm_max_min_cents"),
                 ({"filters": {"budget_progress_max_bps": 10001}}, "budget_progress_max_bps"),
                 ({"filters": {"budget_remaining_min_cents": -1}}, "budget_remaining_min_cents"),
+                ({"filters": {"budget_total_min_cents": -1}}, "filters.budget_total_min_cents"),
+                ({"filters": {"budget_total_max_cents": "cem"}}, "filters.budget_total_max_cents"),
+                ({"filters": {"budget_total_max_cents": 1.5}}, "filters.budget_total_max_cents"),
+                ({"filters": {"budget_total_min_cents": True}}, "filters.budget_total_min_cents"),
+                ({"filters": {"budget_total_min_cents": 600_000,
+                               "budget_total_max_cents": 500_000}},
+                 "filters.budget_total_min_cents"),
                 ({"discover": {"searches": [{"sem_term": 1}]}}, "searches"),
                 ({"discover": {"max_refresh_fetches_per_run": 1.5}}, "max_refresh_fetches_per_run"),
                 ({"tick": {"stale_after_hours": 0}}, "stale_after_hours"),
@@ -309,6 +321,21 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaises(ScraperConfigError) as ctx:
                     load_scraper_config(caminho)
                 self.assertIn(campo, str(ctx.exception))
+
+    def test_faixa_orcamento_total_zero_valida_e_invalida_nao_toca_arquivo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            caminho = Path(tmp) / "scraper.yaml"
+            caminho.write_text(yaml.safe_dump({"filters": {
+                "budget_total_min_cents": 0, "budget_total_max_cents": 0}}), encoding="utf-8")
+            cfg = load_scraper_config(caminho)
+            self.assertEqual((cfg.budget_total_min_cents, cfg.budget_total_max_cents), (0, 0))
+            caminho.write_text(yaml.safe_dump({"filters": {
+                "budget_total_min_cents": 10, "budget_total_max_cents": 9}}), encoding="utf-8")
+            antes = caminho.read_bytes()
+            with self.assertRaises(ScraperConfigError) as ctx:
+                load_scraper_config(caminho)
+            self.assertIn("filters.budget_total_min_cents", str(ctx.exception))
+            self.assertEqual(caminho.read_bytes(), antes)  # loader puro: zero escrita
 
 
 class DiscoverTests(unittest.TestCase):
@@ -403,6 +430,54 @@ class DiscoverTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "discover_indisponivel")
 
 
+class MotivoFiltroOrcamentoTotalTests(unittest.TestCase):
+    """Faixa $5k–$100k inclusiva, logo após ``budget_missing`` (antes do status)."""
+
+    def campos(self, total, *, spent=100_000, restante=None, **kw):
+        if restante is None and total is not None and spent is not None:
+            restante = total - spent
+        base = dict(
+            cpm_max_rate_cents=125, budget_total_cents=total, budget_spent_cents=spent,
+            budget_remaining_cents=restante,
+            budget_progress_bps=2000, status="active")
+        base.update(kw)
+        return _Campos(**base)
+
+    def test_fronteiras_inclusivas_e_fora_da_faixa(self):
+        cfg = ScraperConfig()
+        self.assertEqual((cfg.budget_total_min_cents, cfg.budget_total_max_cents),
+                         (500_000, 10_000_000))
+        casos = [
+            (499_999, "orcamento_total_fora_da_faixa"),
+            (500_000, None),          # $5.000 exatos passam
+            (10_000_000, None),       # $100.000 exatos passam
+            (10_000_001, "orcamento_total_fora_da_faixa"),
+        ]
+        for total, esperado in casos:
+            with self.subTest(total=total):
+                self.assertEqual(_motivo_filtro(self.campos(total), cfg), esperado)
+
+    def test_budget_missing_precede_faixa_e_faixa_precede_status(self):
+        cfg = ScraperConfig()
+        self.assertEqual(_motivo_filtro(self.campos(None), cfg), "budget_missing")
+        self.assertEqual(_motivo_filtro(self.campos(0, spent=0), cfg), "budget_missing")
+        # total fora da faixa mas gasto ausente: missing continua mandando
+        self.assertEqual(_motivo_filtro(self.campos(499_999, spent=None, restante=None), cfg),
+                         "budget_missing")
+        # total fora da faixa + paused: faixa é checada antes do status
+        self.assertEqual(_motivo_filtro(self.campos(499_999, status="paused"), cfg),
+                         "orcamento_total_fora_da_faixa")
+
+    def test_faixa_vem_da_config_nao_constante_hardcoded(self):
+        cfg = replace(ScraperConfig(), budget_total_min_cents=600_000,
+                      budget_total_max_cents=700_000)
+        self.assertEqual(_motivo_filtro(self.campos(500_000), cfg),
+                         "orcamento_total_fora_da_faixa")
+        self.assertIsNone(_motivo_filtro(self.campos(650_000), cfg))
+        self.assertEqual(_motivo_filtro(self.campos(750_000), cfg),
+                         "orcamento_total_fora_da_faixa")
+
+
 class TickTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -443,7 +518,8 @@ class TickTests(unittest.TestCase):
 
     def test_filtro_com_motivos_sem_pasta(self):
         ids = {nome: uid(200 + i) for i, nome in enumerate(
-            ["sean", "restante", "progresso", "status", "sem_orcamento"])}
+            ["sean", "restante", "progresso", "status", "sem_orcamento",
+             "abaixo_piso_total", "acima_teto_total"])}
         cards, detalhes = [], {}
         specs = [
             ("sean", payload(ids["sean"], "Sean", cpm=75)),
@@ -451,6 +527,8 @@ class TickTests(unittest.TestCase):
             ("progresso", payload(ids["progresso"], "Progresso", total=1_000_000, spent=950_000)),
             ("status", payload(ids["status"], "Status", status="paused")),
             ("sem_orcamento", payload(ids["sem_orcamento"], "Sem Orcamento", com_orcamento=False)),
+            ("abaixo_piso_total", payload(ids["abaixo_piso_total"], "Abaixo", total=499_999)),
+            ("acima_teto_total", payload(ids["acima_teto_total"], "Acima", total=10_000_001)),
         ]
         for nome, dados in specs:
             cards.append((ids[nome], dados, False))
@@ -463,6 +541,7 @@ class TickTests(unittest.TestCase):
         self.assertEqual(resultado.counters["progresso_alto"], 1)
         self.assertEqual(resultado.counters["status_inativo"], 1)
         self.assertEqual(resultado.counters["budget_missing"], 1)
+        self.assertEqual(resultado.counters["orcamento_total_fora_da_faixa"], 2)
         for external_id in ids.values():
             self.assertFalse((self.root / external_id).exists())
 
@@ -547,6 +626,33 @@ class TickTests(unittest.TestCase):
         historico_aprov = self.root / aprovada / ".clippia" / "scraper" / "historico.jsonl"
         self.assertEqual(len(historico_aprov.read_text(encoding="utf-8").strip().splitlines()), 1)
         self.assertEqual(rapida.utcoffset(), FUSO.utcoffset(rapida))
+
+    def test_refresh_nao_filtra_orcamento_total_fora_da_faixa(self):
+        # Filtro $5k–$100k é só descoberta/criação: pasta viva abaixo do piso
+        # segue refreshada (e não expurgada) pelo detalhe novo.
+        cid = uid(405)
+        semear_pasta(self.root, cid, total=100_000, restante=90_000,
+                     ultimo_ok="2026-12-13T00:00:00-03:00")
+        dados = payload(cid, "Refresh Abaixo Piso", total=100_000, spent=10_000)
+        provider = FakeProvider(paginas={url_canonica(cid): pagina_detalhe(dados)})
+        cfg = replace(ScraperConfig(), searches=())
+        resultado = self.rodar(provider=provider, fetcher=fetcher_padrao(), config=cfg)
+        self.assertEqual(resultado.refreshed, [cid])
+        self.assertEqual(resultado.counters["orcamento_total_fora_da_faixa"], 0)
+        self.assertTrue((self.root / cid / "campanha.yaml").is_file())
+        atual = json.loads((self.root / cid / ".clippia" / "scraper" / "atual.json")
+                           .read_text(encoding="utf-8"))
+        self.assertEqual(atual["budget"]["total_cents"], 100_000)
+
+    def test_multiplas_buscas_dedupe_mesmo_card(self):
+        ryan = payload(RYAN, "Ryan Like")
+        provider = montar_provider([(RYAN, ryan, False)], {RYAN: ryan})
+        cfg = replace(ScraperConfig(), searches=("podcast", "gaming", "business"))
+        resultado = self.rodar(provider=provider, fetcher=fetcher_padrao(), config=cfg)
+        self.assertEqual(resultado.counters["discovered"], 3)
+        self.assertEqual(resultado.counters["created"], 1)
+        self.assertEqual(resultado.counters["detail_fetches"], 1)
+        self.assertEqual(resultado.created, [RYAN])
 
     def test_lock_fresco_pula_e_lock_velho_assume(self):
         runs = self.root / "runs"
@@ -869,6 +975,21 @@ class CliTickTests(unittest.TestCase):
                                    provider=provider, fetcher=fetcher_padrao())
         self.assertEqual(retorno["status"], "ok")
         self.assertTrue((self.root / RYAN / "campanha.yaml").is_file())
+
+    def test_cmd_tick_resumo_humano_mostra_orcamento_total_fora_da_faixa(self):
+        # Fix round 1: o resumo humano lista os mesmos motivos do JSON do run.
+        from factories.scraper import cli
+
+        ryan = payload(RYAN, "Ryan Like", total=499_999)
+        provider = montar_provider([(RYAN, ryan, False)], {RYAN: ryan})
+        args = SimpleNamespace(dry_run=False)
+        saida = io.StringIO()
+        with redirect_stdout(saida):
+            retorno = cli.cmd_tick(args, shelf_root=self.root, clock=Relogio(),
+                                   provider=provider, fetcher=fetcher_padrao())
+        self.assertEqual(retorno["counters"]["orcamento_total_fora_da_faixa"], 1)
+        self.assertIn("orcamento_total_fora_da_faixa=1", saida.getvalue())
+        self.assertFalse((self.root / RYAN).exists())
 
 
 if __name__ == "__main__":

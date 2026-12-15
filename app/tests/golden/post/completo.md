@@ -1,4 +1,4 @@
-<!-- GERADO de _fontes/post.json (post/1) · json_sha1=2eb98e9130a197189c6d5a361482b2b545faf246 · corpo_sha1=208ff032a072824d9b76d633b3d6d149fda12ab1 · NÃO EDITE: edite _fontes/post.json e rode `clippia post-build --campaign david-benavidez --clip C08` -->
+<!-- GERADO de _fontes/post.yaml (post/1) · json_sha1=2eb98e9130a197189c6d5a361482b2b545faf246 · corpo_sha1=208ff032a072824d9b76d633b3d6d149fda12ab1 · NÃO EDITE: edite _fontes/post.yaml e rode `clippia post-build --campaign david-benavidez --clip C08` -->
 # C08 · David Benavidez Fat Kid Wild Card Knockout Story
 
 Origem: ia (nvidia/nemotron-3.5-lightning:free, creator_v2) em 2026-12-09T19:45:02 · escrito para `_fontes/e/clip.json` (texto_sha1 e6648adb)

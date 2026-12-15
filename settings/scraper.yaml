@@ -5,12 +5,16 @@ schema: clippia/scraper-config/1
 discover:
   searches:
     - term: podcast            # v1: termos de busca
+    - term: gaming
+    - term: business
   max_new_folders_per_run: 10
   max_detail_fetches_per_run: 20    # só descoberta/resolução (grupo/tombstone/criação)
   max_refresh_fetches_per_run: 30   # só refresh de candidatas; a mais stale primeiro
 
 filters:                            # RF20 sobre os campos canônicos do card/detalhe
   cpm_max_min_cents: 100
+  budget_total_min_cents: 500000    # orçamento total $5k–$100k inclusivo (só descoberta)
+  budget_total_max_cents: 10000000
   budget_remaining_min_cents: 50000
   budget_progress_max_bps: 9000
   status_in: [active]
