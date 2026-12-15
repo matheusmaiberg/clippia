@@ -482,6 +482,25 @@ class OpenerFake:
         return self.resposta
 
 
+class OpenerDirectorFake:
+    """Fake no estilo ``OpenerDirector`` real: NÃO chamável, só ``open``.
+
+    Reproduz o bug live (``build_opener()`` guardado e chamado como função
+    -> ``TypeError: ... not callable``): o fetcher tem de usar ``.open``.
+    """
+
+    def __init__(self, resposta=None, erro=None):
+        self.resposta = resposta or RespostaHttpFake()
+        self.erro = erro
+        self.chamadas: list[tuple] = []
+
+    def open(self, request, timeout=None):
+        self.chamadas.append((request, timeout))
+        if self.erro is not None:
+            raise self.erro
+        return self.resposta
+
+
 class HttpFetcherTests(unittest.TestCase):
     def test_get_ua_browser_like_headers_timeout_e_text(self):
         opener = OpenerFake(RespostaHttpFake(
@@ -559,6 +578,46 @@ class HttpFetcherTests(unittest.TestCase):
     def test_falha_de_rede_nomeada_sem_corpo(self):
         fetcher = HttpFetcher(opener=OpenerFake(
             erro=urllib.error.URLError("fake sem rede")))
+        with self.assertRaises(HttpFetcherError) as ctx:
+            fetcher.get("https://example.com/x")
+        self.assertEqual(ctx.exception.code, "http_falha_fetch")
+
+    def test_opener_diretor_open_devolve_fetchresponse_certo(self):
+        # Forma do opener REAL (build_opener): só .open(request, timeout=).
+        opener = OpenerDirectorFake(RespostaHttpFake(
+            201, b"corpo da capa", {"Content-Type": "image/webp"}))
+        fetcher = HttpFetcher(opener=opener)
+        resposta = fetcher.get("https://example.com/capa.webp", timeout_s=9)
+        self.assertEqual(resposta.status, 201)
+        self.assertEqual(resposta.body, b"corpo da capa")
+        self.assertEqual(resposta.headers, {"Content-Type": "image/webp"})
+        self.assertEqual(len(opener.chamadas), 1)
+        request, timeout = opener.chamadas[0]
+        self.assertEqual(timeout, 9)
+        self.assertEqual(request.full_url, "https://example.com/capa.webp")
+
+    def test_opener_diretor_open_falha_de_rede_nomeada(self):
+        for erro in (urllib.error.URLError("sem rede"), OSError("reset")):
+            with self.subTest(erro=type(erro).__name__):
+                fetcher = HttpFetcher(opener=OpenerDirectorFake(erro=erro))
+                with self.assertRaises(HttpFetcherError) as ctx:
+                    fetcher.get("https://example.com/x")
+                self.assertEqual(ctx.exception.code, "http_falha_fetch")
+
+    def test_opener_padrao_e_diretor_com_open_sem_rede(self):
+        # Default concreto: build_opener() -> OpenerDirector com .open
+        # (construir não toca a rede; só confere a forma).
+        import urllib.request as _ur
+        fetcher = HttpFetcher()
+        self.assertIsInstance(fetcher._opener, _ur.OpenerDirector)
+        self.assertTrue(callable(getattr(fetcher._opener, "open", None)))
+        self.assertFalse(callable(fetcher._opener))
+
+    def test_status_invalido_do_opener_vira_erro_nomeado(self):
+        # int(status) blindado no mesmo caminho: status não-numérico (e
+        # getcode() -> None) = http_falha_fetch nomeado, nunca Type/Value cru.
+        fetcher = HttpFetcher(opener=OpenerDirectorFake(
+            RespostaHttpFake("abc", b"x")))
         with self.assertRaises(HttpFetcherError) as ctx:
             fetcher.get("https://example.com/x")
         self.assertEqual(ctx.exception.code, "http_falha_fetch")

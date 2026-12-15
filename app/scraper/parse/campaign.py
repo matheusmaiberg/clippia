@@ -591,6 +591,9 @@ def parse_campaign(
         ]
     )
 
+    cpm_max = cpm_max_rate_cents(
+        base, terms, [row.cpm_cents for row in normalized.payout]
+    )
     campaign = Campaign(
         source="contentrewards",
         external_id=resolved_id,
@@ -612,14 +615,13 @@ def parse_campaign(
         warnings=warnings,
         raw_ref=raw_ref,
         locale=resolved_locale,
+        cpm_max_rate_cents=cpm_max,
     )
 
     return ParsedCampaign(
         campaign=campaign,
         budget_progress_bps=progress_bps,
-        cpm_max_rate_cents=cpm_max_rate_cents(
-            base, terms, [row.cpm_cents for row in normalized.payout]
-        ),
+        cpm_max_rate_cents=cpm_max,
         submissions_summary=summary,
         metrics=dict(normalized.metrics),
     )

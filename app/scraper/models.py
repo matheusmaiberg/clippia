@@ -252,6 +252,20 @@ def _budget_from_dict(raw: Mapping[str, Any]) -> Budget:
     )
 
 
+def _cpm_max_de_dict(value: Any) -> int | None:
+    """CPM explícito do atual.json: inteiro exato ou None (JSON antigo/sem campo)."""
+    if isinstance(value, bool) or value is None or isinstance(value, float):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return _integer_cents(value)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 @dataclass
 class Campaign(JsonModel):
     SCHEMA: ClassVar[str] = CAMPAIGN_SCHEMA
@@ -278,6 +292,11 @@ class Campaign(JsonModel):
     raw_ref: str = ""
     locale: str = "pt-BR"
     parser_version: int = PARSER_VERSION
+    # CPM máximo explícito do payload (ex.: cpmMaxRateCents do card/detalhe):
+    # campo único e aditivo do atual.json — sem ele o índice relê só o payout
+    # e perde o valor quando o payout vem vazio (fallback discover-card).
+    # Ausente em JSON antigo = None (mesma derivação de antes, sem migration).
+    cpm_max_rate_cents: int | None = None
     schema: str = field(default=CAMPAIGN_SCHEMA, init=False)
 
     @classmethod
@@ -317,6 +336,7 @@ class Campaign(JsonModel):
             raw_ref=raw.get("raw_ref", ""),
             locale=raw.get("locale", "pt-BR"),
             parser_version=raw.get("parser_version", PARSER_VERSION),
+            cpm_max_rate_cents=_cpm_max_de_dict(raw.get("cpm_max_rate_cents")),
         )
 
     @classmethod

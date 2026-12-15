@@ -113,9 +113,13 @@ class _RedirectGuardHandler(urllib.request.HTTPRedirectHandler):
 
 
 class HttpFetcher:
-    """GET via opener injetável ``opener(request, timeout=_)`` (default urllib).
+    """GET via opener injetável (default: ``OpenerDirector`` do urllib).
 
-    O opener precisa devolver um context manager com ``status``/``read()``/
+    O opener concreto do urllib (``build_opener()``) NÃO é chamável: usa-se
+    a API dele, ``opener.open(request, timeout=_)``. Um opener injetado
+    chamável no estilo ``urlopen`` (``opener(request, timeout=_)``, sem
+    ``open``) segue aceito p/ compatibilidade dos fakes existentes. O
+    opener precisa devolver um context manager com ``status``/``read()``/
     ``headers`` como o de ``urllib.request.urlopen``; testes injetam um fake
     com a mesma forma. HTTP não-2xx do urllib vira ``FetchResponse`` com o
     status real (o ``HTTPError`` default do opener carrega corpo/headers);
@@ -148,11 +152,11 @@ class HttpFetcher:
             cabecalhos.update(headers)
         request = urllib.request.Request(url, headers=cabecalhos)
         try:
-            with self._opener(request, timeout=timeout_s) as resposta:
+            with self._abrir(request, timeout_s=timeout_s) as resposta:
                 return self._resposta(resposta)
         except urllib.error.HTTPError as exc:
             return FetchResponse(
-                status=int(exc.code),
+                status=self._status_int(exc.code),
                 body=self._ler_corpo(exc),
                 headers=self._headers_de(exc.headers),
             )
@@ -160,6 +164,25 @@ class HttpFetcher:
             raise HttpFetcherError(
                 "http_falha_fetch",
                 f"GET falhou ({type(exc).__name__}): {url}") from exc
+
+    def _abrir(self, request, *, timeout_s):
+        """Abre pelo opener: ``OpenerDirector.open`` concreto; callable
+        estilo ``urlopen`` injetado (fakes) como fallback."""
+        abrir = getattr(self._opener, "open", None)
+        if callable(abrir):
+            return abrir(request, timeout=timeout_s)
+        return self._opener(request, timeout=timeout_s)
+
+    @staticmethod
+    def _status_int(valor) -> int:
+        """``int(status)`` blindado: valor ausente/não-numérico vira
+        ``http_falha_fetch`` nomeado, nunca ``TypeError``/``ValueError`` cru."""
+        try:
+            return int(valor)
+        except (TypeError, ValueError) as exc:
+            raise HttpFetcherError(
+                "http_falha_fetch",
+                f"status HTTP inválido ({type(valor).__name__}): {valor!r}") from exc
 
     @staticmethod
     def _headers_de(headers) -> dict[str, str]:
@@ -177,7 +200,7 @@ class HttpFetcher:
             getcode = getattr(resposta, "getcode", None)
             status = getcode() if callable(getcode) else 0
         return FetchResponse(
-            status=int(status),
+            status=cls._status_int(status),
             body=cls._ler_corpo(resposta),
             headers=cls._headers_de(getattr(resposta, "headers", None)),
         )

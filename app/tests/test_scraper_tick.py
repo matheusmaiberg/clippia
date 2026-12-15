@@ -717,6 +717,24 @@ class TickTests(unittest.TestCase):
         self.assertEqual(resultado.counters["refresh_failed"], 1)
         self.assertEqual(atual.read_bytes(), antes)
 
+    def test_refresh_com_decisao_yaml_diretorio_vira_warning_nomeado(self):
+        # Hardening F2 round 3 (2): ``garantir_decisao`` agora levanta
+        # ``ShelfError decisao_ilegivel`` quando ``decisao.yaml`` é um
+        # diretório (antes: ``PermissionError`` cru na escrita). No tick
+        # esse caminho já é limpo — ``_persistir_coleta`` é chamado sob
+        # ``except Exception`` e ``_codigo`` nomeia o ``code``: vira
+        # warning ``coleta_falhou:<id>:decisao_ilegivel``, sem subir cru.
+        pasta = semear_pasta(self.root, SEAN, ultimo_ok="2026-12-13T00:00:00-03:00")
+        (pasta / "decisao.yaml").unlink()
+        (pasta / "decisao.yaml").mkdir()
+        provider = FakeProvider(paginas={url_canonica(SEAN): pagina_detalhe(payload(SEAN, "Sean"))})
+        cfg = replace(ScraperConfig(), searches=())
+        resultado = self.rodar(provider=provider, fetcher=fetcher_padrao(), config=cfg)
+        self.assertEqual(resultado.counters["refresh_failed"], 1)
+        self.assertIn(f"coleta_falhou:{SEAN}:decisao_ilegivel", resultado.warnings)
+        self.assertTrue((pasta / "decisao.yaml").is_dir())
+        self.assertEqual(list((pasta / "decisao.yaml").iterdir()), [])
+
 
 class ShelfEIndiceTests(unittest.TestCase):
     def setUp(self):
@@ -831,7 +849,10 @@ class CliTickTests(unittest.TestCase):
         args = SimpleNamespace(dry_run=False)
         saida = io.StringIO()
         with redirect_stdout(saida):
-            retorno = cli.cmd_tick(args, shelf_root=self.root, clock=Relogio())
+            # F1: sem injeção, o caminho normal tentaria o Edge real (CDP);
+            # costura de teste devolve None = degradação pré-F1 preservada.
+            retorno = cli.cmd_tick(args, shelf_root=self.root, clock=Relogio(),
+                                   provider_factory=lambda config: None)
         self.assertEqual(retorno["status"], "skipped_browser_unavailable")
         self.assertIn("tick", saida.getvalue())
         self.assertTrue((self.root / "index.yaml").is_file())
