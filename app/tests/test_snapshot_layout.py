@@ -84,7 +84,7 @@ class EffectsVeRecipeYamlIntencional(unittest.TestCase):
     def test_recipe_yaml_aparece_na_varredura(self):
         from factories.effects.cli import scan_sons_em_clipes
         with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
+            root = Path(d).resolve()  # 8.3 curto no CI Windows x caminho longo do scan
             vdir = root / "cortes" / "C01" / "_fontes" / "a"
             vdir.mkdir(parents=True)
             YS.write_canonical(vdir / "recipe.yaml", {"sfx": [{"sound": "synth:boom-inexistente"}]})
