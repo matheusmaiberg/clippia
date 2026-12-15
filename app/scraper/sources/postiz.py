@@ -12,13 +12,12 @@ Só leitura por desenho: este módulo nunca posta e nunca escreve config —
 """
 from __future__ import annotations
 
-import json
-import re
-import shutil
 import subprocess
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Callable, Mapping
+
+from core.postiz import command_for_shim as _comando  # noqa: F401  (alias histórico)
+from core.postiz import extract_json, norm as _norm, resolve_group, run_postiz
 
 from ..models import Campaign, ChannelSuggestion
 from ..ports import PostizReader
@@ -39,20 +38,6 @@ class PostizUnavailable(RuntimeError):
         self.code = code
 
 
-def _norm(texto: object) -> str:
-    """Mesma normalização do postsend: só [a-z0-9] minúsculo."""
-    return re.sub(r"[^a-z0-9]", "", str(texto).lower())
-
-
-def _comando(exe: str) -> list[str]:
-    """No Windows o `postiz` é shim `.cmd` (pnpm): chama o `node` direto no index.js."""
-    if exe.lower().endswith(".cmd") and Path(exe).is_file() and shutil.which("node"):
-        m = re.search(r'"%~dp0[\\/]([^"]+index\.js)"', Path(exe).read_text(encoding="utf-8", errors="replace"))
-        if m and (Path(exe).parent / m.group(1)).is_file():
-            return [shutil.which("node"), str(Path(exe).parent / m.group(1))]
-    return [exe]
-
-
 Runner = Callable[..., Any]
 
 
@@ -71,12 +56,9 @@ class CliPostizReader:
         self._timeout_s = timeout_s
 
     def _executar_lista(self, args: list[str]) -> list[dict[str, Any]]:
-        exe = shutil.which(self._exe) or self._exe
-        cmd = [*_comando(exe), *args]
+        exe = self._exe
         try:
-            proc = self._runner(
-                cmd, capture_output=True, text=True, encoding="utf-8", timeout=self._timeout_s
-            )
+            proc = run_postiz(args, runner=self._runner, exe=exe, timeout=self._timeout_s)
         except FileNotFoundError as exc:
             raise PostizUnavailable(
                 "postiz_binario_ausente", f"binário `postiz` não encontrado: {exe}"
@@ -105,18 +87,12 @@ class CliPostizReader:
 
     @staticmethod
     def _extrair_json(texto: str, args: list[str]) -> Any:
-        candidatos = [k for k in (texto.find("{"), texto.find("[")) if k >= 0]
-        if not candidatos:
-            raise PostizUnavailable(
-                "postiz_saida_invalida", f"`postiz {' '.join(args)}` não devolveu JSON"
-            )
         try:
-            valor, _ = json.JSONDecoder().raw_decode(texto[min(candidatos):])
+            return extract_json(texto)
         except ValueError as exc:
             raise PostizUnavailable(
                 "postiz_saida_invalida", f"`postiz {' '.join(args)}` devolveu JSON ilegível: {exc}"
             ) from exc
-        return valor
 
     def list_groups(self) -> list[dict[str, Any]]:
         """Grupos (customers), normalizados para ``{id: str, name: str}``."""
@@ -188,16 +164,10 @@ def suggest_channels(
         for g in reader.list_groups()
         if isinstance(g, Mapping)
     ]
-    if grupo_cfg:
-        matches = [g for g in grupos if g["id"] == grupo_cfg or _norm(g["name"]) == _norm(grupo_cfg)]
-    else:
-        matches = [g for g in grupos if _norm(g["name"]) == _norm(nome_fallback)]
-    if not matches:
-        return ChannelSuggestionResult([], ["canais_grupo_nao_encontrado"], "")
-    if len(matches) > 1:
+    group_id, erro = resolve_group(grupos, grupo_cfg, nome_fallback)
+    if erro == "ambiguo":
         return ChannelSuggestionResult([], ["canais_grupo_ambiguo"], "")
-    group_id = matches[0]["id"]
-    if not group_id:
+    if erro is not None or not group_id:
         return ChannelSuggestionResult([], ["canais_grupo_nao_encontrado"], "")
 
     integracoes = [i for i in reader.list_integrations(group_id) if isinstance(i, Mapping)]
