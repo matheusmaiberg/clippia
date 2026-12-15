@@ -161,12 +161,83 @@ def garantir_decisao(pasta: Path | str, *, dry_run: bool = False) -> DecisaoResu
     import yaml
 
     caminho = Path(pasta) / "decisao.yaml"
+    if caminho.exists() and not caminho.is_file():
+        # Mesma guarda de ``aplicar_decisao``: diretório (ou não-arquivo)
+        # com o nome não pode ser lido como ausente por ``is_file()`` —
+        # a escrita crua explodiria no ``os.replace``.
+        raise ShelfError(
+            "decisao_ilegivel", f"decisao.yaml não é arquivo em {caminho}: nada foi escrito")
     if caminho.is_file():
         return DecisaoResult(path=caminho, created=False)
     if not dry_run:
         texto = yaml.safe_dump(decisao_inicial(), sort_keys=False, allow_unicode=True)
         _atomic_write(caminho, texto.encode("utf-8"), replace=True)
     return DecisaoResult(path=caminho, created=True)
+
+
+@dataclass(frozen=True)
+class DecisaoAplicada:
+    path: Path
+    changed: bool
+    created: bool
+    decisao: dict[str, Any]
+
+
+def aplicar_decisao(
+    pasta: Path | str,
+    status: str,
+    *,
+    destino: dict[str, Any] | None = None,
+    decided_at: str | None = None,
+    dry_run: bool = False,
+) -> DecisaoAplicada:
+    """F2: registra ``status`` (aprovada/rejeitada) em ``decisao.yaml``.
+
+    Idempotente: mesma decisão (e mesmo ``destino``, quando passado) =
+    arquivo byte-idêntico, ``decided_at`` preservado, zero escrita.
+    Decisão nova atualiza só ``status``/``decided_at`` (+ ``destino``
+    quando passado), preservando ``reason`` e demais campos manuais.
+    Ausente = nasce já com a decisão. Escrita atômica existente.
+    """
+    import yaml
+    from datetime import datetime
+
+    novo_status = str(status or "").strip().lower()
+    if novo_status not in STATUS_VALIDOS or novo_status == "candidata":
+        raise ShelfError(
+            "decisao_status_invalido",
+            f"status de decisão inválido p/ decide: {status!r} (use aprovada/rejeitada)",
+        )
+    caminho = Path(pasta) / "decisao.yaml"
+    if caminho.exists() and not caminho.is_file():
+        # Diretório (ou não-arquivo) com o nome: ``is_file()`` sozinho leria
+        # como ausente e o ``os.replace`` da escrita crua explodiria (fix F2).
+        raise ShelfError(
+            "decisao_ilegivel", f"decisao.yaml não é arquivo em {caminho}: nada foi escrito")
+    criado = not caminho.is_file()
+    if criado:
+        atual: dict[str, Any] = decisao_inicial()
+    else:
+        bruto, erro = _ler_yaml(Path(pasta), "decisao.yaml")
+        if erro is not None or not isinstance(bruto, dict):
+            raise ShelfError(
+                "decisao_ilegivel", f"decisao.yaml ilegível em {caminho}: nada foi escrito")
+        atual = {**decisao_inicial(), **bruto}
+    destino_final = dict(destino) if destino is not None else atual.get("destino")
+    if (
+        not criado
+        and str(atual.get("status") or "").strip().lower() == novo_status
+        and (destino is None or atual.get("destino") == destino_final)
+    ):
+        return DecisaoAplicada(path=caminho, changed=False, created=False, decisao=dict(atual))
+    nova = dict(atual)
+    nova["status"] = novo_status
+    nova["destino"] = destino_final
+    nova["decided_at"] = decided_at or datetime.now().astimezone().isoformat(timespec="seconds")
+    if not dry_run:
+        texto = yaml.safe_dump(nova, sort_keys=False, allow_unicode=True)
+        _atomic_write(caminho, texto.encode("utf-8"), replace=True)
+    return DecisaoAplicada(path=caminho, changed=True, created=criado, decisao=nova)
 
 
 @dataclass(frozen=True)

@@ -234,6 +234,49 @@ def _codigo(exc: BaseException) -> str:
     return str(getattr(exc, "code", "") or type(exc).__name__)
 
 
+def caminho_lock(shelf_root: Path | str) -> Path:
+    """Caminho do cadeado do tick na prateleira (fonte única do nome)."""
+    return Path(shelf_root) / "runs" / ".tick.lock"
+
+
+def ler_lock(shelf_root: Path | str) -> tuple[str, datetime | None] | None:
+    """``(token, criado)`` do cadeado; ``None`` = sem cadeado. Extraído de
+    ``_Tick._ler_lock`` (mesma leitura) p/ o ``decide`` respeitar o cadeado
+    sem instanciar um ``_Tick`` (F2 fix round 2)."""
+    caminho = caminho_lock(shelf_root)
+    if not caminho.is_file():
+        return None
+    token, criado = "", None
+    try:
+        dados = json.loads(caminho.read_text(encoding="utf-8-sig"))
+        if isinstance(dados, Mapping):
+            token = str(dados.get("token") or "")
+            criado = _momento(dados.get("created_at"))
+    except (OSError, ValueError):
+        pass
+    if criado is None:
+        try:
+            criado = datetime.fromtimestamp(caminho.stat().st_mtime).astimezone()
+        except OSError:
+            criado = None
+    return token, criado
+
+
+def lock_fresco(shelf_root: Path | str, config: ScraperConfig,
+                clock: Callable[[], datetime]) -> bool:
+    """True = cadeado de outro run dentro do teto (não atropela)."""
+    lido = ler_lock(shelf_root)
+    if lido is None:
+        return False
+    _, criado = lido
+    if criado is None:
+        return True  # ilegível e sem idade conhecida: não atropela o outro run
+    idade_h = (clock() - criado).total_seconds() / 3600
+    # Janela simétrica: `created_at` futuro distante (relógio louco) também
+    # expira — sem isso um lock de 3000 bloquearia a prateleira para sempre.
+    return -config.lock_max_age_hours <= idade_h <= config.lock_max_age_hours
+
+
 def _total_do_tombstone(registro: Mapping[str, Any]) -> int | None:
     valor = registro.get("budget_total_cents")
     if isinstance(valor, int) and not isinstance(valor, bool):
@@ -276,38 +319,13 @@ class _Tick:
 
     # -- cadeado ------------------------------------------------------------
     def _lock_path(self) -> Path:
-        return self.root / "runs" / ".tick.lock"
+        return caminho_lock(self.root)
 
     def _ler_lock(self) -> tuple[str, datetime | None] | None:
-        caminho = self._lock_path()
-        if not caminho.is_file():
-            return None
-        token, criado = "", None
-        try:
-            dados = json.loads(caminho.read_text(encoding="utf-8-sig"))
-            if isinstance(dados, Mapping):
-                token = str(dados.get("token") or "")
-                criado = _momento(dados.get("created_at"))
-        except (OSError, ValueError):
-            pass
-        if criado is None:
-            try:
-                criado = datetime.fromtimestamp(caminho.stat().st_mtime).astimezone()
-            except OSError:
-                criado = None
-        return token, criado
+        return ler_lock(self.root)
 
     def _lock_fresco(self) -> bool:
-        lido = self._ler_lock()
-        if lido is None:
-            return False
-        _, criado = lido
-        if criado is None:
-            return True  # ilegível e sem idade conhecida: não atropela o outro run
-        idade_h = (self.clock() - criado).total_seconds() / 3600
-        # Janela simétrica: `created_at` futuro distante (relógio louco) também
-        # expira — sem isso um lock de 3000 bloquearia a prateleira para sempre.
-        return -self.config.lock_max_age_hours <= idade_h <= self.config.lock_max_age_hours
+        return lock_fresco(self.root, self.config, self.clock)
 
     def _adquirir_lock(self) -> bool:
         """True = pode rodar. Fresco de outro = False (run pulada, sai 0).

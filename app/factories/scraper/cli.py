@@ -41,6 +41,14 @@ F11: ``promote <external_id>`` move a pasta aprovada da prateleira p/
 ``decisao.yaml``) com plano+``--confirm <plan_sha1>`` e journal/rollback;
 sem ``--confirm`` só imprime o plano. O ``tick`` passa a expurgar as
 pastas decididas na manutenção local (``--dry-run`` só relata).
+
+F12: ``tick`` monta o provider live standalone (Playwright, perfil dedicado
+``browser.profile_dir``) quando o perfil existe e o pacote é importável —
+com fallback p/ o Edge pareado (F1) e, sem nenhum dos dois, só a manutenção
+local (``skipped_browser_unavailable``, exit 0); live, o tick recebe o
+``HttpFetcher`` concreto p/ briefs/capa. ``login`` abre o perfil dedicado
+headed em ``https://contentrewards.com/login``, espera o Enter do usuário
+(nunca digita credencial), fecha e imprime o próximo passo.
 """
 from __future__ import annotations
 
@@ -713,15 +721,82 @@ def cmd_metrics(a, *, provider=None, clock=None) -> dict:
     }
 
 
-def cmd_tick(a, *, provider=None, fetcher=None, clock=None, shelf_root=None, config_path=None) -> dict:
-    """F10: tick horário da prateleira (§7.12.2) — manutenção local sempre,
-    coleta (refresh+descoberta) só com provider injetável.
+def _construir_provider_edge(config) -> object:
+    """F1: Edge pareado via CDP a partir de ``browser:`` em ``settings/scraper.yaml``.
 
-    Sem provider concreto (adaptador browse live pendente do smoke, como no
-    ``metrics``) o tick faz só a parte local e reporta
-    ``skipped_browser_unavailable`` — nunca finge que coletou. A raiz vem de
-    ``roots.prateleira`` em ``settings/paths.yaml`` (relativo = raiz do repo);
-    nenhuma flag muda diretório. ``--dry-run`` = zero escrita (nem cadeado).
+    Levanta a exceção nomeada do adaptador quando não há sessão — o chamador
+    degrada para ``provider=None`` (manutenção local + ``skipped_browser_unavailable``).
+    """
+    from scraper.browser_edge import construir_provider_edge
+
+    return construir_provider_edge(config)
+
+
+def _construir_provider_live(config) -> object:
+    """F12: provider live do tick — Playwright dedicado preferido, Edge F1 de fallback.
+
+    Playwright só é montado quando o perfil dedicado existe em disco e o
+    pacote é importável (``construir_provider_playwright`` recusa nomeado sem
+    tocar launcher nos dois casos — sem perfil o primeiro acesso é o login
+    headed, nunca um contexto headless vazio). Indisponível, tenta o Edge
+    pareado pré-existente (comportamento atual); se ele também recusar, a
+    recusa ``provider_indisponivel`` do Playwright é a que sobe e o
+    ``cmd_tick`` degrada p/ manutenção local (``skipped_browser_unavailable``,
+    exit 0), nunca traceback cru.
+
+    Fix round 1 (I3): construir é lazy e cego — perfil travado/driver quebrado
+    só apareceria no meio do run. A factory sonda com ``garantir_contexto()``
+    (probe de abertura que mantém o contexto aberto p/ reuso): falha nomeada
+    na probe descarta o provider (com ``close``), declara o fallback no
+    relatório e cai p/ o Edge pareado; Edge também falhando = degrada como
+    hoje. Sessão expirada NO MEIO do run sem failover segue handoff aceito.
+    """
+    from scraper.sources.browser_playwright import (
+        PlaywrightProviderError,
+        construir_provider_playwright,
+    )
+
+    try:
+        provedor_pw = construir_provider_playwright(config)
+    except PlaywrightProviderError as exc_pw:
+        if exc_pw.code != "provider_indisponivel":
+            raise
+        try:
+            return _construir_provider_edge(config)
+        except Exception as exc_edge:
+            raise exc_pw from exc_edge
+    try:
+        provedor_pw.garantir_contexto()
+    except PlaywrightProviderError as exc_probe:
+        try:
+            provedor_pw.close()
+        except Exception:
+            pass
+        print("  browser: Playwright indisponível na probe de abertura; "
+              "fallback p/ Edge pareado")
+        try:
+            return _construir_provider_edge(config)
+        except Exception as exc_edge:
+            raise exc_probe from exc_edge
+    return provedor_pw
+
+
+def cmd_tick(a, *, provider=None, fetcher=None, clock=None, shelf_root=None,
+             config_path=None, provider_factory=None) -> dict:
+    """F10/F1/F12: tick horário da prateleira (§7.12.2) — manutenção local
+    sempre, coleta (refresh+descoberta) só com provider live.
+
+    Caminho normal (sem injeção de teste): monta o provider live via
+    ``_construir_provider_live`` (Playwright de perfil dedicado quando perfil
+    existe + pacote importável; senão o Edge pareado F1). Falha nas duas
+    construções degrada — tick só local com ``skipped_browser_unavailable``,
+    exit 0, nunca traceback cru nem trava. Provider live montado (pela
+    cadeia normal ou por ``provider_factory``) recebe o ``HttpFetcher``
+    concreto quando nenhum fetcher foi injetado (precedente postiz/metrics:
+    ``provider_factory``/``fetcher`` são costura de teste, não flag). A raiz
+    vem de ``roots.prateleira`` em ``settings/paths.yaml`` (relativo = raiz
+    do repo); nenhuma flag muda diretório. ``--dry-run`` = zero escrita
+    (nem cadeado).
     """
     from core.paths import prateleira_root
     from core.settings import SETTINGS_ROOT
@@ -732,13 +807,41 @@ def cmd_tick(a, *, provider=None, fetcher=None, clock=None, shelf_root=None, con
     caminho_cfg = Path(config_path) if config_path is not None else SETTINGS_ROOT / "scraper.yaml"
     try:
         config = load_scraper_config(caminho_cfg)
-    except ScraperConfigError as exc:
+    except (ScraperConfigError, OSError) as exc:
         raise SystemExit(f"scraper tick: {exc}") from exc
     dry_run = bool(getattr(a, "dry_run", False))
-    resultado = run_tick(raiz, config, provider=provider, fetcher=fetcher,
-                         clock=clock, dry_run=dry_run)
+    provedor = provider
+    proprio = False
+    falha_browser = ""
+    if provedor is None:
+        fabrica = provider_factory or _construir_provider_live
+        try:
+            provedor = fabrica(config)
+        except Exception as exc:
+            provedor = None
+            falha_browser = str(getattr(exc, "code", "") or type(exc).__name__)
+        proprio = provedor is not None
+        if proprio and fetcher is None:
+            # F12: tick live busca brief/capa pelo HttpFetcher concreto;
+            # provider injetado direto (provider=) mantém o fetcher do chamador.
+            from scraper.sources.http import HttpFetcher
+
+            fetcher = HttpFetcher()
+    try:
+        resultado = run_tick(raiz, config, provider=provedor, fetcher=fetcher,
+                             clock=clock, dry_run=dry_run)
+    finally:
+        if proprio:
+            fechar = getattr(provedor, "close", None)
+            if callable(fechar):
+                try:
+                    fechar()
+                except Exception:
+                    pass
     prefixo = "[dry-run] " if dry_run else ""
     print(f"=== scraper tick: {resultado.status} run={resultado.run_id} ===")
+    if falha_browser:
+        print(f"  {prefixo}browser_indisponivel: {falha_browser} (só manutenção local)")
     print(f"  {prefixo}prateleira: {raiz}")
     if resultado.run_log_path is not None:
         print(f"  {prefixo}log: {resultado.run_log_path}")
@@ -767,6 +870,96 @@ def cmd_tick(a, *, provider=None, fetcher=None, clock=None, shelf_root=None, con
     return {"prateleira": str(raiz), **resultado.to_dict()}
 
 
+def _provider_login_padrao(profile_dir, *, headless, channel) -> object:
+    """F12: contexto headed do perfil dedicado (login manual, nunca auto-login)."""
+    from scraper.sources.browser_playwright import (
+        PlaywrightBrowserProvider,
+        resolver_profile_dir,
+    )
+
+    # Mesma resolução da factory do tick: relativo → raiz do repo; caminhos
+    # perigosos recusados nomeados antes de abrir (cmd_login traduz p/ SystemExit).
+    return PlaywrightBrowserProvider(
+        resolver_profile_dir(profile_dir), headless=headless, channel=channel)
+
+
+def cmd_login(a, *, provider=None, input_fn=None, config_path=None,
+              provider_factory=None) -> dict:
+    """F12: login manual no perfil dedicado standalone (D13).
+
+    Abre o contexto **headed** (``headless=False`` sempre, independente do
+    ``browser.headless`` do tick) no ``browser.profile_dir`` configurado,
+    navega p/ ``https://contentrewards.com/login`` e espera o Enter no stdin
+    (``input_fn`` injetável em teste) — o usuário loga na janela; este código
+    nunca digita usuário/senha nem lê cookie. Fecha o contexto (só se o
+    provider foi construído aqui) e imprime o próximo passo (``scraper tick``).
+    Pacote ``playwright`` ausente/perfil travado na abertura = erro nomeado
+    (``provider_indisponivel``), sem prompt e sem traceback.
+    ``provider_factory(profile_dir, *, headless, channel)`` e ``provider``
+    direto são costura de teste (precedente metrics/postiz), não flag.
+    """
+    from core.settings import SETTINGS_ROOT
+    from scraper.config import (
+        DEFAULT_BROWSER_PROFILE_DIR,
+        ScraperConfigError,
+        load_scraper_config,
+    )
+    from scraper.sources.browser_playwright import (
+        LOGIN_URL,
+        PlaywrightProviderError,
+    )
+
+    caminho_cfg = Path(config_path) if config_path is not None else SETTINGS_ROOT / "scraper.yaml"
+    try:
+        config = load_scraper_config(caminho_cfg)
+    except (ScraperConfigError, OSError) as exc:
+        raise SystemExit(f"scraper login: {exc}") from exc
+    profile_dir = str(config.browser_profile_dir or "").strip() or DEFAULT_BROWSER_PROFILE_DIR
+    channel = str(config.browser_channel or "msedge")
+
+    provedor = provider
+    proprio = False
+    if provedor is None:
+        fabrica = provider_factory or _provider_login_padrao
+        try:
+            provedor = fabrica(profile_dir, headless=False, channel=channel)
+        except PlaywrightProviderError as exc:
+            raise SystemExit(f"scraper login: {exc}") from exc
+        proprio = True
+    perguntar = input_fn or input
+    try:
+        try:
+            provedor.navigate(LOGIN_URL)
+        except PlaywrightProviderError as exc:
+            raise SystemExit(f"scraper login: {exc}") from exc
+        print(f"=== scraper login: perfil dedicado {profile_dir} ===")
+        print("  Faça login na janela do Edge que abriu (nenhuma credencial é")
+        print("  digitada por este comando; a sessão fica só neste perfil).")
+        try:
+            perguntar("Enter quando terminar o login: ")
+        except EOFError as exc:
+            raise SystemExit(
+                "scraper login: entrada encerrada (EOF) antes do Enter — "
+                "perfil pode estar incompleto; rode o login de novo") from exc
+    finally:
+        if proprio:
+            fechar = getattr(provedor, "close", None)
+            if callable(fechar):
+                try:
+                    fechar()
+                except Exception:
+                    pass
+    print(f"  login salvo no perfil dedicado: {profile_dir}")
+    print("  próximo passo: clippia scraper tick")
+    return {
+        "perfil": profile_dir,
+        "url": LOGIN_URL,
+        "headless": False,
+        "canal": channel,
+        "proximo_passo": "clippia scraper tick",
+    }
+
+
 def _segmento_destino(destino: dict, campo: str) -> str:
     """Segmento de caminho do destino: texto sem separador/``..``, senão erro nomeado."""
     valor = destino.get(campo)
@@ -781,6 +974,119 @@ def _segmento_destino(destino: dict, campo: str) -> str:
             f"scraper promote: decisao.destino.{campo} inválido: {valor!r}; nada foi escrito"
         )
     return limpo
+
+
+_MAPA_DECIDE = {"aprovar": "aprovada", "rejeitar": "rejeitada"}
+
+
+def _destino_de_texto(texto: str) -> dict:
+    """``tipo/influenciador/campanha`` -> mapa validado por ``_segmento_destino``."""
+    partes = str(texto).split("/")
+    if len(partes) != 3:
+        raise SystemExit(
+            f"scraper decide: destino_invalido: {texto!r} "
+            "(esperado tipo/influenciador/campanha); nada foi escrito"
+        )
+    mapa = dict(zip(("tipo", "influenciador", "campanha"), partes))
+    try:
+        return {campo: _segmento_destino(mapa, campo)
+                for campo in ("tipo", "influenciador", "campanha")}
+    except SystemExit as exc:
+        raise SystemExit(
+            str(exc).replace("scraper promote:", "scraper decide: destino_invalido:")) from exc
+
+
+def cmd_decide(a, *, shelf_root=None, clock=None, config=None) -> dict:
+    """F2: ``decide <external_id> aprovar|rejeitar [--destino t/i/c]`` (D2/RF9).
+
+    Escreve ``decisao.yaml`` da pasta na prateleira via
+    ``shelf.aplicar_decisao`` (cria se ausente; idempotente = mesma
+    decisão não toca o arquivo nem ``decided_at``). Pasta inexistente,
+    id inválido, destino inválido ou ``decisao.yaml`` ilegível = erro
+    nomeado, zero escrita. Cadeado fresco do tick
+    (``runs/.tick.lock``, mesma regra de idade do tick) = erro nomeado
+    ``tick_em_execucao``, zero escrita; velho = takeover (prossegue).
+    ``OSError`` cru da escrita (e da carga da config do cadeado) vira
+    ``falha_io`` nomeado (padrão do ``promote``), nunca traceback.
+    ``--dry-run`` = zero escrita.
+    Nenhuma flag muda diretório: a raiz vem de ``roots.prateleira``.
+    ``config`` injetável é costura de teste, não flag.
+    """
+    from datetime import datetime
+
+    from core.paths import prateleira_root
+    from scraper.shelf import ShelfError, aplicar_decisao, pasta_da_campanha
+
+    raiz = Path(shelf_root) if shelf_root is not None else prateleira_root()
+    external_id = str(getattr(a, "external_id", "") or "")
+    verbo = str(getattr(a, "decisao", "") or "").strip().lower()
+    if verbo not in _MAPA_DECIDE:
+        raise SystemExit(
+            f"scraper decide: decisao_invalida: {verbo!r} (use aprovar|rejeitar); "
+            "nada foi escrito"
+        )
+    destino_texto = getattr(a, "destino", None)
+    destino = _destino_de_texto(destino_texto) if destino_texto is not None else None
+    try:
+        pasta = pasta_da_campanha(raiz, external_id)
+    except ShelfError as exc:
+        raise SystemExit(f"scraper decide: {exc.code}: {exc}") from exc
+    if not pasta.is_dir():
+        raise SystemExit(
+            f"scraper decide: pasta_inexistente: {pasta} "
+            f"(external_id={external_id!r}); nada foi escrito"
+        )
+    relogio = clock or (lambda: datetime.now().astimezone())
+    momento = relogio()
+    decided_at = momento.isoformat(timespec="seconds") if hasattr(momento, "isoformat") else str(momento)
+    dry_run = bool(getattr(a, "dry_run", False))
+    if isinstance(momento, datetime):
+        # Respeita o cadeado do tick (mesmo ``runs/.tick.lock`` e mesma
+        # janela de takeover por idade, via helpers de ``scraper.tick``):
+        # fresco = erro nomeado sem esperar/bloquear; velho/ausente =
+        # prossegue. O decide NÃO adquire o cadeado (aquisição completa
+        # segue acoplada ao run_id do tick — risco residual, ver progresso).
+        from core.settings import SETTINGS_ROOT
+        from scraper.config import ScraperConfigError, load_scraper_config
+        from scraper.tick import lock_fresco
+
+        cfg = config
+        if cfg is None:
+            try:
+                cfg = load_scraper_config(SETTINGS_ROOT / "scraper.yaml")
+            except ScraperConfigError as exc:
+                raise SystemExit(f"scraper decide: {exc}") from exc
+            except OSError as exc:
+                raise SystemExit(f"scraper decide: falha_io: {exc}") from exc
+        if lock_fresco(raiz, cfg, relogio):
+            raise SystemExit(
+                "scraper decide: tick_em_execucao: cadeado runs/.tick.lock "
+                f"fresco na prateleira {raiz}; nada foi escrito")
+    try:
+        resultado = aplicar_decisao(
+            pasta, _MAPA_DECIDE[verbo], destino=destino,
+            decided_at=decided_at, dry_run=dry_run)
+    except ShelfError as exc:
+        raise SystemExit(f"scraper decide: {exc.code}: {exc}") from exc
+    except OSError as exc:
+        raise SystemExit(f"scraper decide: falha_io: {exc}") from exc
+    prefixo = "[dry-run] " if dry_run else ""
+    print(f"=== scraper decide: {resultado.decisao.get('status')} {external_id} ===")
+    print(f"  {prefixo}prateleira: {raiz}")
+    print(f"  {prefixo}decisao: {resultado.path} changed={resultado.changed} "
+          f"created={resultado.created}")
+    print(f"  {prefixo}status={resultado.decisao.get('status')} "
+          f"decided_at={resultado.decisao.get('decided_at')} "
+          f"destino={resultado.decisao.get('destino')}")
+    return {
+        "prateleira": str(raiz),
+        "external_id": external_id,
+        "dry_run": dry_run,
+        "changed": resultado.changed,
+        "created": resultado.created,
+        "path": str(resultado.path),
+        "decisao": resultado.decisao,
+    }
 
 
 def cmd_promote(a, *, shelf_root=None, saida_root=None, clock=None) -> dict:
@@ -1029,7 +1335,28 @@ def register(sub) -> None:
     pprom.set_defaults(fn=cmd_promote)
     ptick = subs.add_parser(
         "tick",
-        help="tick horário da prateleira: manutenção local + refresh/descoberta (F10; sem provider live = só local)",
+        help="tick horário da prateleira: manutenção local + refresh/descoberta (F10; live = Playwright dedicado/Edge pareado, sem provider = só local)",
     )
     ptick.add_argument("--dry-run", action="store_true", help="zero escrita (nem cadeado/índice/pastas); só o plano pelos contadores")
     ptick.set_defaults(fn=cmd_tick)
+    plogin = subs.add_parser(
+        "login",
+        help="login manual no perfil dedicado (F12): abre headed em contentrewards.com/login, espera Enter, nunca digita credencial",
+    )
+    plogin.set_defaults(fn=cmd_login)
+    pdec = subs.add_parser(
+        "decide",
+        help="aprova/rejeita a campanha na prateleira (decisao.yaml idempotente; F2/D2)",
+    )
+    pdec.add_argument("external_id", help="id CR da pasta na prateleira (nome da pasta)")
+    pdec.add_argument("decisao", choices=("aprovar", "rejeitar"),
+                      help="decisão a registrar")
+    pdec.add_argument(
+        "--destino",
+        metavar="TIPO/INFLUENCIADOR/CAMPANHA",
+        default=None,
+        help="destino tipo/influenciador/campanha (segmentos sem separador/..)",
+    )
+    pdec.add_argument("--dry-run", action="store_true",
+                      help="mostra o que mudaria; zero escrita")
+    pdec.set_defaults(fn=cmd_decide)

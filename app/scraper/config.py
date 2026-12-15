@@ -27,6 +27,16 @@ DEFAULT_STALE_AFTER_HOURS = 3.0
 # passo 1, "teto configurado"). Tick horário → 2h cobre um run morto sem
 # esperar a janela de stale do índice.
 DEFAULT_LOCK_MAX_AGE_HOURS = 2.0
+# F1: adaptador live do Edge pareado (CDP). Sem seção ``browser:`` no YAML =
+# estes defaults; ``user_data_dir`` vazio = só attach (nunca launch chutado).
+DEFAULT_BROWSER_PORT = 9222
+DEFAULT_BROWSER_LAUNCH = True
+DEFAULT_BROWSER_STARTUP_TIMEOUT_MS = 15_000
+# F12: adaptador standalone Playwright de perfil dedicado. Ausente = estes
+# defaults; o perfil não existe até o primeiro ``scraper login`` (headed).
+DEFAULT_BROWSER_PROFILE_DIR = "data/browser-profile"
+DEFAULT_BROWSER_CHANNEL = "msedge"
+DEFAULT_BROWSER_HEADLESS = True
 
 
 class ScraperConfigError(ValueError):
@@ -51,6 +61,14 @@ class ScraperConfig:
     status_in: tuple[str, ...] = DEFAULT_STATUS_IN
     stale_after_hours: float = DEFAULT_STALE_AFTER_HOURS
     lock_max_age_hours: float = DEFAULT_LOCK_MAX_AGE_HOURS
+    browser_port: int = DEFAULT_BROWSER_PORT
+    browser_user_data_dir: str = ""
+    browser_edge_exe: str = ""
+    browser_launch: bool = DEFAULT_BROWSER_LAUNCH
+    browser_startup_timeout_ms: int = DEFAULT_BROWSER_STARTUP_TIMEOUT_MS
+    browser_profile_dir: str = DEFAULT_BROWSER_PROFILE_DIR
+    browser_channel: str = DEFAULT_BROWSER_CHANNEL
+    browser_headless: bool = DEFAULT_BROWSER_HEADLESS
 
 
 def _mapa(valor: Any, campo: str) -> dict:
@@ -94,6 +112,44 @@ def _searches(valor: Any) -> tuple[str, ...]:
     return tuple(termos)
 
 
+def _texto_opcional(mapa: dict, chave: str, campo: str) -> str:
+    if chave not in mapa:
+        return ""
+    valor = mapa[chave]
+    if valor is None:
+        return ""
+    if not isinstance(valor, str):
+        raise ScraperConfigError(campo, f"esperado texto, veio {type(valor).__name__}: {valor!r}")
+    return valor.strip()
+
+
+def _texto_browser_playwright(mapa: dict, chave: str, campo: str,
+                              padrao: str, *, obrigatorio: bool) -> str:
+    """Texto do bloco F12: ausente/None = default; tipo errado = erro nomeado.
+
+    ``profile_dir`` aceita vazio explícito (= sem perfil configurado; quem
+    consome decide a recusa nomeada); ``channel`` exige texto não vazio.
+    """
+    if chave not in mapa or mapa[chave] is None:
+        return padrao
+    valor = mapa[chave]
+    if not isinstance(valor, str):
+        raise ScraperConfigError(campo, f"esperado texto, veio {type(valor).__name__}: {valor!r}")
+    limpo = valor.strip()
+    if obrigatorio and not limpo:
+        raise ScraperConfigError(campo, "deve ser texto não vazio")
+    return limpo
+
+
+def _booleano(mapa: dict, chave: str, campo: str, atual: bool) -> bool:
+    if chave not in mapa:
+        return atual
+    valor = mapa[chave]
+    if not isinstance(valor, bool):
+        raise ScraperConfigError(campo, f"esperado booleano, veio {type(valor).__name__}: {valor!r}")
+    return valor
+
+
 def _status_in(valor: Any) -> tuple[str, ...]:
     if valor is None:
         return DEFAULT_STATUS_IN
@@ -134,6 +190,7 @@ def load_scraper_config(path: Path | str | None = None) -> ScraperConfig:
     discover = _mapa(dados.get("discover"), "discover")
     filters = _mapa(dados.get("filters"), "filters")
     tick = _mapa(dados.get("tick"), "tick")
+    browser = _mapa(dados.get("browser"), "browser")
 
     def inteiro(mapa: dict, chave: str, campo: str, atual: int, *,
                 minimo: int = 0, maximo: int | None = None) -> int:
@@ -159,4 +216,19 @@ def load_scraper_config(path: Path | str | None = None) -> ScraperConfig:
         if "stale_after_hours" in tick else padrao.stale_after_hours,
         lock_max_age_hours=_horas(tick["lock_max_age_hours"], "tick.lock_max_age_hours")
         if "lock_max_age_hours" in tick else padrao.lock_max_age_hours,
+        browser_port=inteiro(
+            browser, "port", "browser.port", padrao.browser_port, minimo=1, maximo=65_535),
+        browser_user_data_dir=_texto_opcional(browser, "user_data_dir", "browser.user_data_dir"),
+        browser_edge_exe=_texto_opcional(browser, "edge_exe", "browser.edge_exe"),
+        browser_launch=_booleano(browser, "launch", "browser.launch", padrao.browser_launch),
+        browser_startup_timeout_ms=inteiro(
+            browser, "startup_timeout_ms", "browser.startup_timeout_ms",
+            padrao.browser_startup_timeout_ms, minimo=1, maximo=120_000),
+        browser_profile_dir=_texto_browser_playwright(
+            browser, "profile_dir", "browser.profile_dir",
+            padrao.browser_profile_dir, obrigatorio=False),
+        browser_channel=_texto_browser_playwright(
+            browser, "channel", "browser.channel",
+            padrao.browser_channel, obrigatorio=True),
+        browser_headless=_booleano(browser, "headless", "browser.headless", padrao.browser_headless),
     )

@@ -2,7 +2,9 @@
 
 Decisão D1 do PRD `docs/prds/scraper-campanhas/prd.md`: este pacote fica em
 `app/scraper/`, fora de `factories/`, e depende de portas injetadas. Não importa
-`factories/*`, `core.paths`, browser, Playwright ou CLI. O `CampaignLocator` é o
+`factories/*`, `core.paths` ou CLI; o pacote `playwright` só é importado
+(lazy) dentro do launcher do adaptador standalone (F12, abaixo) — importar o
+módulo nunca exige o pacote instalado. O `CampaignLocator` é o
 dono externo da resolução da campanha; o vault só escreve sob
 `<campanha>/.clippia/scraper/`.
 
@@ -175,10 +177,112 @@ Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
   `clippia scraper project --campaign <alias> --snapshot <campanha promovida>/.clippia/scraper/snapshots/<último snapshot>.json`
   (o snapshot que a própria promoção copiou verbatim); sem esse passo a
   campanha promovida fica sem fontes/REGRAS/campanha.json.
-- Não há adaptador browse/Edge concreto ainda (fases próprias F6+; o
-  adaptador browse é do harness principal, atrás da mesma porta). A forma
-  por URL do comando `scraper` (RF12) depende desse adaptador live e ficou
-  fora da F3.
+- `browser_edge.py` + `sources/browser_playwright.py` + `sources/http.py`
+  (F12, D13): os dois adaptadores concretos atrás da porta `BrowserProvider`
+  e o fetcher HTTP concreto, detalhados na seção "Adaptador live de browser
+  (F12)" abaixo. A forma por URL do comando `scraper` (RF12) depende desse
+  adaptador live e ficou fora da F3.
+
+## Adaptador live de browser (F12)
+
+Dois adaptadores implementam a porta inteira (`navigate`/`inner_text`/
+`links`/`wait_for`/`html`/`fetch_json`/`wait_for_text` + `close`):
+
+- `sources/browser_playwright.py` — `PlaywrightBrowserProvider(profile_dir,
+  *, headless=True, channel="msedge", launcher=None)`: standalone de perfil
+  dedicado via `launch_persistent_context(user_data_dir=profile_dir,
+  channel=channel, headless=headless)`, página única reutilizada, abertura
+  lazy e `close()` idempotente (+ context manager). `navigate` = `goto`
+  com `wait_until="commit"`; `wait_for_text` faz poll no `innerText` até o
+  timeout (`TimeoutError`); `html()` = `page.content()` para `body`;
+  `links()` = evaluate de `a[href]` com href absoluto. `fetch_json` roda
+  `fetch` com `credentials: "include"` (GET, ou POST JSON quando `payload`
+  não é `None`) e antes garante a origem: página fora de
+  `contentrewards.com` navega uma vez p/ a home do site. Não-2xx vira
+  `browser_http_<status>` e JSON inválido vira `browser_json_invalido` —
+  sempre sem o corpo na mensagem. O import do `playwright` é lazy (só no
+  launcher default): pacote ausente = `PlaywrightProviderError`
+  `provider_indisponivel:<detalhe sem segredo>` na primeira uso, nunca no
+  import do módulo; falha de abertura (perfil travado por instância
+  anterior, canal ausente) usa o mesmo código, sem retry.
+- `browser_edge.py` — Edge pareado do usuário via CDP (adaptador F1
+  pré-existente, preservado): attach em alvo novo ou launch com
+  `--user-data-dir` do perfil pareado; nunca usa o perfil principal.
+- `sources/http.py` — `HttpFetcher(opener=...)` da porta `Fetcher` via
+  urllib: GET com UA browser-like e headers do chamador, devolvendo
+  `FetchResponse` (`status`/`body`/`headers` + `text(encoding)` da porta).
+  Host privado/loopback literal (`localhost`, `*.localhost`, IPs
+  loopback/privados/link-local — incl. `169.254.0.0/16` metadata,
+  `fe80::/10`, `fc00::/7`) é recusado nomeado (`http_host_privado`) antes
+  da rede, com formas numéricas alternativas normalizadas via
+  `socket.inet_aton` (`2130706433`, `127.1`, hex). Cada redirect do opener
+  default é revalidado pelo `_RedirectGuardHandler` — salto p/ privado =
+  recusa nomeada sem seguir. A lista é espelho documentado da seleção F4
+  (`_host_privado` em `contentrewards.py`, privado — sem import de privado
+  entre módulos). Briefs/capa do tick live usam este fetcher.
+
+Config (`settings/scraper.yaml`, bloco `browser:` — campos F12 convivem com
+os do Edge pareado; ausente = defaults em `config.py`): `profile_dir:
+"data/browser-profile"` (relativo resolve contra a **raiz do repo** via
+`resolver_profile_dir` — nunca o CWD; `"."`/raiz do repo/CWD/perfil
+principal do Edge são recusados nomeados antes de lançar; gitignored —
+contém a sessão/cookies, nunca versionar), `channel: "msedge"`,
+`headless: true`.
+Tipo/faixa inválidos (channel vazio/não-texto, headless não-booleano,
+profile_dir não-texto) são `ScraperConfigError` nomeando `browser.<campo>`.
+
+### Instalação
+
+```powershell
+py -3.12 -m pip install playwright
+```
+
+Sem `playwright install`: o canal `msedge` usa o Edge já instalado nesta
+máquina (o install de browser do Playwright só seria necessário p/ o
+Chromium bundled, fora desta fatia). Sem o pacote, o tick degrada p/ o Edge
+pareado ou só local (abaixo) e o `login` recusa nomeado.
+
+### Primeiro login
+
+```powershell
+clippia scraper login
+```
+
+Abre o contexto **headed** (`headless=False`, qualquer que seja o
+`browser.headless` do tick) no perfil dedicado em
+`https://contentrewards.com/login` e espera o Enter no terminal: você loga
+na janela, o comando nunca digita credencial nem lê cookie; ao fechar, a
+sessão fica só no perfil dedicado. É o único passo manual — depois disso o
+tick roda desassistido headless. Sessão expirada depois disso aparece como
+falha nomeada no run (ver abaixo); logar de novo é rodar este comando outra
+vez.
+
+### Tick live e tarefa horária
+
+```powershell
+clippia scraper tick            # ou --dry-run (zero escrita)
+```
+
+O tick monta o provider nesta ordem: (1) Playwright dedicado, quando
+`profile_dir` existe em disco **e** o pacote é importável — a factory sonda
+a abertura com `garantir_contexto()` (probe que mantém o contexto aberto
+p/ reuso; falha na probe descarta, declara o fallback no relatório e cai
+p/ o próximo); (2) Edge pareado (F1); (3) nenhum dos dois → só a
+manutenção local roda, com `skipped_browser_unavailable` no relatório e
+exit 0. Sessão expirada **no meio** do run segue sem failover (handoff). Live, o tick recebe o
+`HttpFetcher` concreto p/ briefs/capa. Nada de retry cego em nenhum dos
+adaptadores: sessão expirada/bot-check e perfil travado viram erro nomeado
+por run — rodar o `login` de novo é a recuperação, não um loop.
+
+A tarefa horária do Windows **não** é registrada pelo código (efeito fora do
+repo = passo manual, §7.12.2); registro manual de exemplo, uma vez só:
+
+```powershell
+schtasks /Create /TN ClippiaScraperTick /SC HOURLY /TR "clippia scraper tick" /F
+```
+
+(Equivalente no Agendador de Tarefas: gatilho repetindo a cada 1 hora, ação
+`clippia` com argumentos `scraper tick`, começando na raiz do repo.)
 
 ## Porta `BrowserProvider` (F2)
 

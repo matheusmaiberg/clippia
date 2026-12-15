@@ -18,3 +18,13 @@ filters:                            # RF20 sobre os campos canônicos do card/de
 tick:
   stale_after_hours: 3
   lock_max_age_hours: 2             # cadeado mais velho que isto pode ser assumido
+
+browser:                            # F1: adaptador live do Edge pareado (CDP)
+  port: 9222                        # --remote-debugging-port do Edge pareado
+  user_data_dir: ""                 # dir do perfil pareado; vazio = só attach (sem launch)
+  edge_exe: ""                      # vazio = procura msedge.exe nos caminhos padrão
+  launch: true                      # sobe o Edge pareado se o CDP não responder (requer user_data_dir)
+  startup_timeout_ms: 15000
+  profile_dir: "data/browser-profile"  # F12: perfil dedicado Playwright (sessão do CR; login via `scraper login`)
+  channel: "msedge"                    # canal Chromium do Playwright (usa o Edge instalado, sem `playwright install`)
+  headless: true                       # tick desassistido roda sem janela; login sempre abre headed
