@@ -141,7 +141,8 @@ Se o guarda passar a impor a árvore, a exceção D1 deve ser explícita.
   teto de refresh separados, refresh da mais stale primeiro), dedupe contra
   pastas vivas + `descartadas.jsonl` (tombstone RF23: ressuscita só com
   orçamento total maior, nasce `resurrected_from`) + `promovidas.jsonl`
-  (`skip_promovida`), filtro RF20 com motivo contado no log do run e
+  (`skip_promovida`), filtro RF20 (incl. orçamento total $5k–$100k inclusivo,
+  só descoberta/criação) com motivo contado no log do run e
   `--dry-run` com zero escrita (coleta simulada em memória; card reprovado
   pelo detalhe não deixa pasta). Sem provider live, só a parte local roda
   (`skipped_browser_unavailable`). Uso: `clippia scraper tick [--dry-run]`.

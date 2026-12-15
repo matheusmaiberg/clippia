@@ -13,12 +13,15 @@ from typing import Any
 
 SCHEMA = "clippia/scraper-config/1"
 
-# Defaults do §7.12.1 (Q9): piso de CPM 100¢, restante ≥ $500, progresso ≤ 90%.
+# Defaults do §7.12.1 (Q9): piso de CPM 100¢, restante ≥ $500, progresso ≤ 90%;
+# orçamento total entre $5k e $100k (inclusivo) só na descoberta/criação.
 DEFAULT_SEARCHES: tuple[str, ...] = ("podcast",)
 DEFAULT_MAX_NEW_FOLDERS_PER_RUN = 10
 DEFAULT_MAX_DETAIL_FETCHES_PER_RUN = 20
 DEFAULT_MAX_REFRESH_FETCHES_PER_RUN = 30
 DEFAULT_CPM_MAX_MIN_CENTS = 100
+DEFAULT_BUDGET_TOTAL_MIN_CENTS = 500_000
+DEFAULT_BUDGET_TOTAL_MAX_CENTS = 10_000_000
 DEFAULT_BUDGET_REMAINING_MIN_CENTS = 50_000
 DEFAULT_BUDGET_PROGRESS_MAX_BPS = 9_000
 DEFAULT_STATUS_IN: tuple[str, ...] = ("active",)
@@ -56,6 +59,8 @@ class ScraperConfig:
     max_detail_fetches_per_run: int = DEFAULT_MAX_DETAIL_FETCHES_PER_RUN
     max_refresh_fetches_per_run: int = DEFAULT_MAX_REFRESH_FETCHES_PER_RUN
     cpm_max_min_cents: int = DEFAULT_CPM_MAX_MIN_CENTS
+    budget_total_min_cents: int = DEFAULT_BUDGET_TOTAL_MIN_CENTS
+    budget_total_max_cents: int = DEFAULT_BUDGET_TOTAL_MAX_CENTS
     budget_remaining_min_cents: int = DEFAULT_BUDGET_REMAINING_MIN_CENTS
     budget_progress_max_bps: int = DEFAULT_BUDGET_PROGRESS_MAX_BPS
     status_in: tuple[str, ...] = DEFAULT_STATUS_IN
@@ -196,6 +201,18 @@ def load_scraper_config(path: Path | str | None = None) -> ScraperConfig:
                 minimo: int = 0, maximo: int | None = None) -> int:
         return _inteiro(mapa[chave], campo, minimo=minimo, maximo=maximo) if chave in mapa else atual
 
+    budget_total_min_cents = inteiro(
+        filters, "budget_total_min_cents", "filters.budget_total_min_cents",
+        padrao.budget_total_min_cents)
+    budget_total_max_cents = inteiro(
+        filters, "budget_total_max_cents", "filters.budget_total_max_cents",
+        padrao.budget_total_max_cents)
+    if budget_total_min_cents > budget_total_max_cents:
+        raise ScraperConfigError(
+            "filters.budget_total_min_cents",
+            f"maior que filters.budget_total_max_cents "
+            f"({budget_total_max_cents}): {budget_total_min_cents}")
+
     return ScraperConfig(
         searches=_searches(discover.get("searches")),
         max_new_folders_per_run=inteiro(
@@ -206,6 +223,8 @@ def load_scraper_config(path: Path | str | None = None) -> ScraperConfig:
             discover, "max_refresh_fetches_per_run", "discover.max_refresh_fetches_per_run", padrao.max_refresh_fetches_per_run),
         cpm_max_min_cents=inteiro(
             filters, "cpm_max_min_cents", "filters.cpm_max_min_cents", padrao.cpm_max_min_cents),
+        budget_total_min_cents=budget_total_min_cents,
+        budget_total_max_cents=budget_total_max_cents,
         budget_remaining_min_cents=inteiro(
             filters, "budget_remaining_min_cents", "filters.budget_remaining_min_cents", padrao.budget_remaining_min_cents),
         budget_progress_max_bps=inteiro(

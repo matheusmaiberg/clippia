@@ -58,7 +58,7 @@ CONTADORES_INICIAIS = (
     "teto_detalhe_excedido", "teto_novas_pastas_excedido",
     "group_match_divergente",
     "cpm_abaixo_piso", "orcamento_restante_baixo", "progresso_alto",
-    "status_inativo", "budget_missing",
+    "status_inativo", "budget_missing", "orcamento_total_fora_da_faixa",
     "purged", "purge_refused", "purge_falhou",
     "skipped_locked", "skipped_browser_unavailable",
 )
@@ -150,10 +150,15 @@ def _faltam_campos(campos: _Campos) -> bool:
 
 def _motivo_filtro(campos: _Campos, config: ScraperConfig) -> str | None:
     """RF20 na ordem nomeada; None = passou. Total ausente/zero é
-    ``budget_missing`` e falha antes de qualquer leitura de progresso."""
+    ``budget_missing`` e falha antes de qualquer leitura de progresso; em
+    seguida a faixa inclusiva de orçamento total (só descoberta/criação —
+    o refresh de pasta viva nem chama este filtro)."""
     if (campos.budget_total_cents is None or campos.budget_total_cents == 0
             or campos.budget_spent_cents is None or campos.budget_remaining_cents is None):
         return "budget_missing"
+    if (campos.budget_total_cents < config.budget_total_min_cents
+            or campos.budget_total_cents > config.budget_total_max_cents):
+        return "orcamento_total_fora_da_faixa"
     if campos.status not in config.status_in:
         return "status_inativo"
     if campos.cpm_max_rate_cents is None or campos.cpm_max_rate_cents < config.cpm_max_min_cents:
