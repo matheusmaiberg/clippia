@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import uuid
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -15,6 +16,35 @@ def write_text(path: Path, text: str) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8", newline="\n")
     os.replace(tmp, path)
+
+
+def write_bytes(path: Path, data: bytes, *, replace: bool = True, unique: bool = False, fsync: bool = False) -> None:
+    """Bytes ao lado + publicação atômica (semântica do vault do scraper).
+
+    ``unique``: tmp ``<nome>.<pid>.<uuid>.tmp`` aberto ``xb`` (default: tmp
+    fixo ``<nome>.tmp`` truncado). ``fsync`` opt-in: flush + fsync antes de
+    publicar. ``replace=False``: rename não-sobrescrevente (Windows) ou
+    hard-link + unlink (POSIX) — destino existente levanta ``FileExistsError``.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp") if unique else path.with_name(path.name + ".tmp")
+    try:
+        with tmp.open("xb" if unique else "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            if fsync:
+                os.fsync(handle.fileno())
+        if replace:
+            os.replace(tmp, path)
+        elif os.name == "nt":
+            os.rename(tmp, path)
+        else:
+            os.link(tmp, path)
+            tmp.unlink()
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 def write_json(path: Path, obj: Any, indent: int | None = None) -> None:

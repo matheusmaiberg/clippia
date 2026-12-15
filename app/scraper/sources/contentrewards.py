@@ -21,6 +21,9 @@ from pathlib import Path
 from typing import Callable, Mapping
 from urllib.parse import parse_qs, urlparse
 
+from core.ids import UUID_RE as _UUID_RE  # noqa: F401  (alias histórico do módulo)
+from core.ids import external_id_from_url, extract_uuid  # noqa: F401
+
 from ..models import Campaign, Episode
 from ..parse.campaign import SubmissionsSummary, detect_locale, parse_campaign
 from ..parse.embedded import diagnostico_extracao, extract_queries_with_warnings
@@ -37,9 +40,6 @@ from .postiz import suggest_channels
 from .webtext import WebtextUnavailable, fetch_webtext
 
 DEFAULT_BASE_URL = "https://contentrewards.com"
-_UUID_RE = re.compile(
-    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-)
 
 
 class CollectionError(RuntimeError):
@@ -86,11 +86,6 @@ class CollectResult:
 
 # DiscoverCard vive em sources/discover.py (F10: casado link × payload);
 # re-exportado aqui p/ manter o caminho de import da F2.
-
-
-def external_id_from_url(url: str) -> str | None:
-    match = _UUID_RE.search(urlparse(url).path)
-    return match.group(0) if match else None
 
 
 def canonical_campaign_url(external_id: str, base_url: str = DEFAULT_BASE_URL) -> str:
@@ -176,7 +171,7 @@ def _detalhe_api_valido(dados: Mapping, external_id: str) -> bool:
 def _resolve_target(target: str, base_url: str) -> tuple[str, str, bool]:
     """(external_id, url canônica, grouped) a partir de URL ou UUID puro."""
     text = (target or "").strip()
-    if _UUID_RE.fullmatch(text):
+    if extract_uuid(text, full=True):
         return text, canonical_campaign_url(text, base_url), False
     external_id = external_id_from_url(text)
     if not external_id:

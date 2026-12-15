@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,6 +44,7 @@ from .shelf import (
 )
 from .sources.contentrewards import ContentRewardsCollector, CollectResult, canonical_campaign_url
 from .sources.discover import DiscoverCard, coletar_discover
+from core.ids import new_run_id
 from core.timeparse import lock_fresh
 
 from .vault import SnapshotVault, _atomic_write
@@ -728,7 +728,7 @@ def run_tick(
     """
     moment_clock = clock or (lambda: datetime.now().astimezone())
     agora = moment_clock()
-    run_id = f"{agora:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}"
+    run_id = new_run_id(agora)
     tick = _Tick(Path(shelf_root), config or ScraperConfig(), provider=provider,
                  fetcher=fetcher, clock=moment_clock, dry_run=dry_run, run_id=run_id,
                  started_at=agora)

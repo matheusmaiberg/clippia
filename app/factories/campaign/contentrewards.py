@@ -18,14 +18,14 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from core.ids import UUID_RE as _UUID_RE
 from core.timeparse import parse_iso as _parse_iso
 
 CR_PRAZO_MIN = 30                 # regra do usuário: clipe cadastrado no Content Rewards até envio+30min
 CR_ESPERA_PADRAO_S = 180          # --wait padrão do coletor (polling curto, nunca infinito)
 CR_INTERVALO_PADRAO_S = 15
 CR_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{6,}$")
-_UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
-_CAMPANHA_URL_RE = re.compile(r"/campaigns/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})")
+_CAMPANHA_URL_RE = re.compile(r"/campaigns/(" + _UUID_RE.pattern + r")")
 _ERRO_ID = ("submissão automática exige o id da campanha do Content Rewards: "
             "--campaign-id <uuid> ou external_id/url em documentos/campanha.yaml "
             "ou contentrewards.campaign_id (ou .url) em campanha.json")
