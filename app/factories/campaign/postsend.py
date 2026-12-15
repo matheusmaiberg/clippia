@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from core.postiz import command_for_shim as _comando
+from core.postiz import extract_json, matching_groups, norm as _norm, resolve_group, run_postiz
 from core.timeparse import fmt_z, parse_iso
 from factories.campaign import contentrewards as _CRN
 
@@ -27,30 +28,16 @@ PLATAFORMAS = ("youtube", "tiktok", "instagram", "facebook", "x")   # contrato p
 COMENTARIO_FIXADO = ("youtube", "instagram")                        # plataformas que aceitam o 2º -c (comentário)
 
 
-def _comando(exe: str) -> list[str]:
-    """No Windows o `postiz` é um shim `.cmd` (pnpm) que o cmd.exe usa para quebrar aspas e espaços do `--settings` JSON: chama o `node` direto no `index.js` que o shim aponta."""
-    if exe.lower().endswith(".cmd") and Path(exe).is_file() and shutil.which("node"):
-        m = re.search(r'"%~dp0[\\/]([^"]+index\.js)"', Path(exe).read_text(encoding="utf-8", errors="replace"))
-        if m and (Path(exe).parent / m.group(1)).is_file():
-            return [shutil.which("node"), str(Path(exe).parent / m.group(1))]
-    return [exe]
-
-
 def _postiz(*args: str):
-    exe = shutil.which("postiz") or "postiz"
-    return RUN([*_comando(exe), *args], capture_output=True, text=True, encoding="utf-8", timeout=600)
+    return run_postiz(args, runner=RUN, timeout=600, comando=_comando)
 
 
 def _json(txt: str):
-    """Saída do postiz: cabeçalho emoji + JSON. Pega do primeiro { ou ["""
-    i = min([k for k in (txt.find("{"), txt.find("[")) if k >= 0], default=-1)
-    if i < 0:
-        raise SystemExit("postiz não devolveu JSON")
-    return json.loads(txt[i:])
-
-
-def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(s).lower())
+    """Saída do postiz: cabeçalho + JSON (raw_decode tolera texto depois do JSON)."""
+    try:
+        return extract_json(txt)
+    except ValueError as exc:
+        raise SystemExit("postiz não devolveu JSON") from exc
 
 
 def _quando(raw: str) -> str:
@@ -213,22 +200,19 @@ def _customer_id(c) -> str:
     """Id do grupo do Postiz: `postiz.group` de campanha.json (id ou nome) ou, sem ele, o nome do influenciador."""
     grupos = _grupos()
     g = str(_cfg_postiz(c).get("group") or "").strip()
-    if g:
-        matches = [x for x in grupos if x["id"] == g or _norm(x["name"]) == _norm(g)]
-        if not matches:
+    nome = str(getattr(c, "influenciador", "") or "").strip()
+    group_id, erro = resolve_group(grupos, g, nome)
+    if erro == "sem_fonte":
+        raise SystemExit("campanha não tem influenciador (c.influenciador vazio) e campanha.json não tem postiz.group; use --integration <id>")
+    if erro == "nao_encontrado":
+        if g:
             raise SystemExit(f"postiz.group {g!r} de campanha.json não bate com nenhum grupo do Postiz; use --integration <id>")
-    else:
-        nome = str(getattr(c, "influenciador", "") or "").strip()
-        if not nome:
-            raise SystemExit("campanha não tem influenciador (c.influenciador vazio) e campanha.json não tem postiz.group; use --integration <id>")
-        marca = _norm(nome)
-        matches = [x for x in grupos if _norm(x["name"]) == marca]
-        if not matches:
-            raise SystemExit(f"nenhum grupo do Postiz bate com o influenciador '{nome}'; configure postiz.group em campanha.json ou use --integration <id>")
-    if len(matches) > 1:
+        raise SystemExit(f"nenhum grupo do Postiz bate com o influenciador '{nome}'; configure postiz.group em campanha.json ou use --integration <id>")
+    if erro == "ambiguo":
+        matches = matching_groups(grupos, g, nome)
         detalhes = ", ".join(f"'{x['name']}' (id={x['id']})" for x in matches)
         raise SystemExit(f"ambiguidade no grupo do Postiz: {len(matches)} grupos batem ({detalhes}); use --integration <id>")
-    return matches[0]["id"]
+    return group_id
 
 
 def _canais(a, c) -> dict:
