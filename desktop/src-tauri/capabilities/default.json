@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability padrão do spike F0: janela + comandos próprios allowlistados.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

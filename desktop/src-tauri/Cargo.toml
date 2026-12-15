@@ -1,0 +1,18 @@
+[package]
+name = "clippia-studio"
+version = "0.1.0"
+description = "Clippia Studio desktop"
+edition = "2021"
+
+[lib]
+name = "clippia_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
