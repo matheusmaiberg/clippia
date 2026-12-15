@@ -7,6 +7,25 @@ import { invoke } from "@tauri-apps/api/core";
 // (aprovar_campanha/rejeitar_campanha — a UI nunca monta args nem escreve
 // decisao.yaml) e `explorer.exe` p/ pastas. Promote segue sem invoke (RF12).
 
+// Settings: estrutura tipada dos campos expostos de settings/scraper.yaml.
+// Espelha `ConfigScraperEdit` no Rust (que valida contra `app/scraper/config.py`).
+interface ConfigScraperEdit {
+  searches: string[];
+  max_new_folders_per_run: number;
+  max_detail_fetches_per_run: number;
+  max_refresh_fetches_per_run: number;
+  cpm_max_min_cents: number;
+  budget_remaining_min_cents: number;
+  budget_progress_max_bps: number;
+  status_in: string[];
+  stale_after_hours: number;
+  browser_port: number;
+  browser_user_data_dir: string;
+  browser_edge_exe: string;
+  browser_launch: boolean;
+  browser_startup_timeout_ms: number;
+}
+
 interface ScraperUiConfig {
   search_term: string;
   cpm_max_min_cents: number;
@@ -82,6 +101,68 @@ interface BriefRetorno {
   codigo: string | null;
 }
 
+// Biblioteca (campanhas promovidas sob roots.saida): `ler_biblioteca` alimenta
+// a seção CAMPAIGNS da sidebar; `ler_detalhe_campanha`/`abrir_item_campanha`
+// servem a tela de detalhe (só leitura + Explorer, nada escrito).
+interface BibliotecaItem {
+  rel: string;
+  tipo: string;
+  influenciador: string;
+  campanha: string;
+  nome_exibicao: string;
+  num_clipes: number;
+  capa_data_uri: string | null;
+}
+
+interface FonteUi {
+  id: string;
+  tipo: string;
+  arquivo: string;
+  url: string;
+  offset: number | null;
+}
+
+interface ClipeUi {
+  relativo: string;
+  nome: string;
+  tamanho_bytes: number;
+  modificado: number;
+}
+
+interface ArquivoUi {
+  nome: string;
+  tamanho_bytes: number;
+}
+
+interface DetalheCampanha {
+  rel: string;
+  tipo: string;
+  influenciador: string;
+  campanha: string;
+  nome_exibicao: string;
+  titulo: string;
+  agencia: string;
+  categoria: string;
+  status: string;
+  external_id: string;
+  capa_data_uri: string | null;
+  warnings: string[];
+  origem_presente: boolean;
+  origem_external_id: string;
+  origem_status: string;
+  origem_source: string;
+  origem_nome: string;
+  origem_episodio_url: string;
+  fontes_estado: string;
+  fontes: FonteUi[];
+  clipes: ClipeUi[];
+  clipes_truncado: boolean;
+  clipes_total: number;
+  documentos: ArquivoUi[];
+  transcricao: string[];
+  transcricao_total: number;
+}
+
 type FaseTick =
   | { tipo: "ociosa" }
   | { tipo: "dryrun_rodando" }
@@ -124,6 +205,14 @@ function dinheiro(centavos: number | null): string {
   return `$${(centavos / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
+/** Monograma do placeholder de capa (agência, senão título): 1–2 iniciais. */
+function monogramaDe(c: CampanhaUi): string {
+  const fonte = (c.agency || c.title || c.external_id || "?").trim();
+  const partes = fonte.split(/\s+/).filter(Boolean);
+  if (partes.length >= 2) return `${partes[0][0]}${partes[1][0]}`.toUpperCase();
+  return (partes[0]?.[0] ?? "?").toUpperCase();
+}
+
 function idadeDe(iso: string | null): string {
   if (!iso) return "sem coleta OK conhecida";
   const t = Date.parse(iso);
@@ -132,6 +221,19 @@ function idadeDe(iso: string | null): string {
   if (diffMin < 60) return diffMin <= 1 ? "agora há pouco" : `há ${diffMin}min`;
   const h = Math.floor(diffMin / 60);
   return h < 48 ? `há ${h}h` : `há ${Math.floor(h / 24)}d`;
+}
+
+function tamanhoDe(bytes: number): string {
+  if (!bytes) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`;
+}
+
+function dataDeEpoch(epochS: number): string {
+  if (!epochS) return "—";
+  const d = new Date(epochS * 1000);
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("pt-BR");
 }
 
 function horaDe(run: RunUi): string {
@@ -177,8 +279,22 @@ function acaoPorErro(texto: string): { codigo: string; acao: string } {
     return { codigo: "index_ilegivel", acao: "Confira `index.yaml` na prateleira (ele é regenerado pelo próximo tick)." };
   if (t.includes("scraper_config_ilegivel"))
     return { codigo: "scraper_config_ilegivel", acao: "Confira `settings/scraper.yaml` na raiz do repo." };
+  if (t.includes("config_valor_invalido"))
+    return { codigo: "config_valor_invalido", acao: "Valor fora da faixa/tipo do loader do scraper (o campo vem nomeado na mensagem). Nada foi escrito — corrija o campo e salve de novo." };
+  if (t.includes("config_tipo_invalido"))
+    return { codigo: "config_tipo_invalido", acao: "Tipo errado em `settings/scraper.yaml` (o campo vem nomeado). Nada foi escrito — corrija o arquivo ou recarregue a tela." };
+  if (t.includes("config_escrita_invalida"))
+    return { codigo: "config_escrita_invalida", acao: "A edição não conferiu ao reler o YAML; nada foi gravado. Tente de novo; se repetir, confira o arquivo." };
   if (t.includes("paths_ilegivel"))
     return { codigo: "paths_ilegivel", acao: "Confira `settings/paths.yaml` na raiz do repo." };
+  if (t.includes("fontes_ausentes"))
+    return { codigo: "fontes_ausentes", acao: "Sem `documentos/fontes.yaml` nesta campanha; as outras seções seguem legíveis." };
+  if (t.includes("fontes_ilegivel"))
+    return { codigo: "fontes_ilegivel", acao: "O `documentos/fontes.yaml` está ilegível ou fora do schema `clippia/fontes/1`; confira o arquivo na pasta da campanha." };
+  if (t.includes("campanha_yaml_ilegivel") || t.includes("campanha_yaml_ausente"))
+    return { codigo: "campanha_yaml_ilegivel", acao: "O `documentos/campanha.yaml` está ausente/ilegível; mostramos o que a pasta e os demais arquivos dizem." };
+  if (t.includes("alvo_invalido"))
+    return { codigo: "alvo_invalido", acao: "Alvo recusado no backend; nada foi aberto — recarregue o detalhe e tente de novo." };
   return { codigo: "erro_nomeado", acao: "Confira a mensagem abaixo e tente de novo." };
 }
 
@@ -231,6 +347,539 @@ function resumoDoTick(saida: TickSaida): { texto: string; nomeado: { codigo: str
   return { texto, nomeado };
 }
 
+// ---------------------------------------------------------------------------
+// Tela Settings: edita só os campos expostos de `settings/scraper.yaml`.
+// A escrita é do Rust (`salvar_config_scraper`, edição textual por chave com
+// validação das faixas do loader); aqui é só formulário + mensagens nomeadas.
+// Fica montada e oculta quando inativa (o estado de Campaigns se preserva).
+// ---------------------------------------------------------------------------
+
+interface FormSettings {
+  searches: string[];
+  max_new_folders_per_run: string;
+  max_detail_fetches_per_run: string;
+  max_refresh_fetches_per_run: string;
+  cpm_max_min_cents: string;
+  budget_remaining_min_cents: string;
+  budget_progress_max_bps: string;
+  status_in: string[];
+  stale_after_hours: string;
+  browser_port: string;
+  browser_user_data_dir: string;
+  browser_edge_exe: string;
+  browser_launch: boolean;
+  browser_startup_timeout_ms: string;
+}
+
+function formDe(cfg: ConfigScraperEdit): FormSettings {
+  return {
+    searches: [...cfg.searches],
+    max_new_folders_per_run: String(cfg.max_new_folders_per_run),
+    max_detail_fetches_per_run: String(cfg.max_detail_fetches_per_run),
+    max_refresh_fetches_per_run: String(cfg.max_refresh_fetches_per_run),
+    cpm_max_min_cents: String(cfg.cpm_max_min_cents),
+    budget_remaining_min_cents: String(cfg.budget_remaining_min_cents),
+    budget_progress_max_bps: String(cfg.budget_progress_max_bps),
+    status_in: [...cfg.status_in],
+    stale_after_hours: String(cfg.stale_after_hours),
+    browser_port: String(cfg.browser_port),
+    browser_user_data_dir: cfg.browser_user_data_dir,
+    browser_edge_exe: cfg.browser_edge_exe,
+    browser_launch: cfg.browser_launch,
+    browser_startup_timeout_ms: String(cfg.browser_startup_timeout_ms),
+  };
+}
+
+const CAMPOS_NUMERICOS: [keyof FormSettings, string][] = [
+  ["max_new_folders_per_run", "discover.max_new_folders_per_run"],
+  ["max_detail_fetches_per_run", "discover.max_detail_fetches_per_run"],
+  ["max_refresh_fetches_per_run", "discover.max_refresh_fetches_per_run"],
+  ["cpm_max_min_cents", "filters.cpm_max_min_cents"],
+  ["budget_remaining_min_cents", "filters.budget_remaining_min_cents"],
+  ["budget_progress_max_bps", "filters.budget_progress_max_bps"],
+  ["stale_after_hours", "tick.stale_after_hours"],
+  ["browser_port", "browser.port"],
+  ["browser_startup_timeout_ms", "browser.startup_timeout_ms"],
+];
+
+function ListaEditavel({
+  titulo,
+  valores,
+  aoMudar,
+  rotuloAdicionar,
+}: {
+  titulo: string;
+  valores: string[];
+  aoMudar: (novos: string[]) => void;
+  rotuloAdicionar: string;
+}) {
+  return (
+    <div className="campo">
+      <span>{titulo}</span>
+      <div className="lista-edit">
+        {valores.map((v, i) => (
+          <div className="lista-linha" key={i}>
+            <input
+              value={v}
+              aria-label={`${titulo} ${i + 1}`}
+              onChange={(e) => aoMudar(valores.map((x, j) => (j === i ? e.target.value : x)))}
+            />
+            <button
+              className="iconbtn"
+              title={`Remover ${rotuloAdicionar.toLowerCase()} ${i + 1}`}
+              aria-label={`Remover ${rotuloAdicionar.toLowerCase()} ${i + 1}`}
+              onClick={() => aoMudar(valores.filter((_, j) => j !== i))}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+        <button className="btn-ghost lista-add" onClick={() => aoMudar([...valores, ""])}>
+          + {rotuloAdicionar}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TelaSettings({ ativo, aoSalvarNaListagem }: { ativo: boolean; aoSalvarNaListagem: () => Promise<unknown> }) {
+  const [form, setForm] = useState<FormSettings | null>(null);
+  const [carregando, setCarregando] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [salvo, setSalvo] = useState<string | null>(null);
+
+  async function carregar() {
+    setCarregando(true);
+    setErro(null);
+    setSalvo(null);
+    try {
+      const cfg = await invoke<ConfigScraperEdit>("ler_config_scraper");
+      setForm(formDe(cfg));
+    } catch (err) {
+      setErro(String(err));
+      setForm(null);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  // Relê do arquivo a cada entrada na tela (reflete edição externa no YAML).
+  useEffect(() => {
+    if (ativo) void carregar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ativo]);
+
+  function campo<K extends keyof FormSettings>(chave: K, rotulo: string, dica?: string) {
+    return (
+      <label className="campo" key={chave}>
+        <span>{rotulo}</span>
+        <input
+          value={String(form?.[chave] ?? "")}
+          inputMode="decimal"
+          aria-label={rotulo}
+          onChange={(e) => form && setForm({ ...form, [chave]: e.target.value })}
+        />
+        {dica && <small>{dica}</small>}
+      </label>
+    );
+  }
+
+  async function salvar() {
+    if (!form || salvando) return;
+    setErro(null);
+    setSalvo(null);
+    // Pré-checagem nomeada (o Rust revalida tudo antes de escrever).
+    for (const [chave, nome] of CAMPOS_NUMERICOS) {
+      const bruto = String(form[chave]).trim();
+      if (bruto === "" || !Number.isFinite(Number(bruto))) {
+        setErro(`config_valor_invalido:${nome}: valor numérico esperado, veio "${bruto}"`);
+        return;
+      }
+    }
+    const payload: ConfigScraperEdit = {
+      searches: form.searches,
+      max_new_folders_per_run: Number(form.max_new_folders_per_run),
+      max_detail_fetches_per_run: Number(form.max_detail_fetches_per_run),
+      max_refresh_fetches_per_run: Number(form.max_refresh_fetches_per_run),
+      cpm_max_min_cents: Number(form.cpm_max_min_cents),
+      budget_remaining_min_cents: Number(form.budget_remaining_min_cents),
+      budget_progress_max_bps: Number(form.budget_progress_max_bps),
+      status_in: form.status_in,
+      stale_after_hours: Number(form.stale_after_hours),
+      browser_port: Number(form.browser_port),
+      browser_user_data_dir: form.browser_user_data_dir,
+      browser_edge_exe: form.browser_edge_exe,
+      browser_launch: form.browser_launch,
+      browser_startup_timeout_ms: Number(form.browser_startup_timeout_ms),
+    };
+    setSalvando(true);
+    try {
+      const gravado = await invoke<ConfigScraperEdit>("salvar_config_scraper", { config: payload });
+      setForm(formDe(gravado));
+      // Pós-save: a listagem relê o estado (chips RF20/pill do YAML novo).
+      await aoSalvarNaListagem();
+      setSalvo("settings/scraper.yaml salvo — chips e pill da listagem já refletem o arquivo novo.");
+    } catch (err) {
+      setErro(String(err));
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <section className={`main tela-settings ${ativo ? "" : "oculta"}`} aria-label="Configurações do scraper" aria-hidden={!ativo}>
+      <header className="topo hero">
+        <div className="hero-txt">
+          <div>
+            <h1>Settings</h1>
+            <p>Configuração do scraper em <code>settings/scraper.yaml</code> — salva com validação no Rust, comentários e campos não expostos preservados.</p>
+          </div>
+        </div>
+      </header>
+
+      {carregando && <p className="dim-texto">Lendo settings/scraper.yaml…</p>}
+
+      {erro && (
+        <div className="estado-erro" role="alert">
+          <strong>{acaoPorErro(erro).codigo}</strong>
+          <span>{acaoPorErro(erro).acao}</span>
+          <code>{erro}</code>
+          <button className="btn-ghost" onClick={() => setErro(null)}>Entendi</button>
+        </div>
+      )}
+
+      {salvo && (
+        <div className="config-salvo" role="status">
+          <strong>salvo</strong>
+          <span>{salvo}</span>
+        </div>
+      )}
+
+      {!carregando && form && (
+        <>
+          <section className="config-card" aria-label="Descoberta">
+            <h2>Descoberta</h2>
+            <ListaEditavel
+              titulo="Termos de busca (discover.searches)"
+              valores={form.searches}
+              aoMudar={(searches) => setForm({ ...form, searches })}
+              rotuloAdicionar="Termo"
+            />
+            <div className="config-grid">
+              {campo("max_new_folders_per_run", "max_new_folders_per_run", "descoberta/criação por run (≥ 0)")}
+              {campo("max_detail_fetches_per_run", "max_detail_fetches_per_run", "detalhes por run (≥ 0)")}
+              {campo("max_refresh_fetches_per_run", "max_refresh_fetches_per_run", "refresh por run (≥ 0)")}
+            </div>
+          </section>
+
+          <section className="config-card" aria-label="Filtros RF20">
+            <h2>Filtros RF20</h2>
+            <div className="config-grid">
+              {campo("cpm_max_min_cents", "cpm_max_min_cents (¢)", "piso de CPM em centavos (≥ 0)")}
+              {campo("budget_remaining_min_cents", "budget_remaining_min_cents (¢)", "restante mínimo em centavos (≥ 0)")}
+              {campo("budget_progress_max_bps", "budget_progress_max_bps", "progresso máximo em bps (0–10000)")}
+            </div>
+            <ListaEditavel
+              titulo="status_in"
+              valores={form.status_in}
+              aoMudar={(status_in) => setForm({ ...form, status_in })}
+              rotuloAdicionar="Status"
+            />
+          </section>
+
+          <section className="config-card" aria-label="Tick">
+            <h2>Tick</h2>
+            <div className="config-grid">
+              {campo("stale_after_hours", "stale_after_hours", "horas sem coleta OK até marcar stale (> 0)")}
+            </div>
+          </section>
+
+          <section className="config-card" aria-label="Browser">
+            <h2>Browser (Edge pareado)</h2>
+            <div className="config-grid">
+              {campo("browser_port", "browser.port", "porta do CDP (1–65535)")}
+              <label className="campo">
+                <span>browser.user_data_dir</span>
+                <input
+                  value={form.browser_user_data_dir}
+                  aria-label="browser.user_data_dir"
+                  placeholder="vazio = só attach"
+                  onChange={(e) => setForm({ ...form, browser_user_data_dir: e.target.value })}
+                />
+              </label>
+              <label className="campo">
+                <span>browser.edge_exe</span>
+                <input
+                  value={form.browser_edge_exe}
+                  aria-label="browser.edge_exe"
+                  placeholder="vazio = procura msedge.exe"
+                  onChange={(e) => setForm({ ...form, browser_edge_exe: e.target.value })}
+                />
+              </label>
+              {campo("browser_startup_timeout_ms", "browser.startup_timeout_ms", "timeout de subida do Edge (1–120000)")}
+              <label className="campo check-campo">
+                <input
+                  type="checkbox"
+                  checked={form.browser_launch}
+                  aria-label="browser.launch"
+                  onChange={(e) => setForm({ ...form, browser_launch: e.target.checked })}
+                />
+                <span>browser.launch (sobe o Edge se o CDP não responder)</span>
+              </label>
+            </div>
+          </section>
+
+          <p className="nota-sessao">
+            Não expostos (preservados intactos no arquivo): <code>schema</code>,{" "}
+            <code>filters.budget_total_min_cents/max_cents</code>, <code>tick.lock_max_age_hours</code>,{" "}
+            <code>browser.profile_dir/channel/headless</code> e qualquer chave desconhecida.
+          </p>
+
+          <div className="modal-acoes config-acoes">
+            <button className="btn-ghost" onClick={() => void carregar()} disabled={salvando}>
+              Recarregar do arquivo
+            </button>
+            <button className="btn-refresh red-plate" onClick={() => void salvar()} disabled={salvando}>
+              {salvando ? "Salvando…" : "Salvar configurações"}
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Tela de detalhe da campanha aprovada (Biblioteca): só leitura/navegação.
+// Fontes/clipes/documentos/transcrição vêm de `ler_detalhe_campanha`; os
+// botões Abrir/Pasta chamam `abrir_item_campanha` (Explorer no Rust).
+// ---------------------------------------------------------------------------
+
+function CapaDetalhe({ uri, nome }: { uri: string | null; nome: string }) {
+  const [falhou, setFalhou] = useState(false);
+  useEffect(() => setFalhou(false), [uri]);
+  const inicial = (nome.trim()[0] ?? "?").toUpperCase();
+  return (
+    <div className="detalhe-capa" aria-hidden>
+      {uri && !falhou ? (
+        <img src={uri} alt="" onError={() => setFalhou(true)} />
+      ) : (
+        <span className="detalhe-capa-vazia">
+          <span className="capa-monograma">{inicial}</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+function TelaDetalheCampanha({
+  detalhe,
+  carregando,
+  erro,
+  erroAcao,
+  aoVoltar,
+  aoAbrirItem,
+}: {
+  detalhe: DetalheCampanha | null;
+  carregando: boolean;
+  erro: string | null;
+  erroAcao: string | null;
+  aoVoltar: () => void;
+  aoAbrirItem: (alvo: string, subRelativo?: string) => void;
+}) {
+  const chips = detalhe
+    ? [
+        [detalhe.tipo, detalhe.influenciador, detalhe.status || detalhe.agencia]
+          .filter(Boolean)
+          .join(" · "),
+      ].filter(Boolean)
+    : [];
+  return (
+    <main className="main tela-detalhe" aria-label="Detalhe da campanha promovida">
+      <button className="btn-ghost detalhe-voltar" onClick={aoVoltar} title="Voltar para Campaigns (prateleira)">
+        ← Voltar para Campaigns
+      </button>
+
+      {carregando && !detalhe && (
+        <div className="lista" aria-label="Carregando detalhe da campanha">
+          {[0, 1, 2].map((i) => (
+            <div className="linha skeleton" key={i}>
+              <div className="sk sk-capa" />
+              <div className="sk-col"><div className="sk" /><div className="sk curta" /></div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {erro && (
+        <div className="estado-erro" role="alert">
+          <strong>{acaoPorErro(erro).codigo}</strong>
+          <span>{acaoPorErro(erro).acao}</span>
+          <code>{erro}</code>
+          <button className="btn-ghost" onClick={aoVoltar}>Voltar para Campaigns</button>
+        </div>
+      )}
+
+      {erroAcao && (
+        <div className="estado-erro" role="alert">
+          <strong>{acaoPorErro(erroAcao).codigo}</strong>
+          <span>{acaoPorErro(erroAcao).acao}</span>
+          <code>{erroAcao}</code>
+        </div>
+      )}
+
+      {detalhe && (
+        <>
+          <header className="detalhe-cabecalho">
+            <CapaDetalhe uri={detalhe.capa_data_uri} nome={detalhe.nome_exibicao} />
+            <div className="detalhe-titulo">
+              <h1>{detalhe.nome_exibicao}</h1>
+              <p className="detalhe-rel"><code>{detalhe.rel}</code></p>
+              <div className="chips">
+                {chips.map((c) => (
+                  <span className="chip" key={c}>{c}</span>
+                ))}
+                {detalhe.categoria && <span className="chip">{detalhe.categoria}</span>}
+                {detalhe.agencia && <span className="chip">{detalhe.agencia}</span>}
+                <button
+                  className="btn-ghost"
+                  onClick={() => aoAbrirItem("pasta_campanha")}
+                  title="Abre a pasta da campanha promovida no Explorer"
+                >
+                  <Ico d={ICO.pasta} size={14} /> Abrir pasta
+                </button>
+              </div>
+              {(detalhe.origem_external_id || detalhe.external_id) && (
+                <p className="nota-sessao">
+                  origem prateleira <code>{detalhe.origem_external_id || detalhe.external_id}</code>
+                  {detalhe.origem_status ? ` · status ${detalhe.origem_status}` : ""}
+                </p>
+              )}
+            </div>
+          </header>
+
+          {detalhe.warnings.length > 0 && (
+            <div className="avisos-leitura" role="alert" title={detalhe.warnings.join("\n")}>
+              {detalhe.warnings.map((w, i) => <p key={i}>⚠ {w}</p>)}
+            </div>
+          )}
+
+          <section className="config-card" aria-label="Fontes da campanha">
+            <h2>Fontes <span className="dim-texto">({detalhe.fontes.length})</span></h2>
+            {detalhe.fontes_estado === "fontes_ausentes" ? (
+              <p className="dim-texto">
+                <strong>fontes_ausentes</strong> — sem <code>documentos/fontes.yaml</code> nesta campanha.
+              </p>
+            ) : detalhe.fontes_estado === "fontes_ilegivel" ? (
+              <p className="dim-texto" role="alert">
+                <strong>fontes_ilegivel</strong> — <code>documentos/fontes.yaml</code> ilegível ou fora do
+                schema <code>clippia/fontes/1</code>; confira o arquivo na pasta.
+              </p>
+            ) : detalhe.fontes.length === 0 ? (
+              <p className="dim-texto">Nenhuma fonte declarada em <code>fontes.yaml</code>.</p>
+            ) : (
+              <div className="item-lista">
+                {detalhe.fontes.map((f) => (
+                  <div className="item-linha" key={f.id}>
+                    <span className="item-principal">
+                      <strong>{f.id}</strong>
+                      {f.tipo && <span className="chip chip-mini">{f.tipo}</span>}
+                      {f.arquivo && <code>{f.arquivo}</code>}
+                      {f.offset !== null && <span className="dim-texto">offset {f.offset}s</span>}
+                    </span>
+                    {f.url && (
+                      <span className="fonte-url dim-texto" title={f.url}>{f.url}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="config-card" aria-label="Clipes produzidos">
+            <h2>Clipes <span className="dim-texto">({detalhe.clipes_total})</span></h2>
+            {detalhe.clipes_truncado && (
+              <p className="estado-erro-inline" role="alert">
+                <strong>clipes_truncados</strong> — lista cortada em {detalhe.clipes.length} de{" "}
+                {detalhe.clipes_total} clipes (teto defensivo); a pasta tem todos.
+              </p>
+            )}
+            {detalhe.clipes.length === 0 ? (
+              <p className="dim-texto">Nenhum clipe ainda</p>
+            ) : (
+              <div className="item-lista">
+                {detalhe.clipes.map((c) => (
+                  <div className="item-linha" key={c.relativo}>
+                    <span className="item-principal">
+                      <span className="item-nome" title={c.nome}>{c.relativo}</span>
+                      <span className="dim-texto item-meta">{tamanhoDe(c.tamanho_bytes)} · {dataDeEpoch(c.modificado)}</span>
+                    </span>
+                    <button
+                      className="acao"
+                      onClick={() => aoAbrirItem("pasta_clipe", c.relativo)}
+                      title="Seleciona o clipe no Explorer (play no app padrão)"
+                    >
+                      Abrir
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="config-card" aria-label="Documentos da campanha">
+            <div className="secao-topo">
+              <h2>Documentos <span className="dim-texto">({detalhe.documentos.length})</span></h2>
+              <button className="btn-ghost" onClick={() => aoAbrirItem("pasta_documentos")} title="Abre documentos/ no Explorer">
+                <Ico d={ICO.pasta} size={14} /> Pasta
+              </button>
+            </div>
+            {detalhe.documentos.length === 0 ? (
+              <p className="dim-texto">Nenhum documento em <code>documentos/</code>.</p>
+            ) : (
+              <div className="item-lista">
+                {detalhe.documentos.map((d) => (
+                  <div className="item-linha" key={d.nome}>
+                    <span className="item-principal">
+                      <span className="item-nome">{d.nome}</span>
+                      <span className="dim-texto item-meta">{tamanhoDe(d.tamanho_bytes)}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="config-card" aria-label="Transcrição da campanha">
+            <div className="secao-topo">
+              <h2>Transcrição <span className="dim-texto">({detalhe.transcricao_total} {detalhe.transcricao_total === 1 ? "arquivo" : "arquivos"})</span></h2>
+              <button className="btn-ghost" onClick={() => aoAbrirItem("pasta_transcricao")} title="Abre transcricao/ no Explorer">
+                <Ico d={ICO.pasta} size={14} /> Pasta
+              </button>
+            </div>
+            {detalhe.transcricao.length === 0 ? (
+              <p className="dim-texto">
+                <strong>transcricao_vazia</strong> — nenhum arquivo em <code>transcricao/</code> ainda.
+              </p>
+            ) : (
+              <div className="item-lista">
+                {detalhe.transcricao.map((nome) => (
+                  <div className="item-linha" key={nome}>
+                    <span className="item-principal">
+                      <span className="item-nome">{nome}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </main>
+  );
+}
+
 export default function App() {
   const [estado, setEstado] = useState<Estado | null>(null);
   const [erroLeitura, setErroLeitura] = useState<string | null>(null);
@@ -242,6 +891,17 @@ export default function App() {
     () => (localStorage.getItem("clippia-studio-tema") === "light" ? "light" : "dark"),
   );
   const [fase, setFase] = useState<FaseTick>({ tipo: "ociosa" });
+  // Settings: a tela de campanhas fica montada (oculta) p/ preservar o estado;
+  // voltar passa por `recarregar`/`ler_estado` (chips/pill do YAML vigente).
+  const [tela, setTela] = useState<"campanhas" | "settings">("campanhas");
+  // Biblioteca: promovidas (sidebar) + detalhe aberto (substitui o main).
+  const [biblioteca, setBiblioteca] = useState<BibliotecaItem[]>([]);
+  const [bibliotecaErro, setBibliotecaErro] = useState<string | null>(null);
+  const [detalheRel, setDetalheRel] = useState<string | null>(null);
+  const [detalhe, setDetalhe] = useState<DetalheCampanha | null>(null);
+  const [detalheCarregando, setDetalheCarregando] = useState(false);
+  const [detalheErro, setDetalheErro] = useState<string | null>(null);
+  const [detalheAcaoErro, setDetalheAcaoErro] = useState<string | null>(null);
   const tickPromiseRef = useRef<Promise<TickSaida> | null>(null);
 
   const tickRodando = fase.tipo === "rodando" || fase.tipo === "dryrun_rodando";
@@ -265,6 +925,19 @@ export default function App() {
   useEffect(() => {
     void recarregar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Biblioteca sob demanda na abertura (a sidebar consome SÓ `ler_biblioteca`;
+  // o `promoted` de `ler_estado` segue como nomes baratos do mesmo scan).
+  useEffect(() => {
+    void (async () => {
+      try {
+        setBiblioteca(await invoke<BibliotecaItem[]>("ler_biblioteca"));
+        setBibliotecaErro(null);
+      } catch (err) {
+        setBibliotecaErro(String(err));
+      }
+    })();
   }, []);
 
   // Polling ≥1s do estado enquanto o tick real roda (RNF6); para ao fim.
@@ -356,6 +1029,39 @@ export default function App() {
     }
   }
 
+  async function abrirDetalheCampanha(rel: string) {
+    setDetalheRel(rel);
+    setDetalhe(null);
+    setDetalheErro(null);
+    setDetalheAcaoErro(null);
+    setDetalheCarregando(true);
+    try {
+      setDetalhe(await invoke<DetalheCampanha>("ler_detalhe_campanha", { rel }));
+    } catch (err) {
+      setDetalheErro(String(err));
+    } finally {
+      setDetalheCarregando(false);
+    }
+  }
+
+  function voltarParaCampanhas() {
+    setDetalheRel(null);
+    setDetalhe(null);
+    setDetalheErro(null);
+    setDetalheAcaoErro(null);
+    setTela("campanhas");
+  }
+
+  async function abrirItemCampanha(alvo: string, subRelativo?: string) {
+    if (!detalheRel) return;
+    setDetalheAcaoErro(null);
+    try {
+      await invoke("abrir_item_campanha", { rel: detalheRel, alvo, subRelativo: subRelativo ?? null });
+    } catch (err) {
+      setDetalheAcaoErro(String(err));
+    }
+  }
+
   async function abrirPastaPrateleira() {
     setErroAcao(null);
     try {
@@ -371,6 +1077,7 @@ export default function App() {
       if (e.key !== "Escape") return;
       setBriefCampanha(null);
       setConfirmandoRejeicao(null);
+      setDetalheRel(null);
     }
     window.addEventListener("keydown", aoTeclar);
     return () => window.removeEventListener("keydown", aoTeclar);
@@ -389,6 +1096,28 @@ export default function App() {
       [c.title, c.agency, c.category, c.external_id, c.status].join(" ").toLowerCase().includes(q),
     );
   }, [estado, termo]);
+
+  // Faixa-resumo: só da lista JÁ carregada/filtrada (`visiveis`), sem invoke novo.
+  // Números de campanha agrupada não entram nas médias/somas (o card agrupado
+  // não os apresenta como da campanha — mesmo princípio do selo "grupo");
+  // nulos ficam fora e o divisor do CPM médio é só o nº de CPMs não-nulos.
+  const resumoLista = useMemo(() => {
+    const validas = visiveis.filter((c) => !c.grouped);
+    const cpms = validas
+      .map((c) => c.cpm_max_cents)
+      .filter((v): v is number => v !== null);
+    const restantes = validas
+      .map((c) => c.budget_remaining_cents)
+      .filter((v): v is number => v !== null);
+    return {
+      total: visiveis.length,
+      candidatas: visiveis.filter((c) => c.decision === "candidata").length,
+      cpmMedioCents: cpms.length ? Math.round(cpms.reduce((s, v) => s + v, 0) / cpms.length) : null,
+      restanteTotalCents: restantes.length ? restantes.reduce((s, v) => s + v, 0) : null,
+      participantes: validas.reduce((s, c) => s + c.participants, 0),
+      stale: visiveis.filter((c) => c.stale).length,
+    };
+  }, [visiveis]);
 
   const cfg = estado?.config;
   const ultimoRun = estado?.runs[0] ?? null;
@@ -431,18 +1160,47 @@ export default function App() {
 
         <nav className="side-secao" aria-label="Workspace">
           {!recolhida && <span className="side-titulo">WORKSPACE</span>}
-          <button className="side-item ativa" aria-current="page">
+          <button
+            className={`side-item ${tela === "campanhas" ? "ativa" : ""}`}
+            aria-current={tela === "campanhas" ? "page" : undefined}
+            onClick={() => voltarParaCampanhas()}
+            title="Campanhas da prateleira"
+          >
             <Ico d={ICO.campanhas} />{!recolhida && <>Campaigns{estado && <span className="badge">{candidatas}</span>}</>}
           </button>
           <button className="side-item inerte" {...inerte}><Ico d={ICO.clips} />{!recolhida && "Clips"}</button>
           <button className="side-item inerte" {...inerte}><Ico d={ICO.sparkles} />{!recolhida && <>Effects <em>(futuro)</em></>}</button>
-          <button className="side-item inerte" {...inerte}><Ico d={ICO.ajustes} />{!recolhida && "Settings"}</button>
+          <button
+            className={`side-item ${tela === "settings" ? "ativa" : ""}`}
+            aria-current={tela === "settings" ? "page" : undefined}
+            onClick={() => { setDetalheRel(null); setTela("settings"); }}
+            title="Configurações do scraper (settings/scraper.yaml)"
+          >
+            <Ico d={ICO.ajustes} />{!recolhida && "Settings"}
+          </button>
         </nav>
 
         <section className="side-secao" aria-label="Campanhas promovidas">
           {!recolhida && <span className="side-titulo">CAMPAIGNS</span>}
-          {estado?.promoted.map((nome) => (
-            <span className="side-item promovida" key={nome} title={nome}>· {recolhida ? nome.slice(0, 1) : nome}</span>
+          {bibliotecaErro && (
+            <span className="side-item dim" title={bibliotecaErro}>⚠ biblioteca ilegível</span>
+          )}
+          {!bibliotecaErro && biblioteca.length === 0 && (
+            <span className="side-item dim" title="Nenhuma campanha promovida sob a raiz de saída">nenhuma promovida</span>
+          )}
+          {biblioteca.map((b) => (
+            <button
+              className={`side-item promovida-botao ${detalheRel === b.rel ? "ativa" : ""}`}
+              key={b.rel}
+              title={b.rel}
+              aria-current={detalheRel === b.rel ? "true" : undefined}
+              onClick={() => void abrirDetalheCampanha(b.rel)}
+            >
+              <span className="promovida-nome">· {recolhida ? b.nome_exibicao.slice(0, 1) : b.nome_exibicao}</span>
+              {!recolhida && b.num_clipes > 0 && (
+                <span className="badge promovida-num" title={`${b.num_clipes} clipe(s)`}>{b.num_clipes}</span>
+              )}
+            </button>
           ))}
           <button className="side-item" onClick={() => void abrirPastaPrateleira()} title="Abrir a prateleira no Explorer"><Ico d={ICO.pasta} />{!recolhida && "Open shelf folder"}</button>
         </section>
@@ -517,7 +1275,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="main">
+      <main className={`main ${tela === "campanhas" && !detalheRel ? "" : "oculta"}`} aria-hidden={tela !== "campanhas" || !!detalheRel}>
         <header className="topo hero">
           <div className="hero-txt">
             <span className="hero-marca" aria-hidden>
@@ -563,7 +1321,7 @@ export default function App() {
               <span className="chip">restante ≥ {dinheiro(cfg.budget_remaining_min_cents)}</span>
               <span className="chip">progresso ≤ {(cfg.budget_progress_max_bps / 100).toLocaleString("pt-BR")}%</span>
               <span className="chip">status: {cfg.status_in.join(", ") || "—"}</span>
-              <button className="iconbtn" {...inerte} title="settings/scraper.yaml — abrir no Explorer na F4" aria-label="Abrir settings/scraper.yaml na F4"><Ico d={ICO.ajustes} /></button>
+              <button className="iconbtn" onClick={() => setTela("settings")} title="Abrir Settings (settings/scraper.yaml)" aria-label="Abrir Settings"><Ico d={ICO.ajustes} /></button>
               <span className="spacer" />
               <button className="btn-refresh red-plate" onClick={() => void iniciarRefresh()} disabled={tickRodando}>
                 {tickRodando ? "Tick em execução…" : "Refresh now"}
@@ -621,14 +1379,33 @@ export default function App() {
           <p className="dim-texto">Nenhuma campanha para “{termo}” nesta prateleira. Limpe o termo para ver todas.</p>
         )}
 
+        {resumoLista.total > 0 && (
+          <section className="faixa-resumo" aria-label="Resumo da lista visível">
+            <span>
+              <b>{resumoLista.total}</b> visíveis · <b>{resumoLista.candidatas}</b> candidatas
+            </span>
+            <span>CPM médio <b>{resumoLista.cpmMedioCents === null ? "—" : `${resumoLista.cpmMedioCents}¢`}</b></span>
+            <span>Restante total <b>{dinheiro(resumoLista.restanteTotalCents)}</b></span>
+            <span>Participantes <b>{resumoLista.participantes.toLocaleString("en-US")}</b></span>
+            <span className={resumoLista.stale > 0 ? "faixa-stale" : undefined}>
+              <b>{resumoLista.stale}</b> stale
+            </span>
+          </section>
+        )}
+
         <div className="lista" aria-label="Campanhas na prateleira">
           {visiveis.map((c) => (
             <article className="linha" key={c.external_id}>
-              {c.cover_data_uri ? (
-                <img className="capa" src={c.cover_data_uri} alt="" />
-              ) : (
-                <span className="capa capa-vazia" aria-hidden>{(c.title || "?").slice(0, 1).toUpperCase()}</span>
-              )}
+              <div className="capa-box">
+                {c.cover_data_uri ? (
+                  <img className="capa" src={c.cover_data_uri} alt="" />
+                ) : (
+                  <span className="capa-vazia" aria-hidden>
+                    <span className="capa-monograma">{monogramaDe(c)}</span>
+                    <span className="capa-nome">{c.agency || c.title || c.external_id}</span>
+                  </span>
+                )}
+              </div>
               <div className="linha-meio">
                 <div className="linha-titulo">
                   <strong>{c.title || c.external_id}</strong>
@@ -639,6 +1416,9 @@ export default function App() {
                       ⚠ stale · {idadeDe(c.last_ok_at)}
                     </span>
                   )}
+                  {c.grouped && (
+                    <span className="selo selo-grupo" title="números do grupo — ver detalhe">grupo</span>
+                  )}
                 </div>
                 <div className="meta dim-texto">
                   {[c.agency, c.category].filter(Boolean).join(" · ") || "—"}
@@ -647,19 +1427,16 @@ export default function App() {
                 {c.grouped ? (
                   <p className="grupo">números do grupo — ver detalhe</p>
                 ) : (
-                  <div className="numeros">
-                    <span>CPM máx <b>{c.cpm_max_cents === null ? "—" : `${c.cpm_max_cents}¢`}</b></span>
-                    <span>restante <b>{dinheiro(c.budget_remaining_cents)}</b></span>
+                  <div className="progresso-row">
                     <span className="barra" role="img" aria-label={`progresso ${c.budget_progress_bps === null ? "desconhecido" : `${(c.budget_progress_bps / 100).toFixed(1)}%`}`}>
                       <i style={{ width: `${Math.min(100, Math.max(0, (c.budget_progress_bps ?? 0) / 100))}%` }} />
                     </span>
-                    <span>{c.budget_progress_bps === null ? "—" : `${(c.budget_progress_bps / 100).toLocaleString("pt-BR")}%`}</span>
-                    <span className="participantes"><Ico d={ICO.pessoas} size={14} /> {c.participants}</span>
-                  </div>
-                )}
-                {c.warnings.length > 0 && (
-                  <div className="warnings" title={c.warnings.join("\n")}>
-                    {c.warnings.map((w, i) => <p key={i}>⚠ {w}</p>)}
+                    <span className="progresso-pct">
+                      {c.budget_progress_bps === null ? "—" : `${(c.budget_progress_bps / 100).toLocaleString("pt-BR")}%`}
+                    </span>
+                    <span className="progresso-restante">
+                      restante <b>{dinheiro(c.budget_remaining_cents)}</b>
+                    </span>
                   </div>
                 )}
                 <div className="acoes">
@@ -684,11 +1461,42 @@ export default function App() {
                   <button className="acao" disabled title="F11 pendente">Promote 🔒</button>
                 </div>
               </div>
+              <aside className="trilho-stats" aria-label="Estatísticas da campanha">
+                <div className="stat">
+                  <span className="stat-label">CPM máx</span>
+                  <strong className="stat-valor">
+                    {c.grouped || c.cpm_max_cents === null ? "—" : `${c.cpm_max_cents}¢`}
+                  </strong>
+                </div>
+                <div className="stat">
+                  <span className="stat-label">Restante</span>
+                  <b>{c.grouped ? "—" : dinheiro(c.budget_remaining_cents)}</b>
+                </div>
+                <div className="stat">
+                  <span className="stat-label">
+                    <Ico d={ICO.pessoas} size={13} /> Participantes
+                  </span>
+                  <b>{c.grouped ? "—" : c.participants.toLocaleString("en-US")}</b>
+                </div>
+              </aside>
             </article>
           ))}
         </div>
 
       </main>
+
+      {detalheRel && (
+        <TelaDetalheCampanha
+          detalhe={detalhe}
+          carregando={detalheCarregando}
+          erro={detalheErro}
+          erroAcao={detalheAcaoErro}
+          aoVoltar={voltarParaCampanhas}
+          aoAbrirItem={(alvo, sub) => void abrirItemCampanha(alvo, sub)}
+        />
+      )}
+
+      <TelaSettings ativo={tela === "settings"} aoSalvarNaListagem={recarregar} />
 
       {fase.tipo === "confirmando" && resumoModal && (
         <div className="overlay" role="dialog" aria-modal="true" aria-label="Confirmar tick">

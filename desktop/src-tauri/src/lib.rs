@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 static TICK_EM_EXECUCAO: AtomicBool = AtomicBool::new(false);
@@ -525,6 +525,9 @@ fn sniff_capa(dados: &[u8]) -> Option<&'static str> {
         Some("image/png")
     } else if dados.len() >= 12 && &dados[0..4] == b"RIFF" && &dados[8..12] == b"WEBP" {
         Some("image/webp")
+    } else if dados.len() >= 4 && dados[0] == 0 && dados[1] == 0 && dados[2] == 1 && dados[3] == 0 {
+        // `folder.ico` da raiz da campanha promovida (Biblioteca).
+        Some("image/x-icon")
     } else {
         None
     }
@@ -994,42 +997,78 @@ fn vault_code_cached() -> String {
 /// <campanha> com `documentos/campanha.yaml` — detecção barata por nome,
 /// sem descer em bruto/ nem abrir vídeos. Teto de 50 nomes.
 fn promovidas(saida_root: &Path) -> Vec<String> {
-    let mut nomes: Vec<String> = Vec::new();
+    let mut nomes: Vec<String> = varredura_promovidas(saida_root)
+        .iter()
+        .filter_map(|(segs, _)| segs.last().cloned())
+        .collect();
+    nomes.sort();
+    nomes.dedup();
+    nomes
+}
+
+/// Varredura ÚNICA das promovidas (Biblioteca): devolve `(segmentos, pasta)`
+/// por campanha com marcador, ordenada pelo `rel`, teto de 50. `promovidas`
+/// (nomes p/ `ler_estado`) e `biblioteca_de` (itens ricos) compartilham isto.
+fn varredura_promovidas(saida_root: &Path) -> Vec<(Vec<String>, PathBuf)> {
+    const TETO: usize = 50;
+    let mut achados: Vec<(Vec<String>, PathBuf)> = Vec::new();
     if !saida_root.is_dir() {
-        return nomes;
+        return achados;
     }
+    // Raiz canônica uma vez (junction legítima NA raiz resolve aqui); cada
+    // nível só desce/entrega campanha cujo canônico fica sob ela. Campanha
+    // juncionada p/ fora é PULADA desta varredura compartilhada — some de
+    // `ler_biblioteca` e de `promovidas`/`ler_estado` juntos (nunca entra
+    // lista de fora como promovida); campanhas legítimas (canônico dentro)
+    // não mudam. O detalhe da mesma pasta recusa nomeado via
+    // `caminho_campanha_biblioteca` (`caminho_fora_da_prateleira`).
+    let Ok(raiz_canonica) = std::fs::canonicalize(saida_root) else {
+        return achados;
+    };
+    let sob_raiz = |p: &Path| canonico_sob_raiz(&raiz_canonica, p).is_some();
     fn eh_campanha(p: &Path) -> bool {
         p.join("documentos").join("campanha.yaml").is_file()
     }
+    fn nome_de(p: &Path) -> String {
+        p.file_name().unwrap_or_default().to_string_lossy().to_string()
+    }
+    fn rel_de(segs: &[String]) -> String {
+        segs.join("/")
+    }
     if let Ok(l1) = std::fs::read_dir(saida_root) {
         for tipo in l1.flatten() {
-            let tipo = tipo.path();
-            if !tipo.is_dir() {
+            let tipo_p = tipo.path();
+            if !tipo_p.is_dir() || !sob_raiz(&tipo_p) {
                 continue;
             }
-            if eh_campanha(&tipo) {
-                nomes.push(tipo.file_name().unwrap_or_default().to_string_lossy().to_string());
+            let seg1 = vec![nome_de(&tipo_p)];
+            if eh_campanha(&tipo_p) {
+                achados.push((seg1, tipo_p));
                 continue;
             }
-            if let Ok(l2) = std::fs::read_dir(&tipo) {
+            if let Ok(l2) = std::fs::read_dir(&tipo_p) {
                 for inf in l2.flatten() {
-                    let inf = inf.path();
-                    if !inf.is_dir() {
+                    let inf_p = inf.path();
+                    if !inf_p.is_dir() || !sob_raiz(&inf_p) {
                         continue;
                     }
-                    if eh_campanha(&inf) {
-                        nomes.push(inf.file_name().unwrap_or_default().to_string_lossy().to_string());
+                    let seg2 = vec![seg1[0].clone(), nome_de(&inf_p)];
+                    if eh_campanha(&inf_p) {
+                        achados.push((seg2, inf_p));
                         continue;
                     }
-                    if let Ok(l3) = std::fs::read_dir(&inf) {
+                    if let Ok(l3) = std::fs::read_dir(&inf_p) {
                         for camp in l3.flatten() {
-                            let camp = camp.path();
-                            if camp.is_dir() && eh_campanha(&camp) {
-                                nomes.push(camp.file_name().unwrap_or_default().to_string_lossy().to_string());
+                            let camp_p = camp.path();
+                            if camp_p.is_dir() && sob_raiz(&camp_p) && eh_campanha(&camp_p) {
+                                let mut segs = seg2.clone();
+                                segs.push(nome_de(&camp_p));
+                                achados.push((segs, camp_p));
                             }
-                            if nomes.len() >= 50 {
-                                nomes.sort();
-                                return nomes;
+                            if achados.len() >= TETO {
+                                achados.sort_by_key(|(s, _)| rel_de(s));
+                                achados.truncate(TETO);
+                                return achados;
                             }
                         }
                     }
@@ -1037,9 +1076,9 @@ fn promovidas(saida_root: &Path) -> Vec<String> {
             }
         }
     }
-    nomes.sort();
-    nomes.dedup();
-    nomes
+    achados.sort_by_key(|(s, _)| rel_de(s));
+    achados.dedup_by(|a, b| a.0 == b.0);
+    achados
 }
 
 fn ler_estado_interno() -> Result<Estado, String> {
@@ -1310,6 +1349,32 @@ fn caminho_sob_a_raiz(shelf_root: &Path, caminho: &Path) -> Result<PathBuf, Stri
     Ok(alvo)
 }
 
+/// Canônico de `caminho` só se ele ficar sob `raiz_canonica` (já
+/// canonicalizada); ausente/ilegível/fora = `None`. Base das varreduras da
+/// Biblioteca: a raiz passada é a pasta da campanha CANÔNICA (resolvida sob
+/// `roots.saida`), então junction/symlink de sub-raiz ou arquivo p/ fora da
+/// campanha não passa — mesmo quando o alvo está dentro de `roots.saida` mas
+/// fora desta campanha. Junction legítima na própria raiz não quebra: quem
+/// chama canonicaliza a raiz antes (como `caminho_sob_a_raiz`).
+fn canonico_sob_raiz(raiz_canonica: &Path, caminho: &Path) -> Option<PathBuf> {
+    let alvo = std::fs::canonicalize(caminho).ok()?;
+    alvo.starts_with(raiz_canonica).then_some(alvo)
+}
+
+/// Sub-raiz (`cortes`/`documentos`/`transcricao`) canônica sob a pasta
+/// canônica da campanha; ausente ou juncionada p/ fora = `None` (vazia).
+fn sub_raiz_canonica(pasta_canonica: &Path, nome: &str) -> Option<PathBuf> {
+    canonico_sob_raiz(pasta_canonica, &pasta_canonica.join(nome))
+}
+
+/// `true` quando a sub-raiz existe lexicalmente mas o canônico não fica sob
+/// a campanha (junction p/ fora): o detalhe trata como vazia + warning
+/// nomeado, em vez de sumir em silêncio.
+fn sub_raiz_existe_fora(pasta_canonica: &Path, nome: &str) -> bool {
+    let p = pasta_canonica.join(nome);
+    (p.is_dir() || p.is_symlink()) && sub_raiz_canonica(pasta_canonica, nome).is_none()
+}
+
 /// Leitura do brief resolvida SOB a pasta da campanha (id validado, teto de
 /// tamanho com corte nomeado). Ausente/vazio = presente=false + código
 /// `brief_ausente`; pasta inexistente e id inválido = erro nomeado.
@@ -1442,6 +1507,1402 @@ fn abrir_pasta_prateleira() -> Result<(), String> {
     abrir_pasta_prateleira_com(&shelf_root, spawn_explorer)
 }
 
+// ---------------------------------------------------------------------------
+// Biblioteca: campanhas promovidas sob `roots.saida` (Cortes/) — SÓ LEITURA.
+// `ler_biblioteca` (sidebar), `ler_detalhe_campanha` (tela de detalhe) e
+// `abrir_item_campanha` (Explorer). Nenhum arquivo de campanha é escrito,
+// apagado ou renomeado por aqui; `rel` é validado segmento a segmento no
+// Rust. Garantia real (pós-fix junction): a pasta da campanha é
+// canonicalizada e exigida sob a raiz canônica `roots.saida`
+// (`caminho_sob_a_raiz`/`varredura_promovidas` — campanha juncionada p/ fora
+// é pulada da lista e recusada no detalhe), e cada sub-raiz
+// (`cortes`/`documentos`/`transcricao`) e arquivo lido (capa, YAMLs) só é
+// aberto se o canônico ficar sob a pasta CANÔNICA da campanha
+// (`canonico_sob_raiz`/`sub_raiz_canonica`); sub-raiz juncionada p/ fora
+// conta como vazia + warning nomeado, capa symlink p/ fora = sem capa.
+// Junction legítima na própria raiz `roots.saida` não quebra: a checagem é
+// sempre contra a raiz canonicalizada.
+// ---------------------------------------------------------------------------
+
+const CLIPES_TETO: usize = 500;
+const LISTA_TOPO_TETO: usize = 100;
+
+#[derive(Serialize, Clone, Debug)]
+pub struct BibliotecaItem {
+    pub rel: String,
+    pub tipo: String,
+    pub influenciador: String,
+    pub campanha: String,
+    pub nome_exibicao: String,
+    pub num_clipes: usize,
+    pub capa_data_uri: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct FonteUi {
+    pub id: String,
+    pub tipo: String,
+    pub arquivo: String,
+    pub url: String,
+    pub offset: Option<f64>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct ClipeUi {
+    /// Relativo à raiz da campanha, com `/` (ex.: `cortes/C01/clipe.mp4`).
+    pub relativo: String,
+    pub nome: String,
+    pub tamanho_bytes: u64,
+    /// mtime epoch (s); 0 = indisponível.
+    pub modificado: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct ArquivoUi {
+    pub nome: String,
+    pub tamanho_bytes: u64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct DetalheCampanha {
+    pub rel: String,
+    pub tipo: String,
+    pub influenciador: String,
+    pub campanha: String,
+    pub nome_exibicao: String,
+    pub titulo: String,
+    pub agencia: String,
+    pub categoria: String,
+    pub status: String,
+    pub external_id: String,
+    pub capa_data_uri: Option<String>,
+    pub warnings: Vec<String>,
+    // Origem na prateleira (`.clippia/campanha.json`); ausente = presente=false.
+    pub origem_presente: bool,
+    pub origem_external_id: String,
+    pub origem_status: String,
+    pub origem_source: String,
+    pub origem_nome: String,
+    pub origem_episodio_url: String,
+    // Fontes (`documentos/fontes.yaml`): `ok` | `fontes_ausentes` | `fontes_ilegivel`.
+    pub fontes_estado: String,
+    pub fontes: Vec<FonteUi>,
+    pub clipes: Vec<ClipeUi>,
+    pub clipes_truncado: bool,
+    pub clipes_total: usize,
+    pub documentos: Vec<ArquivoUi>,
+    pub transcricao: Vec<String>,
+    pub transcricao_total: usize,
+}
+
+/// Um segmento de `rel` é nome de pasta, nunca caminho: sem separador,
+/// absoluto, drive, `.`/`..` ou controle. Espaços internos (pasta de clipe
+/// com título) são aceitos — só traversal é recusado.
+fn segmento_campanha_valido(seg: &str) -> bool {
+    if seg.is_empty() || seg.len() > 200 || seg == "." || seg == ".." {
+        return false;
+    }
+    if seg.trim() != seg {
+        return false;
+    }
+    !seg.chars().any(|c| matches!(c, '/' | '\\' | ':' | '\0') || (c as u32) < 0x20 || (c as u32) == 0x7f)
+}
+
+/// `rel` da Biblioteca: 1–3 segmentos (tipo/influenciador/campanha; níveis
+/// superiores só pela tolerância histórica da varredura). Qualquer outra
+/// forma = `caminho_fora_da_prateleira` nomeado, antes de tocar o disco.
+fn validar_rel_biblioteca(rel: &str) -> Result<Vec<String>, String> {
+    let erro = || {
+        format!(
+            "caminho_fora_da_prateleira: rel {rel:?} recusado (esperados 1–3 segmentos tipo/influenciador/campanha, sem .. nem absoluto)"
+        )
+    };
+    if rel.is_empty() || rel.starts_with('/') || rel.starts_with('\\') {
+        return Err(erro());
+    }
+    let normalizado = rel.replace('\\', "/");
+    let segs: Vec<String> = normalizado.split('/').map(|s| s.to_string()).collect();
+    if segs.is_empty() || segs.len() > 3 || !segs.iter().all(|s| segmento_campanha_valido(s)) {
+        return Err(erro());
+    }
+    Ok(segs)
+}
+
+fn mtime_epoch(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// YAML lido sob a raiz: ausente = `None` sem warning; presente mas
+/// fora da raiz/ilegível = `None` + warning nomeado (nunca derruba a tela).
+fn ler_yaml_sob_raiz(
+    raiz: &Path,
+    caminho: &Path,
+    codigo_ilegivel: &str,
+    warnings: &mut Vec<String>,
+) -> Option<Value> {
+    if !caminho.is_file() && !caminho.is_symlink() {
+        return None;
+    }
+    if caminho_sob_a_raiz(raiz, caminho).is_err() {
+        warnings.push(codigo_ilegivel.to_string());
+        return None;
+    }
+    match std::fs::read_to_string(caminho).ok().and_then(|t| yaml_valor(&t).ok()) {
+        Some(v) => Some(v),
+        None => {
+            warnings.push(codigo_ilegivel.to_string());
+            None
+        }
+    }
+}
+
+fn texto_primeiro(doc: &Value, chaves: &[&str]) -> String {
+    for k in chaves {
+        let t = texto_de(doc.get(*k));
+        if !t.trim().is_empty() {
+            return t;
+        }
+    }
+    String::new()
+}
+
+/// Agência no `campanha.yaml` real é mapa (`agency: {name, slug, ...}`);
+/// tolera também string simples.
+fn agencia_de(doc: &Value) -> String {
+    for k in ["agency", "agencia"] {
+        match doc.get(k) {
+            Some(Value::String(s)) if !s.trim().is_empty() => return s.clone(),
+            Some(Value::Object(_)) => {
+                let t = texto_primeiro(
+                    doc.get(k).unwrap_or(&Value::Null),
+                    &["name", "nome", "title", "titulo"],
+                );
+                if !t.trim().is_empty() {
+                    return t;
+                }
+            }
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+/// Capa da campanha promovida: `folder.ico` ou `capa.jpg|png|webp` na raiz
+/// da campanha, mesmo teto/sniff das capas da prateleira. Ico vai como
+/// `image/x-icon` (a UI trata `<img>` que não renderizar como placeholder).
+fn capa_biblioteca(pasta: &Path) -> Option<String> {
+    // Pasta canonicalizada; candidato só é lido se o canônico ficar sob ela
+    // — `folder.ico`/`capa.*` symlink p/ fora da campanha = sem capa
+    // (placeholder), conteúdo externo nunca é lido.
+    let pasta_canonica = std::fs::canonicalize(pasta).ok()?;
+    for nome in ["folder.ico", "capa.jpg", "capa.png", "capa.webp"] {
+        let caminho = pasta_canonica.join(nome);
+        if caminho.is_file() {
+            let Some(canonico) = canonico_sob_raiz(&pasta_canonica, &caminho) else {
+                continue;
+            };
+            let meta = std::fs::metadata(&canonico).ok()?;
+            if meta.len() > CAPA_MAX_BYTES {
+                return None;
+            }
+            let dados = std::fs::read(&canonico).ok()?;
+            return sniff_capa(&dados)
+                .map(|mime| format!("data:{mime};base64,{}", base64_encode(&dados)));
+        }
+    }
+    None
+}
+
+/// Contagem barata de clipes: `.mp4` sob `cortes/` fora de qualquer
+/// `_fontes`, recursiva, parando ao passar do teto (nunca abre vídeo).
+fn contar_clipes_campanha(pasta: &Path) -> usize {
+    // `cortes/` só é percorrido se o canônico ficar sob a pasta canônica da
+    // campanha — junction p/ fora = 0 sem abrir nada de fora. Subpastas
+    // juncionadas idem (canônico conferido antes de descer; visitados evita
+    // ciclo de junction interna apontando p/ ancestral dentro da campanha).
+    let Ok(pasta_canonica) = std::fs::canonicalize(pasta) else {
+        return 0;
+    };
+    let Some(cortes) = sub_raiz_canonica(&pasta_canonica, "cortes") else {
+        return 0;
+    };
+    let mut total = 0usize;
+    let mut pilha = vec![cortes];
+    let mut visitados = std::collections::HashSet::new();
+    while let Some(dir) = pilha.pop() {
+        if !visitados.insert(dir.clone()) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let nome = e.file_name().to_string_lossy().to_string();
+            let ft = match e.file_type() {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+            if ft.is_dir() || ft.is_symlink() {
+                if nome != "_fontes" {
+                    if let Some(canonico) = canonico_sob_raiz(&pasta_canonica, &e.path()) {
+                        if canonico.is_dir() {
+                            pilha.push(canonico);
+                        }
+                    }
+                }
+            } else if ft.is_file() && nome.to_lowercase().ends_with(".mp4") {
+                if canonico_sob_raiz(&pasta_canonica, &e.path()).is_some() {
+                    total += 1;
+                    if total > CLIPES_TETO {
+                        return total;
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
+/// Varredura de clipes do detalhe: recursiva fora de `_fontes`, teto
+/// defensivo (coleta até `teto`; a contagem total segue até o fim da árvore).
+fn varrer_clipes(pasta: &Path, teto: usize) -> (Vec<ClipeUi>, bool, usize) {
+    // Mesma disciplina de `contar_clipes_campanha`: `cortes/` e subpastas só
+    // descem se o canônico ficar sob a pasta canônica da campanha; junction
+    // p/ fora = lista vazia/total 0 (o warning nomeado fica no chamador).
+    let Ok(pasta_canonica) = std::fs::canonicalize(pasta) else {
+        return (Vec::new(), false, 0);
+    };
+    let Some(cortes) = sub_raiz_canonica(&pasta_canonica, "cortes") else {
+        return (Vec::new(), false, 0);
+    };
+    let mut coletados: Vec<ClipeUi> = Vec::new();
+    let mut total = 0usize;
+    let mut pilha = vec![cortes];
+    let mut visitados = std::collections::HashSet::new();
+    while let Some(dir) = pilha.pop() {
+        if !visitados.insert(dir.clone()) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let nome = e.file_name().to_string_lossy().to_string();
+            let ft = match e.file_type() {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+            if ft.is_dir() || ft.is_symlink() {
+                if nome != "_fontes" {
+                    if let Some(canonico) = canonico_sob_raiz(&pasta_canonica, &e.path()) {
+                        if canonico.is_dir() {
+                            pilha.push(canonico);
+                        }
+                    }
+                }
+            } else if ft.is_file() && nome.to_lowercase().ends_with(".mp4") {
+                if canonico_sob_raiz(&pasta_canonica, &e.path()).is_none() {
+                    continue;
+                }
+                total += 1;
+                if coletados.len() < teto {
+                    let caminho = e.path();
+                    let meta = e.metadata().ok();
+                    let relativo = caminho
+                        .strip_prefix(&pasta_canonica)
+                        .map(|p| {
+                            p.components()
+                                .map(|c| c.as_os_str().to_string_lossy().to_string())
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        })
+                        .unwrap_or_else(|_| nome.clone());
+                    coletados.push(ClipeUi {
+                        relativo,
+                        nome: nome.clone(),
+                        tamanho_bytes: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+                        modificado: meta.as_ref().map(mtime_epoch).unwrap_or(0),
+                    });
+                }
+            }
+        }
+    }
+    coletados.sort_by(|a, b| a.relativo.cmp(&b.relativo));
+    let truncado = total > teto;
+    (coletados, truncado, total)
+}
+
+/// Topo de UMA sub-raiz da campanha (`documentos`/`transcricao`): só abre a
+/// sub-raiz se o canônico ficar sob a pasta canônica da campanha (junction
+/// p/ fora = vazia, warning no chamador) e só lista arquivo cujo canônico
+/// também fica sob a campanha (symlink de arquivo p/ fora é pulado).
+fn listar_arquivos_topo(pasta: &Path, sub_raiz: &str, teto: usize) -> (Vec<ArquivoUi>, usize) {
+    let mut achados: Vec<ArquivoUi> = Vec::new();
+    let mut total = 0usize;
+    let Ok(pasta_canonica) = std::fs::canonicalize(pasta) else {
+        return (achados, total);
+    };
+    let Some(dir) = sub_raiz_canonica(&pasta_canonica, sub_raiz) else {
+        return (achados, total);
+    };
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            if !e.path().is_file()
+                || canonico_sob_raiz(&pasta_canonica, &e.path()).is_none()
+            {
+                continue;
+            }
+            total += 1;
+            if achados.len() < teto {
+                achados.push(ArquivoUi {
+                    nome: e.file_name().to_string_lossy().to_string(),
+                    tamanho_bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
+                });
+            }
+        }
+    }
+    achados.sort_by(|a, b| a.nome.cmp(&b.nome));
+    (achados, total)
+}
+
+fn biblioteca_de(saida_root: &Path) -> Vec<BibliotecaItem> {
+    let mut itens = Vec::new();
+    for (segs, pasta) in varredura_promovidas(saida_root) {
+        // Defesa em profundidade além do filtro da varredura compartilhada:
+        // pasta fora da raiz canônica = item PULADO da lista (comportamento
+        // escolhido — `BibliotecaItem` não tem campo de warnings e lista não
+        // deve levar item cujo conteúdo não pode ser lido; o rastro fica na
+        // varredura compartilhada e no erro nomeado do detalhe). Legítimas
+        // (canônico sob a raiz, incl. junction na própria raiz) passam iguais.
+        let Ok(pasta_canonica) = caminho_sob_a_raiz(saida_root, &pasta) else {
+            continue;
+        };
+        let mut avisos_ign: Vec<String> = Vec::new();
+        let titulo = ler_yaml_sob_raiz(
+            &pasta_canonica,
+            &pasta_canonica.join("documentos").join("campanha.yaml"),
+            "campanha_yaml_ilegivel",
+            &mut avisos_ign,
+        )
+        .map(|doc| texto_primeiro(&doc, &["title", "titulo", "nome", "name"]))
+        .unwrap_or_default();
+        let ultimo = segs.last().cloned().unwrap_or_default();
+        itens.push(BibliotecaItem {
+            rel: segs.join("/"),
+            tipo: segs.first().cloned().unwrap_or_default(),
+            influenciador: if segs.len() >= 3 {
+                segs.get(1).cloned().unwrap_or_default()
+            } else {
+                String::new()
+            },
+            campanha: if segs.len() >= 3 {
+                ultimo.clone()
+            } else if segs.len() == 2 {
+                ultimo.clone()
+            } else {
+                String::new()
+            },
+            nome_exibicao: if titulo.trim().is_empty() { ultimo } else { titulo },
+            num_clipes: contar_clipes_campanha(&pasta_canonica),
+            capa_data_uri: capa_biblioteca(&pasta_canonica),
+        });
+    }
+    itens
+}
+
+#[tauri::command]
+fn ler_biblioteca() -> Result<Vec<BibliotecaItem>, String> {
+    let (_, saida_root) = carregar_raizes()?;
+    Ok(biblioteca_de(&saida_root))
+}
+
+/// Pasta da campanha sob a raiz de saída: rel validado, existência e
+/// canonicalização sob a raiz (`caminho_sob_a_raiz` fail-closed).
+fn caminho_campanha_biblioteca(
+    saida_root: &Path,
+    rel: &str,
+) -> Result<(PathBuf, Vec<String>), String> {
+    let segs = validar_rel_biblioteca(rel)?;
+    let mut pasta = saida_root.to_path_buf();
+    for s in &segs {
+        pasta.push(s);
+    }
+    if !pasta.is_dir() {
+        return Err(format!("pasta_inexistente: campanha {rel:?} não existe na Biblioteca"));
+    }
+    caminho_sob_a_raiz(saida_root, &pasta)?;
+    Ok((pasta, segs))
+}
+
+fn ler_fontes_biblioteca(pasta: &Path, warnings: &mut Vec<String>) -> (Vec<FonteUi>, String) {
+    // Sob a pasta CANÔNICA da campanha (não só sob `roots.saida`):
+    // `documentos/` juncionado p/ fora (ou `fontes.yaml` symlink p/ fora da
+    // campanha) = `fontes_ilegivel` nomeado, conteúdo não lido.
+    let Ok(pasta_canonica) = std::fs::canonicalize(pasta) else {
+        warnings.push("fontes_ilegivel".to_string());
+        return (Vec::new(), "fontes_ilegivel".to_string());
+    };
+    let caminho = pasta_canonica.join("documentos").join("fontes.yaml");
+    if !caminho.is_file() && !caminho.is_symlink() {
+        return (Vec::new(), "fontes_ausentes".to_string());
+    }
+    if caminho_sob_a_raiz(&pasta_canonica, &caminho).is_err() {
+        warnings.push("fontes_ilegivel".to_string());
+        return (Vec::new(), "fontes_ilegivel".to_string());
+    }
+    let texto = match std::fs::read_to_string(&caminho) {
+        Ok(t) => t,
+        Err(_) => {
+            warnings.push("fontes_ilegivel".to_string());
+            return (Vec::new(), "fontes_ilegivel".to_string());
+        }
+    };
+    let doc = match yaml_valor(&texto) {
+        Ok(d) => d,
+        Err(_) => {
+            warnings.push("fontes_ilegivel".to_string());
+            return (Vec::new(), "fontes_ilegivel".to_string());
+        }
+    };
+    // Schema `clippia/fontes/1` (`app/core/sources.py` + writers/fontes.py):
+    // `fontes:` id -> {arquivo, offset_s, tipo, video_id?, url/link?}.
+    if doc.get("schema").and_then(|v| v.as_str()) != Some("clippia/fontes/1") {
+        warnings.push("fontes_ilegivel".to_string());
+        return (Vec::new(), "fontes_ilegivel".to_string());
+    }
+    let mapa = match doc.get("fontes") {
+        Some(Value::Object(m)) => m.clone(),
+        _ => {
+            warnings.push("fontes_ilegivel".to_string());
+            return (Vec::new(), "fontes_ilegivel".to_string());
+        }
+    };
+    let mut fontes: Vec<FonteUi> = Vec::new();
+    for (id, entrada) in &mapa {
+        if !matches!(entrada, Value::Object(_)) {
+            warnings.push(format!("fontes_entrada_invalida:{id}"));
+            continue;
+        }
+        let offset = match entrada.get("offset_s") {
+            Some(Value::Number(n)) => n.as_f64(),
+            Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
+            _ => None,
+        };
+        fontes.push(FonteUi {
+            id: id.clone(),
+            tipo: texto_de(entrada.get("tipo")),
+            arquivo: texto_de(entrada.get("arquivo")),
+            url: texto_primeiro(entrada, &["url", "link", "youtube_id", "video_id"]),
+            offset,
+        });
+    }
+    fontes.sort_by(|a, b| a.id.cmp(&b.id));
+    (fontes, "ok".to_string())
+}
+
+fn detalhe_de(saida_root: &Path, rel: &str) -> Result<DetalheCampanha, String> {
+    let (pasta, segs) = caminho_campanha_biblioteca(saida_root, rel)?;
+    // Pasta canônica sob `roots.saida` (já validada acima): toda leitura
+    // abaixo exige canônico sob ELA — sub-raiz/arquivo juncionado p/ fora da
+    // campanha é vazio + warning nomeado, nunca conteúdo servido.
+    let pasta_canonica = caminho_sob_a_raiz(saida_root, &pasta)?;
+    let mut warnings: Vec<String> = Vec::new();
+
+    // Identidade: `documentos/campanha.yaml` tolerante (ausente/ilegível =
+    // warning nomeado, nunca tela derrubada).
+    let caminho_camp = pasta_canonica.join("documentos").join("campanha.yaml");
+    let doc_camp = if caminho_camp.is_file() || caminho_camp.is_symlink() {
+        ler_yaml_sob_raiz(&pasta_canonica, &caminho_camp, "campanha_yaml_ilegivel", &mut warnings)
+    } else {
+        warnings.push("campanha_yaml_ausente".to_string());
+        None
+    };
+    let (titulo, agencia, categoria, status, external_id) = match &doc_camp {
+        Some(doc) => (
+            texto_primeiro(doc, &["title", "titulo", "nome", "name"]),
+            agencia_de(doc),
+            texto_primeiro(doc, &["category", "categoria"]),
+            texto_primeiro(doc, &["status_text", "status"]),
+            texto_primeiro(doc, &["external_id"]),
+        ),
+        None => (String::new(), String::new(), String::new(), String::new(), String::new()),
+    };
+    let ultimo = segs.last().cloned().unwrap_or_default();
+    let nome_exibicao = if titulo.trim().is_empty() { ultimo.clone() } else { titulo.clone() };
+
+    // Origem na prateleira: `.clippia/campanha.json` (só strings conhecidas).
+    let mut origem = (false, String::new(), String::new(), String::new(), String::new(), String::new());
+    if let Some(doc) = ler_yaml_sob_raiz(
+        &pasta_canonica,
+        &pasta_canonica.join(".clippia").join("campanha.json"),
+        "origem_ilegivel",
+        &mut warnings,
+    ) {
+        // O arquivo é JSON; `ler_yaml_sob_raiz` parseia YAML, que lê JSON.
+        origem = (
+            true,
+            texto_primeiro(&doc, &["external_id"]),
+            texto_primeiro(&doc, &["status"]),
+            texto_primeiro(&doc, &["source"]),
+            texto_primeiro(&doc, &["nome"]),
+            texto_primeiro(&doc, &["episodio_url", "url"]),
+        );
+    }
+
+    let (fontes, fontes_estado) = ler_fontes_biblioteca(&pasta_canonica, &mut warnings);
+    // Sub-raiz juncionada p/ fora da campanha: vazia + warning nomeado
+    // (`<sub>_fora_da_campanha`), nada de fora contado/listado.
+    for sub in ["cortes", "documentos", "transcricao"] {
+        if sub_raiz_existe_fora(&pasta_canonica, sub) {
+            warnings.push(format!("{sub}_fora_da_campanha"));
+        }
+    }
+    let (clipes, clipes_truncado, clipes_total) = varrer_clipes(&pasta_canonica, CLIPES_TETO);
+    let (documentos, _doc_total) =
+        listar_arquivos_topo(&pasta_canonica, "documentos", LISTA_TOPO_TETO);
+    let (transcricao_arqs, transcricao_total) =
+        listar_arquivos_topo(&pasta_canonica, "transcricao", LISTA_TOPO_TETO);
+
+    Ok(DetalheCampanha {
+        rel: segs.join("/"),
+        tipo: if segs.len() >= 3 { segs[0].clone() } else { segs[0].clone() },
+        influenciador: if segs.len() >= 3 { segs[1].clone() } else { String::new() },
+        campanha: if segs.len() >= 2 { ultimo.clone() } else { String::new() },
+        nome_exibicao,
+        titulo,
+        agencia,
+        categoria,
+        status,
+        external_id,
+        capa_data_uri: capa_biblioteca(&pasta_canonica),
+        warnings,
+        origem_presente: origem.0,
+        origem_external_id: origem.1,
+        origem_status: origem.2,
+        origem_source: origem.3,
+        origem_nome: origem.4,
+        origem_episodio_url: origem.5,
+        fontes_estado,
+        fontes,
+        clipes,
+        clipes_truncado,
+        clipes_total,
+        documentos,
+        transcricao: transcricao_arqs.iter().map(|a| a.nome.clone()).collect(),
+        transcricao_total,
+    })
+}
+
+#[tauri::command]
+fn ler_detalhe_campanha(rel: String) -> Result<DetalheCampanha, String> {
+    let (_, saida_root) = carregar_raizes()?;
+    detalhe_de(&saida_root, &rel)
+}
+
+/// Sub-relativo de um clipe dentro da campanha (`cortes/C01/x.mp4`):
+/// segmentos validados como no `rel`, sem absoluto/drive/`..`.
+fn validar_sub_relativo(sub: &str) -> Result<Vec<String>, String> {
+    let erro = || format!("caminho_fora_da_prateleira: sub-relativo {sub:?} recusado");
+    if sub.is_empty() || sub.starts_with('/') || sub.starts_with('\\') {
+        return Err(erro());
+    }
+    let normalizado = sub.replace('\\', "/");
+    let segs: Vec<String> = normalizado.split('/').map(|s| s.to_string()).collect();
+    if segs.is_empty() || !segs.iter().all(|s| segmento_campanha_valido(s)) {
+        return Err(erro());
+    }
+    Ok(segs)
+}
+
+/// Resolve o alvo do Explorer ANTES de qualquer spawn (padrão F4):
+/// inexistente = `pasta_inexistente` nomeado, zero `explorer.exe`.
+/// Devolve `(caminho canônico, selecionar)` — `selecionar=true` só p/ clipe
+/// (`explorer.exe /select,<arquivo>`, o usuário dá play no app padrão).
+fn resolver_alvo_item(
+    saida_root: &Path,
+    rel: &str,
+    alvo: &str,
+    sub_relativo: Option<&str>,
+) -> Result<(PathBuf, bool), String> {
+    let (pasta, _segs) = caminho_campanha_biblioteca(saida_root, rel)?;
+    match alvo {
+        "pasta_campanha" => Ok((caminho_sob_a_raiz(saida_root, &pasta)?, false)),
+        "pasta_documentos" | "pasta_transcricao" => {
+            let nome = if alvo == "pasta_documentos" { "documentos" } else { "transcricao" };
+            let alvo_p = pasta.join(nome);
+            if !alvo_p.is_dir() {
+                return Err(format!("pasta_inexistente: {} não existe nesta campanha", alvo_p.display()));
+            }
+            Ok((caminho_sob_a_raiz(saida_root, &alvo_p)?, false))
+        }
+        "pasta_clipe" => {
+            let sub = sub_relativo.ok_or_else(|| {
+                "alvo_invalido: pasta_clipe exige sub_relativo do clipe".to_string()
+            })?;
+            let segs = validar_sub_relativo(sub)?;
+            if !segs
+                .last()
+                .is_some_and(|s| s.to_lowercase().ends_with(".mp4"))
+            {
+                return Err(format!("alvo_invalido: {sub:?} não é clipe .mp4"));
+            }
+            let mut alvo_p = pasta.clone();
+            for s in &segs {
+                alvo_p.push(s);
+            }
+            if !alvo_p.is_file() {
+                return Err(format!("pasta_inexistente: clipe {sub:?} não existe nesta campanha"));
+            }
+            Ok((caminho_sob_a_raiz(saida_root, &alvo_p)?, true))
+        }
+        outro => Err(format!(
+            "alvo_invalido: {outro:?} (esperado pasta_campanha|pasta_documentos|pasta_transcricao|pasta_clipe)"
+        )),
+    }
+}
+
+fn spawn_explorer_select(caminho: &Path) -> Result<(), String> {
+    Command::new("explorer.exe")
+        .arg(format!("/select,{}", caminho.display()))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("explorer_falhou: não consegui selecionar {} no Explorer ({e})", caminho.display()))
+}
+
+#[tauri::command]
+fn abrir_item_campanha(rel: String, alvo: String, sub_relativo: Option<String>) -> Result<(), String> {
+    let (_, saida_root) = carregar_raizes()?;
+    let (caminho, selecionar) = resolver_alvo_item(&saida_root, &rel, &alvo, sub_relativo.as_deref())?;
+    if selecionar {
+        spawn_explorer_select(&caminho)
+    } else {
+        spawn_explorer(&caminho)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings (rodada Settings): ler/salvar `settings/scraper.yaml` com segurança.
+// A UI manda SÓ os valores dos campos expostos como estrutura tipada; o Rust
+// valida TODOS contra as faixas do loader (`app/scraper/config.py`) ANTES de
+// tocar no arquivo e edita o YAML textualmente por chave (preserva comentários
+// e chaves não expostas/desconhecidas). Escrita atômica: tmp no mesmo dir +
+// rename. Inválido = erro nomeado e arquivo byte-idêntico.
+// Campos NÃO expostos (preservados intactos, sem campo na tela):
+// `schema`, `filters.budget_total_min_cents`, `filters.budget_total_max_cents`,
+// `tick.lock_max_age_hours`, `browser.profile_dir`, `browser.channel`,
+// `browser.headless` — e qualquer chave desconhecida presente/futura.
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ConfigScraperEdit {
+    pub searches: Vec<String>,
+    pub max_new_folders_per_run: i64,
+    pub max_detail_fetches_per_run: i64,
+    pub max_refresh_fetches_per_run: i64,
+    pub cpm_max_min_cents: i64,
+    pub budget_remaining_min_cents: i64,
+    pub budget_progress_max_bps: i64,
+    pub status_in: Vec<String>,
+    pub stale_after_hours: f64,
+    pub browser_port: i64,
+    pub browser_user_data_dir: String,
+    pub browser_edge_exe: String,
+    pub browser_launch: bool,
+    pub browser_startup_timeout_ms: i64,
+}
+
+fn config_edit_padrao() -> ConfigScraperEdit {
+    // Defaults literais de `app/scraper/config.py` (valem só p/ campo ausente).
+    ConfigScraperEdit {
+        searches: vec!["podcast".to_string()],
+        max_new_folders_per_run: 10,
+        max_detail_fetches_per_run: 20,
+        max_refresh_fetches_per_run: 30,
+        cpm_max_min_cents: 100,
+        budget_remaining_min_cents: 50_000,
+        budget_progress_max_bps: 9_000,
+        status_in: vec!["active".to_string()],
+        stale_after_hours: 3.0,
+        browser_port: 9222,
+        browser_user_data_dir: String::new(),
+        browser_edge_exe: String::new(),
+        browser_launch: true,
+        browser_startup_timeout_ms: 15_000,
+    }
+}
+
+fn erro_campo(campo: &str, detalhe: &str) -> String {
+    format!("config_valor_invalido:{campo}: {detalhe}")
+}
+
+fn texto_linha_ok(s: &str, campo: &str) -> Result<String, String> {
+    let t = s.trim().to_string();
+    if t.chars().any(|c| c == '\n' || c == '\r' || c == '\0' || c == '\t') {
+        return Err(erro_campo(campo, "texto não pode conter quebra de linha/tab"));
+    }
+    Ok(t)
+}
+
+fn normalizar_lista(valores: &[String], campo: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for v in valores {
+        let t = texto_linha_ok(v, campo)?;
+        if t.is_empty() {
+            return Err(erro_campo(campo, "item vazio não é permitido"));
+        }
+        // Loader (`_searches`/`_status_in`): trim + dedupe na ordem.
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    Ok(out)
+}
+
+/// Validação completa dos campos expostos, espelhando `config.py`
+/// (`_inteiro`/`_horas`/`_searches`/`_status_in`/`_texto_opcional`).
+/// Qualquer falha = erro nomeado ANTES de ler/escrever o arquivo.
+fn validar_e_normalizar_config(mut cfg: ConfigScraperEdit) -> Result<ConfigScraperEdit, String> {
+    cfg.searches = normalizar_lista(&cfg.searches, "discover.searches")?;
+    if cfg.searches.is_empty() {
+        return Err(erro_campo(
+            "discover.searches",
+            "lista vazia: a descoberta precisa de ao menos um termo",
+        ));
+    }
+    cfg.status_in = normalizar_lista(&cfg.status_in, "filters.status_in")?;
+    if cfg.status_in.is_empty() {
+        return Err(erro_campo(
+            "filters.status_in",
+            "esperada lista não vazia de textos",
+        ));
+    }
+    for (valor, campo) in [
+        (cfg.max_new_folders_per_run, "discover.max_new_folders_per_run"),
+        (cfg.max_detail_fetches_per_run, "discover.max_detail_fetches_per_run"),
+        (cfg.max_refresh_fetches_per_run, "discover.max_refresh_fetches_per_run"),
+        (cfg.cpm_max_min_cents, "filters.cpm_max_min_cents"),
+        (cfg.budget_remaining_min_cents, "filters.budget_remaining_min_cents"),
+    ] {
+        if valor < 0 {
+            return Err(erro_campo(campo, &format!("fora da faixa (>= 0): {valor}")));
+        }
+    }
+    if !(0..=10_000).contains(&cfg.budget_progress_max_bps) {
+        return Err(erro_campo(
+            "filters.budget_progress_max_bps",
+            &format!("fora da faixa (entre 0 e 10000): {}", cfg.budget_progress_max_bps),
+        ));
+    }
+    if !cfg.stale_after_hours.is_finite() || cfg.stale_after_hours <= 0.0 {
+        return Err(erro_campo(
+            "tick.stale_after_hours",
+            &format!("deve ser número > 0: {}", cfg.stale_after_hours),
+        ));
+    }
+    if !(1..=65_535).contains(&cfg.browser_port) {
+        return Err(erro_campo(
+            "browser.port",
+            &format!("fora da faixa (entre 1 e 65535): {}", cfg.browser_port),
+        ));
+    }
+    if !(1..=120_000).contains(&cfg.browser_startup_timeout_ms) {
+        return Err(erro_campo(
+            "browser.startup_timeout_ms",
+            &format!("fora da faixa (entre 1 e 120000): {}", cfg.browser_startup_timeout_ms),
+        ));
+    }
+    cfg.browser_user_data_dir = texto_linha_ok(&cfg.browser_user_data_dir, "browser.user_data_dir")?;
+    cfg.browser_edge_exe = texto_linha_ok(&cfg.browser_edge_exe, "browser.edge_exe")?;
+    Ok(cfg)
+}
+
+// --- Parse estrito dos campos expostos (leitura da tela de Settings) ---
+
+fn secao_estrita<'a>(doc: &'a Value, chave: &str) -> Result<Value, String> {
+    match doc.get(chave) {
+        None | Some(Value::Null) => Ok(Value::Null),
+        Some(v @ Value::Object(_)) => Ok(v.clone()),
+        Some(_) => Err(format!("config_tipo_invalido:{chave}: esperado mapa")),
+    }
+}
+
+fn int_estrito(
+    mapa: &Value,
+    chave: &str,
+    campo: &str,
+    padrao: i64,
+    minimo: i64,
+    maximo: Option<i64>,
+) -> Result<i64, String> {
+    match mapa.get(chave) {
+        None => Ok(padrao),
+        Some(Value::Number(n)) if n.is_i64() || n.is_u64() => {
+            let v = n.as_i64().unwrap_or(i64::MAX);
+            if v < minimo || maximo.is_some_and(|max| v > max) {
+                let faixa = match maximo {
+                    None => format!(">= {minimo}"),
+                    Some(max) => format!("entre {minimo} e {max}"),
+                };
+                Err(erro_campo(campo, &format!("fora da faixa ({faixa}): {v}")))
+            } else {
+                Ok(v)
+            }
+        }
+        Some(v) => Err(format!(
+            "config_tipo_invalido:{campo}: esperado inteiro, veio {}",
+            tipo_nome(v)
+        )),
+    }
+}
+
+fn tipo_nome(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Number(_) => "número",
+        Value::String(_) => "texto",
+        Value::Array(_) => "lista",
+        Value::Object(_) => "mapa",
+    }
+}
+
+fn horas_estrito(mapa: &Value, chave: &str, campo: &str, padrao: f64) -> Result<f64, String> {
+    match mapa.get(chave) {
+        None => Ok(padrao),
+        Some(v) if v.is_number() => {
+            let h = v.as_f64().unwrap_or(f64::NAN);
+            if h.is_finite() && h > 0.0 {
+                Ok(h)
+            } else {
+                Err(erro_campo(campo, &format!("deve ser > 0: {h}")))
+            }
+        }
+        Some(v) => Err(format!(
+            "config_tipo_invalido:{campo}: esperado número > 0, veio {}",
+            tipo_nome(v)
+        )),
+    }
+}
+
+fn texto_opcional_estrito(mapa: &Value, chave: &str, campo: &str) -> Result<String, String> {
+    match mapa.get(chave) {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::String(s)) => Ok(s.trim().to_string()),
+        Some(v) => Err(format!(
+            "config_tipo_invalido:{campo}: esperado texto, veio {}",
+            tipo_nome(v)
+        )),
+    }
+}
+
+fn bool_estrito(mapa: &Value, chave: &str, campo: &str, padrao: bool) -> Result<bool, String> {
+    match mapa.get(chave) {
+        None => Ok(padrao),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(v) => Err(format!(
+            "config_tipo_invalido:{campo}: esperado booleano, veio {}",
+            tipo_nome(v)
+        )),
+    }
+}
+
+fn lista_texto_estrita(
+    mapa: &Value,
+    chave: &str,
+    campo: &str,
+    padrao: &[&str],
+    exigir_nao_vazia: bool,
+) -> Result<Vec<String>, String> {
+    match mapa.get(chave) {
+        None => Ok(padrao.iter().map(|s| s.to_string()).collect()),
+        Some(Value::Array(arr)) => {
+            if exigir_nao_vazia && arr.is_empty() {
+                return Err(erro_campo(campo, "esperada lista não vazia de textos"));
+            }
+            let mut brutos: Vec<String> = Vec::new();
+            for item in arr {
+                match item {
+                    Value::String(s) => brutos.push(s.clone()),
+                    _ => return Err(format!("config_tipo_invalido:{campo}: item não é texto")),
+                }
+            }
+            normalizar_lista(&brutos, campo)
+        }
+        Some(v) => Err(format!(
+            "config_tipo_invalido:{campo}: esperada lista, veio {}",
+            tipo_nome(v)
+        )),
+    }
+}
+
+/// Parse estrito dos campos expostos; ausente = default do loader (`config.py`).
+fn config_editavel_de(texto: &str) -> Result<ConfigScraperEdit, String> {
+    let doc = yaml_valor(texto).map_err(|e| format!("scraper_config_ilegivel: {e}"))?;
+    if !matches!(doc, Value::Object(_)) && !matches!(doc, Value::Null) {
+        return Err("scraper_config_ilegivel: raiz deve ser um mapa".to_string());
+    }
+    if let Some(schema) = doc.get("schema") {
+        if !matches!(schema, Value::Null) && schema.as_str() != Some("clippia/scraper-config/1") {
+            return Err("config_tipo_invalido:schema: esperado 'clippia/scraper-config/1'".to_string());
+        }
+    }
+    let discover = secao_estrita(&doc, "discover")?;
+    let filters = secao_estrita(&doc, "filters")?;
+    let tick = secao_estrita(&doc, "tick")?;
+    let browser = secao_estrita(&doc, "browser")?;
+
+    let searches = match discover.get("searches") {
+        None | Some(Value::Null) => vec!["podcast".to_string()],
+        Some(Value::Array(arr)) => {
+            let mut brutos: Vec<String> = Vec::new();
+            for (i, item) in arr.iter().enumerate() {
+                match item.get("term") {
+                    Some(Value::String(s)) if !s.trim().is_empty() => brutos.push(s.clone()),
+                    _ => {
+                        return Err(format!(
+                            "config_tipo_invalido:discover.searches[{i}].term: term é obrigatório e deve ser texto não vazio"
+                        ))
+                    }
+                }
+            }
+            normalizar_lista(&brutos, "discover.searches")?
+        }
+        Some(v) => {
+            return Err(format!(
+                "config_tipo_invalido:discover.searches: esperada lista, veio {}",
+                tipo_nome(v)
+            ))
+        }
+    };
+
+    let cfg = ConfigScraperEdit {
+        searches,
+        max_new_folders_per_run: int_estrito(&discover, "max_new_folders_per_run", "discover.max_new_folders_per_run", 10, 0, None)?,
+        max_detail_fetches_per_run: int_estrito(&discover, "max_detail_fetches_per_run", "discover.max_detail_fetches_per_run", 20, 0, None)?,
+        max_refresh_fetches_per_run: int_estrito(&discover, "max_refresh_fetches_per_run", "discover.max_refresh_fetches_per_run", 30, 0, None)?,
+        cpm_max_min_cents: int_estrito(&filters, "cpm_max_min_cents", "filters.cpm_max_min_cents", 100, 0, None)?,
+        budget_remaining_min_cents: int_estrito(&filters, "budget_remaining_min_cents", "filters.budget_remaining_min_cents", 50_000, 0, None)?,
+        budget_progress_max_bps: int_estrito(&filters, "budget_progress_max_bps", "filters.budget_progress_max_bps", 9_000, 0, Some(10_000))?,
+        status_in: lista_texto_estrita(&filters, "status_in", "filters.status_in", &["active"], true)?,
+        stale_after_hours: horas_estrito(&tick, "stale_after_hours", "tick.stale_after_hours", 3.0)?,
+        browser_port: int_estrito(&browser, "port", "browser.port", 9222, 1, Some(65_535))?,
+        browser_user_data_dir: texto_opcional_estrito(&browser, "user_data_dir", "browser.user_data_dir")?,
+        browser_edge_exe: texto_opcional_estrito(&browser, "edge_exe", "browser.edge_exe")?,
+        browser_launch: bool_estrito(&browser, "launch", "browser.launch", true)?,
+        browser_startup_timeout_ms: int_estrito(&browser, "startup_timeout_ms", "browser.startup_timeout_ms", 15_000, 1, Some(120_000))?,
+    };
+    validar_e_normalizar_config(cfg)
+}
+
+fn caminho_scraper_yaml() -> PathBuf {
+    raiz_repo().join("settings").join("scraper.yaml")
+}
+
+fn ler_config_de(caminho: &Path) -> Result<ConfigScraperEdit, String> {
+    if !caminho.is_file() {
+        // Loader: arquivo ausente = defaults (nunca erro na leitura).
+        return Ok(config_edit_padrao());
+    }
+    let texto = ler_texto(caminho, "scraper_config_ilegivel")?;
+    config_editavel_de(&texto)
+}
+
+#[tauri::command]
+fn ler_config_scraper() -> Result<ConfigScraperEdit, String> {
+    ler_config_de(&caminho_scraper_yaml())
+}
+
+// --- Edição textual dirigida por chave (preserva comentários/desconhecidos) ---
+
+fn indent_de(linha: &str) -> usize {
+    linha.chars().take_while(|c| *c == ' ').count()
+}
+
+fn eh_branca_ou_comentario(linha: &str) -> bool {
+    let t = linha.trim_start();
+    t.is_empty() || t.starts_with('#')
+}
+
+fn chave_topo(linha: &str) -> Option<String> {
+    if indent_de(linha) != 0 {
+        return None;
+    }
+    let t = linha.trim_start();
+    if t.starts_with('#') || t.starts_with('-') {
+        return None;
+    }
+    let (chave, _) = t.split_once(':')?;
+    let chave = chave.trim();
+    if chave.is_empty() || chave.chars().any(|c| c.is_whitespace()) {
+        None
+    } else {
+        Some(chave.to_string())
+    }
+}
+
+/// `(início, fim-exclusivo)` da seção top-level nas linhas.
+fn faixa_secao(lines: &[String], secao: &str) -> Option<(usize, usize)> {
+    let inicio = lines.iter().position(|l| chave_topo(l).as_deref() == Some(secao))?;
+    let fim = (inicio + 1..lines.len())
+        .find(|&i| chave_topo(&lines[i]).is_some())
+        .unwrap_or(lines.len());
+    Some((inicio, fim))
+}
+
+fn indent_filho(lines: &[String], faixa: (usize, usize)) -> usize {
+    (faixa.0 + 1..faixa.1)
+        .filter(|&i| !eh_branca_ou_comentario(&lines[i]))
+        .map(|i| indent_de(&lines[i]))
+        .filter(|&n| n > 0)
+        .min()
+        .unwrap_or(2)
+}
+
+fn achar_chave(lines: &[String], faixa: (usize, usize), chave: &str) -> Option<usize> {
+    let filho = indent_filho(lines, faixa);
+    (faixa.0 + 1..faixa.1).find(|&i| {
+        let l = &lines[i];
+        if indent_de(l) != filho {
+            return false;
+        }
+        match l.trim_start().split_once(':') {
+            Some((k, _)) => k.trim() == chave,
+            None => false,
+        }
+    })
+}
+
+/// Comentário inline (a partir do `#` fora de aspas, precedido de espaço/início).
+fn comentario_de(valor: &str) -> &str {
+    let bytes = valor.as_bytes();
+    let (mut em_simples, mut em_duplas) = (false, false);
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if em_duplas => i += 1,
+            b'\'' if !em_duplas => em_simples = !em_simples,
+            b'"' if !em_simples => em_duplas = !em_duplas,
+            b'#' if !em_simples && !em_duplas && (i == 0 || bytes[i - 1] == b' ' || bytes[i - 1] == b'\t') => {
+                return &valor[i..];
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    ""
+}
+
+fn sufixo_comentario(valor: &str) -> String {
+    let c = comentario_de(valor).trim_end();
+    if c.is_empty() {
+        String::new()
+    } else {
+        format!("  {c}")
+    }
+}
+
+fn yaml_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn escalar_yaml(s: &str) -> String {
+    let especial_ini = "-?:,[]{}#&*!|>'\"%@`";
+    let ok = !s.is_empty()
+        && s == s.trim()
+        && !s.starts_with(|c: char| especial_ini.contains(c))
+        && !s.contains(": ")
+        && !s.ends_with(':')
+        && !s.contains(" #")
+        && s.chars().all(|c| !matches!(c, '[' | ']' | '{' | '}' | ',' | '\n' | '\r' | '\t'));
+    if ok {
+        s.to_string()
+    } else {
+        yaml_quote(s)
+    }
+}
+
+fn fim_do_bloco(lines: &[String], fim_secao: usize, idx_chave: usize, indent_chave: usize) -> usize {
+    // Primeiro índice (a partir da chave) de linha não-branca/comentário com
+    // indent <= indent_chave — ou o fim da seção. Linhas brancas finais do
+    // bloco ficam fora (preservadas como separador).
+    let mut ultimo_util = idx_chave + 1;
+    let mut i = idx_chave + 1;
+    while i < fim_secao {
+        let l = &lines[i];
+        if eh_branca_ou_comentario(l) {
+            i += 1;
+            continue;
+        }
+        if indent_de(l) <= indent_chave {
+            break;
+        }
+        ultimo_util = i + 1;
+        i += 1;
+    }
+    ultimo_util
+}
+
+fn substituir_escalar(lines: &mut Vec<String>, secao: &str, chave: &str, valor: &str) {
+    match faixa_secao(lines, secao) {
+        Some(faixa) => match achar_chave(lines, faixa, chave) {
+            Some(idx) => {
+                let antiga = lines[idx].clone();
+                let indent = " ".repeat(indent_de(&antiga));
+                let resto = antiga.split_once(':').map(|(_, v)| v).unwrap_or("");
+                lines[idx] = format!("{indent}{chave}: {valor}{}", sufixo_comentario(resto));
+            }
+            None => {
+                let mut pos = faixa.1;
+                while pos > faixa.0 + 1 && lines[pos - 1].trim().is_empty() {
+                    pos -= 1;
+                }
+                let indent = " ".repeat(indent_filho(lines, faixa));
+                lines.insert(pos, format!("{indent}{chave}: {valor}"));
+            }
+        },
+        None => {
+            if !lines.is_empty() && !lines.last().is_some_and(|l| l.is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push(format!("{secao}:"));
+            lines.push(format!("  {chave}: {valor}"));
+        }
+    }
+}
+
+fn substituir_searches(lines: &mut Vec<String>, novos: &[String]) {
+    match faixa_secao(lines, "discover") {
+        None => {
+            if !lines.is_empty() && !lines.last().is_some_and(|l| l.is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push("discover:".to_string());
+            lines.push("  searches:".to_string());
+            for t in novos {
+                lines.push(format!("    - term: {}", escalar_yaml(t)));
+            }
+        }
+        Some(faixa) => match achar_chave(lines, faixa, "searches") {
+            None => {
+                let mut pos = faixa.1;
+                while pos > faixa.0 + 1 && lines[pos - 1].trim().is_empty() {
+                    pos -= 1;
+                }
+                let filho = indent_filho(lines, faixa);
+                let mut bloco = vec![format!("{}searches:", " ".repeat(filho))];
+                for t in novos {
+                    bloco.push(format!("{}- term: {}", " ".repeat(filho + 2), escalar_yaml(t)));
+                }
+                lines.splice(pos..pos, bloco);
+            }
+            Some(idx) => {
+                let filho = indent_de(&lines[idx]);
+                let fim_bloco = fim_do_bloco(lines, faixa.1, idx, filho);
+                // Itens `- ...` do bloco atual.
+                let itens: Vec<usize> = (idx + 1..fim_bloco)
+                    .filter(|&i| {
+                        let t = lines[i].trim_start();
+                        t == "-" || t.starts_with("- ")
+                    })
+                    .collect();
+                let tem_term_em_todos = !itens.is_empty()
+                    && itens.iter().all(|&i| {
+                        let t = lines[i].trim_start().trim_start_matches('-').trim_start();
+                        matches!(t.split_once(':'), Some((k, _)) if k.trim() == "term")
+                    });
+                if itens.len() == novos.len() && tem_term_em_todos {
+                    // Mesma contagem: troca só o valor do `term`, preservando
+                    // comentário inline e chaves extras do item.
+                    for (pos, &i) in itens.iter().enumerate() {
+                        let antiga = lines[i].clone();
+                        let indent = " ".repeat(indent_de(&antiga));
+                        let resto_item = antiga.trim_start().trim_start_matches('-').trim_start();
+                        let resto_valor = resto_item.split_once(':').map(|(_, v)| v).unwrap_or("");
+                        lines[i] = format!(
+                            "{indent}- term: {}{}",
+                            escalar_yaml(&novos[pos]),
+                            sufixo_comentario(resto_valor)
+                        );
+                    }
+                } else {
+                    // Contagem mudou (ou item sem term na linha): reconstrói o
+                    // bloco. Chaves extras POR ITEM somem neste ramo — o resto
+                    // do arquivo (seções/chaves/comentários) fica intacto.
+                    let novos_itens: Vec<String> = novos
+                        .iter()
+                        .map(|t| format!("{}- term: {}", " ".repeat(filho + 2), escalar_yaml(t)))
+                        .collect();
+                    lines.splice(idx + 1..fim_bloco, novos_itens);
+                }
+            }
+        },
+    }
+}
+
+fn substituir_status_in(lines: &mut Vec<String>, novos: &[String]) {
+    let fluxo = format!(
+        "[{}]",
+        novos.iter().map(|s| escalar_yaml(s)).collect::<Vec<_>>().join(", ")
+    );
+    match faixa_secao(lines, "filters") {
+        None => {
+            if !lines.is_empty() && !lines.last().is_some_and(|l| l.is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push("filters:".to_string());
+            lines.push(format!("  status_in: {fluxo}"));
+        }
+        Some(faixa) => match achar_chave(lines, faixa, "status_in") {
+            None => {
+                let mut pos = faixa.1;
+                while pos > faixa.0 + 1 && lines[pos - 1].trim().is_empty() {
+                    pos -= 1;
+                }
+                let indent = " ".repeat(indent_filho(lines, faixa));
+                lines.insert(pos, format!("{indent}status_in: {fluxo}"));
+            }
+            Some(idx) => {
+                let antiga = lines[idx].clone();
+                let resto = antiga.split_once(':').map(|(_, v)| v).unwrap_or("");
+                let valor_nucleo = resto.trim_end();
+                let valor_nucleo =match comentario_de(resto) {
+                    "" => valor_nucleo,
+                    c => valor_nucleo[..valor_nucleo.len() - c.len()].trim_end(),
+                };
+                if !valor_nucleo.trim().is_empty() {
+                    // Valor em fluxo na própria linha (`status_in: [active]`).
+                    let indent = " ".repeat(indent_de(&antiga));
+                    lines[idx] = format!("{indent}status_in: {fluxo}{}", sufixo_comentario(resto));
+                } else {
+                    // Lista em bloco: troca a linha pela forma em fluxo e
+                    // remove os itens abaixo.
+                    let filho = indent_de(&antiga);
+                    let fim_bloco = fim_do_bloco(lines, faixa.1, idx, filho);
+                    let indent = " ".repeat(filho);
+                    lines[idx] = format!("{indent}status_in: {fluxo}{}", sufixo_comentario(resto));
+                    lines.drain(idx + 1..fim_bloco);
+                }
+            }
+        },
+    }
+}
+
+fn fmt_horas(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() <= 9_007_199_254_740_992.0 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
+fn escrever_atomico(caminho: &Path, texto: &str) -> Result<(), String> {
+    let pai = caminho.parent().unwrap_or_else(|| Path::new("."));
+    let nome = caminho
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "scraper.yaml".to_string());
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = pai.join(format!(".{nome}.tmp-{}-{nanos}", std::process::id()));
+    let gravar = (|| -> Result<(), String> {
+        let mut arq = std::fs::File::create(&tmp)
+            .map_err(|e| format!("falha_io: não consegui criar o temporário da config ({e})"))?;
+        arq.write_all(texto.as_bytes())
+            .map_err(|e| format!("falha_io: não consegui escrever a config ({e})"))?;
+        arq.sync_all()
+            .map_err(|e| format!("falha_io: não consegui sincronizar a config ({e})"))?;
+        Ok(())
+    })();
+    if let Err(e) = gravar {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    match std::fs::rename(&tmp, caminho) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            // Windows pode recusar rename sobre destino existente em algumas
+            // situações: remove o destino e tenta de novo (mesmo diretório).
+            let _ = std::fs::remove_file(caminho);
+            match std::fs::rename(&tmp, caminho) {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    Err(format!("falha_io: não consegui gravar {} ({e})", caminho.display()))
+                }
+            }
+        }
+    }
+}
+
+/// Salva os campos expostos em `caminho` (fixture em tmp nos testes; comando
+/// real aponta p/ `settings/scraper.yaml`). Valida ANTES de tocar no disco;
+/// erro = arquivo byte-idêntico.
+fn salvar_config_em(caminho: &Path, cfg_in: &ConfigScraperEdit) -> Result<ConfigScraperEdit, String> {
+    let esperado = validar_e_normalizar_config(cfg_in.clone())?;
+    let original = if caminho.is_file() {
+        ler_texto(caminho, "scraper_config_ilegivel")?
+    } else {
+        String::new()
+    };
+    if !original.is_empty() {
+        // YAML sintaticamente inválido/raiz estranha: recusa sem tocar.
+        let doc = yaml_valor(&original).map_err(|e| format!("scraper_config_ilegivel: {e}"))?;
+        if !matches!(doc, Value::Object(_)) && !matches!(doc, Value::Null) {
+            return Err("scraper_config_ilegivel: raiz deve ser um mapa".to_string());
+        }
+    }
+    let eol = if original.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = original.lines().map(|l| l.to_string()).collect();
+
+    substituir_searches(&mut lines, &esperado.searches);
+    substituir_escalar(&mut lines, "discover", "max_new_folders_per_run", &esperado.max_new_folders_per_run.to_string());
+    substituir_escalar(&mut lines, "discover", "max_detail_fetches_per_run", &esperado.max_detail_fetches_per_run.to_string());
+    substituir_escalar(&mut lines, "discover", "max_refresh_fetches_per_run", &esperado.max_refresh_fetches_per_run.to_string());
+    substituir_escalar(&mut lines, "filters", "cpm_max_min_cents", &esperado.cpm_max_min_cents.to_string());
+    substituir_escalar(&mut lines, "filters", "budget_remaining_min_cents", &esperado.budget_remaining_min_cents.to_string());
+    substituir_escalar(&mut lines, "filters", "budget_progress_max_bps", &esperado.budget_progress_max_bps.to_string());
+    substituir_status_in(&mut lines, &esperado.status_in);
+    substituir_escalar(&mut lines, "tick", "stale_after_hours", &fmt_horas(esperado.stale_after_hours));
+    substituir_escalar(&mut lines, "browser", "port", &esperado.browser_port.to_string());
+    substituir_escalar(&mut lines, "browser", "user_data_dir", &yaml_quote(&esperado.browser_user_data_dir));
+    substituir_escalar(&mut lines, "browser", "edge_exe", &yaml_quote(&esperado.browser_edge_exe));
+    substituir_escalar(&mut lines, "browser", "launch", if esperado.browser_launch { "true" } else { "false" });
+    substituir_escalar(&mut lines, "browser", "startup_timeout_ms", &esperado.browser_startup_timeout_ms.to_string());
+
+    let mut novo_texto = lines.join(eol);
+    novo_texto.push_str(eol);
+
+    // Conferência semântica pós-edição textual ANTES de gravar: o parse
+    // estrito do resultado tem de bater exatamente com o esperado.
+    let conferido = config_editavel_de(&novo_texto)
+        .map_err(|e| format!("config_escrita_invalida: o YAML editado não relê como esperado ({e}); arquivo intocado"))?;
+    if conferido != esperado {
+        return Err("config_escrita_invalida: valores relidos divergem do pedido; arquivo intocado".to_string());
+    }
+    escrever_atomico(caminho, &novo_texto)?;
+    Ok(esperado)
+}
+
+#[tauri::command]
+fn salvar_config_scraper(config: ConfigScraperEdit) -> Result<ConfigScraperEdit, String> {
+    salvar_config_em(&caminho_scraper_yaml(), &config)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1453,7 +2914,12 @@ pub fn run() {
             rejeitar_campanha,
             ler_brief,
             abrir_pasta_campanha,
-            abrir_pasta_prateleira
+            abrir_pasta_prateleira,
+            ler_config_scraper,
+            salvar_config_scraper,
+            ler_biblioteca,
+            ler_detalhe_campanha,
+            abrir_item_campanha
         ])
         .run(tauri::generate_context!())
         .expect("erro ao rodar o app Clippia Studio");
@@ -1967,5 +3433,492 @@ mod testes {
         .unwrap();
         assert_eq!(chamadas.borrow().as_slice(), [pasta.as_path(), shelf.as_path()]);
         let _ = std::fs::remove_dir_all(&shelf);
+    }
+
+    // --- Settings: fixture YAML completa (comentários + chaves não expostas) ---
+
+    const FIXTURE_SCRAPER: &str = r##"# Comentário do topo que deve sobreviver
+schema: clippia/scraper-config/1
+chave_desconhecida_raiz: manter-raiz
+
+discover:
+  searches:
+    - term: podcast            # termo principal comentado
+    - term: gaming
+  max_new_folders_per_run: 10
+  max_detail_fetches_per_run: 20    # comentário do teto detalhe
+  max_refresh_fetches_per_run: 30
+
+filters:                            # seção RF20 comentada
+  cpm_max_min_cents: 100
+  budget_total_min_cents: 500000    # NÃO exposto: deve ficar intacto
+  budget_total_max_cents: 10000000
+  budget_remaining_min_cents: 50000
+  budget_progress_max_bps: 9000
+  status_in: [active]               # status em fluxo comentado
+  zzz_desconhecido: 42
+
+tick:
+  stale_after_hours: 3
+  lock_max_age_hours: 2             # NÃO exposto: deve ficar intacto
+
+browser:                            # seção browser comentada
+  port: 9222                        # porta comentada
+  user_data_dir: ""
+  edge_exe: ""
+  launch: true
+  profile_dir: "data/browser-profile"  # NÃO exposto
+  channel: "msedge"                    # NÃO exposto
+  headless: true                         # NÃO exposto
+"##;
+
+    fn edit_valido_base() -> ConfigScraperEdit {
+        ConfigScraperEdit {
+            searches: vec!["podcast".to_string(), "business".to_string()],
+            max_new_folders_per_run: 12,
+            max_detail_fetches_per_run: 25,
+            max_refresh_fetches_per_run: 40,
+            cpm_max_min_cents: 250,
+            budget_remaining_min_cents: 60_000,
+            budget_progress_max_bps: 5_000,
+            status_in: vec!["active".to_string(), "paused".to_string()],
+            stale_after_hours: 7.5,
+            browser_port: 9333,
+            browser_user_data_dir: "C:\\perfil\\pareado".to_string(),
+            browser_edge_exe: String::new(),
+            browser_launch: false,
+            browser_startup_timeout_ms: 20_000,
+        }
+    }
+
+    #[test]
+    fn settings_salvar_preserva_comentario_e_chaves_desconhecidas() {
+        let dir = tmp_shelf("settings-salvar");
+        let caminho = dir.join("scraper.yaml");
+        std::fs::write(&caminho, FIXTURE_SCRAPER).unwrap();
+        let salvo = salvar_config_em(&caminho, &edit_valido_base()).unwrap();
+        assert_eq!(salvo.browser_port, 9333);
+        let texto = std::fs::read_to_string(&caminho).unwrap();
+        // Comentários preservados (inclusive os das linhas editadas).
+        for trecho in [
+            "# Comentário do topo que deve sobreviver",
+            "# termo principal comentado",
+            "# comentário do teto detalhe",
+            "# seção RF20 comentada",
+            "# status em fluxo comentado",
+            "# porta comentada",
+            "# seção browser comentada",
+        ] {
+            assert!(texto.contains(trecho), "perdeu {trecho}:\n{texto}");
+        }
+        // Chave desconhecida + não expostos intactos.
+        assert!(texto.contains("chave_desconhecida_raiz: manter-raiz"), "{texto}");
+        assert!(texto.contains("zzz_desconhecido: 42"), "{texto}");
+        assert!(texto.contains("budget_total_min_cents: 500000"), "{texto}");
+        assert!(texto.contains("budget_total_max_cents: 10000000"), "{texto}");
+        assert!(texto.contains("lock_max_age_hours: 2"), "{texto}");
+        assert!(texto.contains("profile_dir: \"data/browser-profile\""), "{texto}");
+        assert!(texto.contains("channel: \"msedge\""), "{texto}");
+        assert!(texto.contains("headless: true"), "{texto}");
+        // Semântica dos expostos relida do arquivo gravado.
+        let relido = ler_config_de(&caminho).unwrap();
+        assert_eq!(relido, edit_valido_base());
+        // Sem resíduo de tmp no diretório.
+        let restos: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".tmp"))
+            .collect();
+        assert!(restos.is_empty(), "tmp residual: {restos:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_valores_invalidos_erro_nomeado_arquivo_intocado() {
+        let dir = tmp_shelf("settings-invalidos");
+        let caminho = dir.join("scraper.yaml");
+        std::fs::write(&caminho, FIXTURE_SCRAPER).unwrap();
+        let antes = std::fs::read(&caminho).unwrap();
+        let casos: Vec<(ConfigScraperEdit, &str)> = {
+            let mut base = edit_valido_base();
+            let mut v = Vec::new();
+            let mut c = base.clone();
+            c.browser_port = 0;
+            v.push((c, "browser.port"));
+            c = base.clone();
+            c.browser_port = 70_000;
+            v.push((c, "browser.port"));
+            c = base.clone();
+            c.budget_progress_max_bps = 10_001;
+            v.push((c, "filters.budget_progress_max_bps"));
+            c = base.clone();
+            c.cpm_max_min_cents = -1;
+            v.push((c, "filters.cpm_max_min_cents"));
+            c = base.clone();
+            c.searches = vec!["podcast".to_string(), "  ".to_string()];
+            v.push((c, "discover.searches"));
+            c = base.clone();
+            c.searches = vec![];
+            v.push((c, "discover.searches"));
+            c = base.clone();
+            c.status_in = vec![];
+            v.push((c, "filters.status_in"));
+            c = base.clone();
+            c.stale_after_hours = 0.0;
+            v.push((c, "tick.stale_after_hours"));
+            c = base.clone();
+            c.browser_startup_timeout_ms = 120_001;
+            v.push((c, "browser.startup_timeout_ms"));
+            c = base.clone();
+            c.max_new_folders_per_run = -5;
+            v.push((c, "discover.max_new_folders_per_run"));
+            base.searches = vec!["ok".to_string()];
+            v
+        };
+        for (edit, campo) in casos {
+            let e = salvar_config_em(&caminho, &edit).unwrap_err();
+            assert!(e.contains("config_valor_invalido"), "{campo}: {e}");
+            assert!(e.contains(campo), "{campo}: {e}");
+            assert_eq!(std::fs::read(&caminho).unwrap(), antes, "arquivo tocado no caso {campo}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_lista_termos_e_status_substituida_nos_dois_estilos() {
+        let dir = tmp_shelf("settings-listas");
+        let caminho = dir.join("scraper.yaml");
+        // status_in em bloco + searches com contagem diferente (rebuild).
+        let fixture_bloco = FIXTURE_SCRAPER.replace(
+            "status_in: [active]               # status em fluxo comentado",
+            "status_in:\n    - active\n    - paused\n    - closed",
+        );
+        std::fs::write(&caminho, &fixture_bloco).unwrap();
+        let mut edit = edit_valido_base();
+        edit.searches = vec!["um".to_string(), "dois".to_string(), "três".to_string()];
+        edit.status_in = vec!["active".to_string()];
+        salvar_config_em(&caminho, &edit).unwrap();
+        let relido = ler_config_de(&caminho).unwrap();
+        assert_eq!(relido.searches, edit.searches);
+        assert_eq!(relido.status_in, edit.status_in);
+        // E o caminho inverso: fluxo -> bloco novo via segundo save.
+        let mut edit2 = edit.clone();
+        edit2.status_in = vec!["active".to_string(), "paused".to_string()];
+        edit2.searches = vec!["só".to_string()];
+        salvar_config_em(&caminho, &edit2).unwrap();
+        let relido2 = ler_config_de(&caminho).unwrap();
+        assert_eq!(relido2, edit2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_ler_defaults_e_tipo_errado_nomeado() {
+        // Arquivo ausente = defaults do loader (sem erro).
+        let dir = tmp_shelf("settings-ler");
+        let relido = ler_config_de(&dir.join("nao-existe.yaml")).unwrap();
+        assert_eq!(relido, config_edit_padrao());
+        // Campo presente com tipo/faixa inválida = erro nomeado (nunca default mudo).
+        let e = config_editavel_de("browser:\n  port: 70000\n").unwrap_err();
+        assert!(e.contains("browser.port"), "{e}");
+        let e2 = config_editavel_de("discover:\n  searches:\n    - termo-string\n").unwrap_err();
+        assert!(e2.contains("discover.searches"), "{e2}");
+        // Fixture completa relê os expostos atuais antes do save.
+        let atual = config_editavel_de(FIXTURE_SCRAPER).unwrap();
+        assert_eq!(atual.searches, vec!["podcast".to_string(), "gaming".to_string()]);
+        assert_eq!(atual.browser_port, 9222);
+        assert_eq!(atual.browser_startup_timeout_ms, 15_000); // ausente na fixture -> default inserido no save
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // --- Biblioteca: árvore tmp espelhando Cortes real (só leitura) ---
+
+    fn montar_campanha_biblioteca(nome: &str) -> (PathBuf, PathBuf) {
+        let raiz = tmp_shelf(nome);
+        let pasta = raiz.join("podcast").join("inside-deal").join("ryan-serhant");
+        std::fs::create_dir_all(pasta.join("documentos")).unwrap();
+        std::fs::create_dir_all(pasta.join("transcricao")).unwrap();
+        std::fs::create_dir_all(pasta.join(".clippia")).unwrap();
+        std::fs::write(
+            pasta.join("documentos").join("campanha.yaml"),
+            "schema: clippia/scraper/campaign/1\ntitle: Inside Deal X Ryan Clipping\nstatus_text: Participando\nexternal_id: ext-123\ncategory: Business Podcast\nagency:\n  name: ClipUp Official\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pasta.join("documentos").join("fontes.yaml"),
+            "schema: clippia/fontes/1\nfontes:\n  ep1:\n    arquivo: raw.mp4\n    offset_s: 0\n    tipo: download\n  ep2:\n    arquivo: x.mp4\n    offset_s: 12.5\n    url: https://youtu.be/abc123\n",
+        )
+        .unwrap();
+        std::fs::write(pasta.join("documentos").join("REGRAS.md"), "# regras\n").unwrap();
+        std::fs::write(pasta.join("transcricao").join("ep1.txt"), "ola\n").unwrap();
+        std::fs::write(
+            pasta.join(".clippia").join("campanha.json"),
+            r#"{"external_id":"ext-123","status":"active","nome":"ryan-serhant"}"#,
+        )
+        .unwrap();
+        let c01 = pasta.join("cortes").join("C01");
+        std::fs::create_dir_all(&c01).unwrap();
+        std::fs::write(c01.join("clipe-a.mp4"), b"video-a").unwrap();
+        let fontes_dir = c01.join("_fontes");
+        std::fs::create_dir_all(&fontes_dir).unwrap();
+        std::fs::write(fontes_dir.join("ignorado.mp4"), b"fonte").unwrap();
+        (raiz, pasta)
+    }
+
+    #[test]
+    fn biblioteca_lista_e_detalhe_completo_sem_fontes() {
+        let (raiz, _pasta) = montar_campanha_biblioteca("biblioteca-completa");
+        let itens = biblioteca_de(&raiz);
+        assert_eq!(itens.len(), 1);
+        assert_eq!(itens[0].rel, "podcast/inside-deal/ryan-serhant");
+        assert_eq!(itens[0].nome_exibicao, "Inside Deal X Ryan Clipping");
+        assert_eq!(itens[0].num_clipes, 1); // _fontes fora da contagem
+
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.tipo, "podcast");
+        assert_eq!(d.influenciador, "inside-deal");
+        assert_eq!(d.campanha, "ryan-serhant");
+        assert_eq!(d.agencia, "ClipUp Official");
+        assert_eq!(d.status, "Participando");
+        assert_eq!(d.external_id, "ext-123");
+        assert!(d.origem_presente);
+        assert_eq!(d.origem_external_id, "ext-123");
+        assert_eq!(d.fontes_estado, "ok");
+        assert_eq!(d.fontes.len(), 2);
+        assert_eq!(d.fontes[0].id, "ep1");
+        assert_eq!(d.fontes[0].arquivo, "raw.mp4");
+        assert_eq!(d.fontes[1].url, "https://youtu.be/abc123");
+        assert_eq!(d.fontes[1].offset, Some(12.5));
+        assert_eq!(d.clipes.len(), 1);
+        assert_eq!(d.clipes[0].relativo, "cortes/C01/clipe-a.mp4");
+        assert!(!d.clipes_truncado);
+        assert!(d.documentos.iter().any(|a| a.nome == "REGRAS.md"));
+        assert_eq!(d.transcricao, vec!["ep1.txt".to_string()]);
+        assert_eq!(d.transcricao_total, 1);
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn biblioteca_sem_marcador_nao_lista() {
+        let raiz = tmp_shelf("biblioteca-sem-marcador");
+        std::fs::create_dir_all(raiz.join("podcast").join("inf").join("camp")).unwrap();
+        assert!(biblioteca_de(&raiz).is_empty());
+        assert!(promovidas(&raiz).is_empty());
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn detalhe_rel_traversal_recusado() {
+        let (raiz, _pasta) = montar_campanha_biblioteca("biblioteca-traversal");
+        for rel in ["../fora", "podcast/../../fora", "/absoluto", "a/b/c/d", "podcast//ryan"] {
+            let e = detalhe_de(&raiz, rel).unwrap_err();
+            assert!(e.contains("caminho_fora_da_prateleira"), "{rel}: {e}");
+        }
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn detalhe_fontes_ausente_e_ilegivel_nomeados() {
+        let (raiz, pasta) = montar_campanha_biblioteca("biblioteca-fontes");
+        // Ausente: estado nomeado, sem derrubar nem panic.
+        std::fs::remove_file(pasta.join("documentos").join("fontes.yaml")).unwrap();
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.fontes_estado, "fontes_ausentes");
+        assert!(d.fontes.is_empty());
+        // Ilegível (sintaxe) e schema outro: mesmo estado nomeado.
+        std::fs::write(pasta.join("documentos").join("fontes.yaml"), "\tfontes: [").unwrap();
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.fontes_estado, "fontes_ilegivel");
+        std::fs::write(
+            pasta.join("documentos").join("fontes.yaml"),
+            "schema: outro/9\nfontes:\n  ep1:\n    arquivo: raw.mp4\n",
+        )
+        .unwrap();
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.fontes_estado, "fontes_ilegivel");
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn clipes_teto_trunca_com_contagem_e_ignora_fontes() {
+        let (raiz, pasta) = montar_campanha_biblioteca("biblioteca-teto");
+        let c02 = pasta.join("cortes").join("C02");
+        std::fs::create_dir_all(&c02).unwrap();
+        for i in 0..5 {
+            std::fs::write(c02.join(format!("c{i}.mp4")), b"x").unwrap();
+        }
+        // 1 (C01) + 5 (C02) = 6 clipes fora de _fontes; teto 3 coleta 3.
+        let (coletados, truncado, total) = varrer_clipes(&pasta, 3);
+        assert_eq!(coletados.len(), 3);
+        assert!(truncado);
+        assert_eq!(total, 6);
+        assert_eq!(CLIPES_TETO, 500);
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
+    fn abrir_item_resolve_validado_sem_spawn() {
+        let (raiz, _pasta) = montar_campanha_biblioteca("biblioteca-abrir");
+        let rel = "podcast/inside-deal/ryan-serhant";
+        let (alvo, sel) = resolver_alvo_item(&raiz, rel, "pasta_campanha", None).unwrap();
+        assert!(!sel && alvo.ends_with("ryan-serhant"));
+        let (alvo, sel) =
+            resolver_alvo_item(&raiz, rel, "pasta_clipe", Some("cortes/C01/clipe-a.mp4")).unwrap();
+        assert!(sel && alvo.ends_with("clipe-a.mp4"));
+        // Traversal no sub-relativo, alvo desconhecido e inexistente: nomeados.
+        let e = resolver_alvo_item(&raiz, rel, "pasta_clipe", Some("../fora.mp4")).unwrap_err();
+        assert!(e.contains("caminho_fora_da_prateleira"), "{e}");
+        let e = resolver_alvo_item(&raiz, rel, "apagar_tudo", None).unwrap_err();
+        assert!(e.contains("alvo_invalido"), "{e}");
+        let e = resolver_alvo_item(&raiz, rel, "pasta_clipe", Some("cortes/C01/nao-tem.mp4")).unwrap_err();
+        assert!(e.contains("pasta_inexistente"), "{e}");
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[cfg(windows)]
+    fn mklink_j(link: &Path, alvo: &Path) {
+        let st = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(alvo)
+            .status()
+            .unwrap();
+        assert!(st.success(), "mklink /J falhou nesta máquina");
+    }
+
+    #[cfg(windows)]
+    fn remover_junction(link: &Path) {
+        let _ = Command::new("cmd").args(["/C", "rmdir"]).arg(link).status();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn biblioteca_cortes_junction_fora_nao_conta_nem_lista() {
+        let (raiz, pasta) = montar_campanha_biblioteca("biblioteca-cortes-fora");
+        let fora = tmp_shelf("biblioteca-cortes-fora-alvo");
+        let fora_c01 = fora.join("C01");
+        std::fs::create_dir_all(&fora_c01).unwrap();
+        std::fs::write(fora_c01.join("externo.mp4"), b"video-fora").unwrap();
+        // `cortes/` vira junction p/ fora da raiz (some o clipe legítimo).
+        std::fs::remove_dir_all(pasta.join("cortes")).unwrap();
+        mklink_j(&pasta.join("cortes"), &fora);
+
+        let itens = biblioteca_de(&raiz);
+        assert_eq!(itens.len(), 1);
+        assert_eq!(itens[0].num_clipes, 0);
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert!(d.clipes.is_empty());
+        assert_eq!(d.clipes_total, 0);
+        assert!(d.warnings.iter().any(|w| w == "cortes_fora_da_campanha"), "{:?}", d.warnings);
+
+        remover_junction(&pasta.join("cortes"));
+        let _ = std::fs::remove_dir_all(&raiz);
+        let _ = std::fs::remove_dir_all(&fora);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn biblioteca_documentos_e_transcricao_junction_fora_vazios() {
+        let (raiz, pasta) = montar_campanha_biblioteca("biblioteca-docs-fora");
+        let fora_docs = tmp_shelf("biblioteca-docs-fora-alvo");
+        std::fs::write(fora_docs.join("campanha.yaml"), "title: Fora\n").unwrap();
+        std::fs::write(fora_docs.join("segredo.md"), "fora\n").unwrap();
+        std::fs::write(
+            fora_docs.join("fontes.yaml"),
+            "schema: clippia/fontes/1\nfontes:\n  x:\n    arquivo: y.mp4\n",
+        )
+        .unwrap();
+        let fora_tr = tmp_shelf("biblioteca-transc-fora-alvo");
+        std::fs::write(fora_tr.join("ep-fora.txt"), "ola\n").unwrap();
+        std::fs::remove_dir_all(pasta.join("documentos")).unwrap();
+        std::fs::remove_dir_all(pasta.join("transcricao")).unwrap();
+        mklink_j(&pasta.join("documentos"), &fora_docs);
+        mklink_j(&pasta.join("transcricao"), &fora_tr);
+
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert!(d.documentos.is_empty(), "{:?}", d.documentos);
+        assert!(d.transcricao.is_empty());
+        assert_eq!(d.transcricao_total, 0);
+        assert_eq!(d.fontes_estado, "fontes_ilegivel");
+        assert_eq!(d.titulo, "");
+        assert!(d.warnings.iter().any(|w| w == "documentos_fora_da_campanha"), "{:?}", d.warnings);
+        assert!(d.warnings.iter().any(|w| w == "transcricao_fora_da_campanha"), "{:?}", d.warnings);
+
+        remover_junction(&pasta.join("documentos"));
+        remover_junction(&pasta.join("transcricao"));
+        let _ = std::fs::remove_dir_all(&raiz);
+        let _ = std::fs::remove_dir_all(&fora_docs);
+        let _ = std::fs::remove_dir_all(&fora_tr);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn biblioteca_capa_symlink_fora_fica_sem_capa() {
+        let (raiz, pasta) = montar_campanha_biblioteca("biblioteca-capa-fora");
+        let fora = tmp_shelf("biblioteca-capa-fora-alvo");
+        let alvo_capa = fora.join("externa.png");
+        std::fs::write(&alvo_capa, b"\x89PNG\r\n\x1a\nrest").unwrap();
+        let link = pasta.join("folder.ico");
+        std::os::windows::fs::symlink_file(&alvo_capa, &link).unwrap();
+
+        let itens = biblioteca_de(&raiz);
+        assert_eq!(itens.len(), 1);
+        assert_eq!(itens[0].capa_data_uri, None);
+        let d = detalhe_de(&raiz, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.capa_data_uri, None);
+
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&raiz);
+        let _ = std::fs::remove_dir_all(&fora);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn biblioteca_campanha_junction_fora_pulada_da_lista_e_promovidas() {
+        // Comportamento escolhido: pulada da varredura compartilhada (some de
+        // `ler_biblioteca` E de `promovidas`); legítima vizinha segue igual.
+        let raiz = tmp_shelf("biblioteca-camp-fora");
+        let inf = raiz.join("podcast").join("inf");
+        let ok = inf.join("camp-ok");
+        std::fs::create_dir_all(ok.join("documentos")).unwrap();
+        std::fs::write(ok.join("documentos").join("campanha.yaml"), "title: Ok\n").unwrap();
+        let fora = tmp_shelf("biblioteca-camp-fora-alvo");
+        std::fs::create_dir_all(fora.join("documentos")).unwrap();
+        std::fs::write(fora.join("documentos").join("campanha.yaml"), "title: Fora\n").unwrap();
+        std::fs::create_dir_all(fora.join("cortes")).unwrap();
+        std::fs::write(fora.join("cortes").join("x.mp4"), b"video-fora").unwrap();
+        mklink_j(&inf.join("camp-fora"), &fora);
+
+        let itens = biblioteca_de(&raiz);
+        assert_eq!(itens.len(), 1, "{:?}", itens.iter().map(|i| &i.rel).collect::<Vec<_>>());
+        assert_eq!(itens[0].rel, "podcast/inf/camp-ok");
+        assert_eq!(promovidas(&raiz), vec!["camp-ok".to_string()]);
+        let e = detalhe_de(&raiz, "podcast/inf/camp-fora").unwrap_err();
+        assert!(e.contains("caminho_fora_da_prateleira"), "{e}");
+
+        remover_junction(&inf.join("camp-fora"));
+        let _ = std::fs::remove_dir_all(&raiz);
+        let _ = std::fs::remove_dir_all(&fora);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn biblioteca_raiz_junction_legitima_segue_listando() {
+        // Junction NA raiz `roots.saida` (p/ tmp real): canônico resolve dos
+        // dois lados — lista/detalhe iguais ao caso normal.
+        let (raiz, _pasta) = montar_campanha_biblioteca("biblioteca-raiz-junction");
+        let alias = tmp_shelf("biblioteca-raiz-junction-alias");
+        std::fs::remove_dir_all(&alias).unwrap();
+        mklink_j(&alias, &raiz);
+
+        let itens = biblioteca_de(&alias);
+        assert_eq!(itens.len(), 1);
+        assert_eq!(itens[0].num_clipes, 1);
+        let d = detalhe_de(&alias, "podcast/inside-deal/ryan-serhant").unwrap();
+        assert_eq!(d.clipes.len(), 1);
+        assert_eq!(d.clipes[0].relativo, "cortes/C01/clipe-a.mp4");
+
+        remover_junction(&alias);
+        let _ = std::fs::remove_dir_all(&raiz);
     }
 }
