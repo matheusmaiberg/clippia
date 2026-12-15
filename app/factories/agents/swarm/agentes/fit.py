@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 
 from core import log as clog
-from core.contracts import DUR_ALVO_PADRAO, DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, STORY_MAX_S, part_indices, parts_duration, validate_moment
+from core.contracts import DUR_ALVO_PADRAO, DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, STORY_MAX_S, norm as _norm, part_indices, parts_duration, validate_moment  # noqa: F401
 
 from factories.moments import features
 
@@ -86,10 +86,6 @@ def _cfg_alvos(cfg_in: dict | None, banda) -> dict:
 
 def _words_n(t: str) -> int:
     return len(t.split())
-
-
-def _norm(t: str) -> str:
-    return " ".join(re.sub(r"[^\w\s']", " ", t.lower()).split())
 
 
 def keep_value(idx, k: int, played_ks: list[int]) -> float:

@@ -100,5 +100,38 @@ class IdsTests(unittest.TestCase):
         self.assertNotEqual(new_run_id(agora), rid)
 
 
+class TextTokensTests(unittest.TestCase):
+    def test_regra_fiel_people(self):
+        from core.texttokens import tok as core_tok
+        self.assertEqual(core_tok("FOREMAN'S blew, MAN!"), ["foreman", "blew", "man"])
+        self.assertEqual(core_tok(""), [])
+        self.assertEqual(core_tok("  don't  CAN'T "), ["don't", "can't"])
+
+    def test_people_e_triggers_importam_do_core(self):
+        from core.texttokens import tok as core_tok
+        from factories.edit.people import tok as people_tok
+        from factories.effects.core.triggers import _tok as triggers_tok
+        self.assertIs(people_tok, core_tok)
+        self.assertIs(triggers_tok, core_tok)
+
+
+class NormUnicoTests(unittest.TestCase):
+    def test_fit_norm_e_contracts(self):
+        from core.contracts import norm
+        from factories.agents.swarm.agentes.fit import _norm
+        self.assertIs(_norm, norm)
+        self.assertEqual(norm("Hello,  WORLD's!"), "hello world's")
+
+    def test_eval_apostrofo_correcao_nomeada(self):
+        """CORRECÇÃO: eval removia o apóstrofo ('ali's'->'ali s'); agora delega
+        a core.contracts.norm, que o preserva."""
+        from core.contracts import norm
+        from factories.effects.core.eval import _normalizar_texto, _tokens_texto
+        self.assertIs(_normalizar_texto, norm)
+        self.assertEqual(_normalizar_texto("Ali's cat, NOW!"), "ali's cat now")
+        self.assertNotIn("ali", _tokens_texto("Ali's cat"))
+        self.assertIn("ali's", _tokens_texto("Ali's cat"))
+
+
 if __name__ == "__main__":
     unittest.main()
