@@ -99,11 +99,11 @@ Formato simples por rodada: data, fase, feito, testes, gates, pendências.
 
 ```powershell
 cd desktop
-npm install
-npm run tauri dev      # ou: cargo tauri dev / npx tauri dev
+pnpm install
+pnpm run tauri dev      # ou: cargo tauri dev
 # na janela: ler as fixtures na abertura (sem spawn) e clicar
 # "Run tick dry-run" -> conferir saída/contadores + elapsed_ms
-npm run tauri build    # build do binário, se quiser o .exe
+pnpm run tauri build    # build do binário, se quiser o .exe
 ```
 
 ### Pendências
@@ -1318,3 +1318,309 @@ rodado nesta tentativa; nada sobe outro perfil.
   (promote é fase própria) e sem capa (falha nomeada pré-existente do fetcher
   de capa). Suíte scraper 373 OK. Sem commit.
 - **G1.2 rendimento atualizado (2026-12-15 ~02:00):** guarda do detalhe apertada + `HttpFetcher` via `opener.open` corrigidos (suíte scraper 379 OK); dry-run live com hash idêntico (74 arquivos) → tick real 1× (10 criadas + 11 atualizadas, falhas=0): **21 pastas candidatas, 21/21 com `capa.*`, 11/21 com `brief.txt`, CPM preenchido nas 21, 0 `capa_fetch_falhou`** (resta 1 `brief_fetch_failed:docs.google.com`) — detalhe em `scraper-campanhas/progresso.md` §“Rodada dupla final”.
+
+## 2026-12-15 — Settings: tela de config do scraper + remoção dos avisos ⚠ dos cards
+
+### Feito (só `desktop/` + este registro; zero Python tocado nesta rodada)
+
+- **Item Settings ligado:** a sidebar deixou de ter o item inerte — clicar abre
+  a tela de Settings (grupo WORKSPACE, visual do redesign mantido; item ganha
+  estado ativo/aria-current). A tela de Campaigns fica **montada e oculta**
+  (`.oculta`) — voltar preserva estado, e a listagem relê via `ler_estado`
+  (chips RF20/pill do YAML vigente). A engrenagem dos chips também abre a tela.
+- **Tela de Settings** (quatro cards: Descoberta, Filtros RF20, Tick, Browser):
+  listas editáveis de termos de busca e de `status_in` (adicionar/remover por
+  linha), numéricos como texto com dica de faixa, caminhos de texto e
+  `browser.launch` como checkbox. Botões "Recarregar do arquivo" e "Salvar
+  configurações"; sucesso nomeado ("settings/scraper.yaml salvo — chips e pill
+  já refletem o arquivo novo") + `ler_estado` de volta; erro volta como texto
+  de ação nomeado (`config_valor_invalido:<campo>`, `config_tipo_invalido:…`,
+  `config_escrita_invalida`) via `acaoPorErro`, sem traceback/stack.
+- **Campos expostos (14)** — espelham tipos/faixas/defaults de
+  `app/scraper/config.py`: `discover.searches[].term`;
+  `discover.max_new_folders_per_run`, `discover.max_detail_fetches_per_run`,
+  `discover.max_refresh_fetches_per_run` (nomes reais do YAML/loader, ≥0);
+  `filters.cpm_max_min_cents` (≥0), `filters.budget_remaining_min_cents` (≥0),
+  `filters.budget_progress_max_bps` (0–10000), `filters.status_in` (lista não
+  vazia); `tick.stale_after_hours` (>0); `browser.port` (1–65535),
+  `browser.user_data_dir`, `browser.edge_exe` (texto, vazio ok),
+  `browser.launch` (bool), `browser.startup_timeout_ms` (1–120000).
+- **Não expostos** (sem campo; preservados intactos pela edição textual e
+  listados na própria tela): `schema`, `filters.budget_total_min_cents`,
+  `filters.budget_total_max_cents`, `tick.lock_max_age_hours`,
+  `browser.profile_dir`, `browser.channel`, `browser.headless` — e qualquer
+  chave desconhecida presente/futura.
+- **Comandos Rust novos (allowlist):** `ler_config_scraper` (parse estrito dos
+  expostos; ausente = defaults do loader; tipo/faixa errado = erro nomeado) e
+  `salvar_config_scraper` (recebe só a estrutura tipada `ConfigScraperEdit`;
+  valida TODOS os campos contra o loader antes de tocar o arquivo — inválido =
+  `config_valor_invalido:<campo>` e arquivo byte-idêntico). **Estratégia de
+  escrita:** edição textual dirigida por chave (não re-serializa o YAML) —
+  preserva comentários inline, ordem e chaves não expostas/desconhecidas;
+  `searches` com mesma contagem troca só o `term` de cada item (chaves extras
+  do item sobrevivem), com contagem diferente reconstrói só o bloco
+  `searches:`; `status_in` aceita fluxo `[active]` e bloco `- item`, grava em
+  fluxo; chave/seção ausente é inserida. Pós-edição, o resultado é relido pelo
+  parse estrito e comparado ao pedido antes de gravar; escrita atômica (tmp no
+  mesmo dir + rename, fallback remove-destino no Windows), EOL do arquivo
+  original preservado.
+- **Avisos ⚠ removidos dos cards (item 2):** o frontend não renderiza mais a
+  lista `warnings[]` da campanha nos cards (sem linhas `⚠ locale_ptbr`,
+  `category_missing`, `hashtags_missing`, `episodes_missing` etc. e sem
+  title/tooltip residual). O backend segue gerando/registrando warnings
+  normalmente (tick/promote intocados — zero Python nesta rodada); o selo
+  "números do grupo — ver detalhe" (`group_match_divergente`, campo separado)
+  permanece, assim como o selo `stale` e os warnings de RUN na TICK HISTORY.
+  Diagnóstico dos códigos segue em `scraper-campanhas/progresso.md`
+  ("Diagnóstico warnings missing", 2026-12-15).
+
+### Testes (execution real; fixtures só em tmp — `settings/scraper.yaml` real só foi lido)
+
+- `cargo test` completo → **32 passed** (28 anteriores + 4 novos:
+  `settings_salvar_preserva_comentario_e_chaves_desconhecidas` — comentário do
+  topo/linhas editadas + chave desconhecida da raiz e de `filters:` + não
+  expostos sobrevivem e os expostos mudam; nenhum tmp residual;
+  `settings_valores_invalidos_erro_nomeado_arquivo_intocado` — porta 0/70000,
+  bps 10001, cents −1, termo vazio/lista vazia, `status_in` vazia, stale 0,
+  startup 120001, teto −5: erro nomeado por campo e bytes idênticos;
+  `settings_lista_termos_e_status_substituida_nos_dois_estilos` — bloco↔fluxo e
+  contagens de termos; `settings_ler_defaults_e_tipo_errado_nomeado` — ausente
+  = defaults, tipo errado = erro nomeado).
+- `npm run build` → **OK** (tsc + vite; js 176,22 kB gzip 55,33 kB).
+- Suíte Python **não rerodada** (zero Python tocado por esta rodada; o diff de
+  `app/` no working tree é pré-existente de outras sessões, incl.
+  `app/core/settings.py` e `app/factories/campaign/*` — intocados).
+  `settings/scraper.yaml` real não foi escrito nem stageado por esta rodada
+  (testes só em tmp via `salvar_config_em`).
+- Release SOMENTE via `npx tauri build --no-bundle` (exe rodando foi fechado
+  antes do link): `desktop/src-tauri/target/release/clippia-studio.exe` —
+  **9.398.272 B, mtime 2026-12-15 14:58:06**.
+- Screenshot do release `Temp\opencode\clippia-studio-config.png` (169.916 B,
+  PrintWindow, lida de volta): tela principal com **30 candidatas** na
+  prateleira real, cards **sem** a lista de warnings ⚠ (só o selo separado
+  `⚠ stale · há 11h` permanece), sidebar com Settings clicável, pill/chips do
+  YAML atual. **A tela Settings em si não foi capturada** (sem automação de
+  clique — conferência ao clicar fica p/ o usuário).
+
+### Débitos
+
+- Cobertos depois, se o usuário pedir: expor `budget_total_*`/`lock_max_age_hours`/
+  `browser.profile_dir/channel/headless` (hoje só preservados); exemplo de
+  clique real na tela Settings (salvar um campo e ver o chip mudar) fica p/ a
+  conferência manual do usuário; `searches` com contagem diferente reconstrói
+  o bloco e perde chaves extras por item (documentado no código — mesmo
+  contrato do loader, que só lê `term`).
+- Sem commit (orquestrador commita); sem tick/decide/Edge reais nesta rodada.
+  `graphify update .` ao fim.
+
+## 2026-12-15 — Redesign dos cards de campanha (thumb fit + trilho de stats + faixa-resumo)
+
+### Feito (só `desktop/src/App.tsx` + `App.css` + este registro; zero Rust/Python)
+
+- **Capa grande fit:** caixa de **128px** à esquerda ocupando a altura cheia do
+  card (`.capa-box` + `overflow:hidden` no card p/ os cantos internos acompanharem
+  `--r-card`), `object-fit: cover`, sem distorção. Sem capa: placeholder do mesmo
+  tamanho com monograma (1–2 iniciais da agência, senão do título) + nome da
+  agência/título em 2 linhas — nunca o selinho vazio anterior.
+- **Miolo:** título + selos (status, decisão, stale, `grupo` tracejado quando
+  agrupada), linha agência · categoria · idade, e barra de progresso em
+  `.progresso-row` ocupando a largura do miolo (`flex:1`, mín. 80px) com `%` e
+  `restante $…` tabulares legíveis ao lado (substitui o grãozinho de 130px e a
+  linha `.numeros` inline). Ações inalteradas (Approve/Reject modal/Brief/Open
+  folder/Promote 🔒 desabilitado, mesmos handlers/titles).
+- **Trilho de estatísticas** à direita (`.trilho-stats`, 152px, divisória
+  `border-left` sutil, fundo `--well`): **CPM máx em destaque** (22px),
+  Restante e Participantes (ícone+label discretos, números tabulares) — só
+  campos que `ler_estado` já expõe por campanha. **Sem campo de total/gasto no
+  payload** (`CampanhaUi` no Rust não expõe `budget_total*` — conferido no
+  `lib.rs` e no `index.yaml`), então nada de "total" derivado de
+  restante/progresso: **zero mudança no Rust** (a interface TS já espelhava o
+  payload campo a campo). Campanha agrupada mantém o princípio anterior: trilho
+  com `—` (número de grupo nunca apresentado como da campanha) + nota
+  "números do grupo — ver detalhe" no miolo.
+- **Faixa-resumo** (`.faixa-resumo`, discreta, logo acima da lista e abaixo do
+  composer): agregados **no frontend** sobre a lista visível (`visiveis`, já
+  filtrada pela busca local) — visíveis, candidatas (decisão relida do
+  `decisao.yaml` pelo Rust), CPM médio (média aritmética dos `cpm_max_cents`
+  não-nulos, divisor = só não-nulos, formatado `¢` como nos cards), restante
+  total (soma dos não-nulos, `dinheiro()`) e participantes (soma) — estes três
+  excluindo agrupadas (mesmo princípio do trilho); stale = contagem dos selos.
+  Lista vazia → faixa oculta (empty state intacto). Sem invoke/backend novo.
+- **Responsivo:** `@media (max-width: 820px)` o trilho quebra p/ baixo do miolo
+  (`flex:1 1 100%`, borda superior, stats em linha com wrap) em vez de espremer;
+  ≤560px a capa vai a 104px. Tokens/temas claro-escuro preservados (só tokens
+  existentes); skeleton acompanhou a capa maior (128×104).
+
+### Campos usados por estatística (origem: payload atual de `ler_estado`)
+
+| Estatística | Campo (`CampanhaUi`) |
+|---|---|
+| CPM máx (trilho) / CPM médio (faixa) | `cpm_max_cents` |
+| Restante (miolo+trilho) / restante total (faixa) | `budget_remaining_cents` |
+| Participantes (trilho/faixa) | `participants` |
+| Barra + % (miolo) | `budget_progress_bps` |
+| Stale (selo/faixa) | `stale` (+ `last_ok_at` p/ idade) |
+| Agrupada (selo/nota/trilho `—`) | `grouped` |
+| Candidatas (faixa) | `decision` |
+| Capa/monograma | `cover_data_uri` (fallback: `agency`/`title`) |
+
+### Validação
+
+- `npm run build` → **OK** (tsc + vite; js 178,37 kB gzip 55,81 kB).
+  `cargo test` **não rodado** — zero Rust tocado nesta rodada (32 passed da
+  rodada Settings segue a contagem vigente, inalterada).
+- `clippia-studio.exe` em execução foi **fechado antes do link**; release
+  SOMENTE via `npx tauri build --no-bundle` (4m32s):
+  `desktop/src-tauri/target/release/clippia-studio.exe` — **9.398.784 B,
+  mtime 2026-12-15 15:18:09**. App fechado limpo ao fim.
+- **Screenshot** `Temp\opencode\clippia-studio-cards.png` (258.878 B,
+  PrintWindow 1116×789, lida de volta): capa grande com fit nos primeiros cards
+  (Carvana/Gurudev, altura cheia, cantos do card), trilho de stats à direita
+  (CPM máx 200¢/125¢ em destaque, restante, participantes), miolo com barra
+  larga + % + restante, faixa-resumo legível e **nenhum layout estourado**
+  (ações quebram em 2 linhas com wrap, como antes).
+- **Conferência manual da faixa** (lista visível = busca padrão `podcast`,
+  21 cards): CPM médio da faixa **160¢** = soma manual do `index.yaml`
+  filtrado (3355¢ ÷ 21 = 159,76¢ → 160¢ ✓); restante total **$52,150** =
+  5.215.010¢ ✓; participantes **1,063** = soma manual ✓; stale **21** ✓.
+  (Candidatas 20 de 21 visíveis: 1 decisão relida do `decisao.yaml` diverge do
+  `decision` do índice — sidebar mostra 30/31 pelo mesmo motivo.)
+
+### Débitos
+
+- Tema claro não capturado nesta rodada (tokens preservados, prova visual só
+  no dark); janela estreita (wrap do trilho ≤820px) conferida por CSS, sem
+  screenshot redimensionado.
+- Sem commit (orquestrador commita); sem tick/decide/Edge reais;
+  `settings/scraper.yaml` real e `data/campaigns/` só lidos pela tela.
+  `graphify update .` ao fim.
+
+---
+
+## Biblioteca — tela de detalhe da campanha aprovada (2026-12-15)
+
+### Feito (`desktop/src-tauri/src/lib.rs` + `desktop/src/App.tsx` + `App.css`; zero `app/`/Python)
+
+- **Comandos Rust novos (allowlistados, validação antes do disco):**
+  `ler_biblioteca`, `ler_detalhe_campanha(rel)`, `abrir_item_campanha(rel, alvo, subRelativo?)`.
+  Varredura ÚNICA `varredura_promovidas` (marcador `documentos/campanha.yaml`,
+  profundidade tipo/influenciador/campanha, teto 50) alimenta `promovidas`
+  (nomes de `ler_estado`, inalterado) e `biblioteca_de` (itens ricos:
+  `rel`, tipo, influenciador, campanha, `nome_exibicao` do `title` do
+  `campanha.yaml` senão a pasta, `num_clipes` fora de `_fontes/`, capa
+  data-URI de `folder.ico`/`capa.*` — ico com sniff próprio `image/x-icon`,
+  mesmo teto de 2 MB).
+- **`rel` validado no Rust** (1–3 segmentos, sem `..`/absoluto/drive) e
+  resolvido sob a raiz canônica `roots.saida` via `caminho_sob_a_raiz` —
+  traversal/symlink p/ fora = `caminho_fora_da_prateleira`; pasta sumida =
+  `pasta_inexistente`, zero spawn (padrão F4). (rodada corretiva
+  pós-revisão): a mesma disciplina vale p/ enumeração — pasta da campanha
+  canonicalizada sob a raiz (juncionada p/ fora = pulada de
+  `ler_biblioteca`/`promovidas` e recusada no detalhe) e sub-raízes
+  `cortes`/`documentos`/`transcricao` + capa/YAMLs só lidos se o canônico
+  ficar sob a pasta canônica da campanha (sub-raiz fora = vazia +
+  `<sub>_fora_da_campanha`; capa symlink fora = sem capa). Junction legítima
+  na própria raiz não quebra (checagem contra a raiz canonicalizada).
+- **Detalhe devolvido:** identidade do `campanha.yaml` real (`title`,
+  `agency.name` ou string, `category`, `status_text`/`status`, `external_id`
+  — ausente/ilegível vira warning `campanha_yaml_ausente|ilegivel`, nunca
+  derruba); origem de `.clippia/campanha.json` (`external_id`, `status`,
+  `source`, `nome`, `episodio_url` — arquivo ausente = `origem_presente=false`,
+  ilegível = warning `origem_ilegivel`); fontes de `documentos/fontes.yaml`
+  (`{id,tipo,arquivo,url,offset}` de `url|link|youtube_id|video_id`, `offset_s`) nos estados
+  `ok|fontes_ausentes|fontes_ilegivel` (schema ≠ `clippia/fontes/1` = ilegível);
+  clipes `.mp4` recursivos sob `cortes/` excluindo qualquer `_fontes`
+  (`{relativo,nome,tamanho_bytes,modificado}` epoch s, teto 500 com
+  `clipes_truncado`+`clipes_total`); documentos do topo de `documentos/`
+  (teto 100, com tamanho); transcrição (nomes do topo de `transcricao/`,
+  teto 100 + `transcricao_total`).
+- **`abrir_item_campanha`**: alvo enum interno no Rust
+  (`pasta_campanha|pasta_documentos|pasta_transcricao|pasta_clipe` com
+  sub-relativo validado, `.mp4`); pasta → `explorer.exe <pasta>`; clipe →
+  `explorer.exe /select,<arquivo>` (play fica no app padrão do usuário).
+  Inexistente = `pasta_inexistente` nomeado, zero spawn.
+- **Frontend:** sidebar CAMPAIGNS consome `ler_biblioteca` — itens são
+  botões (hover/foco, `aria-current` no aberto) com nome de exibição +
+  badge discreto de `num_clipes` quando > 0; "Open shelf folder" intacto.
+  Clique abre a tela de detalhe (substitui o main de Campaigns, botão
+  Voltar, skeleton de loading): capa/`folder.ico` (placeholder ao erro de
+  `<img>`), chips tipo·influenciador·status/categoria/agência, origem
+  "prateleira `<external_id>`", seções Fontes (url truncada com title
+  completo), Clipes (relativo incl. pasta `C##`, tamanho MB, data, botão
+  Abrir; vazio = "Nenhum clipe ainda"), Documentos (nomes + botão pasta),
+  Transcrição (contagem + nomes). Erro de leitura = banner nomeado com
+  Voltar, nunca tela branca. Campaigns/Settings comportamentalmente
+  intocados; Esc também volta do detalhe.
+
+### Estrutura real lida (Cortes, só leitura)
+
+`podcast\inside-deal\ryan-serhant`: `fontes.yaml` schema `clippia/fontes/1`
+com `ep1 {arquivo: raw.mp4, offset_s: 0, tipo: download}` (sem url — a
+url do episódio está comentada no arquivo; parser Python em
+`app/core/sources.py` lê `arquivo/offset_s/tipo`, `writers/fontes.py`
+grava `video_id` p/ dedup); `campanha.yaml` com `title`, `agency{name}`,
+`status_text`, `external_id`, `category`; `.clippia/campanha.json` SEM
+`external_id` (tem `nome`, `episodio_url`, `perfil` — a origem mostrada
+cai p/ o `external_id` do `campanha.yaml`); `cortes/<NNN título>/*.mp4`
+com `_fontes/` por clipe; `documentos/` 5 arquivos; `transcricao/` topo
+com `ep1.{json,srt,txt}` + subpasta `audio/` (fora do topo, como pedido).
+
+### Validação
+
+- `cargo test` completo: **38 passed** (32 anteriores + 6 novos:
+  lista+detalhe completos com `_fontes` ignorado, sem marcador não lista,
+  traversal recusado, fontes ausente/ilegível/schema-outro nomeados, teto
+  de clipes com contagem, resolver do `abrir_item` sem spawn).
+- `npm run build` OK (tsc + vite; js 187,41 kB gzip 57,69 kB).
+- Nenhum `clippia-studio.exe` rodando antes do link; release SOMENTE via
+  `npx tauri build --no-bundle`: `target/release/clippia-studio.exe`
+  9.525.248 B, mtime 2026-12-15 15:46.
+- **Screenshot** `Temp\opencode\clippia-studio-biblioteca.png` (261.777 B,
+  PrintWindow 1116×789, lida de volta): tela principal com a sidebar
+  CAMPAIGNS listando as 3 promovidas reais com nome de exibição + badge de
+  clipes (`$5,000 Double Coverag…` 10, `Dr. Guillaume Dulude` 1,
+  `Theinsidedeal X Ryan S…` 11) — prova de que `ler_biblioteca` lê a
+  `roots.saida` real. O clique no item (mouse_event + UIA) não teleguiou
+  nesta sessão: **screenshot do detalhe pendente do clique do usuário**.
+  App fechado limpo ao fim.
+
+### Débitos
+
+- Play embutido de vídeo na tela de detalhe: fora (clipe abre selecionado
+  no Explorer/`/select,`); thumbnails de clipes: fora (só a capa
+  `folder.ico`/`capa.*` da campanha); ícones `.ico` podem não renderizar
+  em `<img>` em alguns engines — a UI cai p/ placeholder sem erro.
+- Sem commit (orquestrador empacota); zero escrita/apagamento/renomeação
+  em pasta de campanha (só leitura + Explorer); sem tick/decide/Edge;
+  `settings/scraper.yaml` real intocado. `graphify update .` ao fim.
+
+### Migração npm → pnpm (desktop completa + pino no website) — 2026-12-15
+
+- **Pino:** `"packageManager": "pnpm@10.28.2"` em `desktop/package.json` e
+  `website/package.json` (casa com o binário global já instalado nesta
+  máquina; `corepack enable` NÃO rodado — escreveria shims em
+  `C:\Program Files\`; em outras máquinas o corepack resolve pelo pino).
+- **`desktop/`:** `node_modules` (layout npm, ~78 MB) e o
+  `package-lock.json` ignorado removidos do disco ANTES do install (só
+  dentro de `desktop/`); `pnpm-workspace.yaml` novo espelhando o formato
+  do `website/` (`allowBuilds: { esbuild: true }` — postinstall do
+  esbuild 0.21.5 transitivo do vite rodou no install);
+  `pnpm install` gerou `pnpm-lock.yaml` versionável (lockfileVersion
+  9.0, 39.925 B / 965 linhas; react 18.3.1, vite 5.4.21,
+  `@tauri-apps/cli` 2.13.1, typescript 5.9.3).
+- **`tauri.conf.json`:** `beforeDevCommand`/`beforeBuildCommand` →
+  `pnpm run dev`/`pnpm run build` (só essas 2 linhas; zero `.rs` tocado
+  nesta migração).
+- **Validação:** `pnpm run build` OK (`tsc && vite build`; js 187,41 kB
+  gzip 57,69 kB — idêntico ao npm); release SOMENTE via
+  `pnpm exec tauri build --no-bundle` → **EXIT=0** (o
+  `beforeBuildCommand` via pnpm embutiu o frontend;
+  `target/release/clippia-studio.exe` 9.524.736 B, mtime 2026-12-15
+  16:23:30). Nesta sessão foi preciso prependir
+  `%USERPROFILE%\.cargo\bin` ao PATH (cargo fora do PATH default — sem
+  isso o tauri-cli falha com "program not found" antes de compilar).
+- **Pendências:** conferir o build command do painel do Cloudflare do
+  `website/` (config fora do repo; lá só entrou o pino, sem reinstalar);
+  `corepack enable` em outras máquinas p/ padronizar; limpeza do cache
+  npm global (`%LOCALAPPDATA%\npm-cache`, ~11,1 GB) é decisão separada
+  do usuário — NÃO tocada (a entrada `_npx` sustenta o MCP atual).

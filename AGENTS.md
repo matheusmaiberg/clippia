@@ -1,6 +1,6 @@
 # AGENTS.md — Clippia (roteador + regras duras)
 
-Português (Brasil), direto, sem suavizar. Carregado em toda sessão: só segurança e ponteiros.
+Português (Brasil), direto, sem suavizar. Carregado em toda sessão: só segurança e ponteiros. Detalhe operacional: ICM, em especial o manual `arquitetura/23-manual-operacional-agente.md`.
 
 ## 0. Entrada
 - Fluxo completo: `clippia workflow status` (próximo passo exato) e `clippia workflow run`; comando avulso: `clippia <comando>` (skill `/clippia`; `--compact`/`--json`), nunca `py -3.12 ... app/run.py`. `workflow` para nas fases manuais e nunca roda `clip-review`, `gatilhos-approve` nem render sem `--render`.
@@ -26,7 +26,7 @@ Português (Brasil), direto, sem suavizar. Carregado em toda sessão: só segura
 
 ## 3. Clipes
 - Antes de renderizar ou entregar clipe novo/alterado (e reentregar o criticado): skill `/clip-preflight`; ERRO do pré-voo bloqueia, `--ignore-preflight` só com decisão explícita; leia o `preflight.md`, não o exit code.
-- Sem receita padrão obrigatória: a receita vem da campanha/decisão do usuário (`simple-plus` para os momentos do swarm). Sem marca escrita na tela, sem IA, sem japonês no texto. Detalhe: `docs/planejamento/arquitetura/19-receitas-podcast-e-regras.md` (lar canônico é a pasta `docs/planejamento/arquitetura/`; o monolito `docs/planejamento/_legacy/ARCHITECTURE.md` guarda só ponteiros).
+- Sem receita padrão obrigatória: a receita vem da campanha/decisão do usuário (`simple-plus` para os momentos do swarm). Sem marca escrita na tela, sem IA, sem japonês no texto. Detalhe: `arquitetura/23` §§3-4 e `arquitetura/19-receitas-podcast-e-regras.md`.
 - Dúvida de escopo: plano curto e esperar OK. Corte final com recodificação. Fechar com caminhos e pendências.
 
 Histórico (não ativo): `docs/planejamento/_archive/`.

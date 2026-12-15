@@ -14,82 +14,54 @@ Errado: py -3.12 -I -X utf8 app/run.py transcribe --campaign shannon-briggs
 Certo:  clippia transcribe --campaign shannon-briggs
 ```
 
-Se você escreveu `py -3.12` numa chamada, **pare e reescreva com `clippia`**. A forma longa custa ~30 tokens por chamada, polui o histórico e é a origem do problema que esta skill corrige.
+Se você escreveu `py -3.12` numa chamada, **pare e reescreva com `clippia`** (~30 tokens por chamada).
 
-- `clippia --help` — índice curto dos comandos (não precisa ler o código para descobrir comando).
-- `clippia <comando> --help` — opções de um comando específico; use antes de chutar flags.
-- `clippia --version` — conferir instalação.
-- `clippia test` — suíte inteira.
-- `clippia --compact <comando> ...` — resumo curto; a íntegra vai para o único log rolante `.cache/clippia/ultimas-1000.log` (UTF-8 com BOM, no máximo as últimas 1000 linhas entre comandos; o campo `log` do resumo aponta para ele).
-- `clippia --json <comando> ...` — um objeto com `comando`, `status`, `linhas`, `resumo`, `log`, `log_jsonl` e, quando o comando fornece, `dados` estruturados (`mp4`, `dur_s`, `momentos`, `unidades`, `fases`...). Prefira isto a ler saída verbosa.
-- **Logger centralizado:** todo comando grava `.cache/clippia/<comando>-<timestamp>.jsonl` com eventos `STEP/INFO/WARN/ERROR/ARQUIVO/METRICA/FIM` (tempo decorrido, contexto e caminhos; segredos mascarados). Em `--compact`, a última linha mostra `-> log: ... · eventos: ...jsonl`. Factories podem chamar `from core import log as logevt; logevt.step(...)` sem receber logger. Leia o `.jsonl` quando precisar saber **o que** o comando fez, não só o resumo.
-- `--compact` e `--json` funcionam antes ou depois do comando.
+- `clippia --help` — índice curto. `clippia <comando> --help` — opções do comando; use antes de chutar flags. `clippia --version` — conferir instalação. `clippia test` — suíte inteira.
+- `clippia --compact <comando> ...` (resumo curto; íntegra no log rolante `.cache/clippia/ultimas-1000.log`) ou `--json` (um objeto com `comando`/`status`/`resumo`/`log`/`log_jsonl` e, quando houver, `dados` estruturados — prefira `dados` a ler saída verbosa). Funcionam antes ou depois do comando. Todo comando grava `.cache/clippia/<comando>-<ts>.jsonl` (eventos `STEP/INFO/WARN/ERROR/ARQUIVO/METRICA/FIM`); leia o `.jsonl` quando precisar saber **o que** o comando fez.
+- Nunca abra `.py` para adivinhar flag: `<comando> --help` primeiro. Nunca faça echo/print de `.env` ou chaves.
 
-## Mapa de comandos
+## Fluxo essencial
 
-Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da campanha, ex.: `shannon-briggs`, `financial-audit`, `puffco`):
+> Mapa estendido (assets, B-roll, find/signals, eval/blind, fortnite-creative, limites do pré-voo, logger): **manual operacional** `docs/planejamento/arquitetura/23-manual-operacional-agente.md` (Apêndice B) + docs `arquitetura/NN` por tema. Passo a passo ponta a ponta com tempos e armadilhas: manual 23 §§0–6.
+
+Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da campanha):
 
 | Objetivo | Comando |
 |---|---|
-| **Fluxo inteiro (comece aqui)** | `clippia workflow status --campaign <c> [--episode <e>]` (o que está pronto/falta/espera você e o próximo comando exato) · `workflow run [--until FASE]` (executa as fases automáticas e PARA na manual) · `workflow phase <nome>` · `workflow make --ids m001,m002 [--render]`. Nunca roda `clip-review`, `gatilhos-approve` nem render sem `--render`. Os comandos abaixo `download-episode`, `transcribe`, `units`, `align`, `clip`, `render` estão fora da `--help`, mas funcionam (`clippia <cmd> --help`) |
-| Transcrever o episódio | `clippia transcribe --campaign <c>` |
-| Unidades/"palavras com tempo" | `clippia units --campaign <c>` · `clippia words INI FIM --campaign <c>` |
-| Achar momentos sem LLM | `clippia find --method heuristic --campaign <c> --episode <ep> --top 10` (lê `runs/erros.jsonl`; `--no-feedback` desliga) |
-| Gritos/reações (áudio) | `clippia signals --campaign <c> --episode <ep> [--top 20] [--force]` (liga por campanha via `campanha.json.sinais`) |
-| Auditar erros de um clipe | `clippia clip-audit --campaign <c> --clip C## [--refresh-preflight]` → `_fontes/erros.json` + `runs/erros.jsonl` |
-| Preparar/ingerir momento por LLM | `clippia llm-prepare --campaign <c> [--batch-min 20]` → `clippia llm-ingest --campaign <c> --run <id>` |
-| Comparar métodos / julgamento cego | `clippia eval ...` · `clippia blind ...` · `clippia score --blind <pasta>` |
-| Montar clipe C## | `clippia clip --campaign <c> --id C## --name "..." (--units uA-uB | --moment m### --run <id> | --segs a-b,c-d) --hook "L1|L2" --title "..." --recipe podcasts/split` |
-| Pré-voo obrigatório | mesmo `clip`/`render` com `--preflight-only` **antes** de renderizar (o `clip --preflight-only` agora também persiste o spec em `_fontes/<v>/clip.json`, sem renderizar). Próximo: ler `cortes/C##/_fontes/<v>/preflight.md` (durável da versão; legado pode estar no flat `_fontes/preflight.md`). `--id` aceita `005`/`5` e normaliza para `C005` |
-| Renderizar spec existente | `clippia render --campaign <c> --spec <clip.json> --recipe <receita> [--version a]` → depois `clip-score` |
-| Medir clipe pronto | `clippia clip-score --campaign <c> --clip C## [--all]` → depois pedir avaliação do usuário |
-| Ajustar emendas | `clippia seams --campaign <c> --clip C##` |
-| Biblioteca de elementos | `clippia assets-scan` · `assets-check` · `assets-find [--campaign C|--domain D|--all-domains]` · `assets-fetch` · `assets-describe [--pending|--force] [--folder X]` (visão NVIDIA preenche `visual` v2 em inglês + `domains`/`not_for`; cache por sha1 da imagem) · `assets-migrate-schema --apply` (sidecars v1→v2) · `assets-catalog build|check|export --campaign C|migrate [--apply --confirm <sha1> | --rollback <journal>]` (catálogo por sha1 em `C:/Users/mathe/Videos/biblioteca/_catalogo`; domínio da campanha vem do mapa `domains:` em `settings/campaigns.yaml`) |
-| Baixar B-roll de um clipe | `clippia download-asset --campaign <c> --clip C## --url <link> --start <s> --dur <s> --note "o que aparece"` → `<campanha>/assets/<ep>/broll/<arquivo>` (assets são POR EPISÓDIO) + `assets/<ep>/_manifest/<arquivo>.meta.json` + `<arquivo>.frames.jpg` + `manifesto.json`; referencie no `clip.json` (`broll[].file`) como `asset:<sha12>` (12 primeiros chars do sha1 no manifesto; caminho absoluto também vale) (ler a folha, preencher `visual.tags`/`visual.description`, `defaults.ai_generated`, `visual.read_by` — schema `video-meta/2`, campos em inglês; B-roll: ≤ 2 s na tela, 1 a cada 15 s no mínimo; o pré-voo lista os slots) |
-| Criar campanha nova | `clippia campaign-init --campaign <apelido>` (apelido de `settings/campaigns.yaml` ou caminho relativo) → cria `bruto/ cortes/ transcricao/ documentos/ assets/ identidade/ .clippia/`; nenhuma CLI cria o apelido, ele é editado no YAML |
-| Baixar o episódio | `clippia download-episode --campaign <c> --url <link>` → `bruto/` (só por pedido explícito do usuário) |
-| Referências de estilo | `clippia ref-add <url> --slug x` · `ref-analyze x` · `ref-style` |
-| IA (NVIDIA direto, qualquer modelo) | `clippia llm-ping` · `clippia llm-models-refresh` · `clippia swarm run --campaign <c> [--episode <id> ou all]` · `clippia swarm metrics` (gera `documentos/moments.md`, só nota, sem portão) |
-| Produção em massa / post | `clippia swarm make --campaign <c> --ids m001,m002 [--render] [--no-camera]` (receita `simple-plus` + `broll.md`; `--no-camera` grava a decisão no spec e libera render sem refs de câmera; falha em qualquer id = exit≠0, estado gravado antes do spec reutiliza o mesmo id) · `clippia swarm post --campaign <c> --clip C##` (grava `_fontes/post.yaml` origem `ia`, contrato `post/1`) |
-| Postagem do clipe (fonte única) | `clippia post-build --campaign <c> [--clip C## \| --all] [--refresh]` → gera/atualiza `cortes/C##/_fontes/post.yaml` (fonte; edite este) + `cortes/C##/post.md` **derivado** (nunca edite o `.md`; `--refresh` só re-semeia origem `render` stale, nunca `ia`/`usuario`) · `clippia post-check --campaign <c> [--clip C## \| --all]` (só leitura: confere `post.yaml` + `post.md` derivado contra política e spec vigente; ERRO ⇒ exit≠0) · `clippia post-seo ...` **DEPRECADO**: alias de `post-build` (imprime o aviso e delega; **não grava mais `seo.md`**). O render também grava o `post.yaml` via `post_io.ensure` (só cria, nunca sobrescreve) |
-
-Campanha `fortnite-creative`: use `--recipe gaming/split-uefn` (webcam em cima, gameplay embaixo, título via HyperFrames,
-sem logo). `--hook "LINHA 1|LINHA 2"` em inglês com EXTRAEMILY/EMIRU e ≤24 caracteres por linha. Legenda desligada por
-padrão; para ligar, coloque `"overrides": {"captions": {"enabled": true}}` no `clip.json`. As lives ficam em `bruto/` e são
-declaradas em `documentos/fontes.yaml` (`raw.mp4` = download da live, `edited.mp4` = exportado). Com 2+ lives, `--episode`
-é obrigatório; os tempos dos momentos são relativos ao arquivo escolhido (offset em `fontes.yaml`).
-
-Para qualquer flag que não souber, `clippia <comando> --help` — não abra o `.py` para adivinhar.
+| **Fluxo inteiro (comece aqui)** | `clippia workflow status --campaign <c> [--episode <e>]` (pronto/falta/espera + próximo comando exato) · `workflow run [--until FASE]` (executa automáticas, PARA nas manuais) · `workflow phase <nome>` · `workflow make --ids m001,m002 [--render]`. Nunca roda `clip-review`, `gatilhos-approve` nem render sem `--render`. Fora da `--help` principal mas funcionais: `download-episode`, `transcribe`, `units`, `align`, `clip`, `render` |
+| Transcrever | `clippia transcribe --campaign <c>` (default NÃO-batched; antes, `clippia doctor --fix [--apply]` p/ fsmonitor órfão — manual 23 §1.3) |
+| Unidades / palavras por trecho | `clippia units --campaign <c>` · `clippia words INI FIM --campaign <c>` |
+| Momentos (swarm) | `clippia swarm run --campaign <c> [--episode <id>]` → `documentos/moments.md` (só nota, sem portão) |
+| Montar clipe C## | `clippia clip --campaign <c> --id C## --name "..." (--units uA-uB \| --moment m### --run <id> \| --segs a-b,c-d) --hook "L1\|L2" --title "..." --recipe podcasts/split` |
+| Pré-voo (obrigatório) | mesmo `clip`/`render` com `--preflight-only` **antes** de renderizar → ler `cortes/C##/_fontes/<v>/preflight.md` |
+| Renderizar spec | `clippia render --campaign <c> --spec <clip.yaml> --recipe <receita> [--version a]` |
+| Medir clipe pronto | `clippia clip-score --campaign <c> --clip C## [--all]` → pedir avaliação do usuário |
+| Criar campanha | `clippia campaign-init --campaign <apelido>` (apelido de `settings/campaigns.yaml`; nenhuma CLI o cria) |
+| Coletar campanha no CR | `clippia scraper collect <url>` (URL forçada, bypass discover) · `decide <external_id> aprovar --destino tipo/influenciador/campanha` · `promote --confirm <plan_sha1>` · `project --campaign <apelido>` |
+| Baixar episódio | `clippia download-episode --campaign <c> --url <link>` → `bruto/` (só por pedido explícito) |
+| Postagem (fonte única) | `clippia post-build --campaign <c> [--clip C##\|--all] [--refresh]` (gera `_fontes/post.yaml`; `post.md` é derivado, nunca editar) · `post-check` (só leitura; ERRO ⇒ exit≠0) · `post-send --confirm` p/ publicar (sem `--confirm` = dry-run) · `post-seo` **DEPRECADO** (alias de `post-build`) |
+| Submeter no CR | `clippia scraper submit --campaign <alias> --url <link>`; se falhar, caminho manual browser do manual 23 §2 |
 
 ## Como ler a saída sem gastar tokens
 
-1. Comece com `clippia --compact ...` ou `clippia --json ...`. Só abra o log completo se o resumo for insuficiente.
-2. Em `--json`, leia `dados` antes de `resumo`: são campos reais, não texto.
-3. Para inspecionar um clipe, use `clippia words`/`clip-score` em vez de `Get-Content` de transcrição inteira.
-4. Para pré-voo, leia **só** `cortes/C##/_fontes/<v>/preflight.md` (ou o resumo do `--json`), não o `.mp4`, não o episódio inteiro.
-5. Nunca faça echo/print de `.env`, `OPENROUTER_API_KEY` ou outras chaves.
+1. Comece com `--compact`/`--json`; só abra o log completo se o resumo não bastar.
+2. Inspecionar clipe: `words`/`clip-score`, nunca transcrição inteira via `Get-Content`. Pré-voo: só o `preflight.md` (ou `resumo` do `--json`), nunca o `.mp4`.
+3. Frame/conferência visual e limites do pré-voo: manual 23 §§3–4 e Apêndice B.
 
-## Pré-voo: promessa e limites
+## Pré-voo: o mínimo
 
-- Antes de renderizar clipe novo/alterado, rode `/clip-preflight` e o comando com `--preflight-only`. ERRO no `preflight.md` bloqueia; `--ignore-preflight` só com decisão explícita do usuário.
-- **O exit code de `--preflight-only` ainda é 0 mesmo com ERROs.** Leia os ERROs no arquivo/`--json`; não use o código de saída como veredito. (Exceção: `swarm make --ids` sai ≠0 quando qualquer id **falha** — `reprovado_no_preflight` continua exit 0 e se lê no `preflight.md`.)
-- Validação de interlúdios tem uma porta única (`validate_interludes`): o mesmo spec dá o mesmo resultado no pré-voo e no render. Se um render ainda barrar depois de pré-voo limpo, isso é bug — reporte, não contorne.
-- Corte estendido (≥4 trechos **e** ≥40 s) sem `phases` no `clip.json` agora dá ERRO `fases_obrigatorias`.
-- `sem_janela_camera` é AVISO quando um trecho tocado não tem janela em `cameras.json` (camera.plan não aplicado).
-- **B-roll na `dark-motivation`:** default `broll.cada_s=17` (v6) — 2 inserts espaçados num clipe ≤25s passam; sem nenhum broll continua ERRO `broll_obrigatorio`, e gancho/emendas seguem guardados (`broll_no_gancho`/`broll_na_emenda`).
-- **Tempo morto (`dead_air` na receita, ex.: `dark-motivation`):** na montagem do spec, silêncios entre falas maiores que `min_gap_s` (0,45 s) encolhem para `keep_s` (0,25 s) com bordas no vale de áudio; o que saiu fica em `dead_air_report` e `parts_map`/`phases` já nascem pós-corte. Sem a chave na receita, desligado.
-- **Câmera em receita com tracking:** bloco wide com 2+ rostos não segue rosto — usa `spec.cameras` (`[de, ate, cx]` da origem) ou cai no `default_cx` central. Wide de podcast pede janela explícita com o cx (medido no frame) de quem fala; `tracking_sem_rosto_ok` só libera o crop central e já entregou falante fora do quadro — conferir frames do MP4 final antes de entregar.
-- **Grade de cor, moldura e cortina (`dark-motivation`):** broll recortado dentro da janela 4:5 em modo `fit` (asset inteiro na caixa, sem crop lateral), grade por cima do conteúdo, moldura (barras/cantos, mesmo raio da máscara original) e cortina de abertura (smootherstep) por cima do compósito; marca d'água (−10% global no ponto único do V40) e legenda ficam limpos por último.
+- Antes de renderizar clipe novo/alterado: skill `/clip-preflight` + `--preflight-only`. ERRO no `preflight.md` bloqueia; `--ignore-preflight` só com decisão explícita do usuário.
+- **O exit code de `--preflight-only` é 0 mesmo com ERROs** (exceção: `swarm make --ids` ≠0 em falha; `reprovado_no_preflight` continua 0). Leia os ERROs no arquivo/`--json`.
+- Detalhe (interlúdios porta única, `fases_obrigatorias`, b-roll/`dead_air` da `dark-motivation`, câmera em wide): manual 23 Apêndice B + `docs/planejamento/arquitetura/08-momentos-e-prevoo.md`.
 
-## Regras duras do projeto (valem mais que a conveniência)
+## Regras duras do projeto (curtas; texto completo no `AGENTS.md` raiz)
 
-- Saídas em `C:\Users\mathe\Videos\Cortes\<tipo>\<influenciador>\<campanha>\`: `bruto/` (fontes, só leitura), `cortes/C##/` (únicos gerados), `transcricao/`, `documentos/REGRAS.md` + `documentos/fontes.yaml`, `assets/`, e `.clippia/` (runs/cache/config, gravado pelo sistema). Fonte única: `settings/*.yaml`. Nenhuma flag de CLI muda output.
-- `bruto/` (e o legado `content/**/raw/`) é **somente leitura**; nunca escrever, mover ou apagar nada, nem alterar `.llc` original. `content/` é legado e local/gitignored.
-- Regras de marca, hashtags, logo e câmera são **por campanha** (`documentos/REGRAS.md` + `.clippia/campanha.json` da campanha em foco). Não herdar de outra.
+- Saídas em `C:\Users\mathe\Videos\Cortes\<tipo>\<influenciador>\<campanha>\` (fonte única `settings/*.yaml`; nenhuma flag de CLI muda output): `bruto/` só leitura, `cortes/C##/` único gerado, `transcricao/`, `documentos/REGRAS.md`+`fontes.yaml`, `.clippia/` interno (não editar à mão).
+- Regras de marca/hashtags/logo/câmera são **por campanha** — não herdar de outra.
 - Sem vídeo/imagem/voz gerados por IA, sem imagem negativa/enganosa do convidado, texto de tela em inglês.
-- Não há receita padrão obrigatória (a receita vem da campanha/decisão do usuário). Nunca sobrescreva uma versão entregue — crie `-a`, `-b`, ...
+- Sem receita padrão obrigatória (vem da campanha/decisão do usuário). Nunca sobrescrever versão entregue — criar `-a`, `-b`, …
 - Não apagar nada (incluindo cache) sem confirmação do usuário.
 
 ## Resposta esperada
 
-Ao executar algo, reporte: comando `clippia ...` usado, caminhos gerados, o que falhou e o que ficou pendente. Se uma sugestão sua envolver `py -3.12 ... app/run.py`, converta antes de enviar.
+Ao executar algo, reporte: comando `clippia ...` usado, caminhos gerados, o que falhou e o que ficou pendente. Se uma sugestão envolver `py -3.12 ... app/run.py`, converta antes de enviar.
