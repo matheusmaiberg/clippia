@@ -5,7 +5,7 @@
 
 **Camadas declaradas:** toda receita declara `layers:` — a pilha visual de baixo para cima `layout < broll < grade < overlays < texto < marca` (+ `audio`/`encode` fora da pilha visual, por último; a cadeia de áudio NÃO é reordenada). A pilha é derivada dos blocos atuais (`recipe.derive_layers`): presença/parâmetros divergentes do bloco = ERRO na carga; sem `layers`, vale a pilha default atual (compat). O `graph.py` continua montando o filtro pelos blocos/slots (V10–V80) — `layers` é declaração+validação, sem segunda fonte de verdade.
 
-**Specs novos:** `_fontes/<v>/clip.yaml` canônico (ordenado/LF/UTF-8, escrita atômica) + `recipe.yaml` resolvida congelada + `saida.json`. O resolver único é `core/cliplayout.py` (`spec_path`: `clip.yaml` OU `clip.json` legado); `clip_json_sha1` novo = sha1 dos bytes canônicos, legado = bytes do arquivo. `post.json`/`review.json` continuam JSON.
+**Specs novos:** `_fontes/<v>/clip.yaml` canônico (ordenado/LF/UTF-8, escrita atômica) + `recipe.yaml` resolvida congelada + `saida.json`. O resolver único é `core/cliplayout.py` (`spec_path`: `clip.yaml` OU `clip.json` legado); `clip_json_sha1` novo = sha1 dos bytes canônicos, legado = bytes do arquivo. `post.yaml` (contrato `post/1`, nível do clipe em `_fontes/` — ver `21-seo-postagem.md`) e `review.json` seguem nos seus formatos.
 
 ### Presets por família visual (nome = família + no máximo um traço; acessório vira camada/parâmetro)
 | Nome novo | Mãe | Antes (alias) |
