@@ -279,6 +279,23 @@ def version_clip(clip_folder: Path, version: str) -> tuple[Path, dict, Path | No
     return _record(clip_folder, fontes / v)
 
 
+def sole_version_spec(clip_folder: Path) -> Path | None:
+    """Spec único sob `_fontes/<v>/` quando NÃO há registro promovido/`saida.json`.
+
+    Spec persistido antes do 1º render (ex.: `clip --preflight-only`) ainda não
+    tem `saida.json`, então `promoted_clip`/`version_clip` são invisíveis a ele
+    — beco circular p/ `faces`/`track` (rodada guillaume-dulude). Se houver
+    exatamente UMA versão com spec, é ela; 0 ou 2+ = None (nunca adivinhar)."""
+    if layout_of(clip_folder) != "novo":
+        return None
+    fontes = clip_folder / _settings().naming.clipes["metadados"]
+    if not fontes.is_dir():
+        return None
+    achados = [spec_path(vdir) for vdir in sorted((p for p in fontes.iterdir() if p.is_dir()), key=lambda p: p.name)
+               if has_spec(vdir)]
+    return achados[0] if len(achados) == 1 else None
+
+
 def promoted_clip(clip_folder: Path) -> tuple[Path, dict, Path | None] | None:
     """Versão efetivamente promovida: ``(clip.json, saida, MP4 na raiz)``.
 

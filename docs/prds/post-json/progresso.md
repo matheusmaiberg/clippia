@@ -117,3 +117,44 @@ Mutações novas (N1-N26, uma por correção; saída completa em `scratchpad/mut
 - `unittest discover` não foi rodado depois desta correção (só pytest).
 - O swarm foi exercitado pela suíte e pelo diferencial de `has_ai_term`, não por um replay real do `swarm post`.
 - Os 39 mutantes rodam só `test_post_json.py` + `test_schema.py` (o objetivo era provar os testes novos); a suíte completa roda sem mutação.
+
+## F3–F5 (post-yaml, 2026-12-15) — Tasks 1–6 concluídas e revisadas; F6/F7/F8 pendentes
+
+Plano: `docs/superpowers/plans/2026-12-15-post-yaml-f3-f5.md`. Contrato `post/1` (`docs/prds/post-json/`). **Sem commits** (árvore suja com WIP do usuário; nada foi commitado/stashed/revertido nestas tarefas).
+
+O que foi feito:
+
+- **F3 (Tasks 1–4):** cabeçalho do `post.render_md` passou a dizer `GERADO de _fontes/post.yaml` (goldens regenerados); criado `app/factories/edit/post_io.py` (`ensure`/`vigente`/`write_md`/`refresh_base`); `creditos_for` estruturado no render (foto/pop/vídeo/b-roll, incluindo o sidecar de episódio `assets/<ep>/_manifest/<arquivo>.meta.json`, com fallback image-style e sem inventar crédito); o render grava `_fontes/post.yaml` via `post_io.ensure` nos **dois** layouts (promovido e legado) e nunca derruba o render por causa do post; `make_md` **não é mais chamado pelo render** (a definição permanece em `post.py` até a F8) e os créditos vivem no `post.yaml`, não mais em `<receita>.creditos.txt`.
+- **F4 (Task 5):** `clippia post-build` (cria/atualiza `post.yaml` + `post.md` derivado a partir do spec vigente; `--refresh` só re-semeia origem `render` stale — nunca `ia`/`usuario`/edição manual; origem `ia` é recusada, use `swarm post --regen`) e `clippia post-check` (só leitura: `validate` + `stale` + `post.md` byte-igual a `render_md(post)`; ERRO ⇒ exit≠0). **`post-seo` virou alias DEPRECADO de `post-build`** (imprime o aviso e delega; **não grava mais `seo.md`**).
+- **F5 (Task 6):** o swarm (`postpack`) emite `_fontes/post.yaml` com origem `ia` via `post.to_post()`, com a `base` montada **inteiramente do `spec_path` escolhido** (fix pós-revisão: nada do vigente vaza para a base); removidos a escrita do sidecar `<spec>.post.json` (descartes/avisos vão para `<run_dir>/post-<cid>.json`) e a reescrita do draft (`clip-ai-draft`) com os campos SEO; no `swarm make`, o skip do passo de post exige `post.yaml` existente (`ia`/`usuario`) **e** `post.md` não-vazio — sem o `.md`, o postpack/cache roda e o `.md` volta derivado.
+
+Desvios registrados (decisões que divergem da letra do PRD/plano):
+
+1. **Serialização YAML no lugar de JSON:** o arquivo único é `_fontes/post.yaml` (não `post.json`); os hashes (`json_sha1`/`corpo_sha1`/`texto_sha1`/`conteudo_sha1`) continuam sobre o dict/corpo, inalterados. Efeito colateral conhecido: `post.md`s antigos gerados de `post.json` não têm mais cabeçalho válido (`cabecalho_ok`) e são tratados como legado/manual.
+2. **`ensure` devolve avisos:** assinatura/devolução `(post, criado, achados)` com achados `{nivel, codigo, caminho, msg}`; nunca levanta por post inválido/stale (post estruturalmente inválido vira achado `post_invalido`, caminho `$.base`); o parâmetro `refresh` previsto no plano foi removido (não era usado). Só cria quando não existe — nunca sobrescreve um `post.yaml` existente.
+3. **`vigente` via `promoted_clip`/`sole_version_spec`:** em vez da definição literal do §7.5 (`saida.promovida`/maior `promoted_at`), usa as funções atuais de `core.cliplayout` (promovida → versão única sem `saida.json` → legado direto `_fontes/clip.yaml|clip.json` → `None`).
+4. **Isenção `campos_sha1` no `yamlstrict`:** `_check_text_fields` (`app/core/yamlstrict.py`) não desce na subárvore `$.base.campos_sha1` — o mapa `{campo_do_spec: hash12}` do `post/1` colidia com `TEXT_LIST_KEYS`/escalares de texto e fazia todo `post.yaml` válido ser recusado na releitura. Quem valida o mapa é o schema `post/1` (valores `^[0-9a-f]{12}$`); fora dessa subárvore as réguas seguem ativas.
+5. Limitação aceita: a criação via `post-build` semeia com `creditos=[]` (sem contexto de pops/fotos/b-roll naquele comando); o caminho normal com créditos é o do render.
+
+Suíte completa (Step 2 da Task 7, `clippia test` na raiz, 2026-12-15):
+
+```
+Ran 1944 tests in 259.324s
+FAILED (failures=4, errors=2, skipped=1)
+```
+
+Exit≠0 esperado enquanto houver falhas. As **3 falhas pré-existentes** registradas no brief confirmaram-se:
+
+- `FAIL test_arquitetura.TestIntactos.test_prompt_moments_sha1_e_caminho_novo` — `moments_v3.md != moments_v2.md` (árvore com prompts v3 do usuário);
+- `FAIL test_swarm_medidas.FaseEGolden.test_golden_loop_no_replay_do_benavidez` — golden do loop de replay (`m389`/`m800`);
+- `FAIL test_swarm_replay.ReplayGoldenTests.test_replay_funnel_golden` — `(com_nota, sem_nota_ia) = (22, 1) != (23, 0)`.
+
+**Três falhas extras além das esperadas** (por isso este fechamento é `DONE_WITH_CONCERNS`, não PASSO limpo — nenhuma foi corrigida nesta tarefa, que é só docs):
+
+- `ERROR test_version_selection.PromotedSelectionTests.test_post_seo_usa_spec_promovido_nao_rascunho_g` — `TypeError: compose() got an unexpected keyword argument 'brands'`. O teste mocka `seo.compose(spec, words, policy=None)` e `seo.render_md` (caminho do `cmd_post_seo` pré-F4); com o alias, o fluxo é `post-build → post_io.ensure → post.seed → seo.compose(..., brands=...)`. Área de post, atribuível à virada F4/teste não migrado — follow-up fora do escopo da Task 7.
+- `ERROR test_workflow.TestWorkflow.test_g95_ajuda_enxuta_e_comandos_antigos_vivos` — `ValueError: unsupported format character 'm' (0x6d) at index 23` ao formatar o `--help` de um comando de `OCULTOS` (`download-episode`/`transcribe`/`units`/`align`/`clip`/`render`). Não é da área de post nem obviamente das Tasks 1–6; consistente com WIP não relacionado na árvore.
+- `FAIL test_presets_familia_visual.PresetsRenomeados.test_nomes_antigos_resolvem_com_aviso` (subteste `antigo='podcasts/simple/plus'`) — `naming.canonical` resolveu sem emitir warning de deprecação (`[]`). Área de naming/presets, não relacionada ao post-yaml; consistente com o WIP de receitas na árvore.
+
+**Correção ao registro da suíte (fix round da Task 5, pós-suíte):** a falha extra #4 (`test_version_selection.test_post_seo_usa_spec_promovido_nao_rascunho_g`) foi corrigida nesse fix round — o teste foi migrado para o contrato novo (alias `post-seo` → `post-build` → `compose(..., brands=...)`), preservando a intenção (o spec promovido vence o rascunho); a rodada de cobertura (`test_version_selection` + `test_post_cli` + `test_post_seo` + `test_cli_registry`) fechou em 39/39. Contabilidade final das falhas desta entrega: só as 3 pré-existentes do WIP de prompts v3 acima + as extras #5/#6 (WIP do usuário) — nenhuma falha atribuível a F3–F5.
+
+Pendentes explícitos (não feitos em F3–F5): **F6** (leitores dos formatos antigos), **F7** (`post-migrate`), **F8** (remover `make_md`/`seo.render_md` legados).

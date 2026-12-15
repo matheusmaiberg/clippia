@@ -41,6 +41,19 @@ class LoaderEstrito(unittest.TestCase):
             Y.loads("tags:\n  - 123\n", source="clip.yaml")
         self.assertIn("$.tags[0]", str(cm.exception))
 
+    def test_campos_sha1_de_post_nao_cai_na_regua_de_texto(self):
+        # `base.campos_sha1` do post/1 é mapa {campo: hash12}: as chaves `hashtags`/`tags`/`hook`
+        # colidem com TEXT_*_KEYS por desenho e carregam strings (hash), não listas de texto.
+        txt = ("base:\n  campos_sha1:\n    hashtags: 1b5437b2a2ad\n    tags: abc123def456\n"
+               "    hook: 0123456789ab\n    title: fedcba987654\n")
+        dados = Y.loads(txt, source="post.yaml")
+        self.assertEqual(dados["base"]["campos_sha1"]["hashtags"], "1b5437b2a2ad")
+        # Controle: as mesmas chaves FORA de `campos_sha1` seguem na régua (nem `base` é isento).
+        for ruim in ('hashtags: "abc"\n', 'base:\n  hashtags: "abc"\n', "hook: 0123456789ab\n"):
+            with self.subTest(txt=ruim):
+                with self.assertRaises(Y.StrictYamlError):
+                    Y.loads(ruim, source="clip.yaml")
+
     def test_dump_canonico_estavel_e_sem_ancora(self):
         obj = {"b": [1, 2], "a": "x: y # z"}
         txt = Y.canonical_dumps(obj)

@@ -58,19 +58,38 @@ class PromotedSelectionTests(unittest.TestCase):
         self.assertEqual(mp4.name, "simple-e.mp4")
 
     def test_post_seo_usa_spec_promovido_nao_rascunho_g(self):
+        # Fluxo novo (F4): o alias delega ao post-build, que semeia `_fontes/post.yaml` do spec
+        # promovido. O spec da fixture não tem caption/description/keywords/cta, então o `seed`
+        # chama `compose` preguiçoso (descrição/tags/comentário) — `seen` ainda pina a versão.
         seen = []
 
-        def compose(spec, words, policy=None):
+        def compose(spec, words, policy=None, brands=None):
             seen.append(spec["title"])
-            return {"findings": [], "title": spec["title"], "tags": []}
+            return {"findings": [], "title": spec["title"],
+                    "description": f"{spec['title']} story from the stream today.",
+                    "tags": ["promoted"], "hashtags": ["DoubleCoverage"],
+                    "pinned_comment": "Question?"}
 
+        # O spec mínimo da fixture não tinha `id`; o contrato post/1 exige clip ^C\d+$
+        # (spec real clip/1 sempre tem id) — completa só o promovido, sem tocar o rascunho.
+        spec_e = self.folder / "_fontes" / "e" / "clip.json"
+        dados_e = json.loads(spec_e.read_text(encoding="utf-8"))
+        dados_e["id"] = "C02"
+        spec_e.write_text(json.dumps(dados_e), encoding="utf-8")
         args = Namespace(campaign="tmp", clip="C02", all=False)
         with mock.patch.object(edit_cli.Campaign, "find", return_value=self.c), \
              mock.patch("factories.edit.resolve.load_words", return_value=[]), \
              mock.patch("factories.edit.seo.compose", side_effect=compose), \
-             mock.patch("factories.edit.seo.render_md", return_value="seo\n"):
+             contextlib.redirect_stdout(io.StringIO()):
             edit_cli.cmd_post_seo(args)
         self.assertEqual(seen, ["PROMOTED"])
+        from factories.edit import post_io
+        post_yaml = self.folder / "_fontes" / "post.yaml"
+        self.assertTrue(post_yaml.is_file())
+        self.assertFalse((self.folder / "seo.md").exists())
+        post = post_io.load_post(self.folder)
+        self.assertEqual(post["titulo"], "PROMOTED")
+        self.assertEqual(post["base"]["versao"], "e")
 
     def test_post_send_dry_run_nao_mistura_mp4_e_texto_de_versoes(self):
         self.pack("e", "TEXTO PROMOVIDO #DoubleCoverage")

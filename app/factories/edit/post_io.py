@@ -1,0 +1,160 @@
+"""I/O fino do arquivo único de postagem (`_fontes/post.yaml`, contrato `post/1`).
+
+O contrato puro mora em `post.py` (`seed`/`validate`/`stale`/`render_md`); aqui só
+filesystem: caminho canônico, leitura/escrita YAML estrita, versão vigente, semente
+(`ensure`), recálculo de base (`refresh_base`) e o `post.md` derivado (`write_md`).
+Um arquivo por clipe (nível `_fontes/`); o `post.md` (raiz do clipe) é derivado e
+nunca é fonte — `.md` manual (sem cabeçalho válido) nunca é tocado sem `force`.
+"""
+from __future__ import annotations
+
+import copy
+from datetime import datetime
+from pathlib import Path
+
+from core import yamlstrict
+from core.cliplayout import promoted_clip, sole_version_spec
+from core.hashing import sha1_file
+from core.settings import load as _settings
+
+from . import post as post_contract
+
+
+def _agora() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _metadados() -> str:
+    return _settings().naming.clipes["metadados"]
+
+
+def post_path(clip_folder: Path) -> Path:
+    """`clip_folder/<metadados>/post.yaml` (nível `_fontes/`, um por clipe)."""
+    return Path(clip_folder) / _metadados() / "post.yaml"
+
+
+def load_post(clip_folder: Path) -> dict | None:
+    """Post gravado, ou None se ainda não existe. YAML quebrado vira `SystemExit` nomeado (padrão de `read_spec`)."""
+    path = post_path(clip_folder)
+    if not path.is_file():
+        return None
+    try:
+        data = yamlstrict.load_file(path)
+    except yamlstrict.StrictYamlError as e:
+        raise SystemExit(str(e)) from e
+    if not isinstance(data, dict):
+        raise SystemExit(f"{path}: $: post precisa ser um objeto, veio {type(data).__name__}")
+    return data
+
+
+def save_post(clip_folder: Path, post: dict) -> Path:
+    """Grava o post em YAML canônico (atômico via `yamlstrict.write_canonical`); devolve o caminho."""
+    path = post_path(clip_folder)
+    yamlstrict.write_canonical(path, post)
+    return path
+
+
+def vigente(clip_folder: Path) -> tuple[str, Path] | None:
+    """`(versao, spec_path)` vigente: promovida, versão única sem `saida.json`, ou legado direto em `_fontes/`; senão None."""
+    clip_folder = Path(clip_folder)
+    promovido = promoted_clip(clip_folder)
+    if promovido is not None:
+        sp = promovido[0]
+        return (sp.parent.name, sp)
+    unica = sole_version_spec(clip_folder)
+    if unica is not None:
+        return (unica.parent.name, unica)
+    fontes = clip_folder / _metadados()
+    for nome in ("clip.yaml", "clip.json"):
+        legado = fontes / nome
+        if legado.is_file():
+            return ("", legado)
+    return None
+
+
+def _recipe_for(spec: dict) -> dict:
+    """Receita resolvida do spec (`recipe.load`), como no render; `{}` se não resolver.
+
+    A semente usa `recipe.post.base_tags` só como fallback (sem `hashtags_base` da
+    política nem `hashtags` do spec), então `{}` é aceitável: perde só esse fallback.
+    """
+    nome = spec.get("recipe") if isinstance(spec, dict) else None
+    if not isinstance(nome, str) or not nome.strip():
+        return {}
+    try:
+        from . import recipe as recipe_mod
+
+        return recipe_mod.load(nome, spec.get("overrides"))
+    except Exception:
+        return {}
+
+
+def ensure(c, clip_folder: Path, spec: dict, versao: str, spec_path: Path, policy, words, creditos) -> tuple[dict | None, bool, list[dict]]:
+    """`(post, criado, achados)` sem nunca levantar por post inválido/stale.
+
+    Não existe: semeia do spec vigente (`gerado_por="render"`); com ERRO no
+    `validate`, devolve `(None, False, achados)` sem gravar; sem ERRO grava e
+    devolve `(post, True, achados)` (só AVISOs podem vir nesse caso).
+    Existe: devolve como está com os achados de `stale` (edição manual é
+    detectada pelo chamador via `conteudo_sha1`; `c` é o Campaign do chamador,
+    mantido na assinatura por compatibilidade com o render).
+    """
+    clip_folder = Path(clip_folder)
+    spec_path = Path(spec_path)
+    if post_path(clip_folder).is_file():
+        existente = load_post(clip_folder)
+        try:
+            achados = post_contract.stale(existente, spec)
+        except (KeyError, TypeError, AttributeError) as e:
+            # YAML válido mas post/1 estruturalmente inválido (ex.: sem `base`): vira achado, nunca levanta.
+            achados = [{"nivel": "ERRO", "codigo": "post_invalido", "caminho": "$.base",
+                        "msg": f"post existente inválido para comparar com o spec vigente: {type(e).__name__}: {e}"}]
+        return existente, False, achados
+    base = {"versao": versao, "clip_json": spec_path.name, "clip_json_sha1": sha1_file(spec_path)}
+    semeado = post_contract.seed(spec, policy, words=list(words or []), creditos=list(creditos or []),
+                                 base=base, agora=_agora(), recipe=_recipe_for(spec), gerado_por="render")
+    achados = post_contract.validate(semeado, policy)
+    if any(f["nivel"] == "ERRO" for f in achados):
+        return None, False, achados
+    save_post(clip_folder, semeado)
+    return semeado, True, achados
+
+
+def refresh_base(post: dict, spec: dict, versao: str, spec_path: Path) -> dict:
+    """Cópia do post com `base` recalculada da versão vigente e origem marcada como edição do usuário.
+
+    Caminho de edição manual: conteúdo (`titulo`, legendas, ...) é preservado;
+    só `base` (versão/spec/sha1/texto/trechos) e `origem` (`gerado_por="usuario"`,
+    `em`=agora, `conteudo_sha1` recalculado) mudam. Não muta a entrada.
+    """
+    spec_path = Path(spec_path)
+    out = copy.deepcopy(post)
+    out["base"] = {"versao": versao, "clip_json": spec_path.name, "clip_json_sha1": sha1_file(spec_path),
+                   "texto_sha1": post_contract.texto_sha1(spec), "campos_sha1": post_contract.campos_sha1(spec),
+                   "trechos": post_contract.trechos(spec)}
+    origem = out.setdefault("origem", {})
+    origem["gerado_por"] = "usuario"
+    origem["em"] = _agora()
+    origem["conteudo_sha1"] = post_contract.conteudo_sha1(out)
+    return out
+
+
+def write_md(clip_folder: Path, post: dict, *, force: bool = False) -> dict:
+    """`post.md` derivado na raiz do clipe: `{"escrito": bool, "motivo": "ok" | "post_md_manual"}`.
+
+    `.md` existente sem cabeçalho válido (incl. CRLF/BOM, via decode tolerante dos
+    bytes só para `cabecalho_ok`) e diferente do renderizado é manual: não toca,
+    salvo `force`. Ausente ou gerado-desatualizado: escreve (atômico).
+    """
+    from core.atomicio import write_text
+
+    md_path = Path(clip_folder) / "post.md"
+    renderizado = post_contract.render_md(post)
+    if md_path.is_file() and not force:
+        existentes = md_path.read_bytes()
+        if existentes != renderizado.encode("utf-8"):
+            texto = existentes.decode("utf-8", errors="replace")
+            if not post_contract.cabecalho_ok(texto):
+                return {"escrito": False, "motivo": "post_md_manual"}
+    write_text(md_path, renderizado)
+    return {"escrito": True, "motivo": "ok"}

@@ -687,7 +687,12 @@ def mass_one(c: Campaign, ctx, client, catalog, cid: str, a, run: Path, log=prin
     else:
         clip_folder = clip_dir(c, cr.folder.name)
         pm = artifact(clip_folder, cid, "", "post.md")
-        if list(fontes(c, cid).glob("*.post.json")) and pm.exists() and pm.stat().st_size > 0:      # o render grava um post.md básico; o do swarm-post tem o .post.json ao lado
+        from factories.edit.api import post_io
+        try:
+            _post_existente = post_io.load_post(clip_folder)
+        except SystemExit:
+            _post_existente = None      # post.yaml quebrado: quem nomeia o erro é o postpack.run, se for chamado
+        if _post_existente is not None and (_post_existente.get("origem") or {}).get("gerado_por") in ("ia", "usuario") and pm.exists() and pm.stat().st_size > 0:
             res["post"] = {"md": str(pm), "ja_existia": True}
         elif a.post and any(x.get("mp4") for x in sd.values()):
             try:
