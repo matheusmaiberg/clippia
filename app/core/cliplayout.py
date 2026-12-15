@@ -215,14 +215,83 @@ def read_spec(path: Path) -> dict:
     return data
 
 
-def recipe_snapshot_path(vdir: Path) -> Path:
-    """Receita congelada da versão: `recipe.yaml` (novo) ou `<rn>.recipe.json` legado (primeiro, ordenado)."""
+def recipe_snapshot_path(vdir: Path, rn: str | None = None) -> Path:
+    """Receita congelada da versão: `recipe.yaml` (novo) ou `<rn>.recipe.json` legado (primeiro, ordenado).
+
+    Com ``rn`` (nome do artefato, ex.: ``split-video-a``), cobre os candidatos
+    históricos de `helpers.achar_recipe` na MESMA ordem: `<rn>.recipe.json`
+    flat, `recipe.yaml` flat, e na subpasta da versão `<v>`: `recipe.yaml`,
+    `<rn>.recipe.json` e o nome com versão dobrada (`<base>.recipe.json`).
+    Sem nenhum, devolve o primeiro candidato (alvo de escrita nova).
+    """
     vdir = Path(vdir)
+    if rn:
+        ver = rn.rsplit("-", 1)[-1] if re.search(r"-[a-z]$", rn) else ""
+        cands = [vdir / f"{rn}.recipe.json", vdir / RECIPE_YAML]
+        if ver:
+            cands += [vdir / ver / RECIPE_YAML, vdir / ver / f"{rn}.recipe.json"]
+            if rn.endswith(f"-{ver}-{ver}"):
+                cands.append(vdir / ver / f"{rn[:-len(ver) - 1]}.recipe.json")
+        return next((x for x in cands if x.is_file()), cands[0])
     novo = vdir / RECIPE_YAML
     if novo.is_file():
         return novo
     legacy = sorted(vdir.glob("*.recipe.json"))
     return legacy[0] if legacy else novo
+
+
+def version_dirs(folder: Path) -> list[Path]:
+    """Diretórios de versão de um clipe: subpastas de `_fontes/<v>/` (ordenadas)
+    + o próprio `_fontes/` flat por último (layout legado). [] sem `_fontes/`."""
+    folder = Path(folder)
+    fontes = folder / _settings().naming.clipes["metadados"]
+    if not fontes.is_dir():
+        return []
+    subs = sorted((p for p in fontes.iterdir() if p.is_dir()), key=lambda p: p.name)
+    return [*subs, fontes]
+
+
+def spec_recipe_pairs(folder: Path) -> list[tuple[Path, Path, str]]:
+    """``(spec, receita, rn)`` de todos os pares spec+receita do clipe.
+
+    Layouts novo/legado/misto, via `version_dirs`: por diretório, primeiro os
+    legados `<rn>.recipe.json` (ordenados; spec `<rn>.clip.json` no flat ou o
+    spec da versão nas subpastas) e depois o snapshot `recipe.yaml` (rn ""
+    — quem chama deriva do spec, como o audit sempre fez).
+    """
+    folder = Path(folder)
+    fontes = folder / _settings().naming.clipes["metadados"]
+    pairs: list[tuple[Path, Path, str]] = []
+    for base in version_dirs(folder):
+        for rp in sorted(base.glob("*.recipe.json")):
+            rn = rp.name[: -len(".recipe.json")]
+            sp = base / f"{rn}.clip.json" if base == fontes else spec_path(base)
+            if sp.is_file():
+                pairs.append((sp, rp, rn))
+        rp_novo = base / RECIPE_YAML
+        if rp_novo.is_file():
+            sp_novo = spec_path(base)
+            if sp_novo.is_file():
+                pairs.append((sp_novo, rp_novo, ""))
+    return pairs
+
+
+def recipe_snapshot_files(folder: Path) -> list[Path]:
+    """Todas as receitas congeladas do clipe (snapshot YAML novo + legados),
+    por diretório de versão. Inclui o `recipe.json` puro legado."""
+    out: list[Path] = []
+    seen: set[Path] = set()
+    for base in version_dirs(folder):
+        for nome in (RECIPE_YAML, "recipe.json"):
+            p = base / nome
+            if p.is_file() and p not in seen:
+                seen.add(p)
+                out.append(p)
+        for rp in sorted(base.glob("*.recipe.json")):
+            if rp not in seen:
+                seen.add(rp)
+                out.append(rp)
+    return out
 
 
 def read_recipe_snapshot(vdir: Path) -> dict | None:
