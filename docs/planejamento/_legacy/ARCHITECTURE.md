@@ -105,3 +105,8 @@
 
 ## Regras de receita e decisões fixas (detalhe movido do `AGENTS.md` raiz em 2026-12-06)
 > Movido para o ICM: `docs/planejamento/arquitetura/19-receitas-podcast-e-regras.md` (2026-12-14).
+
+## Content Rewards: cadastro em até 30 min após o envio (seção portada da main no merge do PR #24)
+- **Regra do usuário:** sempre até 30 min após postar, o clipe precisa estar cadastrado no Content Rewards. `clippia post-send --confirm` é seguido obrigatoriamente pelo coletor de links + submissão; detalhe operacional na skill `clippia`, seção "Content Rewards".
+- `clippia contentrewards-links --campaign <c> --clip C## [--wait <s>] [--interval <s>] [--tiktok-url <url>]` (`factories/campaign/postsend.py`, somente leitura): polling curto sobre `postiz posts:list` casado pelo `postId`, fallback `posts:missing`; deadline = `posts[].data` + 30 min (`deadline_utc`/`deadline_local` em `dados` `contentrewards/1`); exit ≠0 se restar pendente (links parciais preservados em `dados`).
+- Submissão automática (`--submit`, sem IA no loop) via página logada (`factories/campaign/crsubmit.py`, perfil Edge persistente dedicado, CDP local): `POST /api/submission/submissions`; dedupe por `candidate-videos` + ledger `contentrewards_submissoes`; `--dry-run` imprime os POSTs; login manual único (`--login`), sem sessão sai ≠0 `login_necessario`. Fallback manual no navegador logado dentro do deadline.
