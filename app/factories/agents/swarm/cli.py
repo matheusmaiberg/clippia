@@ -1,6 +1,6 @@
 """Comandos da factory swarm: `clippia swarm <run|status|approve|visual|replay|metrics|visual-plan|make|post|doctor>` (NVIDIA direto; OpenRouter só `:free`).
   swarm run [--provider nvidia|openrouter] [--until FASE] [--new] [--episode E|all]   # pool -> nota -> moments.json + documentos/moments.md (sem portão)
-  swarm make --ids m101,m203 [--episode E] [--render]   # simple-plus: clip.json + _fontes/<v>/broll.md (1 req/clipe); --clips C24 (existentes) | --recipes standard (massa)
+  swarm make --ids m101,m203 [--episode E] [--render]   # cheio-limpa: clip.yaml + _fontes/<v>/broll.md (1 req/clipe); --clips C24 (existentes) | --recipes standard (massa)
   swarm post | visual | visual-plan: contrato congelado em tests/test_swarm_contrato_comandos.py; `swarm approve` é DEPRECADO (use `swarm make --ids`)
 Saída final: <campanha>/runs/<data>_swarm/moments.json (moments/1), consumível por `clip --run <data>_swarm --moment m001`.
 """
@@ -83,9 +83,9 @@ def _validate_early(c: Campaign, episode: str, session_limit: int) -> int | None
         pass
     try:
         from factories.edit.api import recipe as _R
-        _R.load("podcasts/simple/plus")
+        _R.load("podcasts/cheio/limpa")
     except Exception as e:
-        print(f"AVISO[receita_irresoluvel]: podcasts/simple/plus não resolve ({type(e).__name__}: {str(e)[:160]}): corrija a receita antes de montar clipes", file=sys.stderr)
+        print(f"AVISO[receita_irresoluvel]: podcasts/cheio/limpa não resolve ({type(e).__name__}: {str(e)[:160]}): corrija a receita antes de montar clipes", file=sys.stderr)
 
     return None
 
@@ -481,17 +481,17 @@ def cmd_make_mass(a) -> None:
 
 
 def cmd_make_ids(a, c, ids: list[str]) -> None:
-    """`swarm make --ids m003,m007`: clip.json `simple-plus` por código + `_fontes/<v>/broll.md` (1 chamada de LLM por clipe) + pré-voo; com `--render`, render + clip-score
+    """`swarm make --ids m003,m007`: clip.yaml `cheio/limpa` por código + `_fontes/<v>/broll.md` (1 chamada de LLM por clipe) + pré-voo; com `--render`, render + clip-score
     só se o pré-voo não tiver ERRO. `--episode X` resolve ids repetidos entre episódios (`all` + `ep:m003` também)."""
     from core.llm_client import mask
     from . import make
-    make.exigir_simple_plus(a.recipe)                                  # falha antes de qualquer rede
+    make.exigir_cheio_limpa(a.recipe)                                  # falha antes de qualquer rede
     resolvidos = make.localizar_momentos(c, ids, a.episode, a.run)
     exit_code = _validate_early(c, resolvidos[0]["ep"], getattr(a, "session_limit", 300))
     if exit_code is not None:
         raise SystemExit(exit_code)
     client, catalog, key = _make_client(c, a)
-    print(f"swarm-make --ids | {len(resolvidos)} momento(s) | receita {make.SIMPLE_PLUS} | provedor: {(getattr(a, 'provider', '') or 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
+    print(f"swarm-make --ids | {len(resolvidos)} momento(s) | receita {make.CHEIO_LIMPA} | provedor: {(getattr(a, 'provider', '') or 'nvidia')} | sessão: limite {a.session_limit} | hoje: {client.budget.used_today()}/{client.budget.daily_limit}", flush=True)
     ctxs: dict = {}
 
     def ctx_for(ep, run):
@@ -529,7 +529,7 @@ def cmd_make(a) -> None:
         if not (a.clips or "").strip():
             return
     elif not (a.clips or "").strip():
-        raise SystemExit("informe --ids m003,m007 (momentos de documentos/moments.md; receita simple-plus) ou --clips C24,C25 (clipes que já existem)")
+        raise SystemExit("informe --ids m003,m007 (momentos de documentos/moments.md; receita cheio-limpa) ou --clips C24,C25 (clipes que já existem)")
     
     # Early validation
     exit_code = _validate_early(c, c.episode_id(a.episode), a.session_limit)
@@ -776,9 +776,9 @@ def register(sub) -> None:
     # swarm make
     sp_make = swarm_sub.add_parser("make", help="por clipe: fit -> creator -> visual_planner -> pré-voo -> (--render) render -> clip-score -> (--visual) visão; resumo em runs/<run>/RESULTADO.md")
     _add_global_args(sp_make, required_campaign=True, add_session_limit=False)
-    sp_make.add_argument("--ids", default="", help="ids de documentos/moments.md (m101,m203 ou ep:m101): monta o clip.json simple-plus + _fontes/<v>/broll.md + pré-voo (--render renderiza sem ERRO); com --episode resolve ids repetidos")
+    sp_make.add_argument("--ids", default="", help="ids de documentos/moments.md (m101,m203 ou ep:m101): monta o clip.yaml cheio-limpa + _fontes/<v>/broll.md + pré-voo (--render renderiza sem ERRO); com --episode resolve ids repetidos")
     sp_make.add_argument("--clips", default="", help="clipes já existentes em cuts/ (C24,C25)")
-    sp_make.add_argument("--recipe", default="", help="com --ids só podcasts/simple/plus (simple-plus); com --clips: a do rascunho (podcasts/advanced-papel aciona o visual_planner)")
+    sp_make.add_argument("--recipe", default="", help="com --ids só podcasts/cheio/limpa; com --clips: a do rascunho (podcasts/dividido/papel aciona o visual_planner)")
     sp_make.add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO (local, sem tokens)")
     sp_make.add_argument("--no-camera", action="store_true", help="com --ids: monta o spec SEM camera.plan e grava a decisão (camera_decision=no_camera) nele — caminho para campanhas sem refs de câmera; sem refs e sem esta decisão o render fica bloqueado")
     sp_make.add_argument("--visual", action="store_true", help="conferência por quadros (modelo free com visão; 1 requisição por clipe renderizado)")

@@ -42,7 +42,7 @@ class ParseJson(unittest.TestCase):
 
 
 class AudioPlan(unittest.TestCase):
-    def _args(self, name="podcasts/simple-plus"):
+    def _args(self, name="podcasts/cheio/limpa"):
         r = R.load(name)
         tl = Timeline([(10.0, 14.0), (20.0, 26.0)], r["speed"])
         sfx = [{**s, "file": "sfx.mp3"} for s in r["sfx"]]
@@ -60,7 +60,7 @@ class AudioPlan(unittest.TestCase):
         self.assertEqual(p.audio_label, "[aln]")
 
     def test_mesma_cadeia_de_audio_do_build(self):
-        for name in ("podcasts/simple-plus", "podcasts/standard"):
+        for name in ("podcasts/cheio/limpa", "podcasts/standard"):
             r, tl, sfx, music = self._args(name)
             kw = {"music": music} if music else {}
             full = graph.build(r, {}, tl, Path("src.mp4"), "x.ass", None, [], sfx, [], src_w=1920, src_h=1080, **kw)

@@ -70,7 +70,7 @@ class MakeIdsReal(unittest.TestCase):
         r, _ = self.rodar()
         self.assertNotEqual(r["status"], "falhou", r["motivos"])
         spec = _rs_mir(Path(r["spec"]))
-        self.assertEqual(spec["recipe"], "podcasts/simple/plus")
+        self.assertEqual(spec["recipe"], "podcasts/cheio/limpa")
         self.assertEqual(spec["episode"], replay.EPISODE)
         self.assertTrue(spec["segments"])
         achados = validar.validate_clip(spec)

@@ -16,12 +16,12 @@ options:
                         `swarm run` (roda todos) e em `swarm make --ids` (procura o id em todos; repetido =
                         `ep:m003`); sempre explícito
   --t-min T_MIN         padrão: t_min da campanha (FilePolicy; 0 = episódio inteiro)
-  --ids IDS             ids de documentos/moments.md (m101,m203 ou ep:m101): monta o clip.json simple-plus +
+  --ids IDS             ids de documentos/moments.md (m101,m203 ou ep:m101): monta o clip.yaml cheio-limpa +
                         _fontes/<v>/broll.md + pré-voo (--render renderiza sem ERRO); com --episode resolve
                         ids repetidos
   --clips CLIPS         clipes já existentes em cuts/ (C24,C25)
-  --recipe RECIPE       com --ids só podcasts/simple/plus (simple-plus); com --clips: a do rascunho
-                        (podcasts/advanced-papel aciona o visual_planner)
+  --recipe RECIPE       com --ids só podcasts/cheio/limpa; com --clips: a do rascunho
+                        (podcasts/dividido/papel aciona o visual_planner)
   --render              renderiza se o pré-voo não tiver ERRO (local, sem tokens)
   --no-camera           com --ids: monta o spec SEM camera.plan e grava a decisão
                         (camera_decision=no_camera) nele — caminho para campanhas sem refs de câmera; sem

@@ -39,7 +39,7 @@ def gerar() -> str:
         c, md = FakeC(Path(t)), Path(t) / "broll.md"
         w = _words()
         spec = {"segments": [[0.0, w[-1]["e"]]]}
-        recipe = R.load("podcasts/simple/plus")
+        recipe = R.load("podcasts/cheio/limpa")
         BP.montar_plano_broll(c, _textos, spec, recipe, w, md, cid="C99", mid="m001", titulo="Teste", versao="a", numero=99, indice=[])
         return re.sub(r"Gerado: \d{4}-\d\d-\d\d \d\d:\d\d", "Gerado: X", md.read_text(encoding="utf-8")).replace("\r\n", "\n")
 

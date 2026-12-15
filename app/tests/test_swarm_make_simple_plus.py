@@ -110,20 +110,20 @@ class MakeIds(Base):
         r = out[0]
         from core.cliplayout import read_spec as _rs_sp
         spec = _rs_sp(Path(r["spec"]))
-        self.assertEqual(spec["recipe"], "podcasts/simple/plus")
+        self.assertEqual(spec["recipe"], "podcasts/cheio/limpa")
         p = Path(r["spec"])
         self.assertEqual((p.name, p.parent.name, p.parent.parent.name), ("clip.yaml", "a", "_fontes"))
         self.assertRegex(p.parent.parent.parent.name, r"^\d{3} ")                  # cortes/<NNN Título>/
         self.assertTrue(Path(r["broll_md"]).is_file())
 
     def test_make_recusa_outra_receita(self):
-        for ruim in ("podcasts/split", "podcasts/interlude/plain", "standard"):
+        for ruim in ("podcasts/dividido", "podcasts/interludio/simples", "standard"):
             with self.assertRaises(SystemExit):
-                make.exigir_simple_plus(ruim)
-        for ok in ("", "podcasts/simple/plus", "podcasts/simple-plus", "simple-plus"):
-            self.assertEqual(make.exigir_simple_plus(ok), make.SIMPLE_PLUS)
+                make.exigir_cheio_limpa(ruim)
+        for ok in ("", "podcasts/cheio/limpa", "podcasts/cheio/limpa", "simple-plus"):
+            self.assertEqual(make.exigir_cheio_limpa(ok), make.CHEIO_LIMPA)
         with self.assertRaises(SystemExit):
-            self.rodar(recipe="podcasts/split")
+            self.rodar(recipe="podcasts/dividido")
 
     def test_make_gera_broll_md_cadencia(self):
         out, _ = self.rodar()
@@ -131,7 +131,7 @@ class MakeIds(Base):
         h, rows = BP.parse_doc(dur_txt)
         from core.cliplayout import read_spec as _rs_sp2
         spec = _rs_sp2(Path(out[0]["spec"]))
-        rec = R.load(make.SIMPLE_PLUS)
+        rec = R.load(make.CHEIO_LIMPA)
         dur = sum(b - a for a, b in spec["segments"]) / rec["speed"]
         self.assertGreaterEqual(len(rows), 5)
         self.assertIn("cadência", h)

@@ -34,7 +34,7 @@ def cmd_faces(a) -> None:
     if not spec_path.exists():
         raise SystemExit(f"clip {a.clip} não encontrado em {metadados}")
     spec = _rs_vis(spec_path)
-    recipe = R.load(a.recipe or spec.get("recipe", "gaming/split-uefn"))
+    recipe = R.load(a.recipe or spec.get("recipe", "gaming/gameplay"))
     fr = recipe.get("framing", {})
     roi = tuple(float(x) for x in a.roi.split(",")) if a.roi else tuple(fr.get("webcam_roi") or ())
     if len(roi) != 4:

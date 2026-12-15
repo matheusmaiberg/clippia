@@ -1,5 +1,5 @@
 # Plano de B-roll — Teste (versão a)
-Clipe: m001 (C99) · receita podcasts/simple/plus · duração final 21.6 s · gancho até 0.0 s · cadência: até 5 s de fala entre B-rolls (máx. 2 s cada) · 3 pontos
+Clipe: m001 (C99) · receita podcasts/cheio/limpa · duração final 21.6 s · gancho até 0.0 s · cadência: até 5 s de fala entre B-rolls (máx. 2 s cada) · 3 pontos
 Gerado: X por swarm make (modelo-fixo) · linha do tempo: de3a3e285cab · não editar `início`/`fim` sem rodar o pré-voo de novo
 Preencher: `clippia download-asset --campaign fake --clip 099 --url <link> --start <s> --dur <s> --note "<o que aparece>"`, depois escrever `asset:<sha12>` (ou o nome do arquivo em assets/) em `arquivo`, o `src_start` e mudar `status` para `ok`. Sem material: `sem_material`.
 

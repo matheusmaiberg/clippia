@@ -53,7 +53,7 @@ def _montar_clipe_layout_novo(c: Campaign, numero: int = 1, saida: str = "simple
     # clip.json exato
     clip_json = {
         "schema": "clip/1", "id": f"C{numero:02d}", "title": "Teste",
-        "recipe": "podcasts/simple/plus", "campaign": c.name, "episode": "ep1",
+        "recipe": "podcasts/cheio/limpa", "campaign": c.name, "episode": "ep1",
         "source": "bruto/raw.mp4", "offset_s": 0, "segments": [[0, 30]],
     }
     (vdir / "clip.json").write_text(json.dumps(clip_json, ensure_ascii=False), encoding="utf-8")

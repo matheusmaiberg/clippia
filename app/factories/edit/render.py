@@ -986,7 +986,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
         raise SystemExit(
             f"ERRO: A receita {recipe.get('name')!r} espera um vídeo-fonte horizontal (16:9, source_w > source_h), "
             f"mas a fonte fornecida é vertical (9:16, {pr['w']}x{pr['h']}). "
-            f"Use uma receita vertical (ex.: podcasts/simple-title ou simples)."
+            f"Use uma receita vertical (ex.: podcasts/cheio/titulo ou simples)."
         )
     
     # Versão já alocada no início (antes dos intermediários); aqui só materializa a pasta durável.

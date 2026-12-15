@@ -69,65 +69,65 @@ class ReceitaDualRead(unittest.TestCase):
 
     def test_paridade_yaml_json_resolve_igual(self):
         import json
-        base = R._read("podcasts/simple") if (R.RECIPES_ROOT / "podcasts/simple/recipe.yaml").exists() \
-            else R._read("podcasts/simple")
+        base = R._read("podcasts/cheio") if (R.RECIPES_ROOT / "podcasts/cheio/recipe.yaml").exists() \
+            else R._read("podcasts/cheio")
         root = self._tmp_root({
-            "podcasts/simple/recipe.yaml": Y.canonical_dumps(base),
-            "podcasts/simple/recipe.json": json.dumps(base),
+            "podcasts/cheio/recipe.yaml": Y.canonical_dumps(base),
+            "podcasts/cheio/recipe.json": json.dumps(base),
         })
-        yaml_root = self._tmp_root({"podcasts/simple/recipe.yaml": Y.canonical_dumps(base)})
-        json_root = self._tmp_root({"podcasts/simple/recipe.json": json.dumps(base)})
+        yaml_root = self._tmp_root({"podcasts/cheio/recipe.yaml": Y.canonical_dumps(base)})
+        json_root = self._tmp_root({"podcasts/cheio/recipe.json": json.dumps(base)})
         old = R.RECIPES_ROOT
         try:
             R.RECIPES_ROOT = yaml_root
-            a = R.load("podcasts/simple")
+            a = R.load("podcasts/cheio")
             R.RECIPES_ROOT = json_root
-            b = R.load("podcasts/simple")
+            b = R.load("podcasts/cheio")
         finally:
             R.RECIPES_ROOT = old
         self.assertEqual(a, b)
 
     def test_campo_desconhecido_e_obrigatorio_ausente_na_carga(self):
         import json
-        base = dict(R._read("podcasts/simple"))
+        base = dict(R._read("podcasts/cheio"))
         bad_unknown = dict(base, chave_inventada=1)
         bad_missing = {k: v for k, v in base.items() if k != "canvas"}
         for nome, dados in (("desconhecido", bad_unknown), ("obrigatorio", bad_missing)):
             with self.subTest(nome=nome):
-                root = self._tmp_root({"podcasts/simple/recipe.json": json.dumps(dados)})
+                root = self._tmp_root({"podcasts/cheio/recipe.json": json.dumps(dados)})
                 old = R.RECIPES_ROOT
                 try:
                     R.RECIPES_ROOT = root
                     with self.assertRaises(SystemExit) as cm:
-                        R.load("podcasts/simple")
+                        R.load("podcasts/cheio")
                 finally:
                     R.RECIPES_ROOT = old
                 self.assertIn("$", str(cm.exception))
 
     def test_tipo_errado_na_carga(self):
         import json
-        base = dict(R._read("podcasts/simple"))
+        base = dict(R._read("podcasts/cheio"))
         base["speed"] = "lento"
-        root = self._tmp_root({"podcasts/simple/recipe.json": json.dumps(base)})
+        root = self._tmp_root({"podcasts/cheio/recipe.json": json.dumps(base)})
         old = R.RECIPES_ROOT
         try:
             R.RECIPES_ROOT = root
             with self.assertRaises(SystemExit):
-                R.load("podcasts/simple")
+                R.load("podcasts/cheio")
         finally:
             R.RECIPES_ROOT = old
 
     def test_yaml_preferido_quando_existe(self):
-        base = dict(R._read("podcasts/simple"))
+        base = dict(R._read("podcasts/cheio"))
         base["version"] = 99
         root = self._tmp_root({
-            "podcasts/simple/recipe.yaml": Y.canonical_dumps(base),
-            "podcasts/simple/recipe.json": '{"schema": "recipe/1"}',
+            "podcasts/cheio/recipe.yaml": Y.canonical_dumps(base),
+            "podcasts/cheio/recipe.json": '{"schema": "recipe/1"}',
         })
         old = R.RECIPES_ROOT
         try:
             R.RECIPES_ROOT = root
-            self.assertEqual(R.load("podcasts/simple")["version"], 99)
+            self.assertEqual(R.load("podcasts/cheio")["version"], 99)
         finally:
             R.RECIPES_ROOT = old
 

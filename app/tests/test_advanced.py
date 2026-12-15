@@ -1,4 +1,4 @@
-"""Nível avançado (advanced-papel): resolução de tempos, compliance do plano, HTML determinístico/offline, sfx e composição no grafo."""
+"""Nível avançado (dividido/papel): resolução de tempos, compliance do plano, HTML determinístico/offline, sfx e composição no grafo."""
 import re
 import sys
 import tempfile
@@ -89,7 +89,7 @@ class Sfx(unittest.TestCase):
 
 class Compose(unittest.TestCase):
     def test_overlay_enters_graph_below_watermark_and_at_30fps(self):
-        rec = R.load("podcasts/advanced-papel")
+        rec = R.load("podcasts/dividido/papel")
         tl = Timeline([(10, 14), (20, 26)], rec["speed"])
         plan = graph.build(rec, {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [], None, None, Path("ov.webm"))
         f = plan.filter
@@ -97,11 +97,11 @@ class Compose(unittest.TestCase):
         self.assertIn("setpts=(PTS-STARTPTS)*1.15", f)
         self.assertLess(f.index("overlay=0:0:format=auto:eof_action=pass"), f.index("[wm]overlay"))
         self.assertIn(["-c:v", "libvpx-vp9", "-i", "ov.webm"], plan.inputs)             # decoder com alfa ANTES do -i
-        plain = graph.build(R.load("podcasts/split-cards"), {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [])
+        plain = graph.build(R.load("podcasts/dividido/cartoes"), {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [])
         self.assertNotIn("libvpx", " ".join(" ".join(a) for a in plain.inputs))        # nível básico intocado
 
     def test_face_projection_and_cover_rules(self):
-        rec = R.load("podcasts/advanced-papel")
+        rec = R.load("podcasts/dividido/papel")
         box = preflight.project_face([0.78, 0.10, 0.88, 0.42], 1470.0, rec)
         self.assertTrue(0 <= box[0] < box[2] <= 1080 and 0 <= box[1] < box[3] <= 960)
         tl = Timeline([(0, 5.0)], 1.0)

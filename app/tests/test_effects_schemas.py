@@ -59,7 +59,7 @@ class TestClipEffects(unittest.TestCase):
 
     def _clip_base(self):
         return {
-            "schema": "clip/1", "id": "C01", "nome": "x", "recipe": "podcasts/simple",
+            "schema": "clip/1", "id": "C01", "nome": "x", "recipe": "podcasts/cheio",
             "segments": [[0, 10]],
         }
 

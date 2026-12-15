@@ -22,7 +22,7 @@ class Familias(unittest.TestCase):
             self.assertEqual(R.load(old), R.load(new))
 
     def test_raizes_sao_completas_e_variantes_estendem_a_raiz(self):
-        raizes = {"podcasts/simple", "podcasts/interlude", "podcasts/split", "podcasts/dark-motivation", "podcasts/elegant"}
+        raizes = {"podcasts/cheio", "podcasts/interludio", "podcasts/dividido", "podcasts/janela-escura", "podcasts/janela-elegante"}
         for d in sorted(set(R.RECIPES_ROOT.joinpath("podcasts").rglob("recipe.yaml")) | set(R.RECIPES_ROOT.joinpath("podcasts").rglob("recipe.json"))):
             nome = d.parent.relative_to(R.RECIPES_ROOT).as_posix()
             bruto = R._read(nome)
@@ -33,48 +33,48 @@ class Familias(unittest.TestCase):
                 self.assertIn(bruto["extends"], raizes)
 
     def test_remove_tira_chave_da_mae(self):
-        self.assertIn("interludes", R.load("podcasts/interlude"))
-        self.assertNotIn("interludes", R.load("podcasts/interlude/plain"))
-        self.assertNotIn("auto_photos", R.load("podcasts/split/video")["layout"])
+        self.assertIn("interludes", R.load("podcasts/interludio"))
+        self.assertNotIn("interludes", R.load("podcasts/interludio/simples"))
+        self.assertNotIn("auto_photos", R.load("podcasts/dividido/video")["layout"])
 
     def test_variante_de_variante_e_erro(self):
         import json, tempfile, shutil
-        d = R.RECIPES_ROOT / "podcasts" / "simple" / "title" / "x"
+        d = R.RECIPES_ROOT / "podcasts" / "cheio" / "titulo" / "x"
         try:
             d.mkdir()
-            (d / "recipe.json").write_text(json.dumps({"schema": "recipe/1", "extends": "podcasts/simple/title"}), encoding="utf-8")
+            (d / "recipe.json").write_text(json.dumps({"schema": "recipe/1", "extends": "podcasts/cheio/titulo"}), encoding="utf-8")
             with self.assertRaises(SystemExit):
-                R.load("podcasts/simple/title/x")
+                R.load("podcasts/cheio/titulo/x")
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
     def test_extends_so_na_raiz_direta(self):
         import json, shutil
-        d = R.RECIPES_ROOT / "podcasts" / "split" / "x"
+        d = R.RECIPES_ROOT / "podcasts" / "dividido" / "x"
         try:
             d.mkdir()
-            (d / "recipe.json").write_text(json.dumps({"schema": "recipe/1", "extends": "podcasts/simple"}), encoding="utf-8")
+            (d / "recipe.json").write_text(json.dumps({"schema": "recipe/1", "extends": "podcasts/cheio"}), encoding="utf-8")
             with self.assertRaises(SystemExit):
-                R.load("podcasts/split/x")
+                R.load("podcasts/dividido/x")
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
 
 class NomesDeSaida(unittest.TestCase):
     def test_mp4_mantem_o_nome_de_hoje(self):
-        casos = {"podcasts/simple-title": "simple-title", "podcasts/simple/title": "simple-title", "podcasts/simple-plus": "simple-plus",
-                 "podcasts/split-cards": "split-cards", "podcasts/split-video": "split-video", "podcasts/simple": "simple", "podcasts/split": "split",
-                 "podcasts/standard-interludes": "interlude", "podcasts/interlude": "interlude", "gaming/split-uefn": "split-uefn"}
+        casos = {"podcasts/simple-title": "cheio-titulo", "podcasts/cheio/titulo": "cheio-titulo", "podcasts/simple-plus": "cheio-limpa",
+                 "podcasts/split-cards": "dividido-cartoes", "podcasts/split-video": "dividido-video", "podcasts/cheio": "cheio", "podcasts/dividido": "dividido",
+                 "podcasts/standard-interludes": "interludio", "podcasts/interludio": "interludio", "gaming/split-uefn": "gameplay"}
         for rec, stem in casos.items():
             self.assertEqual(naming.output_stem(rec), stem, rec)
 
     def test_versoes(self):
-        self.assertEqual(naming.output_stem("podcasts/simple-title", "a"), "simple-title-a")
-        self.assertEqual(naming.output_stem("podcasts/standard-interludes", "v1"), "interlude-v1")
-        self.assertEqual(naming.output_stem("podcasts/split", "3"), "split-v3")
+        self.assertEqual(naming.output_stem("podcasts/simple-title", "a"), "cheio-titulo-a")
+        self.assertEqual(naming.output_stem("podcasts/standard-interludes", "v1"), "interludio-v1")
+        self.assertEqual(naming.output_stem("podcasts/dividido", "3"), "dividido-v3")
 
     def test_standard_nao_colide_mais_com_simple(self):
-        self.assertNotEqual(naming.output_stem("podcasts/standard", "v1"), naming.output_stem("podcasts/simple", "v1"))
+        self.assertNotEqual(naming.output_stem("podcasts/standard", "v1"), naming.output_stem("podcasts/cheio", "v1"))
 
 
 if __name__ == "__main__":

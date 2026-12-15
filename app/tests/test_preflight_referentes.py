@@ -67,7 +67,7 @@ class Referentes(unittest.TestCase):
         self.assertIsNone(helpers._ids_referentes(["Fulano de Tal"], REG))
 
     def test_schema_aceita_referents_sem_aviso(self):
-        spec = {"schema": "clip/1", "recipe": "podcasts/simple/plus", "segments": [[0.0, 5.0]], "referents": REFS}
+        spec = {"schema": "clip/1", "recipe": "podcasts/cheio/limpa", "segments": [[0.0, 5.0]], "referents": REFS}
         self.assertEqual([f for f in validar.validate_clip(spec) if "referents" in f.get("msg", "") + f.get("caminho", "")], [])
 
     def test_make_grava_referents_das_fichas_que_cruzam_o_corte(self):

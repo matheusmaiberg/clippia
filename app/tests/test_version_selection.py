@@ -30,7 +30,7 @@ class PromotedSelectionTests(unittest.TestCase):
             vdir = self.folder / "_fontes" / version
             vdir.mkdir(parents=True)
             (vdir / "clip.json").write_text(json.dumps({
-                "schema": "clip/1", "recipe": "podcasts/simple/plus", "campaign": "tmp",
+                "schema": "clip/1", "recipe": "podcasts/cheio/limpa", "campaign": "tmp",
                 "episode": "ep001", "segments": [[0, 10]], "title": title,
             }), encoding="utf-8")
         (self.folder / "_fontes" / "e" / "saida.json").write_text(json.dumps({

@@ -1,0 +1,55 @@
+descricao: 'Variante de split: nível AVANÇADO, overlay HyperFrames (mesa de papel, 3 camadas). Antes: advanced-papel.'
+extends: podcasts/dividido
+layers:
+- id: layout
+  params:
+    type: split-stage
+- id: overlays
+  params:
+    sources:
+    - overlay
+- id: texto
+  params:
+    captions_enabled: false
+    hook_enabled: false
+- id: marca
+  params:
+    file: true
+- id: audio
+  params:
+    loudnorm: true
+- id: encode
+  params:
+    crf: 20
+    preset: veryfast
+layout:
+  bg: '0xE9E0C9'
+  lead_s: 0.1
+  type: split-stage
+name: podcasts/dividido/papel
+overlay:
+  engine: hyperframes
+  fallback: podcasts/dividido/cartoes
+  pack: papel-meio-tom@1
+  sprites:
+    briggs_riso_wide:
+      crop:
+      - 1320
+      - 110
+      - 1880
+      - 685
+      t_src: 1396.5
+  timeout_s: 1500
+  workers: 2
+remove:
+- layout.auto_photos
+- layout.cutout_bottom
+- layout.cutout_h
+- layout.fallback_q
+- layout.max_hold_s
+- layout.min_hold_s
+- layout.photo_bg
+- layout.photo_zoom
+- steps
+schema: recipe/1
+version: 1

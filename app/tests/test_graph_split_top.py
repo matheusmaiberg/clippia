@@ -12,7 +12,7 @@ class SplitTopCropFirst(unittest.TestCase):
     """Sem zoom, o topo do split recorta na fonte e escala só a janela (antes: upscale 4x do frame inteiro)."""
 
     def test_no_zoom_crops_source_then_scales_window(self):
-        r = R.load("gaming/split-uefn")
+        r = R.load("gaming/gameplay")
         self.assertEqual(r["zoom"]["amount"], 0)
         tl = Timeline([(0.0, 2.0)], r["speed"])
         f = graph._split_top(r, tl, "1155", "320")[0]
@@ -23,7 +23,7 @@ class SplitTopCropFirst(unittest.TestCase):
         self.assertNotIn("scale=w='trunc(", f)
 
     def test_no_zoom_keeps_camera_windows_in_crop_expression(self):
-        r = R.load("gaming/split-uefn-emiru")
+        r = R.load("gaming/gameplay/emiru")
         tl = Timeline([(0.0, 2.0)], r["speed"])
         cx, cy = graph.camera_exprs(280, 474, [[0.0, 2.0, 281, 475]], tl)
         f = graph._split_top(r, tl, cx, cy)[0]
@@ -32,7 +32,7 @@ class SplitTopCropFirst(unittest.TestCase):
         self.assertIn("if(between(t,0.000,2.000),475,474)", f)
 
     def test_with_zoom_keeps_legacy_scale_first_filter(self):
-        r = R.load("podcasts/split")
+        r = R.load("podcasts/dividido")
         self.assertGreater(r["zoom"]["amount"], 0)
         tl = Timeline([(0.0, 2.0)], r["speed"])
         f = graph._split_top(r, tl, "960", "400")[0]

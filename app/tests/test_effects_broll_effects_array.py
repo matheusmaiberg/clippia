@@ -48,7 +48,7 @@ class TestBrollEffectsArray(unittest.TestCase):
 
     def test_filtro_com_effects_igual_ao_fallback(self):
         item = _broll_item()
-        base = recipe_mod.load("podcasts/simple/plus")
+        base = recipe_mod.load("podcasts/cheio/limpa")
         com = dict(base)
         sem = {k: v for k, v in base.items() if k != "effects"}
         self.assertTrue(com.get("effects"), "receita plus deve declarar effects[]")
@@ -63,7 +63,7 @@ class TestBrollEffectsArray(unittest.TestCase):
 
     def test_effects_com_macro_igual_ao_fallback(self):
         item = _broll_item()
-        base = recipe_mod.load("podcasts/simple/plus")
+        base = recipe_mod.load("podcasts/cheio/limpa")
         sem = {k: v for k, v in base.items() if k != "effects"}
         com_macro = {**sem, "effects": [{"id": "broll-smooth", "use": "macro.broll.smooth@1"}]}
 
@@ -72,7 +72,7 @@ class TestBrollEffectsArray(unittest.TestCase):
     def test_preflight_e_render_leem_o_mesmo_effects(self):
         """G-FONTE: o efeito que o pré-voo considera ativo (`ativos_do_clip`) é o que o render usa no B-roll."""
         from factories.effects.core import conflicts as CF
-        base = recipe_mod.load("podcasts/simple/plus")
+        base = recipe_mod.load("podcasts/cheio/limpa")
         spec = {"id": "C01", "segments": [[0.0, 10.0]], "broll": [_broll_item()]}
         reg = graph.get_registry()
         ativos = [a["id"] for a in CF.ativos_do_clip(spec, reg, base) if a.get("slot") == "V20"]

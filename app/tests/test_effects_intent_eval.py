@@ -215,7 +215,7 @@ class TestSwarmFx(unittest.TestCase):
         meta.mkdir(parents=True, exist_ok=True)
         (meta / "clip.json").write_text(_json.dumps({
             "schema": "clip/1", "id": "C01", "campaign": c.name, "episode": ep,
-            "recipe": "podcasts/standard-interludes", "segments": [[0.0, 10.0]],
+            "recipe": "podcasts/interludio", "segments": [[0.0, 10.0]],
         }), encoding="utf-8")
 
     def test_swarm_fx_grava_draft_e_preflight_sem_render(self):

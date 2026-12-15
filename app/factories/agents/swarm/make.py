@@ -1,7 +1,7 @@
 """Orquestração por clipe do swarm: `swarm make --ids` (simple-plus + `broll.md`), `--clips` (clipes existentes: visual_planner -> pré-voo -> render -> score -> visão), `--recipes` (massa) e `swarm visual-plan`.
 Chama os agentes (visual_planner, visual_check, postpack) e os comandos do app (`render`, `clip-score`) por subprocesso; nenhuma lógica nova de corte/edição. Falha de um passo ou de um clipe NUNCA derruba os outros.
 Retomável: estado por clipe em runs/<run>/make/<C##>.json (preso ao sha1 do clip.json + receita + flags); LLM repetido sai do cache; MP4 já renderizado para a mesma entrada é reaproveitado.
-Não há portão (swarm v4). `--ids m003,m007` monta por código o clip.json `podcasts/simple/plus` + `_fontes/<v>/broll.md` (1 chamada de LLM por clipe). Resultado: runs/<run>/RESULTADO.md + resultado.json.
+Não há portão (swarm v4). `--ids m003,m007` monta por código o clip.json `podcasts/cheio/limpa` + `_fontes/<v>/broll.md` (1 chamada de LLM por clipe). Resultado: runs/<run>/RESULTADO.md + resultado.json.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from core.paths import PROJECT_ROOT, Campaign
 from core.settings import load as settings
 from core.cliplayout import clip_dir, parse_clip_ref, version_dir
 
-ADV = "podcasts/split/papel"
+ADV = "podcasts/dividido/papel"
 
 
 # ---------------------------------------------------------------- utilitários
@@ -353,17 +353,17 @@ def work_items(c: Campaign, a, run: Path, client, catalog, log=print) -> tuple[l
 
 
 # ---------------------------------------------------------------- swarm make --ids: simple-plus + broll.md (F7)
-SIMPLE_PLUS = "podcasts/simple/plus"
+CHEIO_LIMPA = "podcasts/cheio/limpa"
 VERSAO_IDS = "a"
 
 
-def exigir_simple_plus(recipe: str | None) -> str:
-    """`--ids` só renderiza em simple-plus (O7). Aceita o apelido (`simple-plus`) e o nome atual; outra receita = erro."""
+def exigir_cheio_limpa(recipe: str | None) -> str:
+    """`--ids` só renderiza em cheio/limpa (O7). Aceita o apelido antigo (`simple-plus`, via alias) e o nome atual; outra receita = erro."""
     from core.naming import canonical
-    r = canonical(recipe) if recipe else SIMPLE_PLUS
+    r = canonical(recipe) if recipe else CHEIO_LIMPA
     r = r if r.startswith("podcasts/") else "podcasts/" + r
-    if r != SIMPLE_PLUS:
-        raise SystemExit(f"swarm make --ids só aceita a receita {SIMPLE_PLUS} (simple-plus); recebi {recipe!r}")
+    if r != CHEIO_LIMPA:
+        raise SystemExit(f"swarm make --ids só aceita a receita {CHEIO_LIMPA} (cheio-limpa); recebi {recipe!r}")
     return r
 
 
@@ -468,7 +468,7 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
     from argparse import Namespace
     from core.cliplayout import artifact, clip_dir, parse_clip_ref, safe_title
     from factories.edit.api import broll_plan as BP, montar as ecli, recipe as R, render as RD
-    recipe_nome = exigir_simple_plus(getattr(a, "recipe", ""))
+    recipe_nome = exigir_cheio_limpa(getattr(a, "recipe", ""))
     try:                                                  # TTL oportunista do cache efêmero de render (nunca em cortes/ nem cache/mp4)
         from core.cliplayout import limpar_cache_render as _limpar_make
         _limpos = _limpar_make(c.root)
@@ -590,7 +590,7 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
 
 
 # ---------------------------------------------------------------- rodada em massa: standard + post por clipe
-MASS_RECIPES = {"standard": "podcasts/interlude/plain"}
+MASS_RECIPES = {"standard": "podcasts/interludio/simples"}
 
 
 def pick_spec(c: Campaign, cid: str) -> Path:

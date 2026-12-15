@@ -108,7 +108,7 @@ class CardsContract(unittest.TestCase):
         self.assertTrue(any(",CardBox," in e and "\\p1" in e for e in ev))
         self.assertEqual(sum(",CardNum," in e for e in ev), 3)                       # 1, 2, 3
         self.assertTrue(ev[0].startswith("Dialogue: 0,0:00:00.00,0:00:03.45"))      # 3.0 s finais x 1.15 (linha pré-aceleração)
-        r = R.load("podcasts/split-cards")
+        r = R.load("podcasts/dividido/cartoes")
         tl = Timeline([(10, 14), (20, 26)], r["speed"])
         plan = graph.build(r, {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [])
         self.assertIn("vstack=inputs=2[bg]", plan.filter)

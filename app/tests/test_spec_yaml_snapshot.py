@@ -15,7 +15,7 @@ from core import yamlstrict as YS  # noqa: E402
 
 
 def _spec(**kw):
-    base = {"schema": "clip/1", "id": "C01", "recipe": "podcasts/simple", "segments": [[1.0, 3.0]]}
+    base = {"schema": "clip/1", "id": "C01", "recipe": "podcasts/cheio", "segments": [[1.0, 3.0]]}
     base.update(kw)
     return base
 
@@ -42,7 +42,7 @@ class ResolverUnico(unittest.TestCase):
 
     def test_sha_novo_e_canonico_legado_e_bytes(self):
         # YAML digitado com ordem/espaçamento diferentes -> sha canônico estável, != sha dos bytes
-        (self.vdir / "clip.yaml").write_text("segments:\n- [1.0, 3.0]\nschema: clip/1\nrecipe: podcasts/simple\nid: C01\n",
+        (self.vdir / "clip.yaml").write_text("segments:\n- [1.0, 3.0]\nschema: clip/1\nrecipe: podcasts/cheio\nid: C01\n",
                                              encoding="utf-8", newline="\n")
         esperado = YS.canonical_sha1(_spec())
         self.assertEqual(CP.spec_sha1(self.vdir / "clip.yaml"), esperado)
@@ -74,10 +74,10 @@ class ResolverUnico(unittest.TestCase):
         self.assertEqual(CP.version_clip(f_json, "a")[0].name, "clip.json")
 
     def test_recipe_snapshot_yaml_e_legado(self):
-        YS.write_canonical(self.vdir / "recipe.yaml", {"name": "podcasts/simple", "version": 3})
+        YS.write_canonical(self.vdir / "recipe.yaml", {"name": "podcasts/cheio", "version": 3})
         self.assertEqual(CP.read_recipe_snapshot(self.vdir)["version"], 3)
         (self.vdir / "recipe.yaml").unlink()
-        (self.vdir / "simple.recipe.json").write_text(json.dumps({"name": "podcasts/simple", "version": 2}), encoding="utf-8")
+        (self.vdir / "simple.recipe.json").write_text(json.dumps({"name": "podcasts/cheio", "version": 2}), encoding="utf-8")
         self.assertEqual(CP.read_recipe_snapshot(self.vdir)["version"], 2)
 
 
@@ -91,7 +91,7 @@ class PersistirSpec(unittest.TestCase):
 
     def test_layout_novo_grava_clip_yaml_canonico(self):
         from factories.edit.helpers import _persistir_spec
-        p = _persistir_spec(self.c, _spec(), self.folder, "", recipe_name="podcasts/simple", recipe_version=1)
+        p = _persistir_spec(self.c, _spec(), self.folder, "", recipe_name="podcasts/cheio", recipe_version=1)
         self.assertEqual(p.name, "clip.yaml")
         self.assertEqual(p, self.folder / "_fontes" / "a" / "clip.yaml")
         self.assertEqual(CP.read_spec(p), _spec())

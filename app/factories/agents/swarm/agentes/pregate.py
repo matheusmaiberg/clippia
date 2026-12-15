@@ -67,7 +67,7 @@ class Gate:
         try:
             if self.recipe is None:
                 from factories.edit.api import recipe as R
-                self.recipe = R.load("podcasts/split")
+                self.recipe = R.load("podcasts/dividido")
             from factories.edit.api import preflight
             x0, y0, x1, y1 = preflight.crop_window(self.recipe, float(cfg["cx"]))
         except Exception:

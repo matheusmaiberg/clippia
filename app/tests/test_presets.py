@@ -11,14 +11,14 @@ from factories.edit.timeline import Timeline  # noqa: E402
 
 class Presets(unittest.TestCase):
     def test_simple_plus_expande_presets(self):
-        r = R.load("podcasts/simple-plus")
+        r = R.load("podcasts/cheio/limpa")
         self.assertEqual(r["tracking"]["preset"], "agil")
         self.assertEqual(r["tracking"]["suavizacao"]["sigma_s"], 0.08)
         self.assertEqual(r["captions"]["words_per_group"], 1)
         self.assertEqual(r["captions"]["case"], "lower")
 
     def test_override_do_clipe_vence_o_preset(self):
-        r = R.load("podcasts/simple-plus", {"tracking": {"preset": "agressiva"}, "captions": {"size": 80}})
+        r = R.load("podcasts/cheio/limpa", {"tracking": {"preset": "agressiva"}, "captions": {"size": 80}})
         self.assertEqual(r["tracking"]["suavizacao"]["sigma_s"], 0.04)
         self.assertEqual(r["tracking"]["vmax_px_s"], 700)
         self.assertEqual(r["captions"]["size"], 80)
@@ -26,11 +26,11 @@ class Presets(unittest.TestCase):
 
     def test_preset_desconhecido_e_erro_com_lista(self):
         with self.assertRaises(SystemExit) as e:
-            R.load("podcasts/simple-plus", {"captions": {"preset": "nao-existe"}})
+            R.load("podcasts/cheio/limpa", {"captions": {"preset": "nao-existe"}})
         self.assertIn("limpa-1p", str(e.exception))
 
     def test_receita_sem_preset_nao_muda(self):
-        r = R.load("podcasts/simple")
+        r = R.load("podcasts/cheio")
         self.assertNotIn("preset", r["captions"])
         self.assertEqual(r["captions"]["font"], "Arial Black")
 
@@ -40,7 +40,7 @@ class CaptionPreset(unittest.TestCase):
         return [{"w": w, "s": i * 0.4, "e": i * 0.4 + 0.3} for i, w in enumerate(txt.split())]
 
     def test_uma_palavra_minuscula_com_rodizio_de_cor(self):
-        r = R.load("podcasts/simple-plus")
+        r = R.load("podcasts/cheio/limpa")
         tl = Timeline([(0.0, 4.0)], 1.0)
         ev = C.events(self._words("Hello World Again Friend Fifth"), tl, r["captions"])
         textos = [t for _, _, t in ev]
@@ -54,7 +54,7 @@ class CaptionPreset(unittest.TestCase):
         self.assertIn(r"{\c&HFFFFFF&}fifth", textos[4])          # o rodízio volta ao branco
 
     def test_classica_continua_maiuscula_com_amarelo(self):
-        r = R.load("podcasts/simple")
+        r = R.load("podcasts/cheio")
         tl = Timeline([(0.0, 4.0)], 1.0)
         ev = C.events(self._words("hello world"), tl, r["captions"])
         self.assertTrue(any("HELLO" in t and C.YEL in t for _, _, t in ev))

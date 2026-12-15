@@ -11,7 +11,7 @@ OBSOLETOS = {"$.steps", "$.framing.anchor_y_src"}
 
 
 def _clip() -> dict:
-    return {"schema": "clip/1", "recipe": "podcasts/simple-plus", "segments": [[10.0, 14.0], [20.0, 26.0]], "cameras": [[10.0, 14.0, 900.0]],
+    return {"schema": "clip/1", "recipe": "podcasts/cheio/limpa", "segments": [[10.0, 14.0], [20.0, 26.0]], "cameras": [[10.0, 14.0, 900.0]],
             "hook": ["A", "B"], "broll": [{"file": "b.mp4", "start": 2.0, "end": 4.0, "src_start": 5.0}]}
 
 
@@ -59,7 +59,7 @@ class ErrosPlantados(unittest.TestCase):
         self.assertIn(("$.schema", "schema_etiqueta"), self._un(lambda s: s.update(schema="clip/2")))
 
     def test_valor_fora_do_enum_na_receita(self):
-        r = R.load("podcasts/simple-plus")
+        r = R.load("podcasts/cheio/limpa")
         r["layout"]["type"] = "splitt"
         self.assertIn(("$.layout.type", "schema_valor"), _por_caminho(V.validate_recipe(r)))
 
@@ -67,13 +67,13 @@ class ErrosPlantados(unittest.TestCase):
         self.assertIn(("$.cameras[0]", "schema_valor"), self._un(lambda s: s.update(cameras=[[1.0, 2.0]])))
 
     def test_campo_obsoleto_e_aviso(self):
-        r = R.load("podcasts/simple-plus")
+        r = R.load("podcasts/cheio/limpa")
         r["steps"] = []
         f = [x for x in V.validate_recipe(r) if x["caminho"] == "$.steps"][0]
         self.assertEqual((f["codigo"], f["nivel"]), ("campo_obsoleto", "AVISO"))
 
     def test_cor_de_legenda_invalida(self):
-        r = R.load("podcasts/simple-plus")
+        r = R.load("podcasts/cheio/limpa")
         r["captions"]["color_cycle"] = ["FFFFFF", "verde"]
         self.assertIn(("$.captions.color_cycle[1]", "schema_valor"), _por_caminho(V.validate_recipe(r)))
 

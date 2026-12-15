@@ -1,0 +1,240 @@
+audio:
+  edge_fade_s: 0.015
+  loudnorm:
+    I: -14
+    LRA: 11
+    TP: -1.5
+campanha: fortnite-creative
+canvas:
+  fps: 30
+  h: 1920
+  source_w: 1280
+  w: 1080
+captions:
+  align: 5
+  enabled: false
+  font: Arial Black
+  highlight: true
+  hold_after_s: 0.6
+  margin_r: 120
+  margin_v: 520
+  max_chars: 16
+  min_event_s: 0.08
+  outline: 8
+  shadow: 2
+  size: 96
+  words_per_group: 2
+cut_rules:
+  filler_max_words: 5
+  filler_regex:
+  - ^(you know what i'?m saying)\??$
+  - ^(you know)\??$
+  - ^(right)\??$
+  - ^(yeah)\.?$
+  - ^(man)\.?$
+  - ^(uh+|um+)\.?$
+  lead_trim_max_words: 3
+  lead_trim_regex:
+  - ^(let's go|all right|alright|okay|ok|yeah|yes|so|well|man|look|listen|oh|wow|damn)$
+  lead_trim_words:
+  - so
+  - well
+  max_total_s: 60
+  min_total_s: 25
+  neighbor_gap_s: 0.02
+  pad_end_s: 0.15
+  pad_start_s: 0.08
+descricao: 'Split vertical Full HD (1080x1920) para Fortnite Creative/UEFN: webcam em cima, gameplay embaixo (mesmo VOD do corte, crop medido do exemplo), título persistente em 2 linhas via HyperFrames (pacote uefn-title, overlay WebM com alfa). Sem logo, sem barra de progresso, sem foto, sem sfx. Legenda desligada por padrão; ativar com `overrides.captions.enabled = true`.'
+encode:
+  audio_bitrate: 160k
+  crf: 20
+  preset: veryfast
+framing:
+  anchor_y_src: 320
+  default_cx: 1155
+  face_detect: mediapipe
+  face_offset_x: 36
+  face_offset_y: 20
+  src_h: 720
+  track_y: true
+  webcam_roi:
+  - 0.75
+  - 0.0
+  - 1.0
+  - 1.0
+hook:
+  bottom_y: 560
+  duration_s: 2.8
+  enabled: false
+  fade_in_ms: 200
+  fade_out_ms: 300
+  size: 77
+  start_s: 0.1
+layers:
+- id: layout
+  params:
+    type: split-video
+- id: overlays
+  params:
+    sources:
+    - overlay
+- id: texto
+  params:
+    captions_enabled: false
+    hook_enabled: false
+- id: marca
+  params:
+    file: false
+- id: audio
+  params:
+    loudnorm: true
+- id: encode
+  params:
+    crf: 20
+    preset: veryfast
+layout:
+  anchor_y_src: 320
+  aspect_tol: 0.03
+  auto_photos: false
+  bg: '0x101010'
+  bottom_crop:
+  - 720
+  - 708
+  - 320
+  - 12
+  fallback_q: []
+  lead_s: 0.1
+  max_clip_s: 8.0
+  max_clips: 8
+  max_hold_s: 8.0
+  max_upscale: 2.0
+  min_clip_s: 2.5
+  scale: 4.0
+  src_h: 720
+  type: split-video
+  video_h: 858
+  work_fps: 60
+name: gaming/gameplay
+overlay:
+  engine: hyperframes-title
+  pack: uefn-title
+  timeout_s: 900
+  workers: 2
+pop:
+  duration_s: 2.2
+  enabled: false
+  height: 700
+  lead_s: 0.3
+  margin: 24
+  side: right
+  slide_s: 0.35
+  y: 860
+post:
+  base_tags:
+  - fortnitecreative
+  - uefn
+  title_max: 100
+progress_bar:
+  enabled: false
+  height: 10
+  y: 1900
+schema: recipe/1
+sfx: []
+speed: 1.15
+steps:
+- engine: ffmpeg-skill
+  name: cut_segments
+  params:
+    pad_end_s: 0.15
+    pad_start_s: 0.08
+    snap: silence
+  type: cut
+- engine: ffmpeg-skill
+  name: speed_adjust
+  params:
+    factor: 1.15
+  type: speed
+- engine: internal
+  name: crop_webcam_gameplay
+  params:
+    anchor_y_src: 320
+    default_cx: 1155
+    face_detect: mediapipe
+    face_offset_x: 36
+    face_offset_y: 20
+    src_h: 720
+    track_y: true
+    webcam_roi:
+    - 0.75
+    - 0.0
+    - 1.0
+    - 1.0
+  type: fit
+- engine: internal
+  name: compose_split_layout
+  params:
+    anchor_y_src: 320
+    aspect_tol: 0.03
+    bg: '0x101010'
+    bottom_crop:
+    - 720
+    - 708
+    - 320
+    - 12
+    layout: split-video
+    lead_s: 0.1
+    max_clip_s: 8.0
+    max_clips: 8
+    max_upscale: 2.0
+    min_clip_s: 2.5
+    scale: 4.0
+    video_h: 858
+    work_fps: 60
+  type: overlay
+- engine: hyperframes
+  name: add_title_overlay
+  params:
+    pack: uefn-title
+    timeout_s: 900
+    workers: 2
+  type: advanced
+- engine: ffmpeg-skill
+  name: burn_captions
+  params:
+    align: 5
+    animate: pop
+    enabled: false
+    font: Arial Black
+    highlight: true
+    hold_after_s: 0.6
+    karaoke: true
+    margin_r: 120
+    margin_v: 520
+    max_chars: 16
+    min_event_s: 0.08
+    outline: 8
+    shadow: 2
+    size: 96
+    words_per_group: 2
+  type: caption
+- engine: ffmpeg-skill
+  name: audio_normalize
+  params:
+    edge_fade_s: 0.015
+    lra: 11
+    target: -14
+    tp: -1.5
+  type: loudness
+- engine: ffmpeg-skill
+  name: encode_final
+  params:
+    audio_bitrate: 160k
+    crf: 20
+    preset: veryfast
+  type: render
+version: 5
+watermark:
+  file: null
+zoom:
+  amount: 0
+  duration: 2.5
