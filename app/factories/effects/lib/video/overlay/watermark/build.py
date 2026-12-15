@@ -23,6 +23,7 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     position = params.get("position", "bottom-center")
     width = int(params.get("width", 318))
     margin_bottom = int(params.get("margin_bottom", 160))
+    margin_top = int(params.get("margin_top", 0))
 
     asset_id = params.get("file", "")
     asset_path = ctx.assets.get_path(asset_id) or ctx.assets.get_path(asset_id.split(":", 1)[1] if ":" in asset_id else asset_id)
@@ -40,7 +41,7 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
         )
 
     # filter[0]: processamento da entrada (sem rótulo de entrada — o graph.py adiciona)
-    if position == "bottom-center":
+    if position in ("bottom-center", "top-center"):
         chain = f"scale={width}:-1,format=rgba[wm]"
     else:
         chain = f"scale=1080:1920,format=rgba[wm]"
@@ -48,6 +49,8 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     # filter[1]: overlay (sem prefixo [{last}][wm] — o graph.py adiciona)
     if position == "bottom-center":
         overlay = f"overlay=x='(main_w-overlay_w)/2':y='main_h-overlay_h-{margin_bottom}':format=auto[o1]"
+    elif position == "top-center":
+        overlay = f"overlay=x='(main_w-overlay_w)/2':y={margin_top}:format=auto[o1]"
     else:
         overlay = "overlay=0:0:format=auto[o1]"
 

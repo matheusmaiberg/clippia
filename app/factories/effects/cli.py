@@ -815,7 +815,7 @@ def cmd_swarm_fx(a) -> None:
     meta_dir = clip_folder / metadados
 
     spec_path = None
-    for nome in ("clip-ai-draft.json", "clip.json"):
+    for nome in ("clip-ai-draft.json", "clip.yaml", "clip.json"):
         p = meta_dir / nome
         if p.exists():
             spec_path = p
@@ -825,7 +825,7 @@ def cmd_swarm_fx(a) -> None:
         for vdir in sorted(meta_dir.iterdir()):
             if not vdir.is_dir():
                 continue
-            for nome in ("clip-ai-draft.json", "clip.json"):
+            for nome in ("clip-ai-draft.json", "clip.yaml", "clip.json"):
                 p = vdir / nome
                 if p.exists():
                     spec_path = p
@@ -833,9 +833,10 @@ def cmd_swarm_fx(a) -> None:
             if spec_path:
                 break
     if spec_path is None:
-        raise SystemExit(f"{cid}: não há clip.json nem clip-ai-draft.json em {meta_dir}")
+        raise SystemExit(f"{cid}: não há clip.yaml/clip.json nem clip-ai-draft.json em {meta_dir}")
 
-    spec = read_json(spec_path)
+    from core.cliplayout import read_spec as _rs_fx
+    spec = _rs_fx(spec_path) if spec_path.name != "clip-ai-draft.json" else read_json(spec_path)
     recipe = spec.get("recipe", "")
 
     gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
@@ -992,9 +993,10 @@ def _efeitos_ia_por_clip(c, cid: str) -> tuple[list[str], dict | None]:
     search_dirs = [base_meta]
     if base_meta.exists():
         search_dirs += sorted([v for v in base_meta.iterdir() if v.is_dir()])
+    from core.cliplayout import spec_path as _sp_fx2, read_spec as _rs_fx2
     for sd in search_dirs:
         dp = sd / "clip-ai-draft.json"
-        fp = sd / "clip.json"
+        fp = _sp_fx2(sd)
         if draft is None and dp.exists():
             try:
                 draft = read_json(dp)
@@ -1002,7 +1004,7 @@ def _efeitos_ia_por_clip(c, cid: str) -> tuple[list[str], dict | None]:
                 draft = {}
         if final is None and fp.exists():
             try:
-                final = read_json(fp)
+                final = _rs_fx2(fp)
             except Exception:
                 final = None
         if draft is not None and final is not None:

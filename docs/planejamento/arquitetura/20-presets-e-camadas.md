@@ -1,0 +1,6 @@
+> Fonte original: `app/ARCHITECTURE.md` (seções "Presets e camadas (captions, tracking)"), movido em 2026-12-14 na Trilha B do PRD `docs/prds/scraper-campanhas/prd.md` (ver `../00_contexto/mapa-arquitetura.md`). Lar canônico a partir daqui; o monolito guarda só ponteiros.
+
+## Presets e camadas (captions, tracking)
+Dados -> composição -> adaptadores: `edit/presets/{captions,tracking}.json` (dados, um nome por estilo) -> a receita escolhe com `"captions": {"preset": "limpa-1p"}` / `"tracking": {"preset": "agil"}` (`recipe.apply_presets`: o preset é a base; o que a receita ou os `overrides` do clipe escrevem por cima vence; preset inexistente é erro com a lista) -> adaptadores que só leem o bloco já resolvido (`captions.py` gera ASS; `vision/track.py` gera chaves; `graph.py` gera ffmpeg).
+Captions: `case` (`upper`|`lower`|`asis`), `color_cycle` (cores RRGGBB em rodízio por grupo), `words_per_group`. Presets: `classica` (padrão histórico), `limpa-1p` (1 palavra, Montserrat-Alt1 minúscula, branco/verde/azul claro/amarelo).
+Tracking: presets `agil` (σ 0,08 s, vmax 400 px/s) e `agressiva` (σ 0,04 s, vmax 700 px/s). Porta `vision/ports.py::FaceDetector`; adaptador MediaPipe registrado em `track.DETECTORS` (trocar de detector não toca no núcleo).

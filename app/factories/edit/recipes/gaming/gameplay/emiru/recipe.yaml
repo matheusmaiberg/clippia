@@ -1,0 +1,62 @@
+campanha: fortnite-creative
+canvas:
+  fps: 30
+  h: 1920
+  source_w: 1920
+  w: 1080
+captions:
+  align: 2
+  enabled: false
+  font: Arial Black
+  highlight: true
+  hold_after_s: 0.6
+  margin_r: 120
+  margin_v: 320
+  max_chars: 16
+  min_event_s: 0.08
+  outline: 8
+  shadow: 2
+  size: 96
+  words_per_group: 2
+descricao: 'Split vertical Full HD (1080x1920) para o VOD do EMIRU (1920x1080, webcam no canto inferior esquerdo): webcam em cima com tracking de rosto (cx/cy), gameplay embaixo. Sem logo, barra ou sfx; legenda desligada por padrão (ativar com overrides.captions.enabled=true).'
+extends: gaming/gameplay
+framing:
+  anchor_y_src: 474
+  default_cx: 280
+  face_detect: mediapipe
+  face_offset_x: 39
+  face_offset_y: 24
+  src_h: 1080
+  track_y: true
+  webcam_roi:
+  - 0.0
+  - 0.2
+  - 0.25
+  - 0.8
+layout:
+  anchor_y_src: 474
+  aspect_tol: 0.03
+  auto_photos: false
+  bg: '0x101010'
+  bottom_crop:
+  - 1080
+  - 1062
+  - 480
+  - 18
+  fallback_q: []
+  lead_s: 0.1
+  max_clip_s: 8.0
+  max_clips: 8
+  max_hold_s: 8.0
+  max_upscale: 2.0
+  min_clip_s: 2.5
+  scale: 4.0
+  src_h: 1080
+  type: split-video
+  video_h: 858
+  work_fps: 60
+name: gaming/gameplay/emiru
+remove:
+- steps
+schema: recipe/1
+version: 1

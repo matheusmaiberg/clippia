@@ -1,6 +1,6 @@
 {
  "assinaturas": {
-  "make.ADV": "podcasts/split/papel",
+  "make.ADV": "podcasts/dividido/papel",
   "make.mass_one": "(c: 'Campaign', ctx, client, catalog, cid: 'str', a, run: 'Path', log=<built-in function print>) -> 'dict'",
   "make.write_mass_result": "(run: 'Path', results: 'list[dict]') -> 'Path'",
   "make.write_plan": "(c: 'Campaign', ctx, cid: 'str', n: 'int', draft_path: 'Path | None' = None, run: 'Path | None' = None, log=<built-in function print>) -> 'dict'",
@@ -105,7 +105,7 @@
  },
  "visual_plan": {
   "arquivos": [
-   "clip-adv-swarm.json",
+   "clip-adv-swarm.yaml",
    "clip-adv-swarm.md"
   ],
   "md_cabecalho": "# Plano visual do swarm: 001",

@@ -2,6 +2,11 @@
 .env
 .env.*
 !.env.example
+# ids de item do Bitwarden do scraper (F8): config local por máquina/self-hosted;
+# o arquivo só carrega ids (nunca valores), mas ids reais não versionam
+settings/credentials.yaml
+# profiles/*.local.yaml: ids de navegador/item do Bitwarden locais por máquina
+profiles/*.local.yaml
 
 # ---------------------------------------------------------------- Python
 __pycache__/
@@ -25,6 +30,11 @@ graphify-out/
 # ---------------------------------------------------------------- content (TODO o dado local: campanhas, assets, referencias)
 # fica só no disco; nunca vai para o github (cada campanha tem regras de marca/reach próprias)
 /content/
+
+# ---------------------------------------------------------------- scraper prateleira (dado local regenerável, F10/§7.12.1)
+data/campaigns/
+# F12: perfil dedicado do browser standalone — contém a sessão/cookies do CR, nunca versionar
+data/browser-profile/
 
 # ---------------------------------------------------------------- laboratório (testes descartáveis)
 labs/

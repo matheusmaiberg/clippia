@@ -25,7 +25,7 @@ from app.factories.edit.adapters.ffmpeg_skill import FFmpegSkillAdapter
 # Configurações dos clipes golden (do ARCHITECTURE.md)
 GOLDEN_CLIPS = {
     "C14": {
-        "recipe": "podcasts/split-cards",
+        "recipe": "podcasts/dividido/cartoes",
         "version": "a",
         "clip_json": r"C:\Users\mathe\Videos\Cortes\Emiru\Fortnite\Cortes\C14\_fontes\clip.json",
         "golden_filter": r"C:\Users\mathe\.local\share\opencode\worktree\10ee6d\hidden-canyon\app\tests\golden\c14_split_cards.filter.txt",
@@ -41,7 +41,7 @@ GOLDEN_CLIPS = {
         "notes": "Requer fonte 16:9 horizontal. Fonte atual é 9:16 vertical → incompatível."
     },
     "C02": {
-        "recipe": "gaming/split-uefn",
+        "recipe": "gaming/gameplay",
         "version": "a",
         "clip_json": r"C:\Users\mathe\Videos\Cortes\Emiru\Fortnite\Cortes\C02\_fontes\clip.json",
         "golden_filter": None,
@@ -326,12 +326,12 @@ def main():
     print("=" * 70)
     
     print("""
-1. C02 (gaming/split-uefn): [OK] Preflight 0 ERRO - CONFORME PRD
+1. C02 (gaming/gameplay): [OK] Preflight 0 ERRO - CONFORME PRD
    - O pre-voo passa sem ERRO (apenas AVISOs)
    - Render falha por aspect ratio (fonte 9:16 vs recipe espera 16:9)
    - Isso e esperado: a receita split-uefn foi desenhada para gameplay 16:9
 
-2. C14 (podcasts/split-cards): [FALHA] Fonte incompatível
+2. C14 (podcasts/dividido/cartoes): [FALHA] Fonte incompatível
    - Receita espera fonte 16:9 horizontal (source_w=1920)
    - Fonte disponivel e 9:16 vertical (1080x1920)
    - Golden SSIM 1.0 nao testavel neste ambiente

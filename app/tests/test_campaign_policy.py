@@ -185,13 +185,13 @@ class GamingRecipeTests(unittest.TestCase):
     def test_receita_gaming_split_uefn(self):
         from factories.edit import recipe as edit_recipe
         from core.naming import output_stem
-        r = edit_recipe.load("gaming/split-uefn")
-        self.assertEqual(r["name"], "gaming/split-uefn")
+        r = edit_recipe.load("gaming/gameplay")
+        self.assertEqual(r["name"], "gaming/gameplay")
         self.assertEqual(r["post"]["base_tags"], ["fortnitecreative", "uefn"])
         self.assertFalse(r["layout"]["auto_photos"])
         self.assertEqual(r["layout"]["fallback_q"], [])
         self.assertEqual(r["sfx"], [])
-        self.assertEqual(output_stem("gaming/split-uefn", "a"), "split-uefn-a")
+        self.assertEqual(output_stem("gaming/gameplay", "a"), "gameplay-a")
 
 
 if __name__ == "__main__":

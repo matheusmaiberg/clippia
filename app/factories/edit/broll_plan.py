@@ -316,7 +316,7 @@ def textos_do_plano(ask, pts: list[dict]) -> tuple[dict[int, dict], str, str | N
     return out, res.model, None
 
 
-def montar_plano_broll(c, textos_fn, spec: dict, recipe: dict, words: list[dict], md: Path, *, cid: str, mid: str, titulo: str, versao: str, numero: int, receita: str = "podcasts/simple/plus",
+def montar_plano_broll(c, textos_fn, spec: dict, recipe: dict, words: list[dict], md: Path, *, cid: str, mid: str, titulo: str, versao: str, numero: int, receita: str = "podcasts/cheio/limpa",
                        indice: list[dict] | None = None) -> dict:
     """Gera/atualiza `_fontes/<v>/broll.md`. Pontos e tempos pelo código (`broll_plan.pontos`); 1 chamada de LLM (`textos_fn`, injetada: o swarm passa `textos_do_plano(ctx.ask, pontos)`) só para `mostrar`/`busca`;
     biblioteca reaproveitada por palavra-chave (`broll_reuse`, só leitura). Re-execução: linha `ok`/`sem_material` fica; a linha do tempo igual não chama a IA de novo."""

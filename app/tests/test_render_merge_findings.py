@@ -28,7 +28,7 @@ RECIPE = {
     "encode": {"preset": "x", "crf": 18, "audio_bitrate": "128k"},
 }
 _LOAD_REAL = render.recipe_mod.load
-SPEC = {"id": "C01", "recipe": "podcasts/simple", "segments": [[0.0, 6.0]]}
+SPEC = {"schema": "clip/1", "id": "C01", "recipe": "podcasts/cheio", "segments": [[0.0, 6.0]]}
 
 
 def _run_render(findings: list[dict], interludes: bool = False, recipe_extra: dict | None = None, real_build: bool = False) -> dict:
@@ -51,7 +51,7 @@ def _run_render(findings: list[dict], interludes: bool = False, recipe_extra: di
             st.enter_context(mock.patch.object(validar_mod, "split", lambda fs: ([], list(fs))))
             st.enter_context(mock.patch.object(validar_mod, "fmt", str))
             st.enter_context(mock.patch.object(render, "FilePolicy", lambda: SimpleNamespace(load=lambda c: policy)))
-            st.enter_context(mock.patch.object(render.recipe_mod, "load", lambda *a, **k: ({**_LOAD_REAL('podcasts/simple'), **recipe_extra} if real_build else dict(RECIPE))))
+            st.enter_context(mock.patch.object(render.recipe_mod, "load", lambda *a, **k: ({**_LOAD_REAL('podcasts/cheio'), **recipe_extra} if real_build else dict(RECIPE))))
             st.enter_context(mock.patch.object(render, "resolve", SimpleNamespace(load_words=lambda *a, **k: [])))
             st.enter_context(mock.patch.object(render, "find_source", lambda c, s: root / "src.mp4"))
             st.enter_context(mock.patch.object(render, "resolve_pops", lambda *a, **k: ([], [])))
@@ -164,7 +164,7 @@ class TestRenderRealCueBed(unittest.TestCase):
         with mock.patch.object(render.recipe_mod, "resolve_path", lambda f, c: Path(f)):
             info = _run_render([], recipe_extra=self.EXTRA, real_build=True)
         c = SimpleNamespace(cache_dir=Path(tempfile.gettempdir()))
-        r = {**_LOAD_REAL('podcasts/simple'), **self.EXTRA}
+        r = {**_LOAD_REAL('podcasts/cheio'), **self.EXTRA}
         with mock.patch.object(render.recipe_mod, "resolve_path", lambda f, c: Path(f)):
             pf = render.audio_findings(r, Timeline([(0.0, 6.0)], 1.0), c)
         textos = {render.finding_text(f) for f in pf}
@@ -190,7 +190,7 @@ class TestGFonteEffectsSinteticos(unittest.TestCase):
         from factories.edit.timeline import Timeline
         with mock.patch.object(render.recipe_mod, "resolve_path", lambda f, c: Path(f)):
             info = _run_render([], recipe_extra=self.EXTRA, real_build=True)
-            r = {**_LOAD_REAL('podcasts/simple'), **self.EXTRA}
+            r = {**_LOAD_REAL('podcasts/cheio'), **self.EXTRA}
             pf = render.audio_findings(r, Timeline([(0.0, 6.0)], 1.0), SimpleNamespace(cache_dir=Path(tempfile.gettempdir())))
         textos = {render.finding_text(f) for f in pf}
         self.assertTrue(any("fantasma" in t for t in textos), textos)
@@ -199,7 +199,7 @@ class TestGFonteEffectsSinteticos(unittest.TestCase):
 
     def test_conflitos_do_preflight_sao_deterministicos_e_sem_duplicata(self):
         from factories.edit import helpers
-        r = {**_LOAD_REAL('podcasts/simple'), **self.EXTRA}
+        r = {**_LOAD_REAL('podcasts/cheio'), **self.EXTRA}
         a = helpers._fx_conflitos(self.SPEC_FX, r)
         b = helpers._fx_conflitos(self.SPEC_FX, r)
         self.assertEqual(a, b)

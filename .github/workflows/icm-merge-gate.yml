@@ -91,7 +91,7 @@ jobs:
       # de pré-voo versionados, que são o equivalente executável em checkout limpo.
       - name: Verify split-cards recipe exists
         run: |
-          test -f app/factories/edit/recipes/podcasts/split/cards/recipe.json || (echo "ERROR: split/cards recipe not found" && exit 1)
+          test -f app/factories/edit/recipes/podcasts/dividido/cartoes/recipe.yaml || test -f app/factories/edit/recipes/podcasts/split/cards/recipe.json || (echo "ERROR: split/cards recipe not found" && exit 1)
 
       - name: Run preflight smoke test
         run: |

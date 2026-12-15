@@ -1,0 +1,133 @@
+descricao: 'Variante de split: trechos de vídeo de terceiros embaixo no lugar das fotos. Antes: split-video.'
+extends: podcasts/dividido
+layers:
+- id: layout
+  params:
+    type: split-video
+- id: texto
+  params:
+    captions_enabled: false
+    hook_enabled: false
+- id: marca
+  params:
+    file: true
+- id: audio
+  params:
+    loudnorm: true
+- id: encode
+  params:
+    crf: 20
+    preset: veryfast
+layout:
+  aspect_tol: 0.03
+  bg: '0x101010'
+  lead_s: 0.1
+  max_clip_s: 8.0
+  max_clips: 8
+  max_upscale: 2.0
+  min_clip_s: 2.5
+  type: split-video
+  work_fps: 60
+name: podcasts/dividido/video
+remove:
+- layout.auto_photos
+- layout.cutout_bottom
+- layout.cutout_h
+- layout.fallback_q
+- layout.max_hold_s
+- layout.min_hold_s
+- layout.photo_bg
+- layout.photo_zoom
+schema: recipe/1
+steps:
+- engine: ffmpeg-skill
+  name: cut_segments
+  params:
+    pad_end_s: 0.15
+    pad_start_s: 0.08
+    snap: silence
+  type: cut
+- engine: ffmpeg-skill
+  name: speed_adjust
+  params:
+    factor: 1.15
+  type: speed
+- engine: ffmpeg-skill
+  name: zoom_in
+  params:
+    framing_cx: 960
+    zoom_amount: 0.2
+    zoom_duration: 2.5
+  type: fit
+- engine: internal
+  name: compose_split_video_layout
+  params:
+    anchor_y_src: 400
+    aspect_tol: 0.03
+    bg: '0x101010'
+    layout: split-video
+    lead_s: 0.1
+    max_clip_s: 8.0
+    max_clips: 8
+    max_upscale: 2.0
+    min_clip_s: 2.5
+    scale: 1.2
+    video_h: 960
+    work_fps: 60
+  type: overlay
+- engine: ffmpeg-skill
+  name: burn_captions
+  params:
+    align: 5
+    animate: pop
+    font: Arial Black
+    highlight: true
+    hold_after_s: 0.6
+    karaoke: true
+    margin_r: 120
+    margin_v: 520
+    max_chars: 16
+    min_event_s: 0.08
+    outline: 8
+    shadow: 2
+    size: 96
+    words_per_group: 2
+  type: caption
+- engine: ffmpeg-skill
+  name: add_progress_bar
+  params:
+    color: white
+    enabled: true
+    height: 10
+    y: 1900
+  type: overlay
+- engine: ffmpeg-skill
+  name: add_watermark
+  params:
+    image: '{identity}/logo_topo-esquerdo_1080x1920.png'
+    position: top-left
+  type: overlay
+- engine: ffmpeg-skill
+  name: add_sfx
+  params:
+    at_s: 0
+    file: '{assets}/sons/riser/u_1pruylktlg-riser-7-130957.mp3'
+    role: riser
+    skip_s: 1.0
+    volume: 0.6
+  type: audio
+- engine: ffmpeg-skill
+  name: audio_normalize
+  params:
+    edge_fade_s: 0.015
+    lra: 11
+    target: -14
+    tp: -1.5
+  type: loudness
+- engine: ffmpeg-skill
+  name: encode_final
+  params:
+    audio_bitrate: 160k
+    crf: 20
+    preset: veryfast
+  type: render

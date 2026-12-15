@@ -39,7 +39,7 @@ class BrollTrava(unittest.TestCase):
 
     def test_receita_sem_suporte_proximo_e_desalinhado(self):
         b = [{"start": 5, "end": 7}]
-        f = preflight.broll_findings({"broll": b}, {"name": "podcasts/split", "broll": {"enabled": False}}, 20)
+        f = preflight.broll_findings({"broll": b}, {"name": "podcasts/dividido", "broll": {"enabled": False}}, 20)
         self.assertEqual([(x["nivel"], x["codigo"]) for x in f], [("ERRO", "broll_receita_sem_suporte")])
         perto = [{"start": 5, "end": 7}, {"start": 9, "end": 11}, {"start": 15, "end": 17}]
         self.assertEqual([x["codigo"] for x in preflight.broll_findings({"broll": perto}, ON, 20)], ["broll_proximo"])

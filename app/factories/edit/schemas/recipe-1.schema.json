@@ -10,6 +10,17 @@
   "name": {
    "type": "string"
   },
+  "extends": {
+   "type": "string",
+   "description": "variante: receita-raiz da qual herda (só podcasts/<raiz>/<variante>); resolvido some do resultado"
+  },
+  "remove": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   },
+   "description": "chaves (com ponto) removidas da mãe antes do merge; resolvido some do resultado"
+  },
   "campanha": {
    "type": "string",
    "description": "Apelido de settings/campaigns.yaml. Ausente = receita genérica, sem dado de campanha."
@@ -399,9 +410,32 @@
     "fade_out_ms": {
      "type": "number"
     },
+    "case": {
+     "enum": [
+      "upper",
+      "asis"
+     ]
+    },
     "font": {
      "type": "string"
-    }
+    },
+    "align": {"type": "integer"},
+    "top_y": {"type": "number"},
+    "margin_l": {"type": "number"},
+    "margin_r": {"type": "number"},
+    "eyebrow": {"type": "string"},
+    "eyebrow_size": {"type": "number"},
+    "eyebrow_color": {"type": "string"},
+    "eyebrow_dot_color": {"type": "string"},
+    "eyebrow_spacing": {"type": "number"},
+    "eyebrow_gap_size": {"type": "number"},
+    "line1_font": {"type": "string"},
+    "line1_size": {"type": "number"},
+    "line2_font": {"type": "string"},
+    "line2_size": {"type": "number"},
+    "line2_color": {"type": "string"},
+    "line2_italic": {"type": "boolean"},
+    "shadow": {"type": "number"}
    },
    "required": [
     "enabled",
@@ -480,7 +514,8 @@
     },
     "position": {
      "enum": [
-      "bottom-center"
+      "bottom-center",
+      "top-center"
      ]
     },
     "width": {
@@ -488,6 +523,9 @@
      "exclusiveMinimum": 0
     },
     "margin_bottom": {
+     "type": "number"
+    },
+    "margin_top": {
      "type": "number"
     },
     "crop_alpha": {
@@ -902,6 +940,34 @@
   "steps": {
    "deprecated": true,
    "description": "sem leitor no código"
+  },
+  "layers": {
+   "type": "array",
+   "description": "Pilha visual declarada (F1 do PRD receitas-yaml-camadas): ids em ordem layout<broll<grade<overlays<texto<marca (+audio/encode fora da pilha visual). Sem a chave, vale a pilha default atual (compat).",
+   "items": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "enum": [
+       "layout",
+       "broll",
+       "grade",
+       "overlays",
+       "texto",
+       "marca",
+       "audio",
+       "encode"
+      ]
+     },
+     "params": {
+      "type": "object"
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "additionalProperties": false
+   }
   }
  },
  "required": [

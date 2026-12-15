@@ -68,7 +68,7 @@ def _depth_if(expr: str) -> int:
 
 class BuildTrack(unittest.TestCase):
     def _build(self, **kw):
-        r = R.load("podcasts/simple-plus")
+        r = R.load("podcasts/cheio/limpa")
         tl = Timeline([(0.0, 10.0)], r["speed"])
         return graph.build(r, {}, tl, Path("s.mp4"), "x.ass", None, [], [], [], src_w=1920, src_h=1080, **kw)
 
@@ -81,7 +81,7 @@ class BuildTrack(unittest.TestCase):
         self.assertIn("crop=1080:1920:x='clip((", p.filter)
 
     def test_muitas_janelas_de_camera_nao_estouram_o_limite_do_ffmpeg(self):
-        r = R.load("podcasts/simple-plus")
+        r = R.load("podcasts/cheio/limpa")
         tl = Timeline([(0.0, 300.0)], 1.0)
         cams = [[i * 2.0, i * 2.0 + 2.0, 700 + i] for i in range(120)]
         cx, _ = graph.camera_exprs(960, 0.0, cams, tl)

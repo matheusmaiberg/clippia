@@ -70,8 +70,17 @@ def _ids_referentes(refs: list[str], registro: dict[str, dict], policy=None) -> 
     return sorted(out) or None
 
 
+def validar_spec_estrito(spec: dict) -> None:
+    """Validação estrita na MONTAGEM do spec novo (clip/1, desconhecido = ERRO nomeado).
+    Primitivas de gravação (`_persistir_spec`) não validam: quem monta valida antes."""
+    from . import validar as _VLD
+    erros = [f for f in _VLD.validate_clip_strict(spec) if f["nivel"] == "ERRO"]
+    if erros:
+        raise SystemExit("spec inválido na montagem (clip/1 estrito): " + "; ".join(f["msg"] for f in erros))
+
+
 def _persistir_spec(c: Campaign, spec: dict, out_dir: Path, version: str = "", recipe_name: str = "", recipe_version: object = "") -> Path:
-    """Grava o spec em `_fontes/<v>/clip.json` (atômico .tmp+rename via write_json) ANTES do
+    """Grava o spec em `_fontes/<v>/clip.yaml` canônico (layout novo; legado `clip.json`) ANTES do
     pré-voo — inclusive com `--preflight-only`, que continua sem renderizar. Versão -a/-b...:
     nunca sobrescreve spec de versão já ENTREGUE (mp4 `*-<v>.mp4` na raiz do clipe nem pasta
     `_fontes/<v>/` existente). Guarda de identidade (B-lite): spec idêntico a versão existente
@@ -110,11 +119,15 @@ def _persistir_spec(c: Campaign, spec: dict, out_dir: Path, version: str = "", r
             hv, hmp4 = hit
             raise SystemExit(f"versão idêntica já existe: {out_dir.name} {hv} ({hmp4}) — mesmo spec+receita+assets "
                              f"(content_hash). Reaproveite essa versão; nenhuma letra nova foi criada.")
-        destino = version_dir(out_dir, v) / "clip.json"
+        destino = version_dir(out_dir, v) / "clip.yaml"
     else:
         destino = out_dir / settings().naming.clipes["metadados"]
         destino = destino / (f"clip-{v}.json" if v else "clip.json")
-    write_json(destino, spec, indent=1)
+    if destino.suffix == ".yaml":
+        from core.yamlstrict import write_canonical
+        write_canonical(destino, spec)
+    else:
+        write_json(destino, spec, indent=1)
     return destino
 
 
@@ -204,7 +217,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     chg_f, changes = preflight.sentence_changes(words, idx, segs_t)
     fs += chg_f + preflight.structural_findings(script, segs_t, words, tl.final_dur)
     fs += preflight.camera_findings(segs_t, spec.get("cameras", []), cams.exists())
-    fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur)
+    fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur, recipe)
     fs += achados_plano
     if not recipe.get("broll", {}).get("enabled"):
         fs += preflight.broll_findings(spec, recipe, tl.final_dur)         # só `broll_receita_sem_suporte` (B-roll no spec de uma receita sem suporte)
@@ -308,11 +321,12 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
 
 
 def achar_recipe(fonts: Path, rn: str) -> Path:
-    """`<rn>.recipe.json` no layout legado (`_fontes/`) ou no novo (`_fontes/<v>/`, onde o `rn` do mp4 `simple-plus-a-a` vira `simple-plus-a`)."""
+    """Receita congelada: `recipe.yaml` da versão (novo), `<rn>.recipe.json` legado (`_fontes/` ou `_fontes/<v>/`)."""
     ver = rn.rsplit("-", 1)[-1] if re.search(r"-[a-z]$", rn) else ""
-    cands = [fonts / f"{rn}.recipe.json"]
+    cands = [fonts / f"{rn}.recipe.json", fonts / "recipe.yaml"]
     if ver:
-        cands += [fonts / ver / f"{rn}.recipe.json"] + ([fonts / ver / f"{rn[:-len(ver) - 1]}.recipe.json"] if rn.endswith(f"-{ver}-{ver}") else [])
+        cands += [fonts / ver / "recipe.yaml", fonts / ver / f"{rn}.recipe.json"] + \
+                 ([fonts / ver / f"{rn[:-len(ver) - 1]}.recipe.json"] if rn.endswith(f"-{ver}-{ver}") else [])
     return next((x for x in cands if x.exists()), cands[0])
 
 
@@ -332,9 +346,10 @@ def _score_clip(c: Campaign, clip_dir: Path, rn: str, metas: dict) -> dict:
     from factories.edit.timeline import Timeline
     fonts = clip_dir / settings().naming.clipes["metadados"]
     ver = rn.rsplit("-", 1)[-1] if re.search(r"-[a-z]$", rn) else ""
-    cands = [fonts / f"{rn}.clip.json"] + ([fonts / ver / "clip.json", fonts / f"clip-{ver}.json"] if ver else []) + [fonts / "clip.json"]
+    from core.cliplayout import spec_path as _sp_cli, read_spec as _read_spec_cli
+    cands = [fonts / f"{rn}.clip.json"] + ([_sp_cli(fonts / ver), fonts / f"clip-{ver}.json"] if ver else []) + [_sp_cli(fonts)]
     spec_p = next((x for x in cands if x.exists()), cands[-1])
-    spec, recipe = read_json(spec_p), read_json(achar_recipe(fonts, rn))
+    spec, recipe = _read_spec_cli(spec_p), _read_spec_cli(achar_recipe(fonts, rn))
     words = RS.load_words(c, spec.get("episode", "episodio"))
     tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
     ws = scorecard.played_words(words, tl)

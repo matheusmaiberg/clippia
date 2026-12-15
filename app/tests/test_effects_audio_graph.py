@@ -111,7 +111,7 @@ class TestAudioTailSfxMusic(unittest.TestCase):
         """Plan.findings traz o achado; filtro e entradas ficam inalterados (sem som, grafo igual)."""
         from factories.edit import recipe as R
 
-        r = R.load("podcasts/simple")
+        r = R.load("podcasts/cheio")
         tl = Timeline([(10.0, 14.0), (20.0, 26.0)], r["speed"])
         sw = int(r["canvas"].get("source_w") or 1920)
         kw = {"src_w": sw, "src_h": round(sw * 9 / 16)}

@@ -1,0 +1,36 @@
+{
+  "schema": "clippia/scraper/query-payload/1-seed",
+  "captured_at": "2026-12-14T04:05:46-03:00",
+  "campaign_id": "4ea59b0e-dce1-4e30-bec6-f80164410c89",
+  "origin": "HTML embutido (React Query dehydrated) via browse/Edge logado — seed manual pre-F2, objetos extraidos por ancora queryKey + brace-balance",
+  "queries": {
+    "campaigns/detail": {
+      "id": "4ea59b0e-dce1-4e30-bec6-f80164410c89",
+      "name": "$5,000 Double Coverage x Sean O'Malley",
+      "status": "active",
+      "statusReason": "funded",
+      "launchDate": "2026-12-11T17:04:41.000Z",
+      "metrics": {"approvedSubmissionCount": 21, "budgetProgressBps": 1084, "budgetSpentCents": 54205, "creatorCount": 13, "paidOutCents": 0, "totalViews": 670713},
+      "budget": 500000,
+      "payoutModel": [
+        {"platform": "tiktok", "rate": 75, "minPayout": 750, "maxPayout": 25000},
+        {"platform": "instagram", "rate": 75, "minPayout": 750, "maxPayout": 25000},
+        {"platform": "youtube", "rate": 75, "minPayout": 750, "maxPayout": 25000},
+        {"platform": "x", "rate": 75, "minPayout": 750, "maxPayout": 25000}
+      ],
+      "guidelines": "Caption must include #DoubleCoverage",
+      "access": {"joined": true, "canSubmit": true, "budgetLocked": true, "bonusLocked": false, "invited": false}
+    },
+    "payout-terms/mine": {
+      "model": "cpm",
+      "reviewHours": 72,
+      "timing": {"accrual": {"duration": {"value": 7, "unit": "days"}, "startsAt": "round_armed"}, "hold": {"duration": {"value": 3, "unit": "days"}, "startsAt": "accrual_end"}, "rounds": {"kind": "recurring", "paidViews": {"duration": {"value": 30, "unit": "days"}, "startsAt": "payout_threshold_reached"}, "tracking": {"duration": {"value": 30, "unit": "days"}, "startsAt": "submission"}}, "scope": "new_submissions"}
+    },
+    "submissions/summary/campaign": {"approvedCount": 0, "nonRejectedCount": 7, "submissionCount": 7},
+    "organizations/public-profile": {
+      "profile": {"handle": "reach", "name": "Reach", "verified": true, "links": [{"kind": "discord", "memberCount": 99780, "url": "https://discord.gg/reachclipping"}, {"kind": "whop", "url": "https://whop.com/reachclipping/"}]},
+      "stats": {"campaignsLaunched": 125}
+    }
+  },
+  "parsed_yaml": "../../../documentos/campanha.yaml"
+}

@@ -9,7 +9,7 @@
 - `docs/prds/unified-reformulation-prd.md` — PRD diretor (RF-ICM-01, RF-ICM-02); catálogo dos PRDs em `docs/prds/prds.resumo.md`
 
 ## Processo
-1. **Descoberta da campanha**: `Campaign.find` resolve alias/sufixo → pasta `C:\Users\mathe\Videos\Cortes\<influenciador>\<campanha>\`
+1. **Descoberta da campanha**: `Campaign.find` resolve alias/sufixo → pasta `C:\Users\mathe\Videos\Cortes\<tipo>\<influenciador>\<campanha>\` (raiz em `settings/paths.yaml`)
 2. **Seleção do episódio**: se `fontes.yaml` tem 2+ lives, `--episode` obrigatório; lê `raw.mp4` ou `edited.mp4` + offsets do YAML
 3. **Extração ([01_extracao](../01_extracao/CONTEXT.md))**: transcrição 1× com palavras + hotwords → sinais virais → LLM top-30 devolve IDs → snap/padding → `cortes/C##/_fontes/`
 4. **Exportação ([02_exportacao](../02_exportacao/CONTEXT.md))**: pivô JSON próprio → CSV/.llc (LosslessCut), OTIO/FCPXML (DaVinci), SRT/ASS, `draft_content.json` (CapCut congelado)

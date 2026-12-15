@@ -38,7 +38,7 @@ def _vocab() -> set[str]:
 
 
 def _names() -> list[str]:
-    return sorted(p.parent.relative_to(R.RECIPES_ROOT).as_posix() for p in R.RECIPES_ROOT.rglob("recipe.json"))
+    return R.recipe_names()
 
 
 class ReceitaSemCampanha(unittest.TestCase):

@@ -1,7 +1,7 @@
 # CONTEXT.md — Swarm v4: nota, `moments.md` e `simple-plus` (06_swarm)
 
 O swarm lê o episódio, acha **todos** os momentos com potencial, dá uma **nota** a cada um e entrega a lista ordenada em `documentos/moments.md`. Nada é vetado, votado ou aprovado por IA: o usuário escolhe os ids; os escolhidos saem em `simple-plus` com B-roll a cada ~5 s de fala.
-Fonte de verdade: `app/ARCHITECTURE.md` (seções "IA - passo 1" e "Swarm v4"; linhas no índice `../00_contexto/architecture.indice.md`) e o PRD `docs/prds/swarm-simplificacao/`.
+Fonte de verdade: `../arquitetura/02-ia-provedor-e-cliente.md` (seção "IA - passo 1") e `../arquitetura/03-swarm.md` (seção "Swarm v4") — lar canônico desde a F7/Trilha B em 2026-12-14; linhas dos ponteiros no índice `../00_contexto/architecture.indice.md` — e o PRD `docs/prds/swarm-simplificacao/`.
 
 ## O que aparece na rev. 8
 - **Riscos por momento (só anotação):** o pool marca `fala_perdida` (segundos e % da janela tocada), `legenda_corrompida` (rótulo do ASR), `credito_bumper` (crédito/rodapé do programa) e `gancho_fora_da_janela`. Nenhum risco remove, reordena ou reprova o momento.

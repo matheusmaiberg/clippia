@@ -32,7 +32,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual((r["speed"], r["zoom"]["amount"], r["zoom"]["duration"]), (1.15, 0.30, 2.5))
         r2 = R.load("podcasts/standard", {"zoom": {"amount": 0.2}})
         self.assertEqual((r2["zoom"]["amount"], r2["zoom"]["duration"]), (0.2, 2.5))   # merge profundo
-        self.assertEqual(short_name("podcasts/standard"), "interlude-plain")      # nome antigo -> canônico (interlude/plain)
+        self.assertEqual(short_name("podcasts/standard"), "interludio-simples")      # nome antigo -> canônico (interludio/simples)
 
 
 class CaptionTests(unittest.TestCase):
@@ -52,6 +52,28 @@ class CaptionTests(unittest.TestCase):
         ass = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], 1.15), self.r, ["A", "B"])
         hook = next(l for l in ass.splitlines() if ",Hook,," in l)
         self.assertIn("0:00:00.10,0:00:03.22", hook)           # 2.8 s finais x 1.15 na linha pré-aceleração
+
+    def test_hook_case_default_asis_preserves_authored_text(self):
+        # Sem `hook.case` (default novo) e com "asis": o texto do spec sai como autorado —
+        # frase normal continua normal, texto já maiúsculo (specs legados) continua maiúsculo.
+        ws = words([("hi.", 0, 0.3)])
+        tl = Timeline([(0, 1)], 1.15)
+        for case in (None, "asis"):
+            r = R.load("podcasts/standard")
+            if case:
+                r["hook"]["case"] = case
+            ass = captions.build_ass(ws, tl, r, ["fame doesn't pay", "the bills"])
+            self.assertIn("fame doesn't pay", ass)
+            self.assertNotIn("FAME DOESN'T PAY", ass)
+            ass_up = captions.build_ass(ws, tl, r, ["FAME DOESN'T PAY", "THE BILLS"])
+            self.assertIn("FAME DOESN'T PAY", ass_up)
+
+    def test_hook_case_upper_forces_uppercase(self):
+        r = R.load("podcasts/standard")
+        r["hook"]["case"] = "upper"
+        ass = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], 1.15), r, ["fame doesn't pay", "the bills"])
+        self.assertIn("FAME DOESN'T PAY", ass)
+        self.assertIn("THE BILLS", ass)
 
 
 class ResolveTests(unittest.TestCase):
@@ -112,7 +134,7 @@ class ClipIds(unittest.TestCase):
 
 class GoldenAndSplit(unittest.TestCase):
     def test_split_graph_layout_and_photo_windows(self):
-        r = R.load("podcasts/split")
+        r = R.load("podcasts/dividido")
         tl = Timeline([(10, 14), (20, 26)], r["speed"])
         photos = [{"file": "a.jpg", "fit": "cover", "focus_x": 0.3, "start": 0.0, "end": 4.0},
                   {"file": "b.png", "fit": "cutout", "start": 4.0, "end": tl.final_dur}]
@@ -126,7 +148,7 @@ class GoldenAndSplit(unittest.TestCase):
             graph.build(r, {}, tl, Path("s.mp4"), "split.ass", Path("wm.png"), [], [], [], [])   # split sem foto
 
     def test_split_recipe_flags(self):
-        r = R.load("podcasts/split")
+        r = R.load("podcasts/dividido")
         self.assertEqual((r["layout"]["type"], r["hook"]["enabled"], r["pop"]["enabled"], r["captions"]["align"]), ("split", False, False, 5))
         ass = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], 1.15), r, ["A", "B"])
         self.assertNotIn(",Hook,,", ass)                          # sem hook
@@ -139,8 +161,8 @@ class SplitVideo(unittest.TestCase):
                 {"start": 4.0, "end": 9.0, "file": "luta.mp4", "src_start": 298.6, "crop": [585, 520, 405, 0], "evidence": "e", "r9": "ok", "upscale": 1.85}]
 
     def test_recipe_is_standalone_and_graph(self):
-        r = R.load("podcasts/split-video")
-        self.assertEqual((r["layout"]["type"], r["name"]), ("split-video", "podcasts/split/video"))
+        r = R.load("podcasts/dividido/video")
+        self.assertEqual((r["layout"]["type"], r["name"]), ("split-video", "podcasts/dividido/video"))
         self.assertNotIn("photo_bg", r["layout"])                  # autônoma: não herda nada do split de fotos
         tl = Timeline([(10, 14), (20, 26)], r["speed"])
         plan = graph.build(r, {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [], None, self.clips())
@@ -155,7 +177,7 @@ class SplitVideo(unittest.TestCase):
 
     def test_video_findings(self):
         from factories.edit import preflight as P
-        ly = R.load("podcasts/split-video")["layout"]
+        ly = R.load("podcasts/dividido/video")["layout"]
         ok = P.video_findings(self.clips(), {"rights": "licensed", "logo_boxes": []}, ly)
         self.assertEqual([f["codigo"] for f in ok if f["nivel"] == "ERRO"], [])
         src = {"rights": "third-party", "logo_boxes": [{"nome": "HBO", "box": [600, 0, 700, 100]}]}

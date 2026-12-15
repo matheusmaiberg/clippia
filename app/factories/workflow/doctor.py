@@ -34,9 +34,9 @@ def verificar(c, ep: str) -> list[dict]:
     if falt:
         out.append({"codigo": "camera_refs_faltantes", "arquivos": falt,
                     "acao": f"forneça os refs em {getattr(c, 'cameras', '?')} ou monte com --no-camera (`clippia swarm make ... --no-camera`); sem isso o render fica bloqueado"})
-    receita = Path(__file__).parent.parent / "edit" / "recipes" / "podcasts" / "simple" / "plus" / "recipe.json"
+    receita = Path(__file__).parent.parent / "edit" / "recipes" / "podcasts" / "cheio" / "limpa" / "recipe.yaml"
     if not receita.exists():
-        out.append({"codigo": "receita_irresoluvel", "receita": "podcasts/simple/plus",
+        out.append({"codigo": "receita_irresoluvel", "receita": "podcasts/cheio/limpa",
                     "acao": f"corrija a receita (esperado em {receita}) antes de `workflow make`"})
     if not ep:
         out.append({"codigo": "episodio_vazio", "acao": "informe --episode <id>"})

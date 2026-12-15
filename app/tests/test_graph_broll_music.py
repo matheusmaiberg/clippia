@@ -9,7 +9,7 @@ from factories.edit.timeline import Timeline  # noqa: E402
 
 
 def _build(**kw):
-    r = R.load("podcasts/simple-plus")
+    r = R.load("podcasts/cheio/limpa")
     tl = Timeline([(0.0, 10.0)], r["speed"])
     return r, graph.build(r, {}, tl, Path("src.mp4"), "x.ass", None, [], [], [], src_w=1920, src_h=1080, **kw)
 
@@ -30,7 +30,7 @@ class BrollMusic(unittest.TestCase):
         self.assertIn(["-ss", "20.000", "-t", "2.300", "-i", "b.mp4"], p.inputs)
 
     def test_broll_corte_seco_sem_in_s(self):
-        r = R.load("podcasts/simple-plus")
+        r = R.load("podcasts/cheio/limpa")
         r["broll"]["in_s"] = 0
         tl = Timeline([(0.0, 10.0)], r["speed"])
         p = graph.build(r, {}, tl, Path("s.mp4"), "x.ass", None, [], [], [], src_w=1920, src_h=1080,

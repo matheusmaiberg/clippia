@@ -15,7 +15,7 @@ GOLD = Path(__file__).parent / "golden" / "recipes"
 
 
 def recipe_names() -> list[str]:
-    return sorted(p.parent.relative_to(R.RECIPES_ROOT).as_posix() for p in R.RECIPES_ROOT.rglob("recipe.json"))
+    return R.recipe_names()
 
 
 def fixture_plan(name: str) -> graph.Plan:
@@ -80,27 +80,27 @@ class StressFixtures(unittest.TestCase):
     overlay com marca no centro e muitas câmeras. Congela a ordem das camadas do grafo."""
 
     def test_speed115_broll_music_sfx(self):
-        plan = stress_plan("podcasts/simple/plus", speed=1.15,
+        plan = stress_plan("podcasts/cheio/limpa", speed=1.15,
                            broll=[{"file": "b.mp4", "src_start": 5.0, "start": 2.0, "end": 4.0}],
                            music={"file": "m.mp3", "start_s": 3.0, "volume": 0.18, "fade_s": 1.5},
                            sfx=[{"at_s": 0.4, "file": "sfx.mp3", "skip_s": 1.0, "volume": 0.6, "role": "riser"}])
         assert_golden(self, "_stress__speed115_broll_music_sfx", plan)
 
     def test_split_photos_track_pops(self):
-        plan = stress_plan("podcasts/split", over={"pop": {"enabled": True}}, photos=PHOTOS,
+        plan = stress_plan("podcasts/dividido", over={"pop": {"enabled": True}}, photos=PHOTOS,
                            track=[[0.0, 900.0], [4.0, 950.0], [4.0, 1100.0], [10.0, 1050.0]],
                            pops=[{"file": "pop.png", "at": 1.0, "duration": 2.0, "side": "right", "height": 600, "y": 800},
                                  {"file": "pop2.png", "at": 6.0, "duration": 1.5, "side": "left", "height": 420, "y": 700}])
         assert_golden(self, "_stress__split_photos_track_pops", plan)
 
     def test_overlay_watermark_center(self):
-        plan = stress_plan("podcasts/interlude", overlay=Path("ovl.webm"),
+        plan = stress_plan("podcasts/interludio", overlay=Path("ovl.webm"),
                            music={"file": "m.mp3", "start_s": 0.0, "volume": 0.12, "fade_s": 1.0})
         assert_golden(self, "_stress__overlay_watermark_center", plan)
 
     def test_many_cameras(self):
         cams = [[float(t), float(t) + 2.0, 700.0 + (i % 5) * 90.0] for i, t in enumerate(range(0, 80, 2))]
-        plan = stress_plan("podcasts/simple", cameras=cams[:40],
+        plan = stress_plan("podcasts/cheio", cameras=cams[:40],
                            sfx=[{"at_s": 1.0, "file": "sfx.mp3", "skip_s": 0.0, "volume": 0.5, "role": "pop"}])
         assert_golden(self, "_stress__many_cameras", plan)
 
@@ -112,9 +112,9 @@ class AudioPlanSnapshots(unittest.TestCase):
     MEASURED = {"input_i": "-17.20", "input_tp": "-2.10", "input_lra": "9.40",
                 "input_thresh": "-27.60", "target_offset": "0.20"}
     CASES = {
-        "split": ("podcasts/split",
-                  [{"at_s": 0.4, "file": "sfx.mp3", "skip_s": 1.0, "volume": 0.6, "role": "riser"}], None),
-        "simple-plus": ("podcasts/simple/plus",
+        "dividido": ("podcasts/dividido",
+                     [{"at_s": 0.4, "file": "sfx.mp3", "skip_s": 1.0, "volume": 0.6, "role": "riser"}], None),
+        "cheio-limpa": ("podcasts/cheio/limpa",
                         [{"at_s": 0.2, "file": "sfx.mp3", "skip_s": 0.5, "volume": 0.5, "role": "riser"}],
                         {"file": "m.mp3", "start_s": 3.0, "volume": 0.18, "fade_s": 1.5}),
     }
@@ -131,13 +131,13 @@ class AudioPlanSnapshots(unittest.TestCase):
                 assert_golden(self, f"_audio__{stem}", p)
 
     def test_loudnorm_medido_identico_ao_golden(self):
-        plan = stress_plan("podcasts/split", photos=PHOTOS, loudnorm_measured=self.MEASURED)
+        plan = stress_plan("podcasts/dividido", photos=PHOTOS, loudnorm_measured=self.MEASURED)
         self.assertIn("measured_I=-17.20", plan.filter)
         self.assertIn("linear=true", plan.filter)
-        assert_golden(self, "_measured__split", plan)
-        plan2 = stress_plan("podcasts/simple/plus", loudnorm_measured=self.MEASURED,
+        assert_golden(self, "_measured__dividido", plan)
+        plan2 = stress_plan("podcasts/cheio/limpa", loudnorm_measured=self.MEASURED,
                             music={"file": "m.mp3", "start_s": 0.0, "volume": 0.15, "fade_s": 1.0})
-        assert_golden(self, "_measured__simple-plus", plan2)
+        assert_golden(self, "_measured__cheio-limpa", plan2)
 
 
 class RecipeSnapshots(unittest.TestCase):
@@ -160,7 +160,7 @@ class RecipeSnapshots(unittest.TestCase):
                 self.assertEqual(plan.audio_label, "[aln]" if "loudnorm" in plan.filter else plan.audio_label)
 
     def test_build_e_deterministico(self):
-        a, b = fixture_plan("podcasts/split"), fixture_plan("podcasts/split")
+        a, b = fixture_plan("podcasts/dividido"), fixture_plan("podcasts/dividido")
         self.assertEqual(a.filter, b.filter)
         self.assertEqual(a.inputs, b.inputs)
         self.assertEqual(a.audio_label, b.audio_label)

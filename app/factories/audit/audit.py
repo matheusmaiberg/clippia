@@ -130,7 +130,7 @@ def audit_spec(spec: dict[str, Any], recipe: dict[str, Any], *, expected_recipe:
         if ly.get("auto_photos") and genericas:
             out.append(finding("ERRO", "foto_generica_receita",
                                f"{len(genericas)} foto(s) genérica(s) de boxe da receita {name!r} (fallback_q={ly.get('fallback_q')})",
-                               origem="spec", acao=f"usar a receita da campanha ({expected_recipe or 'gaming/split-uefn'}) com auto_photos=false e fotos de gameplay"))
+                               origem="spec", acao=f"usar a receita da campanha ({expected_recipe or 'gaming/gameplay'}) com auto_photos=false e fotos de gameplay"))
         if not ly.get("auto_photos") and not spec.get("split_images") and not fotos:
             out.append(finding("ERRO", "split_sem_plano_fotos",
                                f"receita {name!r} tem auto_photos=false e o spec não traz split_images/split_auto",

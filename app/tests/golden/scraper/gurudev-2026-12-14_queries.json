@@ -1,0 +1,60 @@
+{
+  "schema": "clippia/scraper/query-payload/1-seed",
+  "captured_at": "2026-12-14T04:11:00-03:00",
+  "campaign_id": "cfdca3fe-26df-4679-bae7-7ed4542a2703",
+  "origin": "HTML embutido via browse/Edge logado (viewer NAO participante) — smoke live F2 do controlador; links Dropbox do payload sanitizados (sem rlkey/st)",
+  "queries": {
+    "campaigns/detail": {
+      "id": "cfdca3fe-26df-4679-bae7-7ed4542a2703",
+      "name": "Gurudev Podcast Clipping",
+      "status": "active",
+      "statusReason": "funded",
+      "launchDate": "2026-12-09T13:54:01.000Z",
+      "createdAt": "2026-12-09T13:20:10.000Z",
+      "description": "Gurudev is a world-known spiritual teacher. He started Art of Living. He sat down with three podcast hosts. Clip his best moments. You get paid for every view.",
+      "banner": "https://crusercontent.com/07f11898-4a1a-5b98-a340-ca5b8b7d83ba/campaigns/thumbnails/4c32c29c-b53a-42fb-a49a-42a4f6cbc2bf.webp",
+      "metrics": {"approvedSubmissionCount": 88, "budgetProgressBps": 513, "budgetSpentCents": 49285, "creatorCount": 52, "paidOutCents": 0, "totalViews": 378204, "platformSpendCents": {"instagram": 0, "x": 0, "youtube": 49285}},
+      "configuration": {
+        "budget": 960000,
+        "fee": 800,
+        "guidelines": "Caption must say one of Gurudev, Sri Sri ou Gurudev Sri Sri Ravi Shankar; hashtags #artofliving #Gurudev #SriSri; mention @Gurudev; only use footage we provide; no explicit; clear speech; 40%+ audience US/UK/CA/AU; 1 B-roll per 7 seconds max",
+        "payoutModel": [
+          {"platform": "instagram", "rate": 125, "minPayout": 125, "maxPayout": 25000, "budget": 320000},
+          {"platform": "youtube", "rate": 125, "minPayout": 250, "maxPayout": 25000, "budget": 400000},
+          {"platform": "x", "rate": 125, "minPayout": 125, "maxPayout": 25000, "budget": 240000}
+        ],
+        "referenceMaterial": [
+          {"mediaType": "external", "name": "Google Doc", "type": "brandAsset", "url": "https://docs.google.com/document/d/1WPCdPZrWpFZnH6qLTIvf8e58va5yDl3qLfaztFlYgpo/edit?usp=sharing"}
+        ],
+        "requirement": {"oauthRequired": true, "oauthPlatforms": ["instagram", "youtube"], "brandLogo": false, "faceOnCamera": false, "linkInBio": false, "preApproval": false},
+        "rules": {
+          "audio": {"clearSpeech": true},
+          "branding": {"logoRequired": false},
+          "caption": {"hashtags": ["#artofliving", "#Gurudev", "#SriSri"], "mentions": ["@Gurudev"], "anyOf": [{"rule": "text", "values": ["Gurudev", "Sri Sri", "Gurudev Sri Sri Ravi Shankar"]}]},
+          "content": {"noExplicit": true},
+          "source": {"mustUseProvided": true, "links": ["https://www.dropbox.com/scl/fi/5pmp8cuycl7abrz8kk43y/YTDown.com_YouTube_Media_XavvAZyRSMM_Only-10-of-Reality-Is-Physical_001_1080p.mp4?dl=0", "https://www.dropbox.com/scl/fi/o9ru794pu8bksvo99mfwx/YTDown.com_YouTube_Media_kJW9frH-foo_EPISODE-1020-Is-Curiosity_001_1080p.mp4?dl=0", "https://www.dropbox.com/scl/fi/k9mfil09yvflbwxy6jkh6/YTDown.com_YouTube_Media_iDrKjMZIxeA_The-Psychology-of-Stress_001_1080p.mp4?dl=0"]}
+        }
+      },
+      "access": {"joined": false, "canSubmit": true, "budgetLocked": true, "bonusLocked": false, "invited": false}
+    },
+    "payout-terms/mine": {
+      "model": "cpm",
+      "reviewHours": 72,
+      "terms": [
+        {"platform": "instagram", "rateCents": 125, "minPayoutCents": 125, "maxPayoutCents": 25000},
+        {"platform": "youtube", "rateCents": 125, "minPayoutCents": 250, "maxPayoutCents": 25000},
+        {"platform": "x", "rateCents": 125, "minPayoutCents": 125, "maxPayoutCents": 25000}
+      ]
+    },
+    "submissions/summary/campaign": {"entries": [], "partialFailure": false},
+    "organizations/public-profile": {
+      "profile": {"handle": "clip-farm", "name": "Clip Farm", "verified": true, "links": [{"kind": "discord", "memberCount": 82349, "url": "https://discord.gg/clipfarm"}, {"kind": "whop", "url": "https://whop.com/clip-farm-official/"}]},
+      "stats": {"campaignsLaunched": 304}
+    }
+  },
+  "smoke_notes": {
+    "viewer_joined": false,
+    "ui_says_materials_locked": "1 arquivo + 1 regra visíveis só após entrar — mas o payload detalhe entregue ao viewer logado nao-participante continha referenceMaterial, guidelines completas, rules e source.links (Dropbox)",
+    "budget_text": "$492 / $9.600 (Instagram $0/$3.200; YouTube $492/$4.000; X $0/$2.400)"
+  }
+}

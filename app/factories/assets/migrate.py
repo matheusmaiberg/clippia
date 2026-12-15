@@ -155,15 +155,14 @@ def _find_sidecar_files(asset_file: Path) -> tuple[Path | None, Path | None]:
 
 
 def _extract_clip_episode(clip_folder: Path) -> str | None:
-    """Extrai o episódio do clip.json do clipe."""
-    # Procurar clip.json em _fontes/
+    """Extrai o episódio do spec (clip.yaml/clip.json) do clipe."""
     fontes_dir = clip_folder / "_fontes"
     if not fontes_dir.exists():
         return None
-    
-    for clip_json in fontes_dir.rglob("clip.json"):
+    from core.cliplayout import read_spec as _rs_mig, spec_files as _sf_mig
+    for clip_json in _sf_mig(fontes_dir):
         try:
-            data = read_json(clip_json)
+            data = _rs_mig(clip_json)
             episode = data.get("episode")
             if episode:
                 return str(episode)
@@ -674,9 +673,10 @@ def validate_migration(campaign: CoreCampaign) -> dict:
         if not fontes_dir.exists():
             continue
         
-        for clip_json_path in fontes_dir.rglob("clip.json"):
+        from core.cliplayout import read_spec as _rs_mig2, spec_files as _sf_mig2
+        for clip_json_path in _sf_mig2(fontes_dir):
             try:
-                data = read_json(clip_json_path)
+                data = _rs_mig2(clip_json_path)
                 clip_ref = _extract_clip_ref(clip.folder, campaign.root)
                 episode = data.get("episode")
                 

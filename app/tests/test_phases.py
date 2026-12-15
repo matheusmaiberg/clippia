@@ -79,6 +79,26 @@ class Narrative(unittest.TestCase):
         spec = {"phases": ph(("hook", 3.0), ("twist", 3.0), ("tension", 3.0), ("payoff", 3.0))}
         self.assertIn("fases_invalidas", self.codes(self.run_pf("It ended there.", [(10.0, 20.0)], spec, dur=12.0), "ERRO"))
 
+    _HOOK_PAYOFF_TEXT = ("He just wants to sell and sell and sell and win and build the whole company every single day now. "
+                         "There's a lot of very sad, poor, famous people everywhere around here today.")
+
+    def test_hook_sem_payoff_avisa_quando_hook_nao_referencia_o_final(self):
+        spec = {"hook": ["Ryan Serhant", "fame doesn't pay the bills"],
+                "phases": ph(("hook", 3), ("setup", 3), ("tension", 3), ("payoff", 6))}
+        fs = self.run_pf(self._HOOK_PAYOFF_TEXT, [(10.0, 20.0)], spec, dur=15.0)
+        self.assertIn("hook_sem_payoff", self.codes(fs, "AVISO"))
+        self.assertNotIn("hook_sem_payoff", self.codes(fs, "ERRO"))
+
+    def test_hook_com_palavra_do_payoff_limpa(self):
+        spec = {"hook": ["Ryan Serhant", "fame doesn't pay — sad, poor, famous"],
+                "phases": ph(("hook", 3), ("setup", 3), ("tension", 3), ("payoff", 6))}
+        fs = self.run_pf(self._HOOK_PAYOFF_TEXT, [(10.0, 20.0)], spec, dur=15.0)
+        self.assertNotIn("hook_sem_payoff", self.codes(fs))
+
+    def test_sem_hook_de_tela_sem_aviso_de_payoff(self):
+        fs = self.run_pf("It ended there. Everything finished cleanly today.", [(10.0, 20.0)], {}, dur=9.0)
+        self.assertNotIn("hook_sem_payoff", self.codes(fs))
+
     def test_complete_final_without_punctuation_when_speech_stops_is_ok(self):
         fs = self.run_pf("It ended there", [(10.0, 20.0)])
         self.assertNotIn("final_incompleto", self.codes(fs))

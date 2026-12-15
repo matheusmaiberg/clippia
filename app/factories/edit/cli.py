@@ -72,7 +72,8 @@ def cmd_clip(a) -> None:
     out_dir = clip_dir(c, cid)
     # Spec SEMPRE persistido antes do pré-voo (_fontes/<v>/clip.json, -a/-b sem sobrescrever
     # entregue) — inclusive com --preflight-only, que continua sem renderizar.
-    from .helpers import _persistir_spec
+    from .helpers import _persistir_spec, validar_spec_estrito
+    validar_spec_estrito(spec)
     spec_p = _persistir_spec(c, spec, out_dir, getattr(a, "version", ""),
                              recipe_name=recipe.get("name", ""), recipe_version=recipe.get("version", ""))
     print(f"  spec: {spec_p}")
@@ -105,7 +106,8 @@ def cmd_render(a) -> None:
     from factories.edit import render as RD, resolve as RS
     from core.cliplayout import clip_dir
     spec_path = Path(a.spec).resolve()
-    spec = read_json(spec_path)
+    from core.cliplayout import read_spec as _read_spec_cli
+    spec = _read_spec_cli(spec_path)
     c = Campaign.find(a.campaign or spec["campaign"])
     _validar_version(getattr(a, "version", ""))
     cid = str(spec.get("id", ""))
@@ -169,8 +171,9 @@ def cmd_seams(a) -> None:
     meta_dir = clip_folder / metadados
     if not meta_dir.is_dir():
         raise SystemExit(f"{meta_dir} não existe: rode `clippia clip --campaign {c.name} --id {clip}` primeiro")
-    spec_path = meta_dir / "clip.json"
-    spec = read_json(spec_path)
+    from core.cliplayout import spec_path as _sp_cli, read_spec as _rs_cli2
+    spec_path = _sp_cli(meta_dir)
+    spec = _rs_cli2(spec_path)
     words = RS.load_words(c, spec.get("episode", ""))
     au = seams.Audio(c.audio(spec.get("episode", "")))
     segs = [tuple(s) for s in spec["segments"]]
@@ -231,7 +234,7 @@ def cmd_post_seo(a) -> None:
     """Gera/valida `cortes/C##/seo.md` (título, descrição, tags, miniatura, comentário fixado) a partir do clip.json."""
     from core.policy import FilePolicy
     from . import seo as SEO, resolve as RS
-    from core.cliplayout import promoted_clip, scan_clips
+    from core.cliplayout import promoted_clip, scan_clips, spec_path as _sp_seo, read_spec as _rs_seo, has_spec as _has_spec_seo
 
     c = Campaign.find(a.campaign)
     policy = FilePolicy().load(c)
@@ -244,7 +247,7 @@ def cmd_post_seo(a) -> None:
         if a.clip and clip_number is not None and cr.number != clip_number:
             continue
         d = cr.folder
-        spec_path = d / metadados / "clip.json"
+        spec_path = _sp_seo(d / metadados)
         if not spec_path.exists():
             # Layout novo: saida.json + MP4 na raiz identificam a versão promovida.
             promoted = promoted_clip(d)
@@ -254,18 +257,18 @@ def cmd_post_seo(a) -> None:
                 # Fallback legado sem saida.json: mantém a versão alfabética mais recente.
                 fontes_dir = d / metadados
                 versoes = sorted(
-                    (p for p in fontes_dir.iterdir() if p.is_dir() and (p / "clip.json").exists()),
+                    (p for p in fontes_dir.iterdir() if p.is_dir() and _has_spec_seo(p)),
                     key=lambda p: p.name,
                 ) if fontes_dir.is_dir() else []
                 if versoes:
-                    spec_path = versoes[-1] / "clip.json"
+                    spec_path = _sp_seo(versoes[-1])
         if spec_path.exists():
             targets.append((d, spec_path))
     if not targets:
         raise SystemExit("nenhum clip.json encontrado (use --clip C## ou --all)")
     done = []
     for d, spec_path in targets:
-        spec = read_json(spec_path)
+        spec = _rs_seo(spec_path)
         words = RS.load_words(c, spec.get("episode", "episodio"))
         seo = SEO.compose(spec, words, policy=policy)
         erros = [f for f in seo["findings"] if f["nivel"] == "ERRO"]
@@ -282,12 +285,13 @@ def cmd_validate(a) -> None:
     """Valida receitas e clip.json contra os schemas (recipe/1, clip/1). Não escreve nada. Campo desconhecido = AVISO; tipo/obrigatório/valor = ERRO."""
     import json
     from . import recipe as R, validar as V
+    from core.cliplayout import read_spec as _rs_val
     achados: list[tuple[str, dict]] = []
     alvos = 0
     if a.recipe:
         names = [a.recipe]
     elif a.all or not a.spec:
-        names = sorted(p.parent.relative_to(R.RECIPES_ROOT).as_posix() for p in R.RECIPES_ROOT.rglob("recipe.json"))
+        names = R.recipe_names()
     else:
         names = []
     for n in names:
@@ -299,11 +303,11 @@ def cmd_validate(a) -> None:
     elif a.all and a.campaign:
         c = Campaign.find(a.campaign)
         meta = settings().naming.clipes["metadados"]
-        from core.cliplayout import scan_clips
-        specs = sorted(cr.folder / meta / "clip.json" for cr in scan_clips(c.root))
+        from core.cliplayout import scan_clips, spec_path as _sp_val
+        specs = sorted((_sp_val(cr.folder / meta) for cr in scan_clips(c.root)), key=lambda p: str(p))
     for sp_ in specs:
         alvos += 1
-        achados += [(f"clip {sp_.parent.parent.name}", f) for f in V.validate_clip(json.loads(sp_.read_text(encoding="utf-8-sig")))]
+        achados += [(f"clip {sp_.parent.parent.name}", f) for f in V.validate_clip(_rs_val(sp_) if sp_.exists() else json.loads(sp_.read_text(encoding="utf-8-sig")))]
     erros = [x for x in achados if x[1]["nivel"] == "ERRO"]
     print(f"validate: {alvos} alvo(s), {len(erros)} ERRO, {len(achados) - len(erros)} AVISO")
     for onde, f in achados:
@@ -318,7 +322,7 @@ def cmd_recipe(a) -> None:
     import json
     from core.naming import RECIPE_ALIASES, canonical
     from . import recipe as R
-    names = sorted(p.parent.relative_to(R.RECIPES_ROOT).as_posix() for p in R.RECIPES_ROOT.rglob("recipe.json"))
+    names = R.recipe_names()
     if not a.name:
         for n in names:
             raw = R._read(n)
@@ -367,22 +371,23 @@ def cmd_clip_rename(a) -> None:
         # Ler clip.json da versão atual (última versão em _fontes/)
         metadados = settings().naming.clipes["metadados"]
         fontes_dir = old_folder / metadados
+        from core.cliplayout import spec_path as _sp_tit, read_spec as _rs_tit
         clip_json_path = None
-        # Procurar clip.json na versão mais recente
+        # Procurar spec (clip.yaml novo / clip.json legado) na versão mais recente
         for v_dir in sorted(fontes_dir.glob("*"), reverse=True):
             if v_dir.is_dir():
-                cand = v_dir / "clip.json"
+                cand = _sp_tit(v_dir)
                 if cand.exists():
                     clip_json_path = cand
                     break
         if not clip_json_path:
-            # Fallback: clip.json na raiz de _fontes (legado)
-            cand = fontes_dir / "clip.json"
+            # Fallback: spec na raiz de _fontes (legado)
+            cand = _sp_tit(fontes_dir)
             if cand.exists():
                 clip_json_path = cand
         if not clip_json_path:
-            raise SystemExit("clip.json não encontrado para extrair título")
-        spec = read_json(clip_json_path)
+            raise SystemExit("spec (clip.yaml/clip.json) não encontrado para extrair título")
+        spec = _rs_tit(clip_json_path)
         new_title = spec.get("title", "").strip()
         if not new_title:
             raise SystemExit("clip.json não tem title preenchido")
@@ -654,10 +659,10 @@ def cmd_cortes_migrate(a) -> None:
 def register(sub) -> None:
     sp = sub.add_parser("recipe", help="lista receitas ou mostra uma resolvida")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_recipe, campaign=None)
-    sp.add_argument("name", nargs="?", default="", help="ex.: podcasts/simple/title (aceita nome antigo)")
+    sp.add_argument("name", nargs="?", default="", help="ex.: podcasts/cheio/titulo (aceita nome antigo)")
     sp = sub.add_parser("validate", help="valida receitas e clip.json (schemas)")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_validate, campaign=None)
-    sp.add_argument("--recipe", default="", help="uma receita (ex.: podcasts/simple/plus)")
+    sp.add_argument("--recipe", default="", help="uma receita (ex.: podcasts/cheio/limpa)")
     sp.add_argument("--spec", default="", help="um clip.json")
     sp.add_argument("--all", action="store_true", help="as 12 receitas; com --campaign, também todos os clip.json dela")
     sp = sub.add_parser("post-seo", help="gera seo.md (título/descrição/tags/miniatura/comentário) dos clipes")
@@ -667,7 +672,7 @@ def register(sub) -> None:
     sp = sub.add_parser("clip"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip)
     sp.add_argument("--name", default="", help="nome descritivo (vai no clip.json e no .md; a pasta é C01, C02...)")
     sp.add_argument("--id", default="", help="id do clipe no formato C## (ex.: C005; aceita 005 ou 5 e normaliza para C005); padrão: próximo livre")
-    sp.add_argument("--recipe", default="podcasts/interlude/plain")
+    sp.add_argument("--recipe", default="podcasts/interludio/simples")
     g = sp.add_mutually_exclusive_group(required=True)
     g.add_argument("--moment", help="id do momento (ex.: m003); requer --run")
     g.add_argument("--units", help="uA-uB[,uC-uD] (ex.: u0412-u0420,u0430-u0430)")

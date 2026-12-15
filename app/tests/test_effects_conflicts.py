@@ -65,7 +65,7 @@ class TestOverlayDuplo(unittest.TestCase):
     def test_overlay_engine_com_interludes_erro(self):
         r = self._receita(overlay_engine="hyperframes", interludes={"engine": "hyperframes"})
         with self.assertRaises(SystemExit) as ctx:
-            R.load("podcasts/simple", overrides=r)  # sobrescreve overlay/interludes da base
+            R.load("podcasts/cheio", overrides=r)  # sobrescreve overlay/interludes da base
         self.assertIn("fx_overlay_duplo", str(ctx.exception))
 
 

@@ -28,7 +28,7 @@ def hashtags(spec: dict, recipe: dict, *, policy=None) -> str:
     """Precedência: hashtags validadas do SEO > `CampaignPolicy.hashtags_base` > `recipe.post.base_tags` da receita.
 
     Sem `policy`/`hashtags_base`, não herda outra campanha nem `spec.tags`; `base_tags` só vem da receita
-    atual (ex.: `gaming/split-uefn` `fortnitecreative`,`uefn`) e nunca é `DoubleCoverage`.
+    atual (ex.: `gaming/gameplay` `fortnitecreative`,`uefn`) e nunca é `DoubleCoverage`.
     """
     post_cfg = recipe.get("post") or {}
     if spec.get("hashtags"):

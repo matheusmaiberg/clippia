@@ -33,6 +33,13 @@ def biblioteca_root() -> Path:
     return Path(b) if b else ASSETS_ROOT
 
 
+def prateleira_root() -> Path:
+    """Raiz da prateleira do scraper (F10): ``roots.prateleira`` quando preenchida;
+    senão default ``data/campaigns`` na raiz do repo (relativo = raiz do repo)."""
+    s = _settings()
+    return s.paths.prateleira or (PROJECT_ROOT / "data" / "campaigns")
+
+
 def catalogo_root(create: bool = False) -> Path:
     """``<biblioteca_root()>/_catalogo`` — destino único do catálogo (asset/1 + index.json).
 

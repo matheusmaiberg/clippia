@@ -66,10 +66,11 @@ class MakeIdsReal(unittest.TestCase):
         return out[0], ctx
 
     def test_g61_clip_json_real_validado_por_validar(self):
+        from core.cliplayout import read_spec as _rs_mir
         r, _ = self.rodar()
         self.assertNotEqual(r["status"], "falhou", r["motivos"])
-        spec = json.loads(Path(r["spec"]).read_text(encoding="utf-8"))
-        self.assertEqual(spec["recipe"], "podcasts/simple/plus")
+        spec = _rs_mir(Path(r["spec"]))
+        self.assertEqual(spec["recipe"], "podcasts/cheio/limpa")
         self.assertEqual(spec["episode"], replay.EPISODE)
         self.assertTrue(spec["segments"])
         achados = validar.validate_clip(spec)
@@ -101,8 +102,9 @@ class MakeIdsReal(unittest.TestCase):
         rows[1].update(arquivo="canelo2.mp4", src_start=1.0, status="ok")
         rows[2].update(status="sem_material")
         md.write_bytes(BP.render(rows, h).encode("utf-8"))
-        spec = json.loads(Path(r["spec"]).read_text(encoding="utf-8"))
-        self.assertFalse(spec.get("broll"))                                                # o clip.json não traz broll: o render lê o broll.md
+        from core.cliplayout import read_spec as _rs_mir2
+        spec = _rs_mir2(Path(r["spec"]))
+        self.assertFalse(spec.get("broll"))                                                # o spec não traz broll: o render lê o broll.md
         (pasta / "musica.mp3").write_bytes(b"x")                                           # trilha em tmp: a receita aponta para um arquivo absoluto da máquina de quem escreveu
         recipe = R.load(spec["recipe"], spec.get("overrides"))
         recipe["music"] = {**recipe.get("music", {}), "file": str(pasta / "musica.mp3")}
@@ -123,7 +125,7 @@ class MakeIdsReal(unittest.TestCase):
         for k in ("clip_dir", "spec", "broll_md"):
             self.assertTrue(Path(r[k]).resolve().is_relative_to(self.root.resolve()), (k, r[k]))
         escritos = [p for p in self.root.rglob("*") if p.is_file()]
-        self.assertTrue(any(p.name == "clip.json" for p in escritos))
+        self.assertTrue(any(p.name == "clip.yaml" for p in escritos))
         self.assertEqual([p for p in escritos if p.suffix == ".mp4" and p.parent.name != "bruto"], [])
 
 

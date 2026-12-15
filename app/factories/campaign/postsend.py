@@ -85,6 +85,60 @@ def _cfg_postiz(c) -> dict:
     return cfg.get("postiz") or {}
 
 
+def _campanha_cfg(c) -> dict:
+    """campanha.json inteiro ({} se não houver) — mesma fonte de `_cfg_postiz`/`FilePolicy`."""
+    from core.atomicio import read_json
+    get = getattr(c, "config", None)
+    if not callable(get):
+        return {}
+    p = get("campanha.json")
+    return read_json(p) if p.exists() else {}
+
+def _credito_nome(cfg: dict, policy) -> str:
+    """Nome do crédito genérico da campanha (sem prefixo "Credit:"): campo explícito; senão o cabeçalho do `perfil`
+    (antes do parêntese/travessão), só quando a campanha tem hashtags_base. "" = nenhum crédito."""
+    for k in ("credito_post", "post_credit", "credit", "credito"):
+        v = cfg.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip().removeprefix("Credits:").removeprefix("Credit:").strip()
+    if not getattr(policy, "hashtags_base", ()):
+        return ""
+    perfil = str(cfg.get("perfil") or "").split(" (")[0]
+    perfil = re.split(r"\s[—–-]\s", perfil, maxsplit=1)[0].strip()
+    return perfil if perfil and len(perfil) <= 80 else ""
+
+def _linhas_finais(desc: str, episodio_url: str, credito_nome: str) -> str:
+    """Acrescenta CTA do episódio completo e crédito à descrição do YouTube (antes da linha final de hashtags, se houver)."""
+    adds = []
+    url = (episodio_url or "").strip()
+    if url and url not in desc:
+        adds.append(f"Watch the full episode: {url}")
+    if credito_nome and f"Credit: {credito_nome}" not in desc and f"Credits: {credito_nome}" not in desc:
+        adds.append(f"Credit: {credito_nome}")
+    if not adds:
+        return desc
+    linhas = desc.rstrip("\n").split("\n")
+    ultima = linhas[-1]
+    if ultima.strip() and all(w.startswith("#") for w in ultima.split()):
+        corpo = "\n".join(linhas[:-1]).rstrip("\n")
+        return (corpo + "\n\n" if corpo else "") + "\n".join(adds) + "\n\n" + ultima
+    return desc.rstrip("\n") + "\n\n" + "\n".join(adds)
+
+def _de_post1(d: dict, plats) -> dict:
+    """Textos por plataforma a partir de um dict post/1 (efetivo; título base p/ tiktok/facebook)."""
+    from factories.edit import post as P
+    out = {}
+    for pl in plats:
+        e = P.efetivo(d, pl)
+        if pl == "youtube":
+            out[pl] = {"texto": e["descricao"], "titulo": e["titulo"], "tags": list(e.get("tags") or [])}
+        elif pl == "x":
+            out[pl] = {"texto": e["texto"], "titulo": d["titulo"]}
+        else:
+            out[pl] = {"texto": e["legenda"], "titulo": d["titulo"]}
+    return out
+
+
 def _textos(c, folder: Path, plats, version_dir: Path | None = None) -> tuple[dict, str, list]:
     """-> (texto por plataforma, pergunta fixada, erros). post/1 (`post.json`) usa efetivo+validate; senão o pacote do swarm (`*.post.json`).
     Com `version_dir`, nunca busca texto em outra versão do clipe."""
@@ -98,20 +152,38 @@ def _textos(c, folder: Path, plats, version_dir: Path | None = None) -> tuple[di
     if p1:
         d = json.loads(p1.read_text(encoding="utf-8"))
         erros = [f["msg"] for f in P.validate(d, pol) if f["nivel"] == "ERRO"]
-        out = {}
-        for pl in plats:
-            e = P.efetivo(d, pl)
-            if pl == "youtube":
-                out[pl] = {"texto": e["descricao"], "titulo": e["titulo"], "tags": list(e.get("tags") or [])}
-            elif pl == "x":
-                out[pl] = {"texto": e["texto"]}
-            else:
-                out[pl] = {"texto": e["legenda"]}
-        return out, d["cta"]["pergunta"], erros
+        return _de_post1(d, plats), d["cta"]["pergunta"], erros
     pk = next(iter(sorted(fx.glob("*.post.json") if version_dir is not None else fx.rglob("*.post.json"),
                           key=lambda f: f.stat().st_mtime, reverse=True)), None) if fx.is_dir() else None
     if not pk:
-        raise SystemExit(f"sem post.json nem *.post.json em {fx} (rode `clippia swarm post` ou `post-seo`)")
+        # Sem arquivo de texto na versão (render não semeia post.json): deriva com o MESMO gerador
+        # determinístico do post.md (seed do módulo post) a partir do spec DESTA versão — funciona p/ versões
+        # já renderizadas sem backfill. Valida igual ao branch post/1.
+        from core.cliplayout import read_spec as _read_spec_cp, spec_sha1 as _spec_sha1_cp, spec_files as _spec_files_cp
+        spec_path = None
+        if version_dir is not None:
+            _cand = fx / "clip.yaml" if (fx / "clip.yaml").is_file() else fx / "clip.json"
+            spec_path = _cand if _cand.is_file() else None
+        elif fx.is_dir():
+            _achados = _spec_files_cp(fx)
+            spec_path = _achados[0] if _achados else None
+        if spec_path is None or not spec_path.is_file():
+            raise SystemExit(f"sem post.json, *.post.json nem clip.yaml/clip.json p/ derivar em {fx} (rode `clippia swarm post` ou `post-seo`)")
+        spec = _read_spec_cp(spec_path)
+        cfg = _campanha_cfg(c)
+        from core.cliplayout import read_recipe_snapshot as _read_snap_cp
+        recipe = _read_snap_cp(spec_path.parent) or {}
+        vname = spec_path.parent.name
+        d = P.seed(spec, pol, words=[], creditos=[],
+                   base={"versao": vname if re.fullmatch(r"[a-z]|v\d+", vname) else "",
+                         "clip_json": spec_path.name, "clip_json_sha1": _spec_sha1_cp(spec_path)},
+                   agora=datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), recipe=recipe)
+        credito = _credito_nome(cfg, pol)
+        d["descricao_yt"] = _linhas_finais(d["descricao_yt"], str(cfg.get("episodio_url") or ""), credito)
+        # Texto curto ganha a MESMA linha Credit: do YouTube (antes da linha final de hashtags, senão ao fim — padrão de `_com_creditos` do seed); sem crédito, idêntico ao atual.
+        d["legenda_curta"] = _linhas_finais(d["legenda_curta"], "", credito)
+        erros = [f["msg"] for f in P.validate(d, pol) if f["nivel"] == "ERRO"]
+        return _de_post1(d, plats), d["cta"]["pergunta"], erros
     d = json.loads(pk.read_text(encoding="utf-8"))
     tags = [k if isinstance(k, str) else k.get("kw", "") for k in d.get("keywords", [])]
     out = {}

@@ -1,0 +1,19 @@
+{
+  "schema": "clippia/scraper/snapshot/1-seed",
+  "captured_at": "2026-12-14T00:43:11-03:00",
+  "collector": "browse (Edge logado, grupo scraper) — seed manual pre-F2",
+  "url": "https://contentrewards.com/c/campaigns/0c325871-d6b5-48e5-a19b-1f8f75a4839c",
+  "title": "Theinsidedeal X Ryan Serhant Clipping | Content Rewards",
+  "locale": "pt-BR",
+  "budget_observed": {"spent_usd": 3354, "total_usd": 5000, "remaining_usd": 1646},
+  "briefing_hashtags": ["TheInsideDeal", "SamSchneider"],
+  "links": [
+    {"href": "https://docs.google.com/document/d/1jxwAkUtRsSvCMgxImRMNbHHTWz09fdYb/edit", "text": "Google Doc"},
+    {"href": "https://crusercontent.com/organizations/f30ae1b6-4d4e-500e-9742-07f43aa53c60/campaigns/references/assets/7aad8524-d1d8-488f-a79c-d5a43b125280.webp", "text": "YouTube-The-Inside-Deal"},
+    {"href": "https://crusercontent.com/organizations/f30ae1b6-4d4e-500e-9742-07f43aa53c60/campaigns/references/assets/f3350f37-6cfc-4d0b-b14e-b3e2e33452d1.webp", "text": "Instagram-The-Inside-Deal"},
+    {"href": "https://crusercontent.com/organizations/f30ae1b6-4d4e-500e-9742-07f43aa53c60/campaigns/references/assets/c79af910-5641-4e7c-b845-139477ef2124.webp", "text": "TikTok-InsideDealHQ"}
+  ],
+  "cover_image": "https://crusercontent.com/cdn-cgi/image/width=1200,quality=75,format=auto,onerror=redirect/f30ae1b6-4d4e-500e-9742-07f43aa53c60/campaigns/thumbnails/21fee8c8-7f1f-432b-99a0-b7db2d590f1b.webp",
+  "parsed_yaml": "../../../documentos/campanha.yaml",
+  "brief_text_ref": "2026-12-14T004311_brief.txt"
+}

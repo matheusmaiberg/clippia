@@ -7,7 +7,7 @@
 ## Digests (arquivos > 40 KB — nunca ler inteiros)
 | Original | Leia antes |
 |---|---|
-| `app/ARCHITECTURE.md` (82 KB) | `00_contexto/architecture.indice.md` (seção → linhas) |
+| `docs/planejamento/_legacy/ARCHITECTURE.md` (9,5 KB, **legado** — só ponteiros, movido na F7) | `arquitetura/README.md` (seção → doc NN) + `00_contexto/mapa-arquitetura.md` (seção → lar novo) + `00_contexto/architecture.indice.md` (seção → linhas do ponteiro) |
 | `06_swarm/plano-openrouter-multifase.md` (96 KB) | `06_swarm/plano-openrouter-multifase.resumo.md` |
 | `07_avancado/plano-avancado-clipe.md` (71 KB) | `07_avancado/plano-avancado-clipe.resumo.md` |
 | `04_edicao/processo-replicavel-A.md` / `-B.md` (46/41 KB) | `04_edicao/processo-replicavel-A.resumo.md` / `-B.resumo.md` |
@@ -19,18 +19,19 @@
 | Tarefa | Pasta / Arquivo | O que tem |
 |---|---|---|
 | Entender pipeline geral | `00_contexto/CONTEXT.md` | Inputs, processo macro, outputs, checks transversais |
+| Descobrir campanha nova / scrapar / baixar episódio-fonte | `../prds/scraper-campanhas/prd.md` + `00_contexto/CONTEXT.md` (seção Inputs) | Bootstrap automático (`app/scraper/`): snapshot, campanha, fontes, download, canais, capa; mapa da quebra do monolito em `00_contexto/mapa-arquitetura.md`, lar dos temas em `arquitetura/` (scraper: `arquitetura/22-scraper-e-descoberta-de-campanha.md`) |
 | Extrair cuts de episódio | `01_extracao/CONTEXT.md` | Transcrição 1×, sinais, LLM top-30 IDs, snap/padding, C## |
 | Exportar para LosslessCut/DaVinci/CapCut | `02_exportacao/CONTEXT.md` | Pivô JSON → CSV/.llc/OTIO/FCPXML/SRT/draft_content.json |
 | Definir/atualizar estilo da campanha | `03_estilo/CONTEXT.md` | Estudo referência → guia-de-estilo.md (medianas + qualitativo) |
 | Editar clipe (preflight → render → audit → score) | `04_edicao/CONTEXT.md` | 4 passos, recipe.json, preflight.md, clip-audit, clip-score |
 | Usar/criar interlúdio reutilizável | `05_interludios/catalogo.md` | 5 tipos + `tipos/*.md` (stat-counter, quote-torn, photo-collage, headline-stack, timeline-ruler) |
-| Rodar o fluxo de ponta a ponta / saber o próximo passo | `app/ARCHITECTURE.md` (seção "Orquestrador `clippia workflow`") + `../prds/workflow-desacoplado/prd.md` | `clippia workflow status`; fases em `app/factories/workflow/fases.json`; regra de nome `<id>.phase.json`; porta `edit/api.py`. Reduzir minutos humanos por vídeo: `../prds/workflow-eficiencia/plano-implementacao.md`. **Testar campanha real até `moments.md`, registrar bug do workflow, pegar item da fila de subagentes: `../prds/workflow-eficiencia/workflow-vivo.md`** (protocolo de rodada, bugs `WV-xx`, fila `V-xx` por faixa de arquivo, cronômetro, PRs abertos) |
+| Rodar o fluxo de ponta a ponta / saber o próximo passo | `arquitetura/06-principios-e-portas.md` (seção "Orquestrador `clippia workflow`") + `../prds/workflow-desacoplado/prd.md` | `clippia workflow status`; fases em `app/factories/workflow/fases.json`; regra de nome `<id>.phase.json`; porta `edit/api.py`. Reduzir minutos humanos por vídeo: `../prds/workflow-eficiencia/plano-implementacao.md`. **Testar campanha real até `moments.md`, registrar bug do workflow, pegar item da fila de subagentes: `../prds/workflow-eficiencia/workflow-vivo.md`** (protocolo de rodada, bugs `WV-xx`, fila `V-xx` por faixa de arquivo, cronômetro, PRs abertos) |
 | Rodar/entender swarm (Swarm v4: nota → `documentos/moments.md`) | `06_swarm/CONTEXT.md` | episode_map → pool → nota → moments; `swarm make --ids` (simple-plus + `broll.md`), `post`, `visual-plan` |
 | Advanced-papel (N3, C23+) | `07_avancado/CONTEXT.md` | Style pack papel-meio-tom, 3 camadas, 28 elementos, 18 beats, A/B split-cards |
 | Usar ffmpeg-skill / remocn / hyperframes-cli | `08_ferramentas/CONTEXT.md` | Adapters, recipe.json engine, paridade SSIM, fallback internal |
 | Integrar branch feature | `09_branches/impact-index.md` | Matriz branch × arquivos/contratos; `objects/`, `verbs/` |
 | Workflow dev+use (CI, worktree, release) | `10_workflow/CONTEXT.md` | Main protegido, feature=stages, worktree isolado, tags release |
-| Criar receita nova | `04_edicao/CONTEXT.md` + `architecture.indice.md` (seções "Convenção de factory" e "Receitas de podcast") | `clippia recipe <nome>` mostra a resolvida |
+| Criar receita nova | `04_edicao/CONTEXT.md` + `arquitetura/01-factory-e-comandos.md` (seção "Convenção de factory") + `arquitetura/19-receitas-podcast-e-regras.md` (seção "Receitas de podcast") | `clippia recipe <nome>` mostra a resolvida |
 | Validar links / grafo / índice | `_tools/links.py --graph`, `_tools/indice_check.py`, `_tools/viz.py`, `_tools/index.py` | 0 broken links; linhas do `architecture.indice.md` batem com o original |
 | Biblioteca de efeitos (criar/usar efeito) | `../prds/effects-library/prd.resumo.md` | `clippia effects index`; plano/gates na mesma pasta; IA nunca roda `clip-review`/`gatilhos-approve` |
 | Economia de tokens / manutenção ICM | `../prds/icm-economia-tokens-prd.md` | Baseline, requisitos R1-R9, check anti-envelhecimento |

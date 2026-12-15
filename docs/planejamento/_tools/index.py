@@ -30,6 +30,7 @@ FOLDER_ROLE_MAP = {
     "08_ferramentas": "Factory",
     "09_branches": "Contract",
     "10_workflow": "Contract",
+    "arquitetura": "Contract",
     "_archive": "Dead",
     "_tools": "Catalog",
     "_inventory": "Catalog",

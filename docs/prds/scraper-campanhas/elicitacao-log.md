@@ -1,0 +1,26 @@
+# Log de elicitação — Scraper de campanhas
+
+Rodadas conversacionais com o usuário em 2026-12-14 (pré-PRD), transformadas em decisões do `prd.md`. Nenhuma rodada formal da skill `/elicitacao` foi rodada ainda — decisão disputada futura (Q1/Q5) deve passar por ela antes da F3.
+
+| Rodada | Pergunta/tema | Achado/decisão | Onde entrou |
+|---|---|---|---|
+| 1 | "Dá pra procurar campanhas no Content Rewards com o navegador? Logado no Edge, dá pra importar cookies?" | Navegador integrado ≠ Edge (perfil próprio, sem login, sem ferramenta de cookie); a ponte real é o **browse** pareando o Edge — login reutilizado **sem importar cookie**. Descobrir público funciona deslogado; ações logadas exigem a sessão real. | §7.9 (portas de sessão), R1 |
+| 2 | "Podemos começar a mapear a do Content Rewards?" → escopo vira estudo de fluxo | Coleta de podcast achou 32 campanhas; detalhe traz payout por plataforma, orçamento, materiais (bloqueados pré-join) e briefing com hashtags. Armadilhas: card `group/match` diverge do detalhe; locale pt-BR (`$1,25`, `$10,1K`); tempo relativo; SPA exige espera. | RF1–RF3, R2, R4, §7.3 |
+| 3 | "Pipeline automatizado altamente desacoplado, Python ou JS? Nada agora, só estudar o fluxo" | Desenho em estágios com vault de snapshots e parser puro/replayável; Python recomendado pelo encaixe no repo, JS só com evidência (payload da página). | §6 (alternativa A), D2, D3 |
+| 4 | "Estudar como os dados seriam guardados; link, regras automáticos; automatizar até o download do vídeo, hashtags, links de Drive" | Caso concreto Ryan Serhant: página entrega payout/orçamento/hashtags/materiais, mas o **episódio está no Google Doc**, não na página. `REGRAS.md`/`fontes.yaml`/`campanha.json` atuais foram transcritos à mão — é esse trabalho que se automatiza. | RF4–RF7, §7.4, §7.6 |
+| 5 | "Foto da campanha na pasta pra me localizar no Windows" | Capa oficial existe no CDN (`campaigns/thumbnails/…webp`); pasta localizada pelo ícone exige `folder.ico` + `desktop.ini`, writer separado e desligável. | RF9, §7.7, Q2 |
+| 6 | "Integrar quais canais seriam postados" | Canais já têm casa: `postiz.group/platforms` em `campanha.json` lido pelo `postsend`; campanha-teste não tem o bloco → fallback "todas conectadas" (P5). Scraper sugere, usuário confirma. | RF8, §7.5, Q5 |
+| 7 | "Login guardado no Bitwarden (extensão e API self-hosted) que você poderia puxar pra logar" | `bw` CLI presente (2026.10.1), sessão não definida por padrão [V]. Desenho: segredo só em memória via porta; vault travado ⇒ handoff. Login do CR é e-mail/Google, então o item útil provavelmente é o da conta Google do SSO (Q7). | RF13, §7.9, D7, R9/R10 |
+| 8 | "Acompanhar métricas e upload; pode ser print (mais fácil) ou extrair do JS" | Ordem de fontes: página Envios (JS/DOM) → gráfico embutido → print como evidência (IG já exige print no envio). Métrica oficial ≠ OCR. | RF14–RF16, §7.10, D8/D9 |
+
+| 9 | "Vamos começar com o que primeiro pra conseguir as informações do episódio?" | Spike executado antes de codar: o episódio mora no **brief (Google Doc)**, não na página do CR. `GET …/export?format=txt` sem auth → 200/texto completo quando o Doc é compartilhado por link (o fetch dentro da página logada tinha falhado). Do texto saem episódio (YouTube `5nNJtvwZYPo` **ou** arquivo Drive), pasta de watermarks, form de analytics do IG e regras. `raw.mp4` local conferido: 3074s = 51:14 do `fontes.yaml`. | RF4/RF5, §7.6, R3 (mitigado), F4 |
+
+| 10 | "Uma pasta com campanhas já scrapadas pra decidir o que entrar ou não, e se já baixa os vídeos e começa a cortar" (brainstorming aplicado) | Rodadas de 1 pergunta por vez: (1) prateleira em **`data/campaigns/<id>/`** via `settings/paths.yaml` (não relatório único, não pastas direto em `Cortes/`); (2) aprovar = **mover** pra campanha real; (3) tick horário **descobre e atualiza** (usuário escolheu o modo mais pesado sobre a recomendação de descobrir 1×/dia); (4) **filtro antes da pasta** com critérios configuráveis; (5) rejeitada/encerrada = **apagar a pasta** (usuário escolheu contra preservar; mitigação = tombstone `descartadas.jsonl` + validação/dry-run/2 observações). Apresentado o consolidado, a pergunta de aprovação no chat não registrou resposta; usuário aprovou por texto ("Escreve"). | RF17–RF23, §7.12, D10–D12, F10–F11 |
+
+| 11 | Builder-check da rev. 2 (7 perguntas do agente revisor) | 6 perguntas fechadas como chamadas do controlador no documento (promovidas.jsonl anti-recriação; vault F1 sem refator com `campanha.yaml` como projeção; tetos separados descoberta/refresh; semântica canônica CPM/status; identidade grupo/match pelo UUID do caminho; fases locais do tick rodando sem sessão). A restante (sessão do tick) foi ao usuário: **Edge/browse agora, standalone depois** (D13; Q12 encerrada). | §7.12.1–§7.12.5, D13 |
+
+## Decisões delegadas pelo usuário nesta conversa
+
+- `app/scraper/` top-level, desacoplado ao máximo (D1) — exceção consciente à convenção de factories; custo no `test_arquitetura` assumido (R7, Q6).
+- Monolito de arquitetura vira **legado em uso** durante a quebra em ~20+ documentos na pasta `arquitetura/` do ICM; move físico só no fim do mapa (Trilha B, §7.11).
+- PRIMEIRA campanha real = Ryan Serhant (fixture golden da F0).

@@ -94,11 +94,16 @@ def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run
         p = Path(spec_name)
         if p.name != spec_name or p.is_absolute() or ".." in p.parts or "/" in spec_name or "\\" in spec_name:
             raise SystemExit(f"--spec deve ser só o nome do JSON em cortes/C##/<metadados>/ ({spec_name!r})")
-    spec_path = (make.fontes(c, cid) / f"{spec_name}.json") if spec_name else make.find_draft(c, cid)
+    if spec_name:
+        _fd = make.fontes(c, cid)
+        spec_path = next((p for p in (_fd / f"{spec_name}.yaml", _fd / f"{spec_name}.json") if p.exists()), _fd / f"{spec_name}.yaml")
+    else:
+        spec_path = make.find_draft(c, cid)
     if not spec_path.exists():
         raise SystemExit(f"{spec_path} não existe")
-    spec = read_json(spec_path)
-    side = spec_path.with_suffix(".post.json")
+    from core.cliplayout import read_spec as _rs_pp
+    spec = _rs_pp(spec_path)
+    side = spec_path.with_name(spec_path.stem + ".post.json")
     ctx = make.make_ctx(c, client, catalog, run_dir, spec.get("episode") or episode)
     recipe = R.load(spec["recipe"])
     env = PostEnv(ctx, spec, recipe)

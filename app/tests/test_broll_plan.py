@@ -1,4 +1,4 @@
-"""broll.md: formato fixo (parse/render), consumo (to_items/carregar), cadência de 5 s da receita simple-plus e a trava (F6 do PRD swarm-simplificacao)."""
+"""broll.md: formato fixo (parse/render), consumo (to_items/carregar), cadência de 5 s da receita cheio-limpa e a trava (F6 do PRD swarm-simplificacao)."""
 import sys
 import tempfile
 import unittest
@@ -140,7 +140,7 @@ class Cadencia(unittest.TestCase):
         self.assertEqual(preflight.broll_cadencia(None), (15.0, 2.0, 4.0))
         cod = [x["codigo"] for x in preflight.broll_findings({"broll": _mk(5.0)}, {"broll": {"enabled": True}}, 20.0)]
         self.assertEqual(cod, [])                                      # 7-20 = 13 s <= 15
-        for nome in ("podcasts/split", "podcasts/standard"):
+        for nome in ("podcasts/dividido", "podcasts/standard"):
             try:
                 rec = R.load(nome)
             except (SystemExit, FileNotFoundError):
@@ -148,7 +148,7 @@ class Cadencia(unittest.TestCase):
             self.assertEqual(preflight.broll_cadencia(rec), (15.0, 2.0, 4.0), nome)
 
     def test_receita_simple_plus_declara_a_cadencia(self):
-        rec = R.load("podcasts/simple/plus")
+        rec = R.load("podcasts/cheio/limpa")
         self.assertEqual(preflight.broll_cadencia(rec), (5.0, 2.0, 3.0))
         from factories.edit import broll_slots, validar
         p = broll_slots.params(rec)

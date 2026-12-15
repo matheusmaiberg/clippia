@@ -74,7 +74,11 @@ class TestMinMaxValidation(unittest.TestCase):
         cls.presets_dir = APP / "factories" / "edit" / "presets"
 
     def _recipe_files(self):
-        return sorted(self.recipe_dir.rglob("recipe.json"))
+        return sorted(set(self.recipe_dir.rglob("recipe.yaml")) | set(self.recipe_dir.rglob("recipe.json")))
+
+    def _read_recipe(self, path):
+        from core.yamlstrict import load_file
+        return load_file(path)
 
     def test_effect_json_defaults_e_contagem(self):
         """Todo default numérico de effect.json respeita o min/max do próprio schema; varre > 0 params."""
@@ -109,7 +113,7 @@ class TestMinMaxValidation(unittest.TestCase):
         """Varre `effects[]` de todas as receitas (hoje nenhuma declara) e prova o scanner com params reais fora do range."""
         all_errors, recipes_scanned, effect_refs = [], 0, 0
         for recipe_file in self._recipe_files():
-            data = json.loads(recipe_file.read_text(encoding="utf-8"))
+            data = self._read_recipe(recipe_file)
             recipes_scanned += 1
             for fx in data.get("effects", []) or []:
                 if not isinstance(fx, dict):
@@ -143,12 +147,12 @@ class TestMinMaxValidation(unittest.TestCase):
         self.assertTrue(abaixo, "scanner não detectou gain_db abaixo do minimum")
 
     def test_interludes_da_receita_e_scanner_sintetico(self):
-        """Bloco `interludes` de podcasts/interlude validado contra macro.interlude.ducked@1."""
+        """Bloco `interludes` de podcasts/interludio validado contra macro.interlude.ducked@1."""
         macro = self.registry.get("macro.interlude.ducked@1")
         self.assertIsNotNone(macro, "schema do macro interlude ausente no registry")
-        recipe = self.recipe_dir / "podcasts" / "interlude" / "recipe.json"
-        block = json.loads(recipe.read_text(encoding="utf-8")).get("interludes", {})
-        self.assertTrue(block, "receita podcasts/interlude sem bloco interludes")
+        recipe = self.recipe_dir / "podcasts" / "interludio" / "recipe.yaml"
+        block = self._read_recipe(recipe).get("interludes", {})
+        self.assertTrue(block, "receita podcasts/interludio sem bloco interludes")
         self.assertIn("max_each_s", block)
         self.assertIn("min_gap_s", block)
         errors = _interlude_errors(block, macro.params, recipe.relative_to(APP).as_posix())

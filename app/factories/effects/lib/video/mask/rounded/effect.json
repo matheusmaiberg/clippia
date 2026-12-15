@@ -24,7 +24,8 @@
     "enabled_open": {"type": "bool", "default": false, "description": "Liga a abertura animada"},
     "start_height": {"type": "int", "minimum": 2, "maximum": 1920, "default": 608, "x-fmt": "g", "description": "Altura visível no primeiro quadro (16:9 = 608)"},
     "anim_duration": {"type": "float", "minimum": 0.05, "maximum": 3, "default": 0.5, "x-fmt": ".3f", "description": "Duração da abertura (s)"},
-    "bars_top": {"type": "bool", "default": true, "description": "false: a máscara não desenha as barras de abertura (o host as reaplica por cima da grade/moldura, como camada superior)"}
+    "bars_top": {"type": "bool", "default": true, "description": "false: a máscara não desenha as barras de abertura (o host as reaplica por cima da grade/moldura, como camada superior)"},
+    "offset_y": {"type": "int", "default": 0, "x-fmt": "g", "description": "Deslocamento vertical da janela a partir do centro do canvas (px); 0 = centrada"}
   },
   "cost": {"render": "low", "eval_frame": false, "extra_overlays": 1, "notes": "geq roda em 1 quadro; overlays de barras só nos primeiros 0,5 s (enable)"},
   "compliance": {"screen_text_lang": "en", "brand_check": false, "campaign_scoped": false},

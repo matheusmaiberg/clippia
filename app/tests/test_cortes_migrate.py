@@ -42,7 +42,7 @@ def _synthetic_legacy_clip(clip_folder: Path, number: int) -> dict[str, bytes]:
     meta_dir = clip_folder / metadados
     _write_bytes(meta_dir / "clip.json", json.dumps({
         "schema": "clip/1", "id": f"C{number:02d}", "title": f"Clipe Teste {number}",
-        "recipe": "podcasts/simple/plus", "campaign": "test", "episode": "ep1",
+        "recipe": "podcasts/cheio/limpa", "campaign": "test", "episode": "ep1",
         "source": "bruto/raw.mp4", "offset_s": 0, "segments": [[0, 30]]
     }, ensure_ascii=False).encode())
     _write_bytes(meta_dir / f"clip-{chr(97+number)}.json", b'{"variant": ' + str(number).encode() + b'}')
