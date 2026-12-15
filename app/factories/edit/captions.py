@@ -102,6 +102,10 @@ def build_ass(words: list[dict], tl: Timeline, recipe: dict, hook: list[str], ex
     if extra_styles:                                     # cartões etc.: estilos entram junto dos demais, eventos ANTES da legenda (desenham por baixo)
         lines[lines.index("[Events]") - 1:lines.index("[Events]") - 1] = extra_styles
     if hk["enabled"] and hook:
+        # Ponto único da caixa do hook de tela: `hook.case` da receita — "upper" força
+        # maiúsculas; "asis" (default, inclusive sem a chave) preserva o texto como
+        # autorado no spec (spec já maiúsculo continua maiúsculo; frase normal idem).
+        htxt = [str(h).upper() if hk.get("case") == "upper" else str(h) for h in hook]
         fade = rf"{{\fad({hk['fade_in_ms']},{hk['fade_out_ms']})}}"
         if hk.get("eyebrow"):
             # Manchete elegível em 3 linhas estilosas (eyebrow + L1 bold branco + L2 serifada
@@ -118,17 +122,17 @@ def build_ass(words: list[dict], tl: Timeline, recipe: dict, hook: list[str], ex
             if hk.get("eyebrow_spacing"):                                # N thin spaces (U+2009) entre letras = letterspacing
                 eye = ("\u2009" * int(hk["eyebrow_spacing"])).join(list(eye))
             eye_seg = rf"{{\fs{int(hk.get('eyebrow_size', 28))}\b0\i0}}" + dot + eye_c + eye
-            l1_seg = rf"{{\fn{hk.get('line1_font', hk.get('font', cap['font']))}\fs{int(hk.get('line1_size', hk['size']))}\b1\i0\c&H00FFFFFF&}}{_esc(hook[0])}"
+            l1_seg = rf"{{\fn{hk.get('line1_font', hk.get('font', cap['font']))}\fs{int(hk.get('line1_size', hk['size']))}\b1\i0\c&H00FFFFFF&}}{_esc(htxt[0])}"
             gap = rf"\N{{\fs{int(hk['eyebrow_gap_size'])}}}" if hk.get("eyebrow_gap_size") else ""
             txt = fade + eye_seg + gap + r"\N" + l1_seg
-            if len(hook) > 1:
+            if len(htxt) > 1:
                 ital = r"\i1" if hk.get("line2_italic", True) else r"\i0"
                 l2_c = ass_color(hk["line2_color"]) if hk.get("line2_color") else YEL
-                txt += rf"\N{{\fn{hk.get('line2_font', hk.get('font', cap['font']))}\fs{int(hk.get('line2_size', hk['size']))}\b0{ital}}}" + l2_c + _esc(hook[1])
+                txt += rf"\N{{\fn{hk.get('line2_font', hk.get('font', cap['font']))}\fs{int(hk.get('line2_size', hk['size']))}\b0{ital}}}" + l2_c + _esc(htxt[1])
         else:
             # hook de 1 linha usa a cor de destaque (a 2ª linha, quando existe, é a amarela)
-            first = hook[0] if len(hook) > 1 else YEL + hook[0]
-            txt = fade + first + (r"\N" + YEL + hook[1] if len(hook) > 1 else "")
+            first = htxt[0] if len(htxt) > 1 else YEL + htxt[0]
+            txt = fade + first + (r"\N" + YEL + htxt[1] if len(htxt) > 1 else "")
         # tempos do ASS correm na linha pré-aceleração: o hook dura hook.duration_s no vídeo FINAL
         lines.append(f"Dialogue: 1,{ts(hk['start_s'])},{ts(hk['duration_s'] * tl.speed)},Hook,,0,0,0,,{txt}")
     lines += extra_events or []

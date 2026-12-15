@@ -217,7 +217,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     chg_f, changes = preflight.sentence_changes(words, idx, segs_t)
     fs += chg_f + preflight.structural_findings(script, segs_t, words, tl.final_dur)
     fs += preflight.camera_findings(segs_t, spec.get("cameras", []), cams.exists())
-    fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur)
+    fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur, recipe)
     fs += achados_plano
     if not recipe.get("broll", {}).get("enabled"):
         fs += preflight.broll_findings(spec, recipe, tl.final_dur)         # só `broll_receita_sem_suporte` (B-roll no spec de uma receita sem suporte)

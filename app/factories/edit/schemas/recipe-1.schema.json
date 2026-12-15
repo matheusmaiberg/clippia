@@ -410,6 +410,12 @@
     "fade_out_ms": {
      "type": "number"
     },
+    "case": {
+     "enum": [
+      "upper",
+      "asis"
+     ]
+    },
     "font": {
      "type": "string"
     },

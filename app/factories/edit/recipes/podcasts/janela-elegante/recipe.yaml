@@ -102,6 +102,7 @@ framing:
 hook:
   align: 7
   bottom_y: 340
+  case: asis
   duration_s: 9999
   enabled: true
   eyebrow: • RYAN SERHANT · THE INSIDE DEAL

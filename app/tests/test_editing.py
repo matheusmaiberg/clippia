@@ -53,6 +53,28 @@ class CaptionTests(unittest.TestCase):
         hook = next(l for l in ass.splitlines() if ",Hook,," in l)
         self.assertIn("0:00:00.10,0:00:03.22", hook)           # 2.8 s finais x 1.15 na linha pré-aceleração
 
+    def test_hook_case_default_asis_preserves_authored_text(self):
+        # Sem `hook.case` (default novo) e com "asis": o texto do spec sai como autorado —
+        # frase normal continua normal, texto já maiúsculo (specs legados) continua maiúsculo.
+        ws = words([("hi.", 0, 0.3)])
+        tl = Timeline([(0, 1)], 1.15)
+        for case in (None, "asis"):
+            r = R.load("podcasts/standard")
+            if case:
+                r["hook"]["case"] = case
+            ass = captions.build_ass(ws, tl, r, ["fame doesn't pay", "the bills"])
+            self.assertIn("fame doesn't pay", ass)
+            self.assertNotIn("FAME DOESN'T PAY", ass)
+            ass_up = captions.build_ass(ws, tl, r, ["FAME DOESN'T PAY", "THE BILLS"])
+            self.assertIn("FAME DOESN'T PAY", ass_up)
+
+    def test_hook_case_upper_forces_uppercase(self):
+        r = R.load("podcasts/standard")
+        r["hook"]["case"] = "upper"
+        ass = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], 1.15), r, ["fame doesn't pay", "the bills"])
+        self.assertIn("FAME DOESN'T PAY", ass)
+        self.assertIn("THE BILLS", ass)
+
 
 class ResolveTests(unittest.TestCase):
     def setUp(self):
