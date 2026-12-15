@@ -1412,3 +1412,85 @@ rodado nesta tentativa; nada sobe outro perfil.
   contrato do loader, que só lê `term`).
 - Sem commit (orquestrador commita); sem tick/decide/Edge reais nesta rodada.
   `graphify update .` ao fim.
+
+## 2026-12-15 — Redesign dos cards de campanha (thumb fit + trilho de stats + faixa-resumo)
+
+### Feito (só `desktop/src/App.tsx` + `App.css` + este registro; zero Rust/Python)
+
+- **Capa grande fit:** caixa de **128px** à esquerda ocupando a altura cheia do
+  card (`.capa-box` + `overflow:hidden` no card p/ os cantos internos acompanharem
+  `--r-card`), `object-fit: cover`, sem distorção. Sem capa: placeholder do mesmo
+  tamanho com monograma (1–2 iniciais da agência, senão do título) + nome da
+  agência/título em 2 linhas — nunca o selinho vazio anterior.
+- **Miolo:** título + selos (status, decisão, stale, `grupo` tracejado quando
+  agrupada), linha agência · categoria · idade, e barra de progresso em
+  `.progresso-row` ocupando a largura do miolo (`flex:1`, mín. 80px) com `%` e
+  `restante $…` tabulares legíveis ao lado (substitui o grãozinho de 130px e a
+  linha `.numeros` inline). Ações inalteradas (Approve/Reject modal/Brief/Open
+  folder/Promote 🔒 desabilitado, mesmos handlers/titles).
+- **Trilho de estatísticas** à direita (`.trilho-stats`, 152px, divisória
+  `border-left` sutil, fundo `--well`): **CPM máx em destaque** (22px),
+  Restante e Participantes (ícone+label discretos, números tabulares) — só
+  campos que `ler_estado` já expõe por campanha. **Sem campo de total/gasto no
+  payload** (`CampanhaUi` no Rust não expõe `budget_total*` — conferido no
+  `lib.rs` e no `index.yaml`), então nada de "total" derivado de
+  restante/progresso: **zero mudança no Rust** (a interface TS já espelhava o
+  payload campo a campo). Campanha agrupada mantém o princípio anterior: trilho
+  com `—` (número de grupo nunca apresentado como da campanha) + nota
+  "números do grupo — ver detalhe" no miolo.
+- **Faixa-resumo** (`.faixa-resumo`, discreta, logo acima da lista e abaixo do
+  composer): agregados **no frontend** sobre a lista visível (`visiveis`, já
+  filtrada pela busca local) — visíveis, candidatas (decisão relida do
+  `decisao.yaml` pelo Rust), CPM médio (média aritmética dos `cpm_max_cents`
+  não-nulos, divisor = só não-nulos, formatado `¢` como nos cards), restante
+  total (soma dos não-nulos, `dinheiro()`) e participantes (soma) — estes três
+  excluindo agrupadas (mesmo princípio do trilho); stale = contagem dos selos.
+  Lista vazia → faixa oculta (empty state intacto). Sem invoke/backend novo.
+- **Responsivo:** `@media (max-width: 820px)` o trilho quebra p/ baixo do miolo
+  (`flex:1 1 100%`, borda superior, stats em linha com wrap) em vez de espremer;
+  ≤560px a capa vai a 104px. Tokens/temas claro-escuro preservados (só tokens
+  existentes); skeleton acompanhou a capa maior (128×104).
+
+### Campos usados por estatística (origem: payload atual de `ler_estado`)
+
+| Estatística | Campo (`CampanhaUi`) |
+|---|---|
+| CPM máx (trilho) / CPM médio (faixa) | `cpm_max_cents` |
+| Restante (miolo+trilho) / restante total (faixa) | `budget_remaining_cents` |
+| Participantes (trilho/faixa) | `participants` |
+| Barra + % (miolo) | `budget_progress_bps` |
+| Stale (selo/faixa) | `stale` (+ `last_ok_at` p/ idade) |
+| Agrupada (selo/nota/trilho `—`) | `grouped` |
+| Candidatas (faixa) | `decision` |
+| Capa/monograma | `cover_data_uri` (fallback: `agency`/`title`) |
+
+### Validação
+
+- `npm run build` → **OK** (tsc + vite; js 178,37 kB gzip 55,81 kB).
+  `cargo test` **não rodado** — zero Rust tocado nesta rodada (32 passed da
+  rodada Settings segue a contagem vigente, inalterada).
+- `clippia-studio.exe` em execução foi **fechado antes do link**; release
+  SOMENTE via `npx tauri build --no-bundle` (4m32s):
+  `desktop/src-tauri/target/release/clippia-studio.exe` — **9.398.784 B,
+  mtime 2026-12-15 15:18:09**. App fechado limpo ao fim.
+- **Screenshot** `Temp\opencode\clippia-studio-cards.png` (258.878 B,
+  PrintWindow 1116×789, lida de volta): capa grande com fit nos primeiros cards
+  (Carvana/Gurudev, altura cheia, cantos do card), trilho de stats à direita
+  (CPM máx 200¢/125¢ em destaque, restante, participantes), miolo com barra
+  larga + % + restante, faixa-resumo legível e **nenhum layout estourado**
+  (ações quebram em 2 linhas com wrap, como antes).
+- **Conferência manual da faixa** (lista visível = busca padrão `podcast`,
+  21 cards): CPM médio da faixa **160¢** = soma manual do `index.yaml`
+  filtrado (3355¢ ÷ 21 = 159,76¢ → 160¢ ✓); restante total **$52,150** =
+  5.215.010¢ ✓; participantes **1,063** = soma manual ✓; stale **21** ✓.
+  (Candidatas 20 de 21 visíveis: 1 decisão relida do `decisao.yaml` diverge do
+  `decision` do índice — sidebar mostra 30/31 pelo mesmo motivo.)
+
+### Débitos
+
+- Tema claro não capturado nesta rodada (tokens preservados, prova visual só
+  no dark); janela estreita (wrap do trilho ≤820px) conferida por CSS, sem
+  screenshot redimensionado.
+- Sem commit (orquestrador commita); sem tick/decide/Edge reais;
+  `settings/scraper.yaml` real e `data/campaigns/` só lidos pela tela.
+  `graphify update .` ao fim.

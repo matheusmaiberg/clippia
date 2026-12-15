@@ -143,6 +143,14 @@ function dinheiro(centavos: number | null): string {
   return `$${(centavos / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
+/** Monograma do placeholder de capa (agência, senão título): 1–2 iniciais. */
+function monogramaDe(c: CampanhaUi): string {
+  const fonte = (c.agency || c.title || c.external_id || "?").trim();
+  const partes = fonte.split(/\s+/).filter(Boolean);
+  if (partes.length >= 2) return `${partes[0][0]}${partes[1][0]}`.toUpperCase();
+  return (partes[0]?.[0] ?? "?").toUpperCase();
+}
+
 function idadeDe(iso: string | null): string {
   if (!iso) return "sem coleta OK conhecida";
   const t = Date.parse(iso);
@@ -721,6 +729,28 @@ export default function App() {
     );
   }, [estado, termo]);
 
+  // Faixa-resumo: só da lista JÁ carregada/filtrada (`visiveis`), sem invoke novo.
+  // Números de campanha agrupada não entram nas médias/somas (o card agrupado
+  // não os apresenta como da campanha — mesmo princípio do selo "grupo");
+  // nulos ficam fora e o divisor do CPM médio é só o nº de CPMs não-nulos.
+  const resumoLista = useMemo(() => {
+    const validas = visiveis.filter((c) => !c.grouped);
+    const cpms = validas
+      .map((c) => c.cpm_max_cents)
+      .filter((v): v is number => v !== null);
+    const restantes = validas
+      .map((c) => c.budget_remaining_cents)
+      .filter((v): v is number => v !== null);
+    return {
+      total: visiveis.length,
+      candidatas: visiveis.filter((c) => c.decision === "candidata").length,
+      cpmMedioCents: cpms.length ? Math.round(cpms.reduce((s, v) => s + v, 0) / cpms.length) : null,
+      restanteTotalCents: restantes.length ? restantes.reduce((s, v) => s + v, 0) : null,
+      participantes: validas.reduce((s, c) => s + c.participants, 0),
+      stale: visiveis.filter((c) => c.stale).length,
+    };
+  }, [visiveis]);
+
   const cfg = estado?.config;
   const ultimoRun = estado?.runs[0] ?? null;
   const resumoModal = fase.tipo === "confirmando" ? resumoDoTick(fase.resumo) : null;
@@ -964,14 +994,33 @@ export default function App() {
           <p className="dim-texto">Nenhuma campanha para “{termo}” nesta prateleira. Limpe o termo para ver todas.</p>
         )}
 
+        {resumoLista.total > 0 && (
+          <section className="faixa-resumo" aria-label="Resumo da lista visível">
+            <span>
+              <b>{resumoLista.total}</b> visíveis · <b>{resumoLista.candidatas}</b> candidatas
+            </span>
+            <span>CPM médio <b>{resumoLista.cpmMedioCents === null ? "—" : `${resumoLista.cpmMedioCents}¢`}</b></span>
+            <span>Restante total <b>{dinheiro(resumoLista.restanteTotalCents)}</b></span>
+            <span>Participantes <b>{resumoLista.participantes.toLocaleString("en-US")}</b></span>
+            <span className={resumoLista.stale > 0 ? "faixa-stale" : undefined}>
+              <b>{resumoLista.stale}</b> stale
+            </span>
+          </section>
+        )}
+
         <div className="lista" aria-label="Campanhas na prateleira">
           {visiveis.map((c) => (
             <article className="linha" key={c.external_id}>
-              {c.cover_data_uri ? (
-                <img className="capa" src={c.cover_data_uri} alt="" />
-              ) : (
-                <span className="capa capa-vazia" aria-hidden>{(c.title || "?").slice(0, 1).toUpperCase()}</span>
-              )}
+              <div className="capa-box">
+                {c.cover_data_uri ? (
+                  <img className="capa" src={c.cover_data_uri} alt="" />
+                ) : (
+                  <span className="capa-vazia" aria-hidden>
+                    <span className="capa-monograma">{monogramaDe(c)}</span>
+                    <span className="capa-nome">{c.agency || c.title || c.external_id}</span>
+                  </span>
+                )}
+              </div>
               <div className="linha-meio">
                 <div className="linha-titulo">
                   <strong>{c.title || c.external_id}</strong>
@@ -982,6 +1031,9 @@ export default function App() {
                       ⚠ stale · {idadeDe(c.last_ok_at)}
                     </span>
                   )}
+                  {c.grouped && (
+                    <span className="selo selo-grupo" title="números do grupo — ver detalhe">grupo</span>
+                  )}
                 </div>
                 <div className="meta dim-texto">
                   {[c.agency, c.category].filter(Boolean).join(" · ") || "—"}
@@ -990,14 +1042,16 @@ export default function App() {
                 {c.grouped ? (
                   <p className="grupo">números do grupo — ver detalhe</p>
                 ) : (
-                  <div className="numeros">
-                    <span>CPM máx <b>{c.cpm_max_cents === null ? "—" : `${c.cpm_max_cents}¢`}</b></span>
-                    <span>restante <b>{dinheiro(c.budget_remaining_cents)}</b></span>
+                  <div className="progresso-row">
                     <span className="barra" role="img" aria-label={`progresso ${c.budget_progress_bps === null ? "desconhecido" : `${(c.budget_progress_bps / 100).toFixed(1)}%`}`}>
                       <i style={{ width: `${Math.min(100, Math.max(0, (c.budget_progress_bps ?? 0) / 100))}%` }} />
                     </span>
-                    <span>{c.budget_progress_bps === null ? "—" : `${(c.budget_progress_bps / 100).toLocaleString("pt-BR")}%`}</span>
-                    <span className="participantes"><Ico d={ICO.pessoas} size={14} /> {c.participants}</span>
+                    <span className="progresso-pct">
+                      {c.budget_progress_bps === null ? "—" : `${(c.budget_progress_bps / 100).toLocaleString("pt-BR")}%`}
+                    </span>
+                    <span className="progresso-restante">
+                      restante <b>{dinheiro(c.budget_remaining_cents)}</b>
+                    </span>
                   </div>
                 )}
                 <div className="acoes">
@@ -1022,6 +1076,24 @@ export default function App() {
                   <button className="acao" disabled title="F11 pendente">Promote 🔒</button>
                 </div>
               </div>
+              <aside className="trilho-stats" aria-label="Estatísticas da campanha">
+                <div className="stat">
+                  <span className="stat-label">CPM máx</span>
+                  <strong className="stat-valor">
+                    {c.grouped || c.cpm_max_cents === null ? "—" : `${c.cpm_max_cents}¢`}
+                  </strong>
+                </div>
+                <div className="stat">
+                  <span className="stat-label">Restante</span>
+                  <b>{c.grouped ? "—" : dinheiro(c.budget_remaining_cents)}</b>
+                </div>
+                <div className="stat">
+                  <span className="stat-label">
+                    <Ico d={ICO.pessoas} size={13} /> Participantes
+                  </span>
+                  <b>{c.grouped ? "—" : c.participants.toLocaleString("en-US")}</b>
+                </div>
+              </aside>
             </article>
           ))}
         </div>
