@@ -41,7 +41,7 @@ Fonte de verdade: `../arquitetura/02-ia-provedor-e-cliente.md` (seção "IA - pa
 ## Outputs
 - `<campanha>/documentos/moments.md` — lista única, todos os momentos, nota desc (arquivo gerado pelo swarm).
 - `cortes/<NNN Título>/_fontes/<v>/clip.json` + `broll.md` + `preflight.md` — clipe `simple-plus` e plano de B-roll por versão.
-- `cortes/<NNN Título>/post.md` e `<clip>.post.json` — pacote de postagem (`swarm post`).
+- `cortes/<NNN Título>/_fontes/post.yaml` (fonte única, contrato `post/1`) + `post.md` derivado na raiz — pacote de postagem (`swarm post` origem `ia`; `post-build`/`post-check` no edit).
 - `cortes/<NNN Título>/<receita>.mp4` — só depois do OK do usuário.
 
 ## Check

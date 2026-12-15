@@ -24,7 +24,7 @@
 
 ## Outputs
 - `cortes/C##/<receita>.mp4` — clipe final recodificado
-- `cortes/C##/<receita>.md` — metadados do clipe
+- `cortes/C##/post.md` — texto de postagem, derivado de `_fontes/post.yaml` (fonte única; ver `arquitetura/21-seo-postagem.md`)
 - `cortes/C##/_fontes/` — specs, pivô JSON, preflight.md, clip-audit, clip-score
 - `transcricao/*.json` — transcrição completa com palavras (fonte da verdade)
 - `documentos/guia-de-estilo.md` — shelf consumido por `reference.py`

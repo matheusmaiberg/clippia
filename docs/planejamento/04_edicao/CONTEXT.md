@@ -24,7 +24,7 @@
 
 ## Outputs
 - `cortes/C##/<receita>.mp4` — clipe final recodificado (corte exato, não keyframe)
-- `cortes/C##/<receita>.md` — metadados (receita, versão, params, clip-score, preflight hash)
+- `cortes/C##/post.md` — texto de postagem derivado de `_fontes/post.yaml` (metadados da versão ficam em `_fontes/<v>/`: spec, `saida.json`, preflight, score)
 - `cortes/C##/_fontes/preflight.md` — storyboard validado (7 perguntas espectador frio)
 - `cortes/C##/_fontes/clip-audit.md` — auditoria pós-render (ERRO/AVISO)
 - `cortes/C##/_fontes/clip-score.json` — métricas (lufs, wpm, dur_s, hook, compliance)
