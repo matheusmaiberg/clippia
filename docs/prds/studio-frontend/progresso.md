@@ -1318,3 +1318,97 @@ rodado nesta tentativa; nada sobe outro perfil.
   (promote é fase própria) e sem capa (falha nomeada pré-existente do fetcher
   de capa). Suíte scraper 373 OK. Sem commit.
 - **G1.2 rendimento atualizado (2026-12-15 ~02:00):** guarda do detalhe apertada + `HttpFetcher` via `opener.open` corrigidos (suíte scraper 379 OK); dry-run live com hash idêntico (74 arquivos) → tick real 1× (10 criadas + 11 atualizadas, falhas=0): **21 pastas candidatas, 21/21 com `capa.*`, 11/21 com `brief.txt`, CPM preenchido nas 21, 0 `capa_fetch_falhou`** (resta 1 `brief_fetch_failed:docs.google.com`) — detalhe em `scraper-campanhas/progresso.md` §“Rodada dupla final”.
+
+## 2026-12-15 — Settings: tela de config do scraper + remoção dos avisos ⚠ dos cards
+
+### Feito (só `desktop/` + este registro; zero Python tocado nesta rodada)
+
+- **Item Settings ligado:** a sidebar deixou de ter o item inerte — clicar abre
+  a tela de Settings (grupo WORKSPACE, visual do redesign mantido; item ganha
+  estado ativo/aria-current). A tela de Campaigns fica **montada e oculta**
+  (`.oculta`) — voltar preserva estado, e a listagem relê via `ler_estado`
+  (chips RF20/pill do YAML vigente). A engrenagem dos chips também abre a tela.
+- **Tela de Settings** (quatro cards: Descoberta, Filtros RF20, Tick, Browser):
+  listas editáveis de termos de busca e de `status_in` (adicionar/remover por
+  linha), numéricos como texto com dica de faixa, caminhos de texto e
+  `browser.launch` como checkbox. Botões "Recarregar do arquivo" e "Salvar
+  configurações"; sucesso nomeado ("settings/scraper.yaml salvo — chips e pill
+  já refletem o arquivo novo") + `ler_estado` de volta; erro volta como texto
+  de ação nomeado (`config_valor_invalido:<campo>`, `config_tipo_invalido:…`,
+  `config_escrita_invalida`) via `acaoPorErro`, sem traceback/stack.
+- **Campos expostos (14)** — espelham tipos/faixas/defaults de
+  `app/scraper/config.py`: `discover.searches[].term`;
+  `discover.max_new_folders_per_run`, `discover.max_detail_fetches_per_run`,
+  `discover.max_refresh_fetches_per_run` (nomes reais do YAML/loader, ≥0);
+  `filters.cpm_max_min_cents` (≥0), `filters.budget_remaining_min_cents` (≥0),
+  `filters.budget_progress_max_bps` (0–10000), `filters.status_in` (lista não
+  vazia); `tick.stale_after_hours` (>0); `browser.port` (1–65535),
+  `browser.user_data_dir`, `browser.edge_exe` (texto, vazio ok),
+  `browser.launch` (bool), `browser.startup_timeout_ms` (1–120000).
+- **Não expostos** (sem campo; preservados intactos pela edição textual e
+  listados na própria tela): `schema`, `filters.budget_total_min_cents`,
+  `filters.budget_total_max_cents`, `tick.lock_max_age_hours`,
+  `browser.profile_dir`, `browser.channel`, `browser.headless` — e qualquer
+  chave desconhecida presente/futura.
+- **Comandos Rust novos (allowlist):** `ler_config_scraper` (parse estrito dos
+  expostos; ausente = defaults do loader; tipo/faixa errado = erro nomeado) e
+  `salvar_config_scraper` (recebe só a estrutura tipada `ConfigScraperEdit`;
+  valida TODOS os campos contra o loader antes de tocar o arquivo — inválido =
+  `config_valor_invalido:<campo>` e arquivo byte-idêntico). **Estratégia de
+  escrita:** edição textual dirigida por chave (não re-serializa o YAML) —
+  preserva comentários inline, ordem e chaves não expostas/desconhecidas;
+  `searches` com mesma contagem troca só o `term` de cada item (chaves extras
+  do item sobrevivem), com contagem diferente reconstrói só o bloco
+  `searches:`; `status_in` aceita fluxo `[active]` e bloco `- item`, grava em
+  fluxo; chave/seção ausente é inserida. Pós-edição, o resultado é relido pelo
+  parse estrito e comparado ao pedido antes de gravar; escrita atômica (tmp no
+  mesmo dir + rename, fallback remove-destino no Windows), EOL do arquivo
+  original preservado.
+- **Avisos ⚠ removidos dos cards (item 2):** o frontend não renderiza mais a
+  lista `warnings[]` da campanha nos cards (sem linhas `⚠ locale_ptbr`,
+  `category_missing`, `hashtags_missing`, `episodes_missing` etc. e sem
+  title/tooltip residual). O backend segue gerando/registrando warnings
+  normalmente (tick/promote intocados — zero Python nesta rodada); o selo
+  "números do grupo — ver detalhe" (`group_match_divergente`, campo separado)
+  permanece, assim como o selo `stale` e os warnings de RUN na TICK HISTORY.
+  Diagnóstico dos códigos segue em `scraper-campanhas/progresso.md`
+  ("Diagnóstico warnings missing", 2026-12-15).
+
+### Testes (execution real; fixtures só em tmp — `settings/scraper.yaml` real só foi lido)
+
+- `cargo test` completo → **32 passed** (28 anteriores + 4 novos:
+  `settings_salvar_preserva_comentario_e_chaves_desconhecidas` — comentário do
+  topo/linhas editadas + chave desconhecida da raiz e de `filters:` + não
+  expostos sobrevivem e os expostos mudam; nenhum tmp residual;
+  `settings_valores_invalidos_erro_nomeado_arquivo_intocado` — porta 0/70000,
+  bps 10001, cents −1, termo vazio/lista vazia, `status_in` vazia, stale 0,
+  startup 120001, teto −5: erro nomeado por campo e bytes idênticos;
+  `settings_lista_termos_e_status_substituida_nos_dois_estilos` — bloco↔fluxo e
+  contagens de termos; `settings_ler_defaults_e_tipo_errado_nomeado` — ausente
+  = defaults, tipo errado = erro nomeado).
+- `npm run build` → **OK** (tsc + vite; js 176,22 kB gzip 55,33 kB).
+- Suíte Python **não rerodada** (zero Python tocado por esta rodada; o diff de
+  `app/` no working tree é pré-existente de outras sessões, incl.
+  `app/core/settings.py` e `app/factories/campaign/*` — intocados).
+  `settings/scraper.yaml` real não foi escrito nem stageado por esta rodada
+  (testes só em tmp via `salvar_config_em`).
+- Release SOMENTE via `npx tauri build --no-bundle` (exe rodando foi fechado
+  antes do link): `desktop/src-tauri/target/release/clippia-studio.exe` —
+  **9.398.272 B, mtime 2026-12-15 14:58:06**.
+- Screenshot do release `Temp\opencode\clippia-studio-config.png` (169.916 B,
+  PrintWindow, lida de volta): tela principal com **30 candidatas** na
+  prateleira real, cards **sem** a lista de warnings ⚠ (só o selo separado
+  `⚠ stale · há 11h` permanece), sidebar com Settings clicável, pill/chips do
+  YAML atual. **A tela Settings em si não foi capturada** (sem automação de
+  clique — conferência ao clicar fica p/ o usuário).
+
+### Débitos
+
+- Cobertos depois, se o usuário pedir: expor `budget_total_*`/`lock_max_age_hours`/
+  `browser.profile_dir/channel/headless` (hoje só preservados); exemplo de
+  clique real na tela Settings (salvar um campo e ver o chip mudar) fica p/ a
+  conferência manual do usuário; `searches` com contagem diferente reconstrói
+  o bloco e perde chaves extras por item (documentado no código — mesmo
+  contrato do loader, que só lê `term`).
+- Sem commit (orquestrador commita); sem tick/decide/Edge reais nesta rodada.
+  `graphify update .` ao fim.
