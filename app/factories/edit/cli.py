@@ -234,7 +234,7 @@ def cmd_post_seo(a) -> None:
     """Gera/valida `cortes/C##/seo.md` (título, descrição, tags, miniatura, comentário fixado) a partir do clip.json."""
     from core.policy import FilePolicy
     from . import seo as SEO, resolve as RS
-    from core.cliplayout import promoted_clip, scan_clips, spec_path as _sp_seo, read_spec as _rs_seo, has_spec as _has_spec_seo
+    from core.cliplayout import promoted_clip, scan_clips, spec_path as _sp_seo, read_spec as _rs_seo, has_spec as _has_spec_seo, version_dirs
 
     c = Campaign.find(a.campaign)
     policy = FilePolicy().load(c)
@@ -255,11 +255,7 @@ def cmd_post_seo(a) -> None:
                 spec_path = promoted[0]
             else:
                 # Fallback legado sem saida.json: mantém a versão alfabética mais recente.
-                fontes_dir = d / metadados
-                versoes = sorted(
-                    (p for p in fontes_dir.iterdir() if p.is_dir() and _has_spec_seo(p)),
-                    key=lambda p: p.name,
-                ) if fontes_dir.is_dir() else []
+                versoes = [p for p in version_dirs(d) if p.name != metadados and _has_spec_seo(p)]
                 if versoes:
                     spec_path = _sp_seo(versoes[-1])
         if spec_path.exists():
