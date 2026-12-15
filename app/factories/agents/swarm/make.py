@@ -619,8 +619,8 @@ def next_letter(c: Campaign, cid: str, rn: str) -> str:
 
 
 def contact_sheet(mp4: Path, out: Path) -> bool:
-    pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(mp4)], capture_output=True, text=True)
-    dur = float(json.loads(pr.stdout)["format"]["duration"])
+    from core.media_probe import probe_duration
+    dur = probe_duration(mp4)
     out.parent.mkdir(parents=True, exist_ok=True)
     p = subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(mp4), "-vf", f"fps=10/{dur:.3f},scale=270:-2,tile=5x2", "-frames:v", "1", "-q:v", "3", str(out)], capture_output=True, text=True)
     return p.returncode == 0 and out.exists()

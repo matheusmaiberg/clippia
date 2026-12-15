@@ -60,10 +60,9 @@ def add(url: str, slug: str) -> Path:
 
 
 def probe(video: Path) -> dict:
-    r = _run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate:format=duration", "-of", "json", str(video)])
-    d = json.loads(r.stdout)
-    num, den = d["streams"][0]["r_frame_rate"].split("/")
-    return {"w": int(d["streams"][0]["width"]), "h": int(d["streams"][0]["height"]), "fps": round(int(num) / int(den), 2), "dur": round(float(d["format"]["duration"]), 2)}
+    from core.media_probe import probe_video
+    d = probe_video(video, with_fps=True)
+    return {"w": d["w"], "h": d["h"], "fps": round(d["fps"], 2), "dur": round(d["dur"], 2)}
 
 
 def scene_cuts(video: Path, thr: float = SCENE_THR) -> list[float]:
@@ -72,9 +71,13 @@ def scene_cuts(video: Path, thr: float = SCENE_THR) -> list[float]:
 
 
 def loudness(video: Path) -> float | None:
-    r = _run(["ffmpeg", "-hide_banner", "-i", str(video), "-af", "ebur128", "-f", "null", "-"])
-    m = re.findall(r"I:\s+(-?[\d.]+) LUFS", r.stderr)
-    return float(m[-1]) if m else None
+    """LUFS integrado (Summary do ebur128) — core.media_probe.
+
+    CORRECÇÃO nomeada: antes pegava o último `I:` qualquer do stderr
+    (podia ser momentâneo); agora lê só o integrado do Summary.
+    """
+    from core.media_probe import measure_ebur128
+    return measure_ebur128(video, timeout=None)["lufs_i"]
 
 
 def transcribe(wav: Path, model: str = "small") -> dict:
