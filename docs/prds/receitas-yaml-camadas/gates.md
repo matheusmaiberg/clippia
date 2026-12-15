@@ -38,4 +38,4 @@ Critérios de aceite por fase (PRD §10). Um gate só fecha com evidência no re
 ## Transversais
 - [x] Nenhum commit inclui arquivo das áreas sujas não-relacionadas (scraper, settings, desktop/, profiles/, PRDs studio/workflow). — commits deste fechamento só em `docs/prds/receitas-yaml-camadas/`, doc canônica, plano e `graphify-out/` (branch `docs/fechar-receitas-yaml-gates`)
 - [x] Hunks pré-existentes embutidos em arquivos sobrepostos estão listados no report. — plano, seção "Commits graduais" + "Divergências e exceções aceitas (fix round 1)"
-- [ ] `graphify update .` executado ao final (CLAUDE.md), com o destino do `graphify-out/` registrado no report. — executado no fechamento (2026-12-15); este item é marcado no mesmo commit do grafo regenerado
+- [x] `graphify update .` executado ao final (CLAUDE.md), com o destino do `graphify-out/` registrado no report. — executado em 2026-12-15 no checkout limpo (15478 nodes); `graphify-out/` é gitignored (`.gitignore:28`), exceto o snapshot datado `2026-11-30/` já rastreado — grafo regenerado localmente, sem commit
