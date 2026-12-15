@@ -42,10 +42,10 @@ def _subjects(cfg: dict[str, Any], policy) -> list[str]:
 
 def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint: Path | None = None) -> tuple[Path, Path, Path, Path, str]:
     """(spec, receita, preflight, score, rn) a partir dos artefatos já gravados pelo clip/render."""
-    spec_path = _input(c, a.spec, "--spec")
+    spec_escolhido = _input(c, a.spec, "--spec")
     recipe_path, rn = None, ""
     recipe_dirs = [spec_hint.parent] if spec_hint and spec_hint.parent != fonts else []
-    if spec_path is None:
+    if spec_escolhido is None:
         cand = []
         for base in recipe_dirs + [fonts]:
             for rp in sorted(base.glob("*.recipe.json")):
@@ -63,8 +63,8 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint
         if a.recipe:
             cand = [x for x in cand if canonical(read_spec(x[1]).get("name", "")) == canonical(a.recipe)] or cand
         use = next((x for x in cand if canonical(read_spec(x[0]).get("recipe", "")) == canonical(spec.get("recipe", ""))), None)
-        spec_path, recipe_path, rn = use or (cand[0] if cand else (None, None, ""))
-        if spec_path is None:
+        spec_escolhido, recipe_path, rn = use or (cand[0] if cand else (None, None, ""))
+        if spec_escolhido is None:
             from core.cliplayout import clip_dir, parse_clip_ref
             try:
                 cr = parse_clip_ref(c.root, a.clip)
@@ -72,13 +72,13 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint
                 pass
             else:
                 clip_folder = clip_dir(c, cr.folder.name)
-                spec_path = clip_folder / "clip.json"
+                spec_escolhido = clip_folder / "clip.json"
             _sp_fonts = spec_path(fonts)
-            spec_path = _sp_fonts if _sp_fonts.exists() else spec_path
+            spec_escolhido = _sp_fonts if _sp_fonts.exists() else spec_escolhido
             recipe_path, rn = None, ""
-    if not spec_path or not Path(spec_path).exists():
+    if not spec_escolhido or not Path(spec_escolhido).exists():
         raise SystemExit(f"spec não encontrado para {a.clip}: use --spec <clip.yaml|clip.json>")
-    spec_path = Path(spec_path)
+    spec_escolhido = Path(spec_escolhido)
     if recipe_path is None or not Path(recipe_path).exists():
         try:
             recipe_path = R.recipe_file(str(spec.get("recipe", "")))
@@ -99,7 +99,7 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint
         pass
     scores = sorted({s for base in _score_bases for s in base.glob("*.score.json")})
     score_path = _input(c, a.score, "--score") or next((s for s in scores if rn and s.name.startswith(rn)), None)
-    return spec_path, Path(recipe_path), preflight_path, score_path if score_path else "", rn
+    return spec_escolhido, Path(recipe_path), preflight_path, score_path if score_path else "", rn
 
 
 def _refresh_preflight(c: Campaign, spec: dict[str, Any], recipe: dict[str, Any], clip_dir: Path, policy, spec_dir: Path | None = None) -> None:
