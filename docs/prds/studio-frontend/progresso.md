@@ -1494,3 +1494,102 @@ rodado nesta tentativa; nada sobe outro perfil.
 - Sem commit (orquestrador commita); sem tick/decide/Edge reais;
   `settings/scraper.yaml` real e `data/campaigns/` só lidos pela tela.
   `graphify update .` ao fim.
+
+---
+
+## Biblioteca — tela de detalhe da campanha aprovada (2026-12-15)
+
+### Feito (`desktop/src-tauri/src/lib.rs` + `desktop/src/App.tsx` + `App.css`; zero `app/`/Python)
+
+- **Comandos Rust novos (allowlistados, validação antes do disco):**
+  `ler_biblioteca`, `ler_detalhe_campanha(rel)`, `abrir_item_campanha(rel, alvo, subRelativo?)`.
+  Varredura ÚNICA `varredura_promovidas` (marcador `documentos/campanha.yaml`,
+  profundidade tipo/influenciador/campanha, teto 50) alimenta `promovidas`
+  (nomes de `ler_estado`, inalterado) e `biblioteca_de` (itens ricos:
+  `rel`, tipo, influenciador, campanha, `nome_exibicao` do `title` do
+  `campanha.yaml` senão a pasta, `num_clipes` fora de `_fontes/`, capa
+  data-URI de `folder.ico`/`capa.*` — ico com sniff próprio `image/x-icon`,
+  mesmo teto de 2 MB).
+- **`rel` validado no Rust** (1–3 segmentos, sem `..`/absoluto/drive) e
+  resolvido sob a raiz canônica `roots.saida` via `caminho_sob_a_raiz` —
+  traversal/symlink p/ fora = `caminho_fora_da_prateleira`; pasta sumida =
+  `pasta_inexistente`, zero spawn (padrão F4). (rodada corretiva
+  pós-revisão): a mesma disciplina vale p/ enumeração — pasta da campanha
+  canonicalizada sob a raiz (juncionada p/ fora = pulada de
+  `ler_biblioteca`/`promovidas` e recusada no detalhe) e sub-raízes
+  `cortes`/`documentos`/`transcricao` + capa/YAMLs só lidos se o canônico
+  ficar sob a pasta canônica da campanha (sub-raiz fora = vazia +
+  `<sub>_fora_da_campanha`; capa symlink fora = sem capa). Junction legítima
+  na própria raiz não quebra (checagem contra a raiz canonicalizada).
+- **Detalhe devolvido:** identidade do `campanha.yaml` real (`title`,
+  `agency.name` ou string, `category`, `status_text`/`status`, `external_id`
+  — ausente/ilegível vira warning `campanha_yaml_ausente|ilegivel`, nunca
+  derruba); origem de `.clippia/campanha.json` (`external_id`, `status`,
+  `source`, `nome`, `episodio_url` — arquivo ausente = `origem_presente=false`,
+  ilegível = warning `origem_ilegivel`); fontes de `documentos/fontes.yaml`
+  (`{id,tipo,arquivo,url,offset}` de `url|link|youtube_id|video_id`, `offset_s`) nos estados
+  `ok|fontes_ausentes|fontes_ilegivel` (schema ≠ `clippia/fontes/1` = ilegível);
+  clipes `.mp4` recursivos sob `cortes/` excluindo qualquer `_fontes`
+  (`{relativo,nome,tamanho_bytes,modificado}` epoch s, teto 500 com
+  `clipes_truncado`+`clipes_total`); documentos do topo de `documentos/`
+  (teto 100, com tamanho); transcrição (nomes do topo de `transcricao/`,
+  teto 100 + `transcricao_total`).
+- **`abrir_item_campanha`**: alvo enum interno no Rust
+  (`pasta_campanha|pasta_documentos|pasta_transcricao|pasta_clipe` com
+  sub-relativo validado, `.mp4`); pasta → `explorer.exe <pasta>`; clipe →
+  `explorer.exe /select,<arquivo>` (play fica no app padrão do usuário).
+  Inexistente = `pasta_inexistente` nomeado, zero spawn.
+- **Frontend:** sidebar CAMPAIGNS consome `ler_biblioteca` — itens são
+  botões (hover/foco, `aria-current` no aberto) com nome de exibição +
+  badge discreto de `num_clipes` quando > 0; "Open shelf folder" intacto.
+  Clique abre a tela de detalhe (substitui o main de Campaigns, botão
+  Voltar, skeleton de loading): capa/`folder.ico` (placeholder ao erro de
+  `<img>`), chips tipo·influenciador·status/categoria/agência, origem
+  "prateleira `<external_id>`", seções Fontes (url truncada com title
+  completo), Clipes (relativo incl. pasta `C##`, tamanho MB, data, botão
+  Abrir; vazio = "Nenhum clipe ainda"), Documentos (nomes + botão pasta),
+  Transcrição (contagem + nomes). Erro de leitura = banner nomeado com
+  Voltar, nunca tela branca. Campaigns/Settings comportamentalmente
+  intocados; Esc também volta do detalhe.
+
+### Estrutura real lida (Cortes, só leitura)
+
+`podcast\inside-deal\ryan-serhant`: `fontes.yaml` schema `clippia/fontes/1`
+com `ep1 {arquivo: raw.mp4, offset_s: 0, tipo: download}` (sem url — a
+url do episódio está comentada no arquivo; parser Python em
+`app/core/sources.py` lê `arquivo/offset_s/tipo`, `writers/fontes.py`
+grava `video_id` p/ dedup); `campanha.yaml` com `title`, `agency{name}`,
+`status_text`, `external_id`, `category`; `.clippia/campanha.json` SEM
+`external_id` (tem `nome`, `episodio_url`, `perfil` — a origem mostrada
+cai p/ o `external_id` do `campanha.yaml`); `cortes/<NNN título>/*.mp4`
+com `_fontes/` por clipe; `documentos/` 5 arquivos; `transcricao/` topo
+com `ep1.{json,srt,txt}` + subpasta `audio/` (fora do topo, como pedido).
+
+### Validação
+
+- `cargo test` completo: **38 passed** (32 anteriores + 6 novos:
+  lista+detalhe completos com `_fontes` ignorado, sem marcador não lista,
+  traversal recusado, fontes ausente/ilegível/schema-outro nomeados, teto
+  de clipes com contagem, resolver do `abrir_item` sem spawn).
+- `npm run build` OK (tsc + vite; js 187,41 kB gzip 57,69 kB).
+- Nenhum `clippia-studio.exe` rodando antes do link; release SOMENTE via
+  `npx tauri build --no-bundle`: `target/release/clippia-studio.exe`
+  9.525.248 B, mtime 2026-12-15 15:46.
+- **Screenshot** `Temp\opencode\clippia-studio-biblioteca.png` (261.777 B,
+  PrintWindow 1116×789, lida de volta): tela principal com a sidebar
+  CAMPAIGNS listando as 3 promovidas reais com nome de exibição + badge de
+  clipes (`$5,000 Double Coverag…` 10, `Dr. Guillaume Dulude` 1,
+  `Theinsidedeal X Ryan S…` 11) — prova de que `ler_biblioteca` lê a
+  `roots.saida` real. O clique no item (mouse_event + UIA) não teleguiou
+  nesta sessão: **screenshot do detalhe pendente do clique do usuário**.
+  App fechado limpo ao fim.
+
+### Débitos
+
+- Play embutido de vídeo na tela de detalhe: fora (clipe abre selecionado
+  no Explorer/`/select,`); thumbnails de clipes: fora (só a capa
+  `folder.ico`/`capa.*` da campanha); ícones `.ico` podem não renderizar
+  em `<img>` em alguns engines — a UI cai p/ placeholder sem erro.
+- Sem commit (orquestrador empacota); zero escrita/apagamento/renomeação
+  em pasta de campanha (só leitura + Explorer); sem tick/decide/Edge;
+  `settings/scraper.yaml` real intocado. `graphify update .` ao fim.
