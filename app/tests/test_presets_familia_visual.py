@@ -40,6 +40,7 @@ class PresetsRenomeados(unittest.TestCase):
     def test_nomes_antigos_resolvem_com_aviso(self):
         for antigo, novo in MAPA.items():
             with self.subTest(antigo=antigo):
+                naming._avisados.discard(antigo)  # aviso é 1x/processo: outro teste pode ter consumido
                 with warnings.catch_warnings(record=True) as w:
                     warnings.simplefilter("always")
                     self.assertEqual(naming.canonical(antigo), novo)
