@@ -17,7 +17,7 @@ from core import campaign_cfg
 from core.atomicio import read_json
 from factories.edit.api import Timeline, advanced, preflight, recipe as R, resolve as RS
 from core import compliance
-from factories.motion import elements as E
+from factories.motion.api import elements as E
 
 from .common import Ctx
 

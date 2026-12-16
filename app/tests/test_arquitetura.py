@@ -186,6 +186,22 @@ class TestDependencias(unittest.TestCase):
                         ruins.append(f"{p.relative_to(APP)} -> {m}")
         self.assertEqual([r for r in ruins if r not in EXCECOES], [])
 
+    def test_factories_exceto_motion_so_importam_de_motion_pela_api(self):
+        """Toda factory exceto `motion` importa de `factories.motion` apenas via `api`
+        (terceiro segmento != "api" é violação). Exceção nomeada (D1/X1/X2): `edit/render.py`
+        importa `interludes` lazy porque o módulo carrega catálogo/IA no import
+        (`interludes.py` chama `ai_templates.load_all()`); `interludes` fica fora da fachada."""
+        EXCECOES = {("factories/edit/render.py", "factories.motion.interludes")}
+        ruins = []
+        for d in sorted(p for p in fc.FACTORIES_DIR.iterdir() if p.is_dir() and p.name != "motion"):
+            for p in py_files(d):
+                rel = p.relative_to(APP).as_posix()
+                for m in imports_of(p, APP):
+                    t = m.split(".")
+                    if t[:2] == ["factories", "motion"] and len(t) >= 3 and t[2] != "api":
+                        ruins.append((rel, m))
+        self.assertEqual([r for r in ruins if r not in EXCECOES], [])
+
     def test_edit_nao_importa_swarm(self):
         """G4.3: dependência de mão única (swarm -> edit)."""
         ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "edit") for m in imports_of(p, APP)
@@ -262,6 +278,20 @@ class TestDependencias(unittest.TestCase):
         self.assertIs(api.features, features)
         self.assertIs(api.llm, llm)
         self.assertIs(api.signals, signals)
+
+    def test_motion_api_sem_logica(self):
+        """`motion/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_effects_api_sem_logica`)."""
+        p = APP / "factories" / "motion" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_motion_api_reexporta(self):
+        """`motion/api.py` re-exporta `elements` (identidade) e não expõe/carrega `interludes`."""
+        from factories.motion import api, elements
+        self.assertIs(api.elements, elements)
+        self.assertNotIn("interludes", api.__all__)
+        self.assertNotIn("interludes", vars(api))
 
     def test_sem_imports_de_caminhos_antigos(self):
         ruins = []

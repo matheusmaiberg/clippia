@@ -919,7 +919,7 @@ def advanced_findings(resolved: dict, spec: dict, tl: Timeline, cam_cfg: dict, r
     by_cx = {float(v["cx"]): v for v in cam_cfg.values() if v.get("face_box")}
     covered = 0.0
     for it in resolved["items"]:
-        from factories.motion import elements as hf_elements
+        from factories.motion.api import elements as hf_elements
         if it["el"] not in hf_elements.REGISTRY:                        # elemento pulado pelo motor não aparece: não conta
             continue
         if it["layer"] != "over" or not it.get("box"):
