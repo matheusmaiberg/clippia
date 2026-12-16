@@ -6,13 +6,13 @@ Plano que não se parece com nenhuma referência (distância alta ou empate) cai
 """
 from __future__ import annotations
 
-import re
 import subprocess
 from pathlib import Path
 
 import numpy as np
 
 from core.atomicio import read_json
+from core.frame import frame_rgb, scene_cuts
 
 TW, TH = 64, 36
 
@@ -105,17 +105,6 @@ def classify(img: np.ndarray, refs: dict[str, tuple[float, np.ndarray]], max_dis
     return best[1], refs[best[1]][0]
 
 
-def frame_rgb(src: Path, t: float, w: int = 320, h: int = 180) -> np.ndarray:
-    """Frame pequeno em RGB (w x h) para detectar pele/rosto. Imagem estática não leva -ss."""
-    pre = [] if Path(src).suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else ["-ss", f"{t:.3f}"]
-    r = subprocess.run(["ffmpeg", "-v", "error", *pre, "-i", str(src), "-frames:v", "1",
-                        "-vf", f"scale={w}:{h}:flags=area,format=rgb24", "-f", "rawvideo", "-"],
-                       capture_output=True, timeout=60)
-    if len(r.stdout) != w * h * 3:
-        raise RuntimeError(f"frame de {Path(src).name} em {t:.2f}s não extraído")
-    return np.frombuffer(r.stdout, dtype=np.uint8).astype(np.float32).reshape(h, w, 3)
-
-
 def skin_mask(rgb: np.ndarray) -> np.ndarray:
     """Pele em YCbCr (regra clássica). Determinístico e sem modelo; gameplay quente pode dar falso positivo."""
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
@@ -174,13 +163,6 @@ def face_cx(src: Path, t: float, roi: tuple[float, float, float, float], source_
     """Centro x (px da ORIGEM) do maior bloco de pele na ROI; None se não houver pele suficiente."""
     fb = face_box(src, t, roi, source_w, float(source_w) * 9.0 / 16.0, min_frac)
     return fb[0] if fb else None
-
-
-def scene_cuts(src: Path, t0: float, t1: float, thr: float = 0.25) -> list[float]:
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", str(src),
-                        "-vf", f"scale=320:-1,select='gt(scene,{thr})',showinfo", "-an", "-f", "null", "-"],
-                       capture_output=True, text=True, timeout=300)
-    return [t0 + float(m) for m in re.findall(r"pts_time:([\d.]+)", r.stderr)]
 
 
 def snap_edges(bounds: list[float], words: list[dict], min_shot: float = 1.2) -> list[float]:

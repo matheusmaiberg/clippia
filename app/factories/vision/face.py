@@ -84,8 +84,8 @@ def detect_center(src: Path, t: float, roi: tuple[float, float, float, float] | 
     comparáveis (largura >=60% do maior, mesma régua do track) — o `prefer`
     escolheu um deles sem saber quem fala; `track` vira isso em aviso nomeado.
     """
-    from factories.edit import camera                 # import lazy (evita ciclo vision -> edit -> vision)
-    rgb = camera.frame_rgb(Path(src), float(t), SAMPLE_W, SAMPLE_H)
+    from core.frame import frame_rgb
+    rgb = frame_rgb(Path(src), float(t), SAMPLE_W, SAMPLE_H)
     found = [f for f in faces(rgb, min_score) if _in_roi(f, roi, SAMPLE_W, SAMPLE_H)]
     if multi is not None:
         if found:
