@@ -10,7 +10,7 @@ import re
 
 from core.atomicio import read_json
 
-from factories.moments import heuristic
+from factories.moments.api import heuristic
 
 LEGENDA = ("Marcas entre chaves (do motor antigo, por regra de texto/tempo; podem errar): excl = exclamação; forte = palavra forte; "
            "risada = risada/reação escrita no texto; hist = marcador de história; PATROCINIO = trecho de patrocínio; pausa Ns = silêncio de N s antes da unidade. "
@@ -63,7 +63,7 @@ def tags(idx, c=None, episode: str | None = None) -> dict[str, str]:
     sig: dict[str, dict] = {}
     if c is not None and episode:
         try:
-            from factories.moments import signals as S
+            from factories.moments.api import signals as S
             sig = S.marks(S.load(c, episode, idx))
         except Exception:
             sig = {}

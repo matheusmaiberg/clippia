@@ -11,7 +11,7 @@ import re
 from core import log as clog
 from core.contracts import DUR_ALVO_PADRAO, DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, STORY_MAX_S, norm as _norm, part_indices, parts_duration, validate_moment  # noqa: F401
 
-from factories.moments import features
+from factories.moments.api import features
 
 from . import retention
 

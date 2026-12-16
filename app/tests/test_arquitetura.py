@@ -173,6 +173,19 @@ class TestDependencias(unittest.TestCase):
                         ruins.append(f"{p.relative_to(APP)} -> {m}")
         self.assertEqual([r for r in ruins if r not in EXCECOES], [])
 
+    def test_factories_exceto_moments_so_importam_de_moments_pela_api(self):
+        """Toda factory exceto `moments` importa de `factories.moments` apenas via `api`
+        (terceiro segmento != "api" é violação; exceções: lista vazia)."""
+        EXCECOES: list[str] = []
+        ruins = []
+        for d in sorted(p for p in fc.FACTORIES_DIR.iterdir() if p.is_dir() and p.name != "moments"):
+            for p in py_files(d):
+                for m in imports_of(p, APP):
+                    t = m.split(".")
+                    if t[:2] == ["factories", "moments"] and len(t) >= 3 and t[2] != "api":
+                        ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual([r for r in ruins if r not in EXCECOES], [])
+
     def test_edit_nao_importa_swarm(self):
         """G4.3: dependência de mão única (swarm -> edit)."""
         ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "edit") for m in imports_of(p, APP)
@@ -234,6 +247,21 @@ class TestDependencias(unittest.TestCase):
         self.assertIs(api.TrackSemChavesError, trackdoc.TrackSemChavesError)
         self.assertIs(api.face, face)
         self.assertIs(api.autocam, autocam)
+
+    def test_moments_api_sem_logica(self):
+        """`moments/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_effects_api_sem_logica`)."""
+        p = APP / "factories" / "moments" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_moments_api_reexporta(self):
+        """`moments/api.py` re-exporta os mesmos módulos (identidade, não cópia)."""
+        from factories.moments import api, features, heuristic, llm, signals
+        self.assertIs(api.heuristic, heuristic)
+        self.assertIs(api.features, features)
+        self.assertIs(api.llm, llm)
+        self.assertIs(api.signals, signals)
 
     def test_sem_imports_de_caminhos_antigos(self):
         ruins = []

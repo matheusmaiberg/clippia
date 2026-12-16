@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from core.llm_budget import BudgetExceeded
 
-from factories.moments import heuristic, llm as mllm
+from factories.moments.api import heuristic, llm as mllm
 
 from .. import dimensionamento
 from . import episode_map, nota, evidence, fit, hook, pregate, retention, transcricao

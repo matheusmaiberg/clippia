@@ -8,7 +8,7 @@ import re
 
 from core.contracts import part_indices
 
-from factories.moments import heuristic
+from factories.moments.api import heuristic
 
 DEFAULT_CFG = {"min_score": 0.55, "dur_weight": 0.0, "pace_lo": 190, "pace_hi": 290,      # wpm de ARTICULAÇÃO (soma da duração das unidades; este podcast fala a ~210-330)
               
