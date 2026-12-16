@@ -474,7 +474,8 @@ def _material_broll_render(c: Campaign, spec: dict, recipe: dict, folder: Path, 
     trocar `arquivo`/`src_start` de uma linha `ok` — inclusive para arquivo ainda inexistente — muda a
     chave (o item some das resolvidas e/ou a linha ok muda) e força re-render."""
     from core.hashing import sha1_file
-    from factories.edit.render import resolve_broll_file
+    from factories.edit.api import broll_plan as BP, broll_resolve as BR   # porta única do edit (swarm só importa via api)
+    resolve_broll_file = BR.resolve_broll_file
     episodio = str(spec.get("episode") or ep)
     cache: dict[str, dict] = {}
 
@@ -505,9 +506,6 @@ def _material_broll_render(c: Campaign, spec: dict, recipe: dict, folder: Path, 
 
     if not ((recipe or {}).get("broll") or {}).get("enabled"):
         return {"enabled": False, "items": []}
-    from factories.edit import broll_plan as BP
-    from factories.edit.broll_resolve import spec_efetivo
-
     def existe(nome: str) -> bool:
         try:
             return resolve_broll_file(nome, c, folder, episodio).exists()
@@ -516,7 +514,7 @@ def _material_broll_render(c: Campaign, spec: dict, recipe: dict, folder: Path, 
 
     plano = BP.carregar(md, existe)
     # Precedência única (PRD-3 RF2): o vencedor é o que spec_efetivo escolhe — spec manual ou plano.
-    spec_ef, _ = spec_efetivo(spec, plano["items"] if plano["existe"] else None)
+    spec_ef, _ = BR.spec_efetivo(spec, plano["items"] if plano["existe"] else None)
     material = {"enabled": True, "items": [de_item(b) for b in (spec_ef.get("broll") or [])]}
     if spec_ef is not spec and plano["existe"]:                 # plano venceu (spec_efetivo devolveu spec novo)
         material["ok_rows"] = [identidade(r["arquivo"], r["inicio"], r["fim"], r["src_start"])
