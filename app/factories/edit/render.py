@@ -12,6 +12,8 @@ Nunca escreve na pasta bruto/.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import json
 import re
 import shutil
@@ -30,6 +32,9 @@ from . import advanced, captions, cards as cards_mod, compliance, contact_sheet 
 from .timeline import Timeline
 from .broll_resolve import resolve_broll_file, resolver as _resolver_broll, spec_efetivo as _spec_efetivo_broll  # noqa: F401  (migrado p/ broll_resolve no PRD-3; re-export p/ chamadores legados)
 from factories.effects.core.conflicts import mesclar_achados
+
+if TYPE_CHECKING:
+    from factories.vision.api import TrackDocument
 
 from core.cliplayout import (
     artifact, asset_digests, campaign_root_of, content_hash, find_identical_version, limpar_cache_render,
