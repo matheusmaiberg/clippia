@@ -9,7 +9,7 @@ Branch `feat/desacoplamento-ciclo2` (worktree isolada `feat-desacoplamento-ciclo
 - [x] PRD julgado pelo controller (2026-12-16): **APROVADO** com D1–D6 aceitas (registro abaixo). Revisão por subagente revisor fica substituída pela revisão do controller nesta etapa; a revisão por subagente é obrigatória em cada fase (implementador → revisor → controller).
 - [x] Fase 1 — `vision/api.py` + `core/dictmerge.py` + quebrar `vision → edit` + guardas (commit `74061f9`, merge do controller após revisão aprovada).
 - [x] Fase 2 — `moments/api.py` + rotear o swarm + guardas (commit `da7ee0e`, merge do controller após revisão aprovada).
-- [ ] Fase 3 — `motion/api.py` (`elements`) + rotear edit/swarm + guarda com exceção `interludes`.
+- [x] Fase 3 — `motion/api.py` (`elements`) + rotear edit/swarm + guarda com exceção `interludes` (commit `1ab8c55`, merge do controller após revisão aprovada).
 - [ ] Fase 4 — `campaign/api.py`, `transcribe/api.py` + guarda genérica de fachadas.
 - [ ] Verificação final (suítes, AST independente, smokes, `graphify update .`, relatório).
 
@@ -51,7 +51,7 @@ Completa (commit `74061f9`). Implementador: DONE; revisor (subagente): spec ✅ 
 Completa (commit `da7ee0e`). Implementador: DONE; revisor: spec ✅ + qualidade APROVADO, 0 achados. Guardas novas: `test_moments_api_sem_logica`, `test_moments_api_reexporta`, `test_factories_exceto_moments_so_importam_de_moments_pela_api` (exceções vazias). Testes reportados: arquitetura 28 passed; suítes alvo 88 passed + 28 subtests; smoke evidence/pool ok; AST 0 violações fora de `moments/` (6 imports). Controller reconferiu fresco: arquitetura 28 passed e smoke ok. D2 confirmado em runtime: `moments.api` carrega numpy via `signals` (aceito), `swarm.cli` segue sem numpy/moments. Nada novo para débito.
 
 ### Fase 3 — Fronteira `motion`
-Pendente.
+Completa (commit `1ab8c55`). Implementador: DONE; revisor: spec ✅ + qualidade APROVADO, 0 achados. Guardas novas: `test_motion_api_sem_logica`, `test_motion_api_reexporta` (inclui `interludes` fora de `__all__`/`vars`), `test_factories_exceto_motion_so_importam_de_motion_pela_api` com exceção nomeada `("factories/edit/render.py","factories.motion.interludes")`. Testes reportados: arquitetura 31 passed; suíte alvo 80 passed + 23 subtests; smoke `ok` (motion.api não carrega interludes); AST só `render.py:541,573` permanecem lazy em interludes. Controller reconferiu fresco: arquitetura 31 passed e smoke ok. D1 respeitado.
 
 ### Fase 4 — Fronteiras `campaign`/`transcribe` + guarda genérica
 Pendente.
