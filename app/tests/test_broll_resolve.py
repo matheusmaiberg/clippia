@@ -90,5 +90,53 @@ class ContratoGraph(unittest.TestCase):
         self.assertEqual(last, "bo0")
 
 
+class ParamsUnico(unittest.TestCase):
+    """PRD-3 F2/G2: planner (broll_slots.params), pré-voo (broll_cadencia) e render (teto) leem o MESMO
+    params(recipe) — parametrizado nas 2 receitas reais de cadência (cada=5 e cada=17)."""
+
+    def test_receitas_reais_cada5_e_cada17(self):
+        from factories.edit import broll_slots, preflight, recipe as R, render
+        for nome, cada_esperado in (("podcasts/cheio/limpa", 5.0), ("podcasts/luxury", 17.0)):
+            with self.subTest(receita=nome):
+                rec = R.load(nome)
+                p = BR.params(rec)
+                self.assertEqual(p, broll_slots.params(rec))                    # re-export sem cópia diverge
+                self.assertEqual(p["gap_max_s"], cada_esperado)
+                self.assertEqual(preflight.broll_cadencia(rec), (p["gap_max_s"], p["max_s"], p["spacing_s"]))
+                janela = broll_slots.fit(10.0, [], 60.0, p)                     # planner usa o teto da receita
+                self.assertAlmostEqual(janela[1] - janela[0], p["max_s"], places=4)
+                with tempfile.TemporaryDirectory() as tmp:
+                    d = Path(tmp)
+                    (d / "assets").mkdir()
+                    (d / "assets" / "b.mp4").write_bytes(b"v")
+                    rec_r = {**rec, "canvas": {"fps": 30}, "music": {"enabled": False},
+                             "broll": {**(rec.get("broll") or {}), "enabled": True, "swoosh": None}}   # luxury liga broll por override; sem swoosh/music: c=None não resolve path de receita
+                    tl = Timeline([(0, 60)])
+                    ok, _, _ = render.resolve_extras(
+                        {"broll": [{"file": "b.mp4", "start": 5.0, "end": 5.0 + p["max_s"], "src_start": 0}]},
+                        rec_r, tl, None, d)
+                    self.assertEqual(len(ok), 1)                                # render aceita o teto da receita
+                    with self.assertRaises(SystemExit) as cm:
+                        render.resolve_extras(
+                            {"broll": [{"file": "b.mp4", "start": 5.0, "end": 5.0 + p["max_s"] + 0.6, "src_start": 0}]},
+                            rec_r, tl, None, d)
+                    self.assertIn(f"teto é {p['max_s']:g} s", str(cm.exception))
+
+    def test_effect_json_consistente_com_params_default(self):
+        """effect.json (anchor/temporal/density) × params(None): teto, lead, gap de cobertura e o
+        min_gap fim→início (= spacing_s) não podem divergir dos defaults do planner (PRD-3 RF3)."""
+        import json
+        fx = json.loads((Path(__file__).resolve().parents[1] / "factories" / "effects" / "lib" / "video"
+                         / "broll" / "fullscreen" / "effect.json").read_text(encoding="utf-8"))
+        p = BR.params(None)
+        self.assertEqual(fx["anchor"]["dur_s"], [p["min_s"], p["max_s"]])
+        self.assertEqual(fx["anchor"]["lead_s"], p["lead_s"])
+        self.assertEqual(fx["temporal"]["max_dur_s"], p["max_s"])
+        self.assertEqual(fx["temporal"]["min_gap_s"], p["spacing_s"])
+        self.assertEqual(fx["semantics"]["density"]["min_gap_s"], p["spacing_s"])
+        self.assertEqual(fx["semantics"]["density"]["coverage_gap_max_s"], p["gap_max_s"])
+        self.assertEqual(fx["semantics"]["typical_dur_s"], fx["anchor"]["dur_s"])
+
+
 if __name__ == "__main__":
     unittest.main()
