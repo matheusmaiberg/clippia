@@ -287,11 +287,9 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
                  assets: AssetView = AssetView()) -> tuple[list[str], list[list[str]], str]:
     """B-roll: trechos de vídeo externo em TELA CHEIA por cima do podcast (o áudio do podcast segue; o áudio do B-roll é descartado).
     Tempos `start`/`end` são do vídeo FINAL; `src_start` é o ponto de entrada no arquivo. Fica abaixo de marca d'água, legenda e hook.
-    Usa o efeito video.broll.fullscreen via Registry; a cadeia inline só roda se o efeito NÃO for
-    descoberto (registry indisponível). Efeito presente devolvendo <2 filtros = ERRO nomeado (PRD-3
-    RF6/F3) — nunca fallback silencioso. A remoção do inline aguarda paridade efeito×inline em
-    speed≠1 (setpts/fps) e blur/alpha sem in_s: divergência medida em filtros+frames (issue F3 do
-    report do PRD-3), por isso o inline NÃO foi removido.
+    Caminho único: efeito video.broll.fullscreen via Registry (PRD-3 RF6/F3; `_broll_inline` removido após
+    paridade verde em filtros+inputs na matriz speed/blur/alpha/fit/box). Efeito ausente ou devolvendo
+    <2 filtros = ERRO nomeado — nunca fallback silencioso.
     """
     cv, speed = recipe["canvas"], tl.speed
     W, H = cv["w"], cv["h"]
@@ -338,98 +336,57 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
         erro_contrato = erro_contrato_graph(b.get("file", ""))     # RF5: ao graph só chega file absoluto resolvido
         if erro_contrato:
             raise SystemExit(f"ERRO: {erro_contrato}")
+        if broll_effect is None:
+            raise SystemExit("ERRO: efeito video.broll.fullscreen@1 não descoberto no Registry "
+                             "(PRD-3 RF6): o B-roll exige o efeito, sem fallback inline")
         input_index = b0 + k
-        if broll_effect is not None:
-            b_speed = float(b.get("speed", speed))
-            s = b["start"] * b_speed          # domínio final (pós-speed)
-            e = b["end"] * b_speed            # domínio final (pós-speed)
-            T = float(br.get("in_s", 0.0)) * speed
-            curve = int(br.get("in_curve", 2))
-            sigma = float(br.get("blur_sigma", 0.0))
-            settle = float(br.get("settle_scale", 1.0))
-            ain = float(br.get("alpha_in_s", 0.0)) * speed
-            Z = float(br.get("settle_s", 0.4)) * speed
-
-            params: dict = {
-                "asset": b["file"],
-                "src_start": float(b["src_start"]),
-                "start": s,
-                "end": e,
-                "speed": b_speed,
-            }
-            if box:
-                params.update({"target_w": box[0], "target_h": box[1], "x0": bx0, "y0": by0})
-            if br.get("fit"):
-                params["fit"] = br["fit"]
-            if T > 0:
-                params["in_s"] = T
-                params["in_curve"] = curve
-            if sigma > 0:
-                params["blur_sigma"] = sigma
-            if settle > 1.0:
-                params["settle_scale"] = settle
-                params["settle_s"] = Z
-            if ain > 0:
-                params["alpha_in_s"] = ain
-
-            # fps do ctx por item (FPS_OUT / b_speed), como o inline; o build lê cv["fps"].
-            item_ctx = replace(broll_ctx, canvas={**broll_ctx.canvas, "fps": FPS_OUT / b_speed})
-            fx_out = broll_effect.build(params, item_ctx)
-            if fx_out.findings:
-                for f in fx_out.findings:
-                    if f.get("nivel") == "ERRO":
-                        raise SystemExit(f"broll.fullscreen effect build failed: {f.get('msg')}")
-            if len(fx_out.filters) < 2:
-                raise SystemExit(f"ERRO: efeito video.broll.fullscreen devolveu {len(fx_out.filters)} filtro(s) (<2) "
-                                 f"para o B-roll {k} ({b.get('file')}): build inválido do efeito, sem fallback silencioso (PRD-3 RF6)")
-            fg.append(f"[{input_index}:v]{fx_out.filters[0]}[br{k}]")
-            fg.append(f"[{last}][br{k}]{fx_out.filters[1]}[bo{k}]")
-            last = f"bo{k}"
-            broll_inputs += fx_out.inputs
-        else:
-            lines, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k, box, bx0, by0)
-            fg.extend(lines)
-            broll_inputs += bi
-            last = f"bo{k}"
-    return fg, broll_inputs, last
-
-
-def _broll_inline(recipe: dict, tl: Timeline, b: dict, input_index: int, W: int, H: int,
-                  speed: float, fps_out: int, br: dict, last: str, k: int,
-                  box: tuple[int, int] | None = None, bx0: int = 0, by0: int = 0) -> tuple[list[str], list[list[str]]]:
-    """Cadeia inline do B-roll (fallback quando o efeito Registry não está disponível).
-    Retorna DUAS linhas de filtro (preparo `[brK]` e overlay `[boK]`; o chamador junta com `;`) e a entrada -i, sem tocar na lista global de inputs.
-    """
-    b_speed = float(b.get("speed", speed))
-    s, e = b["start"] * b_speed, b["end"] * b_speed
-    bi = [["-ss", f"{b['src_start']:.3f}", "-t", f"{e - s + 0.3:.3f}", "-i", b["file"]]]
-    T = float(br.get("in_s", 0.0)) * speed
-    curve = int(br.get("in_curve", 2))
-    sigma, settle, ain = float(br.get("blur_sigma", 0)), float(br.get("settle_scale", 1.0)), float(br.get("alpha_in_s", 0)) * speed
-    TW, TH = box if box else (W, H)
-    if str(br.get("fit") or "fill") == "fit":
-        fit_chain = (f"scale={TW}:{TH}:force_original_aspect_ratio=decrease:flags=lanczos,"
-                     f"pad={TW}:{TH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1")
-    else:
-        fit_chain = (f"scale={TW}:{TH}:force_original_aspect_ratio=increase:flags=lanczos,"
-                     f"crop={TW}:{TH},setsar=1")
-    chain = f"[{input_index}:v]trim=duration={e - s:.4f},{fit_chain},fps={fps_out / b_speed:.6f},setpts={'(PTS-STARTPTS)/%g' % b_speed if b_speed != 1 else 'PTS-STARTPTS'}+{s:.4f}/TB"
-    if settle > 1.0:
+        b_speed = float(b.get("speed", speed))
+        s = b["start"] * b_speed          # domínio final (pós-speed)
+        e = b["end"] * b_speed            # domínio final (pós-speed)
+        T = float(br.get("in_s", 0.0)) * speed
+        curve = int(br.get("in_curve", 2))
+        sigma = float(br.get("blur_sigma", 0.0))
+        settle = float(br.get("settle_scale", 1.0))
+        ain = float(br.get("alpha_in_s", 0.0)) * speed
         Z = float(br.get("settle_s", 0.4)) * speed
-        chain += f",scale=w='trunc({TW}*(1+{settle - 1:.4f}*pow(1-clip((t-{s:.4f})/{Z:.4f},0,1),3))/2)*2':h=-2:eval=frame:flags=bicubic,crop={TW}:{TH}"
-    if T > 0 and (sigma > 0 or ain > 0):
-        chain += ",format=yuva420p"
+
+        params: dict = {
+            "asset": b["file"],
+            "src_start": float(b["src_start"]),
+            "start": s,
+            "end": e,
+            "speed": b_speed,
+        }
+        if box:
+            params.update({"target_w": box[0], "target_h": box[1], "x0": bx0, "y0": by0})
+        if br.get("fit"):
+            params["fit"] = br["fit"]
+        if T > 0:
+            params["in_s"] = T
+            params["in_curve"] = curve
         if sigma > 0:
-            chain += f",gblur=sigma={sigma:g}:sigmaV=0:steps=2:enable='between(t,{s:.4f},{s + 0.6 * T:.4f})'"
+            params["blur_sigma"] = sigma
+        if settle > 1.0:
+            params["settle_scale"] = settle
+            params["settle_s"] = Z
         if ain > 0:
-            chain += f",fade=t=in:st={s:.4f}:d={ain:.4f}:alpha=1"
-    chain += f"[br{k}]"
-    if T > 0:
-        x = f"{bx0}+(W-{bx0})*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),{curve})" if bx0 else f"W*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),{curve})"
-    else:
-        x = f"{bx0}" if bx0 else "0"
-    ov = f"[{last}][br{k}]overlay=x='{x}':y={by0}:enable='between(t,{s:.4f},{e:.4f})':eof_action=pass:format=auto[bo{k}]"
-    return [chain, ov], bi
+            params["alpha_in_s"] = ain
+
+        # fps do ctx por item (FPS_OUT / b_speed), como o inline; o build lê cv["fps"].
+        item_ctx = replace(broll_ctx, canvas={**broll_ctx.canvas, "fps": FPS_OUT / b_speed})
+        fx_out = broll_effect.build(params, item_ctx)
+        if fx_out.findings:
+            for f in fx_out.findings:
+                if f.get("nivel") == "ERRO":
+                    raise SystemExit(f"broll.fullscreen effect build failed: {f.get('msg')}")
+        if len(fx_out.filters) < 2:
+            raise SystemExit(f"ERRO: efeito video.broll.fullscreen devolveu {len(fx_out.filters)} filtro(s) (<2) "
+                             f"para o B-roll {k} ({b.get('file')}): build inválido do efeito, sem fallback silencioso (PRD-3 RF6)")
+        fg.append(f"[{input_index}:v]{fx_out.filters[0]}[br{k}]")
+        fg.append(f"[{last}][br{k}]{fx_out.filters[1]}[bo{k}]")
+        last = f"bo{k}"
+        broll_inputs += fx_out.inputs
+    return fg, broll_inputs, last
 
 
 def _seg_audio_line(i: int, L: float, au: dict) -> str:

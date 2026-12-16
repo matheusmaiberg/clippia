@@ -76,7 +76,7 @@ As etapas 4–5 do fluxo ("brolls entram no YAML do vídeo" → "entram na camad
 | RF3 | `params(recipe)` único (do PRD-2) lido por planner, `broll_findings` e `resolve_extras`; literal `2.0` do render sai; `effect.json` ganha teste de consistência contra esses params |
 | RF4 | Resolve com dois modos: `resolver(...) -> (items, findings)`; pré-voo consome findings, render decide raise/quantizar/overlap/swoosh (essas etapas ficam no chamador) |
 | RF5 | Contrato do graph: erro nomeado se item chegar com `asset:` não resolvido ou path relativo; teste cobre path Windows `C:/...` |
-| RF6 | `_broll_inline` removido **só após** paridade efeito×inline nos goldens (`test_graph_broll_music`, `test_effects_broll*`) e teste de frames; efeito com <2 filtros vira ERRO nomeado, não fallback silencioso |
+| RF6 | `_broll_inline` removido **só após** paridade efeito×inline nos goldens (`test_graph_broll_music`, `test_effects_broll*`) e teste de frames; efeito com <2 filtros vira ERRO nomeado, não fallback silencioso — **fechado (issue #42)**: paridade filtros/inputs verde (golden `speed115` revisado) e inline removido |
 
 ### 5.2 Não funcionais
 
@@ -120,7 +120,7 @@ Até a decisão, vale o default conservador: **manual autoral na versão ativa v
 | # | Risco | S | P | S×P | Mitigação | Status |
 |---|---|---|---|---|---|---|
 | R1 | Mudar precedência invalida specs manuais existentes | 4 | 2 | 8 | Default conservador (§7.1); Q1 antes da F1; golden de precedência | V |
-| R2 | Paridade efeito×inline falsa (frames diferem sutilmente) | 4 | 2 | 8 | Teste de frames nos casos settle/blur/alpha/fit; inline só sai com paridade total | V/H |
+| R2 | Paridade efeito×inline falsa (frames diferem sutilmente) | 4 | 2 | 8 | Teste de frames nos casos settle/blur/alpha/fit; inline só sai com paridade total | V — filtros+inputs idênticos na matriz (issue #42); inline removido |
 | R3 | `render_key` novo invalida caches de todos os clipes (1 re-render) | 2 | 5 | 10 | Aceito e nomeado: é o conserto de P1; chave inclui versão do formato | V |
 
 ## 10. Decisões e alternativas descartadas
