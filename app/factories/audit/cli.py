@@ -12,7 +12,7 @@ from core.naming import canonical
 from core.paths import Campaign
 from core.policy import FilePolicy
 from core.settings import load as settings
-from factories.edit import recipe as R
+from factories.edit.api import recipe as R
 from core.cliplayout import clip_dir, parse_clip_ref, promoted_clip, read_spec, spec_path
 
 from . import audit
@@ -98,7 +98,7 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint
 
 def _refresh_preflight(c: Campaign, spec: dict[str, Any], recipe: dict[str, Any], clip_dir: Path, policy, spec_dir: Path | None = None) -> None:
     """Opcional: roda o MESMO pré-voo do `render --preflight-only` (não renderiza nada)."""
-    from factories.edit import helpers as EH, resolve as RS
+    from factories.edit.api import helpers as EH, resolve as RS
 
     words = RS.load_words(c, spec.get("episode", "episodio"))
     args = SimpleNamespace(preflight_only=True, strict=False, ignore_preflight=False)

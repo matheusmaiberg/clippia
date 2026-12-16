@@ -32,8 +32,8 @@ DEFAULTS = {
 
 
 def params_of(recipe: dict) -> dict:
-    from factories.edit.recipe import deep_merge
-    return deep_merge(DEFAULTS, recipe.get("tracking") or {})
+    from factories.edit.api import recipe as _recipe
+    return _recipe.deep_merge(DEFAULTS, recipe.get("tracking") or {})
 
 
 # ---------------------------------------------------------------- funções puras
