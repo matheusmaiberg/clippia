@@ -1048,11 +1048,13 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     words_cap = advanced.apply_caption_fixes(words, fixes)
     trk, wtrk, track_doc = resolve_track(c, spec, recipe, tl, src, work, rn, legacy_dir=fonts)
     face_anchor = None
+    camera_plan = None
     _fa = (recipe.get("captions") or {}).get("face_anchor") or {}
     if _fa.get("enabled") and track_doc:
-        from . import faceplace
-        face_anchor = faceplace.anchor(track_doc, recipe)
-        _adj = faceplace.adjust_crop_keys(track_doc, recipe)   # modo gaze: o crop recebe as chaves já deslocadas
+        from .camera_plan import CameraPlan
+        camera_plan = CameraPlan.build(recipe, tl, track_doc)   # plano único do render: legenda + crop + zoom
+        face_anchor = camera_plan.anchor()
+        _adj = camera_plan.crop_keys()   # modo gaze: o crop recebe as chaves já deslocadas
         if _adj:
             trk = _adj
     write_text(work / ass_name, captions.build_ass(words_cap, tl, recipe, spec.get("hook", []),
@@ -1116,7 +1118,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     def make_plan(measured: dict | None = None) -> "graph.Plan":
         plan = graph.build(recipe, spec, tl, src, ass_name, wm, pops, sfx, spec.get("cameras", []), photos, vclips, ovl,
                            src_w=pr["w"], src_h=pr["h"], broll=broll, music=music, track=trk, loudnorm_measured=measured,
-                           assets=bed_assets)
+                           assets=bed_assets, track_doc=track_doc, camera_plan=camera_plan)
         _merge_findings(plan_findings, plan.findings)
         return plan
 

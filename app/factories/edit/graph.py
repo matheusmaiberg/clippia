@@ -12,6 +12,7 @@ from factories.effects.core.registry import Registry, get_registry, reset_regist
 from factories.effects.core.contract import EffectContext, Fmt, AssetView, FxOut
 from factories.effects.core.conflicts import mesclar_achados
 from .timeline import Timeline
+from .camera_plan import CameraPlan
 from .broll_resolve import erro_contrato_graph
 
 FPS_OUT = 30
@@ -38,59 +39,14 @@ def _merge_findings(target: list[dict] | None, novos: list[dict] | None, *, assu
     target[:] = mesclar_achados(target, norm)
 
 
-def _get_zoom_factor_expr(recipe: dict, tl: Timeline) -> str:
-    """Obtém a expressão do fator de zoom do modifier video.zoom.intro-settle.
-    
-    Para compatibilidade com golden tests (GG2), replica o comportamento legado:
-    - O recipe.zoom.duration está em domínio FINAL, mas o código antigo usava
-      duration * speed na expressão PRE. Replicamos isso passando duration_s
-      já multiplicado por speed para o modifier.
-    - Usa host_expr = "1" para obter apenas o fator de zoom (sem base_scale).
-    """
-    reg = get_registry()
-    
-    cv = recipe["canvas"]
-    zm = recipe.get("zoom", {"amount": 0, "duration": 1.5})
-    amount = zm.get("amount", 0)
-    duration = zm.get("duration", 1.5)
-    
-    # Se amount == 0, não há zoom
-    if amount == 0:
-        return "1"
-    
-    # Build video.zoom.intro-settle modifier com host_expr = "1"
-    modifier_effect = reg.get("video.zoom.intro-settle@1")
-    if not modifier_effect:
-        # Fallback: aplica zoom inline (comportamento legado)
-        dur_with_speed = duration * tl.speed
-        return f"(1+{amount}*pow(1-min(t/{dur_with_speed:.3f},1),2))"
-    
-    # Formatter para modifier (x-fmt do effect.json)
-    mod_fmt_map = {
-        "amount": "g",
-        "duration_s": ".3f",
-    }
-    mod_ctx = EffectContext(
-        canvas=cv,
-        tl=tl,
-        domain="pre",
-        label="V10",
-        inputs={},
-        upstream={},
-        host_exprs={"scale_factor": "1"},  # host_expr = 1 para obter só o zoom factor
-        fmt=Fmt(fmt_map=mod_fmt_map),
-        assets=AssetView(),
-    )
-    
-    # IMPORTANTE: Para compatibilidade golden (GG2), passamos duration_s = duration * speed
-    mod_params = {
-        "amount": amount,
-        "duration_s": duration * tl.speed,  # Replica bug legado para GG2
-        "curve": 2,
-    }
-    mod_out = modifier_effect.build(mod_params, mod_ctx)
-    
-    return mod_out.exprs.get("scale_factor", "1")
+def _get_zoom_factor_expr(recipe: dict, tl: Timeline, plan: CameraPlan | None = None) -> str:
+    """Expressão do fator de zoom: com plano, a dele completa (intro-settle × cut-alternate
+    quando declarado); sem plano, só o intro-settle legado — é o caminho do split, que não
+    recebe o zoom alternado. Todo o cálculo mora no `CameraPlan` (GG2: sem declaração de
+    zoom novo, a expressão é byte-idêntica à legada)."""
+    if plan is not None:
+        return plan.zoom_expr()
+    return CameraPlan(recipe, tl).intro_expr()
 
 
 def _get_scale_factor_expr(recipe: dict, tl: Timeline, layout_type: str) -> str:
@@ -908,7 +864,8 @@ def _pipe_layout(recipe: dict, tl: Timeline, cx: str, cy: str,
                  sw: int, sh: int, W: int, H: int,
                  photos: list[dict] | None, vclips: list[dict] | None,
                  watermark: Path | None, grade: str | None = None,
-                 frame: list[str] | None = None) -> tuple[list[str], list[list[str]]]:
+                 frame: list[str] | None = None,
+                 plan: CameraPlan | None = None) -> tuple[list[str], list[list[str]]]:
     """Slots V10 (layout) — replica do graph.py original para GG2.
     Retorna (fg_additions, photo_inputs). `grade`/`frame`: só no layout com moldura 4:5 (efeitos de cor e de máscara)."""
     layout = recipe.get("layout", {"type": "standard"})["type"]
@@ -933,7 +890,7 @@ def _pipe_layout(recipe: dict, tl: Timeline, cx: str, cy: str,
     else:
         # Standard layout: replicar template antigo byte-a-byte para GG2
         cv = recipe["canvas"]
-        zoom_factor_expr = _get_zoom_factor_expr(recipe, tl)
+        zoom_factor_expr = _get_zoom_factor_expr(recipe, tl, plan)
 
         if frame:
             fg += _framed_window(recipe, tl, cx, sw, sh, zoom_factor_expr, grade, frame)
@@ -986,14 +943,15 @@ def _pipe_video_slots(fg: list[str], inputs: list[list[str]], last: str, idx: in
                       W: int, H: int, photos: list[dict] | None, vclips: list[dict] | None,
                       watermark: Path | None, overlay: Path | None, broll: list[dict] | None,
                       pops: list[dict], speed: float, ass_name: str,
-                      assets: AssetView | None = None) -> tuple[list[str], list[list[str]], str, int]:
+                      assets: AssetView | None = None,
+                      plan: CameraPlan | None = None) -> tuple[list[str], list[list[str]], str, int]:
     """Slots V10→V80 — replica do graph.py original para GG2."""
     # V10 layout
     grade = _color_grade_filter(recipe, tl, assets)
     frame = _mask_frame_lines(recipe, tl, assets)
     # grade NÃO entra no layout (antes: dentro da janela 4:5 ou logo após o layout, sempre antes do broll):
     # aplicada uma vez só DEPOIS dos inserts, para a grade ficar por cima do conteúdo e do broll.
-    lay_fg, photo_inputs = _pipe_layout(recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, None, frame)
+    lay_fg, photo_inputs = _pipe_layout(recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, None, frame, plan=plan)
     fg += lay_fg
 
     # V20 broll
@@ -1082,12 +1040,18 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
           vclips: list[dict] | None = None, overlay: Path | None = None,
           src_w: int | None = None, src_h: int | None = None,
           broll: list[dict] | None = None, music: dict | None = None, track: list[list[float]] | None = None,
-          loudnorm_measured: dict | None = None, *, assets: AssetView | None = None) -> Plan:
+          loudnorm_measured: dict | None = None, *, assets: AssetView | None = None,
+          track_doc: dict | None = None, camera_plan: CameraPlan | None = None) -> Plan:
     """Constrói o filter_complex delegando a Registry + efeitos (slots V10→V80, A10→A40)."""
     cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]; W, H = cv["w"], cv["h"]
     sw = src_w if src_w else cv["source_w"]; sh = src_h if src_h else round(sw * 9 / 16)
     cx, cy = camera_exprs(recipe["framing"]["default_cx"], float(recipe.get("layout", {}).get("anchor_y_src", 0.0) or 0.0), cameras, tl)
     if track: cx = track_expr(track)
+    # Plano de câmera 1× por build (ou o que o render já montou): dono dos cortes, do zoom
+    # alternado e do freeze do crop. Sem track_doc/plano, os cortes vêm das chaves/câmeras.
+    cplan = camera_plan if camera_plan is not None else CameraPlan.build(
+        recipe, tl, track_doc, cameras=cameras, track_keys=track)
+    if track: cx = cplan.freeze_cx_expr(cx, keys=track)
     n = len(tl.segments)
     findings: list[dict] = []
     fg, inputs, last, idx = [], [], "bg", n
@@ -1095,7 +1059,7 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
         L = s1 - s0; inputs.append(["-ss", f"{s0:.3f}", "-t", f"{L:.3f}", "-i", str(src)])
         fg.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}]"); fg.append(_seg_audio_line(i, L, au))
     fg.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[cv][ca]")
-    fg, inputs, last, idx = _pipe_video_slots(fg, inputs, last, idx, recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, overlay, broll, pops, speed, ass_name, assets=assets or AssetView())
+    fg, inputs, last, idx = _pipe_video_slots(fg, inputs, last, idx, recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, overlay, broll, pops, speed, ass_name, assets=assets or AssetView(), plan=cplan)
     audio = "[cas]" if speed != 1.0 else "[ca]"
     tail, tail_inputs, audio, idx, _ = _audio_tail(recipe, tl, audio, idx, sfx, music, measured=loudnorm_measured,
                                                    assets=assets or AssetView(), findings_out=findings)

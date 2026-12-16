@@ -452,5 +452,194 @@ class SettingsPathsTests(unittest.TestCase):
         self.assertTrue(Path(str(c.root).replace("\\", "/")).as_posix().endswith(alias))
 
 
+class CameraPlanTests(unittest.TestCase):
+    """Plano único de câmera: cortes, zoom por tempo, half escalado, freeze, smoothing por-span."""
+
+    def _recipe(self, decl=True, zoom=None, **fa):
+        fa_base = {"enabled": True}
+        fa_base.update(fa)
+        r = {"canvas": {"w": 1080, "h": 1920},
+             "framing": {"mask": {"width": 1000, "aspect": "4:5", "offset_y": 207}},
+             "captions": {"face_anchor": fa_base},
+             "zoom": zoom if zoom is not None else {"amount": 0, "duration": 1.5}}
+        if decl:
+            r["effects"] = [{"use": "video.zoom.cut-alternate@1",
+                             "params": {"amount": 0.12, "push_s": 0, "start_zoomed": True}}]
+        return r
+
+    def _doc(self, chaves, trechos=((0, 10),), blocos=({"de": 0},)):
+        return {"chaves": [list(k) for k in chaves], "janela_px": 500.0, "fonte_w": 1920,
+                "trechos": [list(t) for t in trechos], "blocos": [dict(b) for b in blocos]}
+
+    def test_cortes_do_doc_blocos_mais_emendas(self):
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 10), (20, 26)], 1.0)
+        doc = self._doc([[0.0, 900.0]], trechos=((0, 10), (20, 26)), blocos=({"de": 0}, {"de": 24.0}))
+        plan = CameraPlan.build(self._recipe(), tl, doc)
+        self.assertEqual(plan.cuts, [10.0, 14.0])   # emenda em 10 (duração do 1º trecho) + bloco de=24 origem -> 10+4
+
+    def test_cortes_fallback_por_chaves_e_cameras(self):
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 4), (10, 20)], 1.0)
+        keys = [[0.0, 900.0], [8.0, 900.0], [8.0, 1300.0], [12.0, 1300.0]]
+        plan = CameraPlan.build(self._recipe(), tl, None, track_keys=keys)
+        self.assertEqual(plan.cuts, [4.0, 8.0])    # emenda de segmento + degrau seco em 8
+        plan_cam = CameraPlan.build(self._recipe(), tl, None, cameras=[[12.0, 18.0, 900.0]])
+        self.assertEqual(plan_cam.cuts, [4.0, 6.0])  # emenda + início da janela (origem 12 -> concat 4+2)
+
+    def test_zoom_factor_at_por_tempo(self):
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 10)], 1.0)
+        doc = self._doc([[0.0, 900.0]], blocos=({"de": 0}, {"de": 5.0}))
+        plan = CameraPlan.build(self._recipe(), tl, doc)
+        self.assertEqual(plan.cuts, [5.0])
+        self.assertAlmostEqual(plan.zoom_factor_at(2.5), 1.06, places=6)   # plano zoomado: rampa até o fim do plano
+        self.assertAlmostEqual(plan.zoom_factor_at(7.5), 1.0, places=6)    # plano normal
+        plan_inv = CameraPlan.build({**self._recipe(), "effects": [
+            {"use": "video.zoom.cut-alternate@1", "params": {"amount": 0.12, "push_s": 0, "start_zoomed": False}}]}, tl, doc)
+        self.assertAlmostEqual(plan_inv.zoom_factor_at(2.5), 1.0, places=6)
+        self.assertAlmostEqual(plan_inv.zoom_factor_at(7.5), 1.06, places=6)
+        plan_push = CameraPlan.build({**self._recipe(), "effects": [
+            {"use": "video.zoom.cut-alternate@1", "params": {"amount": 0.12, "push_s": 2.0, "start_zoomed": True}}]}, tl, doc)
+        self.assertAlmostEqual(plan_push.zoom_factor_at(1.0), 1.06, places=6)  # push teto 2s: metade em 1s
+        self.assertAlmostEqual(plan_push.zoom_factor_at(3.0), 1.12, places=6)  # e segura no topo
+
+    def test_zoom_factor_at_fora_do_intervalo_bate_com_a_expressao(self):
+        # Fora dos intervalos a expressão ffmpeg zera cada termo -> fator 1.0 (fonte única = build do efeito)
+        import importlib
+        zfa = importlib.import_module("factories.effects.lib.video.zoom.cut-alternate.build").zoom_factor_at
+        for t in (-1.0, 10.0, 11.0):   # t<0, t==end_s, t>end_s (cuts=[5], end=10, start zoomed)
+            self.assertAlmostEqual(zfa([5.0], 0.12, True, 0, 10.0, t), 1.0, places=6)
+        self.assertAlmostEqual(zfa([5.0], 0.12, True, 0, 10.0, 5.0), 1.0, places=6)  # início do plano normal
+        self.assertAlmostEqual(zfa([], 0.12, True, 0, 0.0, 0.0), 1.0, places=6)      # end_s=0 sem cortes
+        self.assertAlmostEqual(zfa([5.0], 0.12, True, 0, 0.0, 7.0), 1.0, places=6)   # end_s=0 além do corte
+        self.assertAlmostEqual(zfa([5.0], 0.0, True, 0, 10.0, 2.5), 1.0, places=6)   # amount=0 declarado: sempre 1
+
+    def test_start_zoomed_string_e_faceplace_wrapper_com_declaracao(self):
+        from factories.edit import faceplace
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 10)], 1.0)
+        doc = self._doc([[2.5, 1000.0], [7.5, 1000.0]], blocos=({"de": 0}, {"de": 5.0}))
+        for valor in ("false", "0"):
+            rec = {**self._recipe(), "effects": [{"use": "video.zoom.cut-alternate@1",
+                                                  "params": {"amount": 0.12, "push_s": 0, "start_zoomed": valor}}]}
+            plan = CameraPlan.build(rec, tl, doc)
+            self.assertFalse(plan.z_start_zoomed)
+            self.assertAlmostEqual(plan.zoom_factor_at(2.5), 1.0, places=6)
+            self.assertAlmostEqual(plan.zoom_factor_at(7.5), 1.06, places=6)
+        # wrapper (tl=None) com declaração: pontos de 4 elementos com half escalado pelo plano
+        pts = faceplace.face_centers(doc, self._recipe(decl=True))
+        self.assertTrue(all(len(p) == 4 for p in pts))
+        self.assertAlmostEqual(pts[0][3], 190 * 1.06, places=1)
+
+    def test_half_escalado_pelo_zoom_quando_declarado(self):
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 10)], 1.0)
+        doc = self._doc([[2.5, 1000.0], [7.5, 1000.0]], blocos=({"de": 0}, {"de": 5.0}))
+        pts = CameraPlan.build(self._recipe(decl=True), tl, doc).face_points()
+        self.assertTrue(all(len(p) == 4 for p in pts))
+        self.assertAlmostEqual(pts[0][3], 190 * 1.06, places=1)   # zoomado em 2.5s: half acompanha o rosto
+        self.assertAlmostEqual(pts[1][3], 190.0, places=1)        # plano normal: half cheio
+        pts_sem = CameraPlan.build(self._recipe(decl=False), tl, doc).face_points()
+        self.assertTrue(all(len(p) == 3 for p in pts_sem))        # sem declaração: formato legado intacto
+
+    def test_anchor_carrega_cuts_e_half_por_ponto(self):
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 10)], 1.0)
+        doc = self._doc([[2.5, 1000.0]], blocos=({"de": 0}, {"de": 5.0}))
+        anc = CameraPlan.build(self._recipe(decl=True), tl, doc).anchor()
+        self.assertEqual(anc["cuts"], [5.0])
+        self.assertEqual(len(anc["points"][0]), 4)
+
+    def test_freeze_congela_crop_na_rampa_do_zoom(self):
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 10)], 1.0)
+        doc = self._doc([[0.0, 900.0], [4.0, 900.0], [4.0, 1200.0], [10.0, 1200.0]],
+                        blocos=({"de": 0}, {"de": 4.0}))
+        keys = [[0.0, 900.0], [4.0, 900.0], [4.0, 1200.0], [10.0, 1200.0]]
+        plan = CameraPlan.build(self._recipe(decl=True), tl, doc)
+        expr = plan.freeze_cx_expr("CX", keys=keys)
+        self.assertIn("if(lt(t,4.000),CX,if(lt(t,4.250),900,", expr)          # janela 0,25s congelada no cx do corte
+        self.assertIn("clip((t-4.250)/0.3,0,1)", expr)                       # retomada com blend 0,3s
+        self.assertEqual(CameraPlan.build(self._recipe(decl=False), tl, doc).freeze_cx_expr("CX", keys=keys), "CX")
+
+    def test_smoothing_nunca_atravessa_fronteira_de_bloco(self):
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 10)], 1.0)
+        doc = self._doc([[4.0, 800.0], [5.0, 1200.0], [6.0, 1200.0]], blocos=({"de": 0}, {"de": 5.0}))
+        pts = CameraPlan.build(self._recipe(decl=False, smooth_s=10.0), tl, doc).face_points()
+        self.assertAlmostEqual(pts[0][1], 420.0, places=1)   # sozinho no span: nao mistura com o plano seguinte
+        self.assertAlmostEqual(pts[1][1], 540.0, places=1)
+
+    def test_vote_window_s_controla_troca_de_lado_do_gaze(self):
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 10)], 1.0)
+        doc = self._doc([[0.0, 1000.0, 0.5, 0.0], [1.0, 1000.0, -0.5, 0.0],
+                         [2.0, 1000.0, 0.5, 0.0], [3.0, 1000.0, 0.5, 0.0]])
+        gaze = {"face_side": "gaze", "face_lines": [0.25, 0.5, 0.75]}
+        pts_curto = CameraPlan.build(self._recipe(decl=False, vote_window_s=0.5, **gaze), tl, doc).face_points()
+        pts_padrao = CameraPlan.build(self._recipe(decl=False, **gaze), tl, doc).face_points()
+        self.assertAlmostEqual(pts_curto[1][1], 810.0, places=1)   # janela curta: so o voto de t=1 (olhar p/ esquerda)
+        self.assertAlmostEqual(pts_padrao[1][1], 270.0, places=1)  # janela 1.5s: vizinhos + votam junto -> 1ª linha
+
+    def test_zoom_expr_sem_declaracao_eh_o_intro_legado_e_com_declaracao_combina(self):
+        from factories.edit.camera_plan import CameraPlan
+        r = R.load("podcasts/standard")   # zoom amount 0.30, duration 2.5, speed 1.15 -> intro legado conhecido
+        tl = Timeline([(0, 10)], r["speed"])
+        doc = self._doc([[0.0, 900.0]], blocos=({"de": 0}, {"de": 5.0}))
+        intro = "(1+0.3*pow(1-min(t/2.875,1),2))"
+        self.assertEqual(CameraPlan.build(r, tl, doc).zoom_expr(), intro)
+        r2 = {**r, "effects": [{"use": "video.zoom.cut-alternate@1",
+                                "params": {"amount": 0.12, "push_s": 0, "start_zoomed": True}}]}
+        expr = CameraPlan.build(r2, tl, doc).zoom_expr()
+        self.assertTrue(expr.startswith(f"({intro})*("))
+        self.assertIn("0.1200", expr)
+
+    def test_intro_expr_sem_timeline_eh_neutro_e_freeze_sem_chaves_eh_noop(self):
+        from factories.edit.camera_plan import CameraPlan
+        rec = self._recipe(decl=False, zoom={"amount": 0.3, "duration": 2.5})
+        plan_sem_tl = CameraPlan.build(rec, None, self._doc([[0.0, 900.0]]))
+        self.assertEqual(plan_sem_tl.intro_expr(), "1")    # amount!=0 mas sem tl: neutro, sem crash
+        self.assertEqual(plan_sem_tl.zoom_expr(), "1")
+        tl = Timeline([(0, 10)], 1.0)
+        doc = self._doc([[0.0, 900.0]], blocos=({"de": 0}, {"de": 5.0}))
+        plan = CameraPlan.build(self._recipe(decl=True), tl, doc)
+        self.assertEqual(plan.freeze_cx_expr("CX", keys=[]), "CX")                    # chaves vazias: no-op
+        self.assertIn("clip((t-5.250)/0.3,0,1)", plan.freeze_cx_expr("CX", keys=None))  # doc tem chave: congela nela
+        vazio = CameraPlan.build(self._recipe(decl=True), tl, self._doc([], blocos=({"de": 0}, {"de": 5.0})))
+        self.assertEqual(vazio.freeze_cx_expr("CX"), "CX")                           # doc sem chaves: no-op
+
+    def test_graph_build_com_declaracao_e_track_doc_aplica_zoom_e_freeze(self):
+        r = R.load("podcasts/standard")
+        tl = Timeline([(10, 20)], r["speed"])
+        doc = {"chaves": [[0.0, 900.0], [4.0, 900.0], [4.0, 1200.0], [10.0, 1200.0]],
+               "janela_px": 500.0, "fonte_w": 1920, "trechos": [[10, 20]],
+               "blocos": [{"de": 10.0}, {"de": 14.0}]}   # corte do doc em t=4.0 (concat)
+        keys = [[0.0, 900.0], [4.0, 900.0], [4.0, 1200.0], [10.0, 1200.0]]
+        kw = dict(src_w=1920, src_h=1080, track=keys, track_doc=doc)
+        f_decl = graph.build({**r, "effects": [{"use": "video.zoom.cut-alternate@1",
+                                                "params": {"amount": 0.12, "push_s": 0, "start_zoomed": True}}]},
+                             {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [], **kw).filter
+        self.assertIn("(1+0.3*pow(1-min(t/2.875,1),2))", f_decl)   # intro-settle legado presente
+        self.assertIn("0.1200", f_decl)                            # fator do cut-alternate multiplicado
+        self.assertIn("if(lt(t,4.250),900,", f_decl)               # freeze no corte do doc, sobre as chaves do grafo
+        self.assertIn("clip((t-4.250)/0.3,0,1)", f_decl)
+        f_sem = graph.build(r, {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [], **kw).filter
+        self.assertIn("(1+0.3*pow(1-min(t/2.875,1),2))", f_sem)   # sem declaração: só o intro, sem zoom/freeze novos
+        self.assertNotIn("0.1200", f_sem)
+        self.assertNotIn("clip((t-4.250)", f_sem)
+
+    def test_legenda_quebra_grupo_no_corte_de_camera(self):
+        cap = {"enabled": True, "case": "asis", "font": "Arial", "max_chars": 99, "words_per_group": 10,
+               "hold_after_s": 0.35, "min_event_s": 0.08, "highlight": False, "kinetic": {"enabled": False}}
+        ws = words([("aa", 2.7, 2.85), ("bb", 2.9, 2.99), ("cc", 3.05, 3.2), ("dd", 3.25, 3.4)])
+        base = {"points": [(0.0, 300.0, 760.0)], "half_px": 190, "gap_px": 36, "side": "auto",
+                "canvas_w": 1080, "margin_l": 40, "margin_r": 40}
+        ev1 = captions.events(ws, Timeline([(0, 5.0)], 1.0), cap, face_anchor=base)
+        self.assertEqual(len(ev1), 1)   # sem cuts/decisão nova: um grupo só
+        ev2 = captions.events(ws, Timeline([(0, 5.0)], 1.0), cap, face_anchor={**base, "cuts": [3.0]})
+        self.assertEqual(len(ev2), 2)   # corte no meio do grupo: reancora no plano novo
+
+
 if __name__ == "__main__":
     unittest.main()

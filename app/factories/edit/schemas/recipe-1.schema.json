@@ -502,6 +502,14 @@
         "right",
         "left"
        ]
+      },
+      "vote_window_s": {
+       "type": "number",
+       "description": "janela (s) do voto de gaze ±; menor troca de lado mais rápido após corte de câmera (default 1.5)"
+      },
+      "smooth_s": {
+       "type": "number",
+       "description": "largura da média móvel (s) dos pontos de âncora do rosto; 0/absente = sem suavizar (default)"
       }
      },
      "additionalProperties": false,

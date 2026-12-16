@@ -1,0 +1,40 @@
+{
+  "schema": "effect/1",
+  "id": "video.zoom.cut-alternate@1",
+  "version": "1.0.0",
+  "status": "lab",
+  "kind": "modifier",
+  "slot": "V10",
+  "domain": "pre",
+  "title": "Zoom alternado por corte de câmera",
+  "description": "Alterna zoom-in e plano normal a cada corte de câmera (começa zoomado por padrão), injetada no scale_factor do layout V10. Os cortes vêm do tracking (blocos) injetados pelo host.",
+  "params": {
+    "cuts": {"type": "array", "items": {"type": "number"}, "x-set-by": "host_graph", "description": "Instantes dos cortes de câmera no domínio avaliado pelo host, injetados pelo grafo a partir dos blocos do tracking"},
+    "amount": {"type": "float", "minimum": 0.04, "maximum": 0.25, "default": 0.12, "x-fmt": ".4f", "description": "Fator de aproximação nos planos zoomados (0.04-0.25)"},
+    "push_s": {"type": "float", "minimum": 0, "maximum": 30, "default": 0, "x-tempo": "pre", "x-fmt": ".4f", "description": "Teto da duração do push-in lento dentro do plano zoomado (0 = empurra até o fim do plano)"},
+    "end_s": {"type": "number", "x-set-by": "host_graph", "description": "Fim do clipe no domínio avaliado pelo host, injetado pelo grafo"},
+    "start_zoomed": {"type": "boolean", "default": true, "description": "Primeiro plano nasce zoomado; alterna a cada corte"}
+  },
+  "cardinality": {"min": 0, "max": 1},
+  "temporal": {"min_gap_s": 0.0, "guards": ["seam"], "overlap_with": {"video.zoom.cut-alternate": "erro", "video.zoom.punch-in": "erro"}},
+  "conflicts": [{"id": "video.broll.fullscreen", "regra": "sobreposicao_temporal", "nivel": "AVISO"}],
+  "requires": [{"recipe_layout": ["standard"], "nivel": "ERRO"}],
+  "host": {"family": "video.layout", "inject": "scale_factor", "combine": "multiply", "requires": ["video.layout"]},
+  "backends": {"ffmpeg": {"entry": "build.py:build"}},
+  "build": "factories.effects.lib.video.zoom.cut-alternate.build.build",
+  "cost": {"render": "none", "eval_frame": true, "extra_overlays": 0, "notes": "entra na mesma expressão de scale do layout standard"},
+  "compliance": {"screen_text_lang": "en", "brand_check": false, "campaign_scoped": false},
+  "ai_selectable": true,
+  "semantics": {
+    "intent": "Simular multicam: alternar zoom-in e plano normal a cada corte de câmera para renovar a atenção sem trocar a fonte.",
+    "llm_summary": "zoom alternado por corte de câmera (começa zoomado)",
+    "use_when": ["podcast multicam com cortes de reação", "plano longo parado que precisa de variação visual"],
+    "avoid_when": ["fonte vertical já apertada no rosto", "tela com B-roll cobrindo o rosto"],
+    "triggers": {"detectors": ["visual_event"]},
+    "typical_dur_s": [2.0, 20.0],
+    "density": {"min_gap_s": 0.0},
+    "examples": [{"fala": "conta uma história longa em close único", "ancora": "cortes de reação do podcast", "decisao": "usar", "porque": "multicam simulado renova o plano"}, {"fala": "trecho curto de uma única resposta curta", "ancora": "fala contínua sem cortes de reação", "decisao": "usar", "porque": "com um corte só, a alternância ainda varia o plano sem trocar a fonte"}],
+    "counter_examples": [{"fala": "entrevista estática de um plano só, sem cortes", "ancora": "n/a", "decisao": "não usar", "porque": "sem corte não há alternância"}],
+    "risks": ["rosto perto da borda pode sair do enquadramento no zoom", "legenda ancorada precisa escalar junto com o zoom"]
+  }
+}
