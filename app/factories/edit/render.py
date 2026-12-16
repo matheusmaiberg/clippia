@@ -809,7 +809,7 @@ def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | N
         plano = broll_plan.carregar(broll_md, _existe)
         if plano["existe"]:
             spec_ef, _ = _spec_efetivo_broll(spec, plano["items"])
-            if not spec.get("broll"):                                    # plano venceu: inválido aborta (manual autoral ignora o .md, como antes)
+            if spec_ef is not spec:                                      # plano venceu: inválido aborta (manual autoral ignora o .md, como antes)
                 inv = [f["msg"] for f in plano["achados"] if f["codigo"] == "broll_plano_invalido"]
                 if inv:
                     raise SystemExit(inv[0])

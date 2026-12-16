@@ -518,7 +518,7 @@ def _material_broll_render(c: Campaign, spec: dict, recipe: dict, folder: Path, 
     # Precedência única (PRD-3 RF2): o vencedor é o que spec_efetivo escolhe — spec manual ou plano.
     spec_ef, _ = spec_efetivo(spec, plano["items"] if plano["existe"] else None)
     material = {"enabled": True, "items": [de_item(b) for b in (spec_ef.get("broll") or [])]}
-    if not spec.get("broll") and plano["existe"]:
+    if spec_ef is not spec and plano["existe"]:                 # plano venceu (spec_efetivo devolveu spec novo)
         material["ok_rows"] = [identidade(r["arquivo"], r["inicio"], r["fim"], r["src_start"])
                                for r in plano["rows"] if r["status"] == "ok" and r.get("arquivo")]
     return material

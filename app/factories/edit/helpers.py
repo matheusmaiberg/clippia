@@ -47,8 +47,8 @@ def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md:
     if not plano["existe"]:
         return spec, []
     spec_b, achados = broll_resolve.spec_efetivo(spec, plano["items"], plano_detalhe=f" ({broll_md})")
-    if spec.get("broll"):
-        return spec_b, achados                                   # manual venceu: achados do plano não contam (como antes)
+    if spec_b is spec:
+        return spec_b, achados                                   # manual venceu (spec_efetivo devolve o próprio spec): achados do plano não contam
     itens, achados = broll_resolve.resolver(spec_b.get("broll"), achados=plano["achados"])
     return {**spec_b, "broll": itens}, achados
 
