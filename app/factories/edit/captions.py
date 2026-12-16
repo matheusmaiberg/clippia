@@ -1,5 +1,7 @@
-"""Legenda ASS palavra a palavra + hook. Regras: 2 palavras por vez, sempre em uma linha (sem eventos sobrepostos
-e grupo limitado por largura), palavra falada em amarelo."""
+"""Legenda ASS + hook. Modos por receita: frase com highlight (palavra falada em amarelo/rodízio) ou
+`kinetic` (frase se monta palavra a palavra com pop e ênfase permanente); layout `stack`
+(horizontal|vertical|arc, com rotação por frase via `stack_cycle`) e posição ao lado do rosto
+via `face_anchor` (geometria em `faceplace.py`). Sem eventos sobrepostos, exceto o arco (acumula)."""
 from __future__ import annotations
 
 from .timeline import Timeline
@@ -61,6 +63,19 @@ def _kinetic_events(g: list[dict], g_end: float, cap: dict, kin: dict, base_c: s
     color = ass_color(kin.get("emphasis_color") or "E5322D").strip("{}")  # miolo da tag (sem chaves) p/ compor o bloco único
     pop = int(kin.get("pop_ms", 120) or 0)
     reset = rf"{{\fn{cap['font']}\b1\i0}}" + base_c
+    if word_tags:
+        # Arco: um evento por palavra na sua posição (libass só honra o 1º \pos do evento);
+        # cada palavra fica até o fim do grupo — o arco se acumula visualmente.
+        out = []
+        for k, w in enumerate(g):
+            tags = ""
+            if k == emph:
+                tags += rf"\fn{font}\i1{color}"
+            if pop > 0:
+                tags += rf"\t(0,{pop},\fscx60\fscy60)"
+            seg = word_tags[k] + (("{" + tags + "}" + w["w"]) if tags else w["w"])
+            out.append((w["s"], max(g_end, w["s"] + 0.1), seg))
+        return out
     out = []
     for j in range(len(g)):
         t0 = g[j]["s"]
@@ -72,7 +87,7 @@ def _kinetic_events(g: list[dict], g_end: float, cap: dict, kin: dict, base_c: s
                 tags += rf"\fn{font}\i1{color}"
             if k == j and pop > 0:
                 tags += rf"\t(0,{pop},\fscx60\fscy60)"
-            seg = (word_tags[k] if word_tags else "") + (("{" + tags + "}" + w["w"]) if tags else w["w"])
+            seg = ("{" + tags + "}" + w["w"]) if tags else w["w"]
             if k == emph and k < j:
                 seg += reset
             parts.append(seg)
@@ -125,24 +140,31 @@ def _layout_group(g: list[dict], cap: dict, face_anchor: dict | None, stack: str
     if stack == "arc":
         import math
         fx, fy = _anchor_at(face_anchor, g[0]["s"])
-        R = face_anchor["half_px"] + face_anchor["gap_px"] + size * 0.75
-        maxw = max((len(w["w"]) for w in g), default=0) * size * 0.62
+        R = face_anchor["half_px"] + face_anchor["gap_px"]   # raio até a borda da palavra (letra-guia), não ao centro
         step = math.radians(float(cap.get("arc_step_deg", 14)))
         n = len(g)
+        widths = [len(w["w"]) * size * 0.62 for w in g]
         def _pts(center_deg: float) -> list[tuple[float, float]]:
+            # ordem de leitura de cima p/ baixo nos dois lados: no esquerdo o passo inverte o sinal
             a0 = math.radians(center_deg)
-            return [(fx + R * math.cos(a0 + (k - (n - 1) / 2) * step),
-                     fy + R * math.sin(a0 + (k - (n - 1) / 2) * step)) for k in range(n)]
-        def _fits(pts: list[tuple[float, float]]) -> bool:
+            sinal = 1 if center_deg == 0 else -1
+            return [(fx + R * math.cos(a0 + sinal * (k - (n - 1) / 2) * step),
+                     fy + R * math.sin(a0 + sinal * (k - (n - 1) / 2) * step)) for k in range(n)]
+        def _fits(pts: list[tuple[float, float]], centro: float) -> bool:
             cw, ch = face_anchor["canvas_w"], face_anchor.get("canvas_h", 1920)
-            return all(face_anchor["margin_l"] + maxw / 2 <= x <= cw - face_anchor["margin_r"] - maxw / 2
-                       and 40 <= y <= ch - 40 for x, y in pts)
+            for (x, y), wdt in zip(pts, widths):
+                lo = x if centro == 0 else x - wdt     # palavra nasce na letra-guia e estende p/ fora
+                hi = x + wdt if centro == 0 else x
+                if lo < face_anchor["margin_l"] or hi > cw - face_anchor["margin_r"] or not (40 <= y <= ch - 40):
+                    return False
+            return True
         side = face_anchor.get("side", "auto")
         ordem = [0.0, 180.0] if side != "left" else [180.0, 0.0]
         for centro in ordem:
             pts = _pts(centro)
-            if _fits(pts):
-                return " ", "", [rf"{{\pos({x:.0f},{y:.0f})\an5}}" for x, y in pts]
+            if _fits(pts, centro):
+                ali = 4 if centro == 0 else 6   # \an4: 1ª letra na âncora; \an6: última letra na âncora
+                return " ", "", [rf"{{\pos({x:.0f},{y:.0f})\an{ali}}}" for x, y in pts]
         vertical = True  # não coube em arco: cai para a coluna vertical
     chars = max((len(w["w"]) for w in g), default=0) if vertical else len(" ".join(w["w"] for w in g))
     return joiner, _face_tag(g[0]["s"], chars * size * 0.62, cap, face_anchor), None
@@ -153,6 +175,7 @@ def events(words: list[dict], tl: Timeline, cap: dict, caption_cards: list[dict]
     if not cap.get("enabled", True):
         return []
     ev: list[tuple[float, float, str]] = []
+    arc_ev: list[tuple[float, float, str]] = []   # eventos de arco se sobrepõem por desenho (acumulam até o fim do grupo)
     case = cap.get("case", "upper")
     cards = [(float(c["start_s"]) * tl.speed, float(c["end_s"]) * tl.speed) for c in (caption_cards or [])]
     cycle = [ass_color(c) for c in cap.get("color_cycle", [])]       # cor por grupo, em rodízio ao longo do clipe
@@ -184,7 +207,8 @@ def events(words: list[dict], tl: Timeline, cap: dict, caption_cards: list[dict]
             gi += 1
             joiner, tag, word_tags = _layout_group(g, cap, face_anchor, eff_stack)
             if kin.get("enabled"):                                       # kinetic vence highlight/cycle quando ligado
-                ev.extend((a, b, tag + txt) for a, b, txt in _kinetic_events(g, g_end, cap, kin, base_c, joiner=joiner, word_tags=word_tags))
+                destino = arc_ev if word_tags else ev
+                destino.extend((a, b, tag + txt) for a, b, txt in _kinetic_events(g, g_end, cap, kin, base_c, joiner=joiner, word_tags=word_tags))
                 continue
             if not cap["highlight"]:
                 body = joiner.join(w["w"] for w in g)
@@ -195,7 +219,7 @@ def events(words: list[dict], tl: Timeline, cap: dict, caption_cards: list[dict]
                 t1 = g[j + 1]["s"] if j + 1 < len(g) else g_end
                 txt = joiner.join((hi + w["w"] + base_c) if k == j else w["w"] for k, w in enumerate(g))
                 ev.append((t0, max(t1, t0 + 0.1), tag + txt))
-    return no_overlap(ev, cap["min_event_s"])
+    return sorted(no_overlap(ev, cap["min_event_s"]) + arc_ev, key=lambda e: e[0])
 
 
 def no_overlap(ev: list[tuple[float, float, str]], min_s: float) -> list[tuple[float, float, str]]:
@@ -225,6 +249,10 @@ def build_ass(words: list[dict], tl: Timeline, recipe: dict, hook: list[str], ex
     if extra_styles:                                     # cartões etc.: estilos entram junto dos demais, eventos ANTES da legenda (desenham por baixo)
         lines[lines.index("[Events]") - 1:lines.index("[Events]") - 1] = extra_styles
     if hk["enabled"] and hook:
+        # Ponto único da caixa do hook de tela: `hook.case` da receita — "upper" força
+        # maiúsculas; "asis" (default, inclusive sem a chave) preserva o texto como
+        # autorado no spec (spec já maiúsculo continua maiúsculo; frase normal idem).
+        htxt = [str(h).upper() if hk.get("case") == "upper" else str(h) for h in hook]
         fade = rf"{{\fad({hk['fade_in_ms']},{hk['fade_out_ms']})}}"
         if hk.get("eyebrow") or hk.get("line2_font"):
             # Manchete elegível: eyebrow opcional + L1 bold branco + L2 serifada dourada
@@ -246,19 +274,19 @@ def build_ass(words: list[dict], tl: Timeline, recipe: dict, hook: list[str], ex
                 eye = ("\u2009" * int(hk["eyebrow_spacing"])).join(list(eye))
             eye_seg = rf"{{\fs{int(hk.get('eyebrow_size') or 0)}\b0\i0}}" + dot + eye_c + eye
             l1_c = ass_color(hk.get("line1_color") or "FFFFFF")          # knob hook.line1_color (default branco = comportamento legado)
-            l1_seg = rf"{{\fn{hk.get('line1_font', hk.get('font', cap['font']))}\fs{int(hk.get('line1_size', hk['size']))}\b1\i0}}" + l1_c + _esc(hook[0])
+            l1_seg = rf"{{\fn{hk.get('line1_font', hk.get('font', cap['font']))}\fs{int(hk.get('line1_size', hk['size']))}\b1\i0}}" + l1_c + _esc(htxt[0])
             gap = rf"\N{{\fs{int(hk['eyebrow_gap_size'])}}}" if hk.get("eyebrow_gap_size") else ""
             txt = fade + (eye_seg + gap + r"\N" if eye else "") + l1_seg
-            if len(hook) > 1:
+            if len(htxt) > 1:
                 ital = r"\i1" if hk.get("line2_italic", True) else r"\i0"   # itálico é o desenho do ramo elegante; line2_italic=false desliga
                 if hk.get("line2_font") and not hk.get("line2_color"):     # fonte elegante declarada SEM cor: erro nomeado, nunca o YEL mágico
                     raise SystemExit("hook.line2_color ausente: receita com line2_font declara a cor da L2 na receita/overrides")
                 l2_c = ass_color(hk["line2_color"]) if hk.get("line2_color") else YEL
-                txt += rf"\N{{\fn{hk.get('line2_font', hk.get('font', cap['font']))}\fs{int(hk.get('line2_size', hk['size']))}\b0{ital}}}" + l2_c + _esc(hook[1])
+                txt += rf"\N{{\fn{hk.get('line2_font', hk.get('font', cap['font']))}\fs{int(hk.get('line2_size', hk['size']))}\b0{ital}}}" + l2_c + _esc(htxt[1])
         else:
             # hook de 1 linha usa a cor de destaque (a 2ª linha, quando existe, é a amarela)
-            first = hook[0] if len(hook) > 1 else YEL + hook[0]
-            txt = fade + first + (r"\N" + YEL + hook[1] if len(hook) > 1 else "")
+            first = htxt[0] if len(htxt) > 1 else YEL + htxt[0]
+            txt = fade + first + (r"\N" + YEL + htxt[1] if len(htxt) > 1 else "")
         # tempos do ASS correm na linha pré-aceleração: o hook dura hook.duration_s no vídeo FINAL
         lines.append(f"Dialogue: 1,{ts(hk['start_s'])},{ts(hk['duration_s'] * tl.speed)},Hook,,0,0,0,,{txt}")
     lines += extra_events or []

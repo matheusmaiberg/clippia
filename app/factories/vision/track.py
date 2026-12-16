@@ -20,7 +20,8 @@ from core.atomicio import read_json, write_json
 from .ports import FaceDetector
 
 SCHEMA = "track/1"
-ALGO = 6    # muda quando a conta das chaves muda (degrau no meio do frame, filtro de falso positivo, multirosto por bloco, nose_dx, nose_dy): invalida track.json antigo
+ALGO = 8    # muda quando a conta das chaves muda (degrau no meio do frame, filtro de falso positivo, multirosto por bloco, nose_dx, nose_dy, anchor_dx/dy, anchor_y): invalida track.json antigo
+RAW_FMT = 2  # formato do cache bruto de detecção (linhas com ex/ey): separado do ALGO para não re-detectar quando só a conta das chaves muda
 SAMPLE_W, SAMPLE_H = 640, 360
 DEFAULTS = {
     "enabled": False, "detector": "mediapipe-blaze-full", "alvo": "nariz", "amostra_fps": 0,
@@ -242,7 +243,8 @@ def _camera_cx(t_pre: float, cams: list[tuple[float, float, float]], default: fl
 
 def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], offsets: list[float], fps: float,
                  src_w: float, janela_px: float, default_cx: float, p: dict,
-                 cuts_by_seg: list[list[float]], cameras_pre: list[tuple[float, float, float]] | None = None) -> dict:
+                 cuts_by_seg: list[list[float]], cameras_pre: list[tuple[float, float, float]] | None = None,
+                 src_h: float = 1080.0) -> dict:
     """detect_rows[i] = {"t": [...], "faces": [[{score,nx,w}...], ...]} do segmento i (tempos da ORIGEM). Pura: sem I/O.
     `cameras_pre` (janelas de câmera na linha concatenada) valem nos blocos sem rosto/multirosto; sem janela, `default_cx`.
     -> {chaves [[t_concat, cx, nose_dx, nose_dy]] (desvios do nariz vs centro do rosto escolhido, normalizados; 0 sem rosto), blocos, metricas, avisos}."""
@@ -309,9 +311,27 @@ def compute_keys(detect_rows: list[dict], segments: list[tuple[float, float]], o
                 return 0.0
             ndx = [_nd(j, "nx", "cx", "w") for j in range(len(bt))]   # nariz − centro do rosto (x), pela largura
             ndy = [_nd(j, "ny", "cy", "h") for j in range(len(bt))]   # idem em y, pela altura
+            # ponto médio olhos<->nariz − centro do rosto (âncora de legenda): sem olhos na detecção, cai no nariz
+            adx, ady = [], []
+            for j in range(len(bt)):
+                f = chosen[a + j] if a + j < len(chosen) else None
+                if origem == "rosto" and f and f.get("w") and f.get("h") and "ex" in f and "ey" in f:
+                    adx.append(float(((f["ex"] + f["nx"]) / 2 - f["cx"]) / f["w"]))
+                    ady.append(float(((f["ey"] + f["ny"]) / 2 - f["cy"]) / f["h"]))
+                else:
+                    adx.append(ndx[j]); ady.append(ndy[j])
+            ay = []
+            for j in range(len(bt)):
+                f = chosen[a + j] if a + j < len(chosen) else None
+                if origem == "rosto" and f and "ny" in f:
+                    ay.append(float((f["ey"] + f["ny"]) / 2) if "ey" in f else float(f["ny"]))  # olhos<->nariz; sem olhos, linha do nariz
+                else:
+                    ay.append(float(src_h) / 2)
             for i in kept:
-                keys.append([round(off + float(bt[i]) - ts0 - (ini if i == 0 else 0.0), 4), round(float(traj[i]), 2), round(ndx[i], 3), round(ndy[i], 3)])
-            keys.append([round(off + t_end - ts0 - fim, 4), round(float(traj[-1]), 2), round(ndx[-1], 3), round(ndy[-1], 3)])
+                keys.append([round(off + float(bt[i]) - ts0 - (ini if i == 0 else 0.0), 4), round(float(traj[i]), 2),
+                             round(ndx[i], 3), round(ndy[i], 3), round(adx[i], 3), round(ady[i], 3), round(ay[i], 1)])
+            keys.append([round(off + t_end - ts0 - fim, 4), round(float(traj[-1]), 2), round(ndx[-1], 3), round(ndy[-1], 3),
+                         round(adx[-1], 3), round(ady[-1], 3), round(ay[-1], 1)])
             blocos.append({"de": round(float(bt[0]), 3), "ate": round(t_end, 3), "origem": origem, "deteccao": round(det, 3)})
             starts.append(len(traj_all))
             nose_all += [v for v in bx]
@@ -413,6 +433,7 @@ def detect_segment(src: Path, s0: float, s1: float, fps: float) -> dict:
         fs = []
         for f in face.faces(rgb, face.MIN_SCORE):
             fs.append({"score": round(f["score"], 3), "nx": round(f["nx"] * sx, 1), "ny": round(f["ny"] * sy, 1),
+                       "ex": round(f["ex"] * sx, 1), "ey": round(f["ey"] * sy, 1),
                        "w": round(f["w"] * sx, 1), "cx": round(f["cx"] * sx, 1), "cy": round(f["cy"] * sy, 1)})
         ts.append(round(t_first + k / fps, 4))
         rows.append(fs)
@@ -426,7 +447,7 @@ DETECTORS: dict[str, "FaceDetector"] = {"mediapipe-blaze-full": detect_segment} 
 
 def _cache_key(src: Path, segments, detector: str) -> str:
     st = Path(src).stat()
-    raw = json.dumps(["passthrough", str(src), st.st_size, int(st.st_mtime), [list(s) for s in segments], detector, SAMPLE_W, SAMPLE_H])
+    raw = json.dumps(["passthrough", str(src), st.st_size, int(st.st_mtime), [list(s) for s in segments], detector, SAMPLE_W, SAMPLE_H, RAW_FMT])
     return hashlib.sha1(raw.encode()).hexdigest()
 
 
@@ -470,9 +491,9 @@ def track_for_clip(c, spec: dict, recipe: dict, src: Path, tl, out_json: Path, f
         write_json(raw_f, det)
     cuts = scene_cuts_for(src, segs, float(p["corte_scene"]))
     res = compute_keys(det, segs, tl.offsets, pr["fps"], float(pr["w"]), janela, default_cx, p, cuts,
-                       cameras_pre=cameras_to_pre(cams, segs, tl.offsets))
+                       cameras_pre=cameras_to_pre(cams, segs, tl.offsets), src_h=float(pr["h"]))
     doc = {"schema": SCHEMA, "clip": spec.get("id", ""), "receita": recipe.get("name", ""), "fonte": str(src),
-           "fonte_w": pr["w"], "fps_fonte": round(pr["fps"], 3), "janela_px": round(janela, 2), "detector": p["detector"],
+           "fonte_w": pr["w"], "fonte_h": pr["h"], "fps_fonte": round(pr["fps"], 3), "janela_px": round(janela, 2), "detector": p["detector"],
            "modelo": "blaze_face_full_range.tflite", "params": p, "chave": chave, "trechos": [list(s) for s in segs], **res}
     write_json(out_json, doc, indent=1)
     return doc

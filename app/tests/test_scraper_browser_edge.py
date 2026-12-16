@@ -439,8 +439,11 @@ class SessaoTests(unittest.TestCase):
             "profile_1": principal / "Profile 1",
             "var_literal": r"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default",
         }
-        rel_cwd = os.path.relpath(principal / "Default", start=Path.cwd())
-        if not os.path.isabs(rel_cwd):
+        try:
+            rel_cwd = os.path.relpath(principal / "Default", start=Path.cwd())
+        except ValueError:
+            rel_cwd = None  # cwd em outro drive: relativo não alcança o principal
+        if rel_cwd and not os.path.isabs(rel_cwd):
             casos["relativo_com_dotdot"] = "subdir-fake\\..\\" + rel_cwd
         try:
             rel_home = principal.relative_to(Path.home())

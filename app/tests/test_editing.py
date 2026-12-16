@@ -148,7 +148,7 @@ class CaptionTests(unittest.TestCase):
                "janela_px": 500.0, "fonte_w": 1920}
         recipe = {"canvas": {"w": 1080, "h": 1920},
                   "framing": {"mask": {"width": 1000, "aspect": "4:5", "offset_y": 207}},
-                  "captions": {"face_anchor": {"enabled": True, "face_side": "gaze",
+                  "captions": {"face_anchor": {"enabled": True, "face_side": "gaze", "face_lines": [0.25, 0.5, 0.75],
                                                "grid_cols": [0.25, 0.5, 0.75], "grid_rows": [0.16, 0.35, 0.54]}}}
         pts = faceplace.face_centers(doc, recipe)
         self.assertAlmostEqual(pts[0][1], 270.0, places=1)     # olhando p/ direita -> rosto na 1ª linha vertical
@@ -160,7 +160,7 @@ class CaptionTests(unittest.TestCase):
         self.assertAlmostEqual(adj[-1][1], 865.0, places=1)
         # grade de 5 linhas é só dado: snap cai nas extremas da lista, clampadas à janela (rosto inteiro dentro)
         recipe5 = copy.deepcopy(recipe)
-        recipe5["captions"]["face_anchor"]["grid_cols"] = [0.15, 0.325, 0.5, 0.675, 0.85]
+        recipe5["captions"]["face_anchor"]["face_lines"] = [0.15, 0.325, 0.5, 0.675, 0.85]
         pts5 = faceplace.face_centers(doc, recipe5)
         self.assertAlmostEqual(pts5[0][1], 230.0, places=1)   # janela 40..1040, meia-largura 190 -> [230, 850]
         self.assertAlmostEqual(pts5[-1][1], 850.0, places=1)
@@ -190,17 +190,25 @@ class CaptionTests(unittest.TestCase):
         self.assertAlmostEqual(faceplace.face_centers(doc, com_nose)[0][1], 654.0, places=1)
 
     def test_arc_pos_por_palavra_em_circulo(self):
+        # arco = um evento por palavra na sua posição (libass só honra o 1º \pos do evento);
+        # palavra horizontal ancorada pela letra-guia no raio do arco (sem rotação)
         import math
         import re
         ws = words([("make", 0.0, 0.25), ("something", 0.3, 0.55), ("great", 0.6, 0.85)])
         cap = self._cap_kinetic()
         cap["stack"] = "arc"
         ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), cap, face_anchor=self._anchor(300))
-        ult = ev[-1][2]
-        pts = re.findall(r"\\pos\((\d+),(\d+)\)\\an5", ult)
-        self.assertEqual(len(pts), 3)
-        dists = [round(math.hypot(int(x) - 300, int(y) - 760)) for x, y in pts]
-        self.assertTrue(all(abs(d - dists[0]) <= 2 for d in dists))  # todas no mesmo raio do arco
+        self.assertEqual(len(ev), 3)
+        pts = []
+        for e in ev:
+            m = re.search(r"\\pos\((\d+),(\d+)\)\\an4", e[2])   # lado direito: 1ª letra na âncora, palavra estende p/ fora
+            self.assertIsNotNone(m)
+            self.assertNotIn(r"\frz", e[2])                      # sem rotação da palavra (só posição)
+            pts.append((int(m.group(1)), int(m.group(2))))
+        dists = [round(math.hypot(x - 300, y - 760)) for x, y in pts]
+        self.assertTrue(all(abs(d - 226) <= 2 for d in dists))        # raio = half 190 + gap 36 (até a borda)
+        self.assertTrue(pts[0][1] < pts[1][1] < pts[2][1])            # ordem de leitura de cima p/ baixo
+        self.assertTrue(all(e[1] > ev[0][0] + 0.5 for e in ev[1:]))  # acumulam até o fim do grupo
 
     def test_stack_cycle_alterna_layout_por_frase(self):
         ws = words([("make", 0.0, 0.25), ("something", 0.3, 0.55), ("great.", 0.6, 0.85),
@@ -209,9 +217,35 @@ class CaptionTests(unittest.TestCase):
         cap["stack_cycle"] = ["vertical", "arc"]
         ev = captions.events(ws, Timeline([(0, 3.0)], 1.0), cap, face_anchor=self._anchor(300))
         g1 = [e for e in ev if e[0] < 0.9]   # grupo 1: vertical (tag de grupo \an4, joiner \N)
-        g2 = [e for e in ev if e[0] >= 0.9]  # grupo 2: arco (pos por palavra \an5)
-        self.assertTrue(g1 and all(r"\an4" in e[2] for e in g1))
-        self.assertTrue(g2 and all(r"\an5" in e[2] for e in g2))
+        g2 = [e for e in ev if e[0] >= 0.9]  # grupo 2: arco (pos por palavra; lado direito = \an4)
+        self.assertTrue(g1 and all(r"\an4" in e[2] and r"\N" in e[2] for e in g1[1:]))
+        self.assertTrue(g2 and all(r"\pos(" in e[2] for e in g2))
+
+    def test_faceplace_anchor_midpoint_olhos_nariz(self):
+        import copy
+        from factories.edit import faceplace
+        doc = {"chaves": [[0.0, 1000.0, 0.3, 0.0, 0.15, 0.05, 600.0]], "janela_px": 500.0, "fonte_w": 1920, "fonte_h": 1080}
+        recipe = {"canvas": {"w": 1080, "h": 1920},
+                  "framing": {"mask": {"width": 1000, "aspect": "4:5", "offset_y": 207}},
+                  "captions": {"face_anchor": {"enabled": True, "face_half_px": 190}}}
+        self.assertAlmostEqual(faceplace.face_centers(doc, recipe)[0][1], 540.0, places=1)
+        r2 = copy.deepcopy(recipe)
+        r2["captions"]["face_anchor"]["anchor_point"] = "midpoint"
+        pt = faceplace.face_centers(doc, r2)[0]
+        self.assertAlmostEqual(pt[1], 540.0 + 0.15 * 380, places=1)          # 597
+        # fy vem da altura real do ponto médio (600px da fonte): frac na janela .596 -> 542+.596*1250 ≈ 1287
+        self.assertAlmostEqual(pt[2], 1287.0, delta=2.0)
+
+    def test_arc_lado_esquerdo_ancora_na_ultima_letra(self):
+        import re
+        ws = words([("make", 0.0, 0.25), ("something", 0.3, 0.55), ("great", 0.6, 0.85)])
+        cap = self._cap_kinetic()
+        cap["stack"] = "arc"
+        ev = captions.events(ws, Timeline([(0, 2.0)], 1.0), cap, face_anchor=self._anchor(800))
+        # rosto à direita: arco nasce à esquerda dele com a última letra na âncora (\an6, direita do bloco no ponto)
+        self.assertTrue(all(re.search(r"\\pos\(\d+,\d+\)\\an6", e[2]) for e in ev))
+        xs = [int(re.search(r"\\pos\((\d+),", e[2]).group(1)) for e in ev]
+        self.assertTrue(all(x < 800 for x in xs))
 
     def test_hook_duration_is_in_final_seconds(self):
         ass = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], 1.15), self.r, ["A", "B"])
@@ -261,6 +295,27 @@ class CaptionTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as cm:
                     captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], r["speed"]), r, ["A", "B"])
                 self.assertIn(faltante, str(cm.exception))
+    def test_hook_case_default_asis_preserves_authored_text(self):
+        # Sem `hook.case` (default novo) e com "asis": o texto do spec sai como autorado —
+        # frase normal continua normal, texto já maiúsculo (specs legados) continua maiúsculo.
+        ws = words([("hi.", 0, 0.3)])
+        tl = Timeline([(0, 1)], 1.15)
+        for case in (None, "asis"):
+            r = R.load("podcasts/standard")
+            if case:
+                r["hook"]["case"] = case
+            ass = captions.build_ass(ws, tl, r, ["fame doesn't pay", "the bills"])
+            self.assertIn("fame doesn't pay", ass)
+            self.assertNotIn("FAME DOESN'T PAY", ass)
+            ass_up = captions.build_ass(ws, tl, r, ["FAME DOESN'T PAY", "THE BILLS"])
+            self.assertIn("FAME DOESN'T PAY", ass_up)
+
+    def test_hook_case_upper_forces_uppercase(self):
+        r = R.load("podcasts/standard")
+        r["hook"]["case"] = "upper"
+        ass = captions.build_ass(words([("hi.", 0, 0.3)]), Timeline([(0, 1)], 1.15), r, ["fame doesn't pay", "the bills"])
+        self.assertIn("FAME DOESN'T PAY", ass)
+        self.assertIn("THE BILLS", ass)
 
 
 class ResolveTests(unittest.TestCase):

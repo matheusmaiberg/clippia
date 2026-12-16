@@ -68,13 +68,17 @@ class Blocos(unittest.TestCase):
 
     def test_chaves_carregam_nose_dx(self):
         # rosto em cx=950 (largura 200) com nariz em nx=1000 (dx +0.25); ny=100 vs cy=90 (h 200): dy +0.05
+        # olhos em ex=980/ey=95: midpoint ((980+1000)/2=990, (95+100)/2=97.5) -> adx +0.20, ady +0.0375
         ts = [round(10.0 + i / FPS, 4) for i in range(48)]
-        faces = [[{"score": 0.9, "nx": 1000.0, "ny": 100.0, "cx": 950.0, "cy": 90.0, "w": 200.0, "h": 200.0}] for _ in ts]
+        faces = [[{"score": 0.9, "nx": 1000.0, "ny": 100.0, "ex": 980.0, "ey": 95.0, "cx": 950.0, "cy": 90.0, "w": 200.0, "h": 200.0}] for _ in ts]
         r = T.compute_keys([{"t": ts, "faces": faces}], [(10.0, 10.0 + len(ts) / FPS)], [0.0], FPS, 1920.0, 607.5, 960.0, P, [[]])
         self.assertTrue(r["chaves"])
-        self.assertTrue(all(len(k) == 4 for k in r["chaves"]))
+        self.assertTrue(all(len(k) == 7 for k in r["chaves"]))
         self.assertTrue(all(abs(k[2] - 0.25) < 0.05 for k in r["chaves"]))
         self.assertTrue(all(abs(k[3] - 0.05) < 0.05 for k in r["chaves"]))
+        self.assertTrue(all(abs(k[4] - 0.20) < 0.05 for k in r["chaves"]))
+        self.assertTrue(all(abs(k[5] - 0.0375) < 0.05 for k in r["chaves"]))
+        self.assertTrue(all(abs(k[6] - 97.5) < 0.2 for k in r["chaves"]))   # altura do ponto médio olhos<->nariz (px da fonte)
 
     def test_degrau_seco_no_corte(self):
         xs = [600.0] * 48 + [1200.0] * 48

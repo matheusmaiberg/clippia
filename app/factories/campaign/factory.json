@@ -2,9 +2,9 @@
   "schema": "factory/1",
   "nome": "campaign",
   "camada": "infra",
-  "descricao": "Campaign tracking, ICS generation, publishing registry, Postiz (post-send/postiz-accounts)",
+  "descricao": "Campaign tracking, ICS generation, publishing registry, Postiz (post-send/postiz-accounts/contentrewards)",
   "entradas": ["tracking.md", "campaign.json", "cortes/C##/"],
   "saidas": ["tracking.md", "campaign.ics", "summary output"],
   "versao": "1",
-  "comandos": ["campaign-init", "campaign-tracking", "post-send", "postiz-accounts"]
+  "comandos": ["campaign-init", "campaign-tracking", "post-send", "postiz-accounts", "contentrewards-links", "contentrewards"]
 }

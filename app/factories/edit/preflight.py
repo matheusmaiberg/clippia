@@ -529,7 +529,56 @@ _TERMINAL = re.compile(r"[.?!…][\"'”’)]*$")
 _DANGLING = {"so", "and", "but", "because", "or", "then", "like", "which", "that", "to", "the", "a"}
 
 
-def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, float]], words: list[dict], final_dur: float) -> list[dict]:
+_STOP_HOOK = frozenset({
+    "the", "a", "an", "and", "or", "but", "if", "then", "so", "like", "to", "of", "in", "on", "at", "for",
+    "with", "was", "is", "are", "were", "be", "been", "it", "its", "this", "that", "these", "those", "i", "you",
+    "he", "she", "we", "they", "my", "your", "his", "her", "our", "their", "me", "him", "them", "us", "do",
+    "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "just", "very", "really",
+    "o", "a", "os", "as", "um", "uma", "de", "do", "da", "em", "no", "na", "e", "ou", "mas", "se", "como",
+    "que", "com", "por", "para", "sobre", "não", "nao", "é", "são", "foi", "era", "eu", "ele", "ela", "nós",
+    "eles", "meu", "seu", "dele", "dela", "nosso", "muito", "só", "so",
+})
+
+
+def _content_tokens(text: str) -> set[str]:
+    out: set[str] = set()
+    for tok in re.findall(r"[a-zà-ÿ0-9][a-zà-ÿ0-9'’]*", str(text).lower()):
+        tok = re.sub(r"['’]s$", "", tok)
+        if tok in _STOP_HOOK or (len(tok) < 3 and not tok.isdigit()):
+            continue
+        out.add(tok)
+    return out
+
+
+def hook_payoff_findings(spec: dict, script: list[dict], recipe: dict | None = None) -> list[dict]:
+    """AVISO `hook_sem_payoff`: o hook de tela não compartilha nenhuma palavra de conteúdo com a
+    faixa `payoff` (das `phases`; sem phases, a última fala do roteiro). O hook deve prometer o
+    final para fechar o ciclo hook→setup→tension→payoff — falar só do setup faz o espectador
+    sair quando o payoff chega. AVISO, nunca ERRO: não bloqueia render legado."""
+    hook_lines = [str(h).strip() for h in (spec.get("hook") or []) if str(h).strip()]
+    if not hook_lines or not script:
+        return []
+    if recipe is not None and not (recipe.get("hook") or {}).get("enabled", True):
+        return []
+    ph = spec.get("phases") or []
+    payoff_ph = next((p for p in ph if p.get("role") == "payoff"), None)
+    if payoff_ph:
+        rows = [r for r in script if float(payoff_ph["start"]) - 0.01 <= float(r["t"]) < float(payoff_ph["end"])]
+        payoff_text = " ".join(r["text"] for r in rows).strip()
+    else:
+        payoff_text = script[-1]["text"].strip()
+    if not payoff_text:
+        return []
+    hook_toks = _content_tokens(" ".join(hook_lines))
+    payoff_toks = _content_tokens(payoff_text)
+    if not hook_toks or not payoff_toks or hook_toks & payoff_toks:
+        return []
+    return [{"nivel": "AVISO", "codigo": "hook_sem_payoff", "t": 0.0,
+             "msg": f"hook de tela («{' / '.join(hook_lines)}») não referencia o payoff («{payoff_text[:80]}»): "
+                    "nenhuma palavra de conteúdo em comum — o hook deve prometer o final (ciclo hook→setup→tension→payoff)"}]
+
+
+def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, float]], words: list[dict], final_dur: float, recipe: dict | None = None) -> list[dict]:
     """Estrutura hook/setup/tension/[twist]/payoff (core/phases.py). ERRO só onde o dado é determinístico:
     final_incompleto (pontuação do Whisper + a fala continua na origem) e `phases` declarado inválido.
     Sem `phases` no clip.json: AVISO sem_fases e a heurística sem_cold_open (trechos todos em ordem crescente da origem)."""
@@ -567,6 +616,7 @@ def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, f
             out.append({"nivel": "AVISO", "codigo": "sem_cold_open", "t": 0.0,
                         "msg": "os trechos seguem a ordem do podcast: nada foi puxado para abrir (cold open). A abertura é o setup, não o momento forte?"})
     out += titulo_findings(spec, words, segs)
+    out += hook_payoff_findings(spec, script, recipe)
     return out
 
 

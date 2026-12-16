@@ -30,6 +30,13 @@ def grid_lines(recipe: dict) -> tuple[list[float], list[float]]:
     return cols, rows
 
 
+def face_lines(recipe: dict) -> list[float]:
+    """Linhas onde o ROSTO senta no modo gaze (fração do canvas) — internas de propósito:
+    as extremas da grade de âncoras jogam a cabeça para fora da janela."""
+    knobs = ((recipe.get("captions") or {}).get("face_anchor") or {})
+    return [float(x) for x in (knobs.get("face_lines") or [0.32, 0.5, 0.68])]
+
+
 def _gaze_line(keys: list, t: float, idx: int, lines: list[float]) -> float:
     """Linha da grade pelo sinal do desvio do nariz (coluna `idx` da chave) numa janela de ±1,5 s:
     desvio positivo -> primeira linha; negativo -> última; sem sinal -> a mais perto do centro.
@@ -80,6 +87,7 @@ def face_centers(doc: dict | None, recipe: dict) -> list[tuple[float, float, flo
     fy = float(knobs["y"]) if knobs.get("y") is not None else top + float(knobs.get("y_frac", 0.16)) * win_h
     gaze = knobs.get("face_side", "fixed") == "gaze" and any(len(k) > 2 for k in raw)
     cols, rows = grid_lines(recipe)
+    flines = face_lines(recipe)
     tem_dy = any(len(k) > 3 for k in raw)
     _wl, _wt, win_w, _wh = window_rect(recipe)
     _half = float(knobs.get("face_half_px", 190))
@@ -88,14 +96,23 @@ def face_centers(doc: dict | None, recipe: dict) -> list[tuple[float, float, flo
     for k in raw:
         t, cx = float(k[0]), float(k[1])
         if gaze:
-            fx = min(max(W * _gaze_line(raw, t, 2, cols), fx_min), fx_max)
+            fx = min(max(W * _gaze_line(raw, t, 2, flines), fx_min), fx_max)
             fy_k = top + win_h * _gaze_line(raw, t, 3, rows) if tem_dy else fy
         else:
             dev = max(-clamp, min(clamp, (cx - med) * scale))
             fx = W / 2 - mask_shift_px(recipe) + dev
             fy_k = fy
-        if knobs.get("nose_center") and len(k) > 2:   # âncora no nariz: centro do rosto + desvio do olhar
+        _mode = knobs.get("anchor_point") or ("nose" if knobs.get("nose_center") else "center")
+        if _mode == "nose" and len(k) > 2:   # âncora no nariz: centro do rosto + desvio do olhar
             fx += float(k[2]) * 2 * float(knobs.get("face_half_px", 190))
+        elif _mode == "midpoint" and len(k) > 4:   # ponto médio olhos<->nariz (colunas 4/5 da chave)
+            fx += float(k[4]) * 2 * float(knobs.get("face_half_px", 190))
+            fy_k += float(k[5]) * 2 * float(knobs.get("face_half_px", 190)) * 1.25
+            _fh = float((doc or {}).get("fonte_h") or 0)
+            if len(k) > 6 and _fh:   # altura real do ponto médio na fonte -> frame final (via janela do crop)
+                _ch = janela * win_h / mask_w / _fh
+                _frac = min(max((float(k[6]) / _fh - (1 - _ch) / 2) / _ch, 0.0), 1.0)
+                fy_k = top + _frac * win_h
         fx = min(max(fx, 160.0), float(W) - 160.0)
         out.append((t, fx, fy_k))
     return out
@@ -114,13 +131,13 @@ def adjust_crop_keys(doc: dict | None, recipe: dict) -> list[list[float]] | None
     W = int(cv.get("w", 1080))
     _l, _t, mask_w, _h = window_rect(recipe)
     scale = float(mask_w) / janela
-    cols, _rows = grid_lines(recipe)
+    flines = face_lines(recipe)
     _half = float(knobs.get("face_half_px", 190))
     fonte_w = float((doc or {}).get("fonte_w") or cv.get("source_w") or 0)
     out = []
     for k in raw:
         t, cx = float(k[0]), float(k[1])
-        fx_t = min(max(W * _gaze_line(raw, t, 2, cols), _l + _half), _l + mask_w - _half)
+        fx_t = min(max(W * _gaze_line(raw, t, 2, flines), _l + _half), _l + mask_w - _half)
         delta_src = (W / 2 - fx_t) / scale
         adj = cx + delta_src
         if fonte_w:

@@ -392,6 +392,7 @@
      "type": "number",
      "description": "passo angular entre palavras no modo arc (graus)"
     },
+
     "outline_color": {
      "type": "string",
      "pattern": "^#?[0-9A-Fa-f]{6}$",
@@ -461,6 +462,13 @@
         "type": "number"
        }
       },
+      "face_lines": {
+       "type": "array",
+       "items": {
+        "type": "number"
+       },
+       "description": "linhas verticais onde o rosto senta no modo gaze (fração do canvas); internas de propósito"
+      },
       "grid_rows": {
        "type": "array",
        "items": {
@@ -473,6 +481,14 @@
       "nose_center": {
        "type": "boolean",
        "description": "âncora de legenda no nariz (centro do rosto + nose_dx da chave) em vez do centro do rosto"
+      },
+      "anchor_point": {
+       "enum": [
+        "center",
+        "nose",
+        "midpoint"
+       ],
+       "description": "ponto de ancoragem lateral: centro do rosto, nariz, ou ponto médio olhos<->nariz"
       },
       "gap_px": {
        "type": "number"
@@ -529,6 +545,12 @@
     },
     "fade_out_ms": {
      "type": "number"
+    },
+    "case": {
+     "enum": [
+      "upper",
+      "asis"
+     ]
     },
     "font": {
      "type": "string"

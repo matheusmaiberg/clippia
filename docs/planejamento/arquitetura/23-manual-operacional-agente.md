@@ -117,7 +117,7 @@ clippia render --campaign <c> --spec <cortes/C##/_fontes/<v>/clip.yaml> --recipe
   ffmpeg -ss 28 -i <mp4> -frames:v 1 -y <temp>/f28.png
   ```
 
-  (sintaxe padrão ffmpeg; **VERIFICAR** na 1ª execução do agente novo canal — não executado na sessão que escreveu este manual). Conferir em **cada** frame: pessoa certa em tela (guest × host, §3.2), hook/manchete legível, legenda presente e sem colidir com borda clara (caption branca sobre borda branca da janela luxury foi defeito real — se colidir, é defeito de spec/receita, não de leitura).
+  (sintaxe padrão ffmpeg; **VERIFICAR** na 1ª execução do agente novo canal — não executado na sessão que escreveu este manual). Conferir em **cada** frame: pessoa certa em tela (guest × host, §3.2), hook/manchete legível, legenda presente e sem colidir com borda clara (caption branca sobre borda branca da janela luxury foi defeito real — se colidir, é defeito de spec/receita, não de leitura); com `captions.kinetic` + `face_anchor`, conferir também se a coluna ao lado do rosto não cobre boca/microfone nem sai da janela — ajustar `gap_px`/`face_half_px`/`grid_*` na receita.
 - [ ] `clippia clip-score --campaign <c> --clip C## [--all]` e consertar o que for defeito (correção de TP: quando o relatório acusar TP > 0, override no spec `audio.loudnorm.TP: -3` e re-renderizar nova versão — foi o caso de 1 clipe desta campanha; a receita `janela-elegante` declara `TP: -1.5` e o TP estourado foi só daquele clipe).
 - [ ] Se editou o spec depois do render (TP, caption, título): `post-build --refresh` (só origem render stale) e `post-check` limpo **de novo** antes de postar (§2).
 

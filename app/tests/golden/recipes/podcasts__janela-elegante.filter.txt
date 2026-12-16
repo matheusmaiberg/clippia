@@ -19,4 +19,4 @@ color=c=black:s=1004x1254:r=30:d=0.04,format=yuva420p,geq=lum='16':cb='128':cr='
 [mus][mk]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=450:makeup=1[mdk];
 [mv][mdk]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mx];
 [mx]afade=t=out:st=9.400:d=0.600[aend];
-[aend]loudnorm=I=-13.7:TP=-1.5:LRA=11,aresample=48000[aln]
+[aend]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aln]

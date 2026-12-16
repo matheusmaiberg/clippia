@@ -1,5 +1,8 @@
 """`clippia post-send`: agenda um clipe no Postiz via API HTTP (1 POST /public/v1/posts com todas as integrações do grupo; fallback nomeado p/ CLI `postiz` quando a API recusa) ou cria rascunho com `--draft`. Sem --confirm é DRY-RUN (nada de upload nem criação).
 `clippia postiz-accounts`: inventário SOMENTE LEITURA dos grupos/contas do Postiz (geral ou por campanha).
+`clippia contentrewards`: coletor dos links públicos pós-envio (posts:list) para o cadastro
+no Content Rewards até envio+30min; com --submit submete via API dentro da página logada
+(factories/campaign/crsubmit.py, perfil Edge dedicado; login único manual com --login).
 
 Grupo da campanha: `postiz.group` (id ou nome) em campanha.json; sem ele, `postiz_groups` de settings/campaigns.yaml
 (apelido -> grupo); sem nenhum dos dois, casa pelo nome do influenciador.
@@ -31,6 +34,8 @@ import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from factories.campaign import contentrewards as _CRN
 
 RUN = subprocess.run
 SLEEP = time.sleep
@@ -749,6 +754,264 @@ def cmd_post_send(a, campanha=None) -> None:
             print(f"AVISO: tracking não atualizado para {pl} ({e}); registro interno preservado em {reg_p}")
 
 
+# Núcleo CR em factories/campaign/contentrewards.py; daqui só o adapter CLI
+# (Postiz via _postiz/RUN, argv/flags, prints) e os seams/aliases _cr_* abaixo.
+CR_PRAZO_MIN = _CRN.CR_PRAZO_MIN
+CR_ESPERA_PADRAO_S = _CRN.CR_ESPERA_PADRAO_S
+CR_INTERVALO_PADRAO_S = _CRN.CR_INTERVALO_PADRAO_S
+CR_VIDEO_ID = _CRN.CR_VIDEO_ID
+CR_SUBMIT = None   # seam de teste: callable(cid, itens, **kw) -> {plano, resultados}; None = crsubmit real
+CR_LOGIN = None    # seam de teste: callable(cid, **kw) -> bool
+
+
+def _cr_submeter_real(cid, itens, **kw):
+    return _CRN.submeter(cid, itens, **kw)
+
+
+def _cr_login_real(cid, **kw):
+    return _CRN.login(cid, **kw)
+
+
+def _cr_perfil(a) -> Path:
+    """Perfil persistente do Edge dedicado ao Content Rewards (login único do usuário)."""
+    return _CRN.perfil_padrao(str(getattr(a, "cr_profile", "") or ""))
+
+
+def _cr_id_yaml(c) -> str:
+    """`external_id` (id direto, preferido) ou UUID de `url` em documentos/campanha.yaml; ausente/ilegível/sem url = "" (segue p/ o próximo fallback)."""
+    get = getattr(c, "documento", None)
+    if callable(get):
+        p = Path(get("campanha.yaml"))
+    elif getattr(c, "root", None):
+        p = Path(c.root) / "documentos" / "campanha.yaml"
+    elif getattr(c, "documentos", None):
+        p = Path(c.documentos) / "campanha.yaml"
+    else:
+        return ""
+    return _CRN.id_do_campanha_yaml(p)
+
+
+def _cr_campaign_id(a, c) -> str:
+    """Resolução do UUID: --campaign-id > documentos/campanha.yaml (external_id/url) > contentrewards.* em campanha.json."""
+    flag = str(getattr(a, "campaign_id", "") or "").strip()
+    if flag:      # curto-circuito como antes: flag vence sem ler yaml/json (nem que estejam ilegíveis)
+        return flag
+    root = getattr(c, "root", None)
+    if root is not None:
+        return _CRN.resolver_campaign_id(Path(root), flag, campanha_json=_campanha_cfg(c))
+    return _CRN._id_final(flag, _cr_id_yaml(c), _campanha_cfg(c))
+
+
+_cr_dt = _CRN.parse_dt
+_cr_deadline = _CRN.prazo_de
+_cr_post_id = _CRN.post_id
+_cr_url = _CRN.url_publica
+
+
+def _cr_missing_url(post_id: str):
+    """Fallback somente-leitura: `posts:missing` (conteúdo do provedor para post sem
+    release ID). Devolve a 1ª URL http encontrada na resposta, ou None."""
+    if not post_id:
+        return None
+    try:
+        p = _postiz("posts:missing", post_id)
+        if p.returncode != 0:
+            return None
+        achados = _json(p.stdout or "")
+    except (SystemExit, ValueError):
+        return None
+
+    def busca(x):
+        if isinstance(x, dict):
+            for k in ("releaseURL", "url", "link", "permalink", "href"):
+                v = x.get(k)
+                if isinstance(v, str) and v.startswith("http"):
+                    return v
+            for v in x.values():
+                r = busca(v)
+                if r:
+                    return r
+        elif isinstance(x, list):
+            for v in x:
+                r = busca(v)
+                if r:
+                    return r
+        return None
+
+    return busca(achados)
+
+
+_cr_plataforma = _CRN.estado_plataforma
+
+
+def _cr_listar(reg_posts: list) -> list:
+    """posts:list (somente leitura) na janela do envio gravado (+-2 dias); sem data, janela padrão do CLI."""
+    datas = [d for d in (_cr_dt(p.get("data")) for p in reg_posts) if d is not None]
+    args = ["posts:list"]
+    if datas:
+        fmt = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731
+        args += ["--startDate", fmt(min(datas) - timedelta(days=2)), "--endDate", fmt(max(datas) + timedelta(days=2))]
+    p = _postiz(*args)
+    if p.returncode != 0:
+        raise RuntimeError((p.stderr or p.stdout or "posts:list falhou")[-300:])
+    data = _json(p.stdout or "")
+    if isinstance(data, dict):
+        return [i for i in (data.get("posts") or []) if isinstance(i, dict)]
+    return [i for i in (data or []) if isinstance(i, dict)]
+
+
+_cr_item = _CRN.item_correspondente
+
+
+def _cr_coletar(reg_posts: list, wait_s: int, intervalo_s: int, tiktok_url: str) -> tuple:
+    """Polling curto até publicar ou --wait acabar (nunca infinito); ERROR é terminal e não queima o wait.
+    -> (plataformas {pl: dict}, pendentes {pl: motivo}). Adapter fino sobre o núcleo:
+    `consultar`/`missing_url` são o Postiz real (`_postiz` via RUN) e `dormir` é o SLEEP do módulo."""
+    coletado = _CRN.coletar(reg_posts, consultar=_cr_listar, wait_s=wait_s, intervalo_s=intervalo_s,
+                             tiktok_url=tiktok_url, dormir=SLEEP, missing_url=_cr_missing_url)
+    return coletado["plataformas"], coletado["pendentes"]
+
+
+def cmd_contentrewards(a, campanha=None) -> dict:
+    """Coletor SOMENTE LEITURA dos links públicos pós-post-send, para cadastrar no Content Rewards
+    até envio+30min. Exit !=0 se restar pendente (links parciais impressos e em `dados`)."""
+    from core.cliplayout import parse_clip_ref
+    if campanha is None:
+        from core.paths import Campaign
+        campanha = Campaign.find(a.campaign)
+    c = campanha
+    wait_s = int(getattr(a, "wait", CR_ESPERA_PADRAO_S) or 0)
+    intervalo_s = int(getattr(a, "interval", CR_INTERVALO_PADRAO_S) or 1)
+    if wait_s < 0 or intervalo_s < 1:
+        raise SystemExit("--wait/--interval: use --wait >=0 e --interval >=1 (segundos)")
+    try:
+        numero = parse_clip_ref(c.root, a.clip).number
+        clip_id = f"C{numero:03d}"
+    except SystemExit as e:
+        if "clipe_ambiguo" in str(e):
+            raise
+        clip_id = str(a.clip).upper()
+    reg_p = c.interno / "postiz" / f"{clip_id}.json"
+    legado = c.interno / "postiz" / f"{str(a.clip).upper()}.json"
+    if not reg_p.exists() and legado.exists():
+        reg_p = legado
+    if not reg_p.exists():
+        raise SystemExit(f"sem registro post-send em {reg_p} (rode `clippia post-send --confirm` antes)")
+    try:
+        reg = json.loads(reg_p.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as e:
+        raise SystemExit(f"registro post-send inválido em {reg_p}: {e}")
+    reg_posts = [p for p in (reg.get("posts") or []) if isinstance(p, dict) and p.get("plataforma")]
+    if not reg_posts:
+        raise SystemExit(f"registro {reg_p} sem posts (nada para coletar)")
+    if getattr(a, "login", False):
+        cid_login = _cr_campaign_id(a, c)
+        ok_login = bool(_CRN.login(cid_login, transporte=CR_LOGIN, perfil=_cr_perfil(a),
+                                   timeout_s=float(getattr(a, "login_timeout", 180) or 180)))
+        dados_login = {"schema": "contentrewards/1", "clip": str(a.clip).upper(), "login": ok_login,
+                       "campaign_id": cid_login, "perfil": str(_cr_perfil(a))}
+        if ok_login:
+            print(f"OK: sessão do Content Rewards logada no perfil {_cr_perfil(a)} (campanha {cid_login}); "
+                  "a submissão automática (--submit) está liberada")
+            return dados_login
+        print("ERRO: login não concluído dentro do prazo; refaça --login e entre com e-mail/código ou Google no navegador que abriu")
+        e = SystemExit(1)
+        e.dados = dados_login
+        raise e
+    tiktok_url = str(getattr(a, "tiktok_url", "") or "")
+    coletado = _CRN.coletar(reg_posts, consultar=_cr_listar, wait_s=wait_s, intervalo_s=intervalo_s,
+                             tiktok_url=tiktok_url, dormir=SLEEP, missing_url=_cr_missing_url)
+    plataformas, pendentes, links = coletado["plataformas"], coletado["pendentes"], coletado["links"]
+    prazo = {k: coletado[k] for k in ("envio_utc", "envio_local", "deadline_utc", "deadline_local") if k in coletado}
+    dados = {"schema": "contentrewards/1", "clip": clip_id, "campanha": str(getattr(c, "name", "") or ""),
+             "registro": str(reg_p), **prazo, "deadline": prazo.get("deadline_utc", ""),
+             "plataformas": plataformas, "links": links, "pendentes": pendentes,
+             "estado": {p: s.get("status", "") for p, s in plataformas.items()}}
+    print(f"contentrewards {clip_id}: envio={prazo.get('envio_local', '?')} deadline(envio+30min)={prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
+    for pl in sorted(plataformas):
+        s = plataformas[pl]
+        if s.get("url"):
+            print(f"  {pl}: {s['url']}")
+        else:
+            print(f"  {pl}: PENDENTE {pendentes.get(pl, '')}")
+    if links:
+        print("links para colar no Content Rewards:")
+        for pl in sorted(links):
+            print(f"  {pl} {links[pl]}")
+    submit = bool(getattr(a, "submit", False) or getattr(a, "dry_run", False))
+    falhas_submit = []
+    if submit:
+        from factories.campaign import crsubmit
+        cid = _cr_campaign_id(a, c)
+        dados["campaign_id"] = cid
+        ledger = reg.get("contentrewards_submissoes") or []
+        ledger_norm = {crsubmit.normalizar_url(x.get("url", "")) for x in ledger
+                       if isinstance(x, dict) and x.get("ok") and x.get("url")}
+        itens = _CRN.montar_plano(coletado, cid)
+        itens_tuplas = [(i["platform"], i["url"]) for i in itens]   # crsubmit.planejar fala tuplas, como sempre
+        if getattr(a, "dry_run", False):
+            plano = crsubmit.planejar(itens_tuplas, cid, ledger_norm=ledger_norm)
+            dados["modo_submissao"] = "dry-run"
+            dados["submissoes"] = [{**{k: i[k] for k in ("plataforma", "url", "acao", "motivo")}, "corpo": i["corpo"]} for i in plano]
+            for i in plano:
+                if i["acao"] == "submeter":
+                    print(f"[DRY-RUN submit] POST {crsubmit.ORIGEM}{crsubmit.API_SUBMISSOES} {json.dumps(i['corpo'], ensure_ascii=False)} ({i['plataforma']})")
+                else:
+                    print(f"[DRY-RUN submit] PULAR ja_cadastrado {i['plataforma']} {i['url']}")
+            print("DRY-RUN: nada enviado (submissão real só sem --dry-run).")
+        else:
+            dados["modo_submissao"] = "submit"
+            try:
+                saida = _CRN.submeter(cid, itens, transporte=CR_SUBMIT, perfil=_cr_perfil(a),
+                                      headless=bool(getattr(a, "headless", False)), ledger_norm=ledger_norm)
+            except Exception as exc:
+                eh_login = type(exc).__name__ == "LoginNecessario" or getattr(exc, "codigo", "") == "login_necessario"
+                dados["submissoes"] = []
+                dados["erro_submissao"] = "login_necessario" if eh_login else str(exc)[:300]
+                print(f"ERRO submissão: {exc}" + (" Rode `clippia contentrewards-links --campaign <c> --clip <C##> --login` uma vez e tente de novo." if eh_login else ""))
+                e = SystemExit(1)
+                e.dados = dados
+                raise e
+            submissoes = saida.get("resultados") or []
+            dados["submissoes"] = submissoes
+            for r in submissoes:
+                if r.get("acao") == "pular":
+                    print(f"  submit PULAR ja_cadastrado {r['plataforma']}: {r['url']}")
+                elif r.get("ok"):
+                    print(f"  submit OK {r['plataforma']}: id={r.get('submission_id') or '?'} http={r.get('http')} {r['url']}")
+                else:
+                    print(f"  submit FALHOU {r['plataforma']}: http={r.get('http')} erro={r.get('erro', '')} {r['url']}")
+                    falhas_submit.append(r)
+            ja_ledger = {(x.get("plataforma"), x.get("url")) for x in ledger if isinstance(x, dict)}
+            n_ledger = len(ledger)
+            for r in submissoes:
+                if r.get("ok") and r.get("acao") == "submeter" and (r["plataforma"], r["url"]) not in ja_ledger:
+                    ledger.append({"plataforma": r["plataforma"], "url": r["url"], "ok": True,
+                                   "submission_id": r.get("submission_id", ""), "http": r.get("http", 0),
+                                   "campaign_id": cid, "em": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            if len(ledger) != n_ledger:
+                reg["contentrewards_submissoes"] = ledger
+                from core import atomicio
+                atomicio.write_json(reg_p, reg, indent=2)
+    if falhas_submit:
+        print(f"ERRO: submissão falhou em {', '.join(r['plataforma'] for r in falhas_submit)} (comprovantes em dados.submissoes)")
+        e = SystemExit(1)
+        e.dados = dados
+        raise e
+    if pendentes:
+        print(f"ERRO: pendente(s) ao fim do wait: {', '.join(sorted(pendentes))} — cadastre os links acima até {prazo.get('deadline_local', '?')} e trate o restante (--tiktok-url para TikTok manual)")
+        e = SystemExit(1)
+        e.dados = dados  # cli/output.py preserva em `dados` mesmo com exit !=0
+        raise e
+    if submit and not getattr(a, "dry_run", False):
+        print(f"OK: links coletados e submetidos ao Content Rewards (comprovantes em dados.submissoes); deadline era {prazo.get('deadline_local', '?')}")
+    elif submit:
+        print(f"OK: dry-run montou as submissões; rode sem --dry-run até {prazo.get('deadline_local', '?')}")
+    else:
+        print(f"OK: todos os links coletados; cadastre no Content Rewards até {prazo.get('deadline_local', '?')} (ou rode com --submit)")
+    return dados
+
+
 def _linha_integracao(i: dict) -> str:
     estado = "off" if i.get("disabled") else "on "
     return f"    [{estado}] {str(i.get('identifier', '?')):10} {i.get('name', '')} <{i.get('profile', '')}> id={i.get('id')}"
@@ -799,3 +1062,18 @@ def add_parser(sub) -> None:
     q = sub.add_parser("postiz-accounts", help="lista grupos e contas conectadas do Postiz (somente leitura)")
     q.add_argument("--campaign", default="", help="com campanha: resolve o grupo dela e lista as contas; sem: lista todos os grupos")
     q.set_defaults(fn=cmd_postiz_accounts)
+    for nome_cr in ("contentrewards-links", "contentrewards"):
+        r = sub.add_parser(nome_cr, help="coleta os links públicos pós-envio (somente leitura) para cadastrar no Content Rewards em até 30min")
+        r.add_argument("--campaign", required=True)
+        r.add_argument("--clip", required=True, help="ex.: C005, 005 ou 5 (lê .clippia/postiz/C##.json da campanha)")
+        r.add_argument("--wait", type=int, default=CR_ESPERA_PADRAO_S, help=f"segundos de polling até publicar (padrão {CR_ESPERA_PADRAO_S}; 0 = uma consulta)")
+        r.add_argument("--interval", type=int, default=CR_INTERVALO_PADRAO_S, help=f"intervalo do polling em segundos (padrão {CR_INTERVALO_PADRAO_S})")
+        r.add_argument("--tiktok-url", default="", help="link manual do TikTok publicado fora do Postiz (TikTok Studio) — resolve a pendência tiktok")
+        r.add_argument("--submit", action="store_true", help="após coletar, submete cada link publicado no Content Rewards pela API dentro da página logada (perfil Edge dedicado; sem IA no loop)")
+        r.add_argument("--dry-run", action="store_true", help="com --submit (ou sozinho): só monta e imprime os POSTs que seriam enviados, sem submeter")
+        r.add_argument("--campaign-id", default="", help="UUID da campanha no Content Rewards (ou documentos/campanha.yaml: external_id/url, ou contentrewards.campaign_id/.url em campanha.json)")
+        r.add_argument("--login", action="store_true", help="login ÚNICO manual: abre o perfil Edge dedicado na campanha e espera você entrar (e-mail/Google) até --login-timeout")
+        r.add_argument("--login-timeout", type=int, default=180, help="segundos esperando o login manual (padrão 180)")
+        r.add_argument("--headless", action="store_true", help="submissão sem janela visível (exige login já feito no perfil)")
+        r.add_argument("--cr-profile", default="", help="perfil do navegador dedicado (padrão: .clippia/edge-cr-profile do repo)")
+        r.set_defaults(fn=cmd_contentrewards)

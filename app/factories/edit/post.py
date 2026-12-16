@@ -168,6 +168,12 @@ def efetivo(post: dict, plataforma: str) -> dict:
 
 
 # ------------------------------------------------------------------ semente determinística (§7.6)
+def _slug_campanha(valor) -> str:
+    """`campanha` do post/1 casa `^[a-z0-9-]+$`: nome cru de pasta/policy com `_`/espaço vira slug (nunca bloqueia a semente)."""
+    slug = re.sub(r"[^a-z0-9-]+", "-", str(valor or "").lower()).strip("-")
+    return slug or "sem-campanha"
+
+
 def _dedup_hashtags(tags) -> list[str]:
     seen, out = set(), []
     for t in tags:
@@ -266,7 +272,7 @@ def seed(spec: dict, policy, *, words: list[dict], creditos: list[dict], base: d
         desc = comp()["description"] + ("\n\n" + linha_tags if linha_tags else "")
     creditos = copy.deepcopy(list(creditos))
     desc = _com_creditos(desc, creditos)
-    out: dict = {"schema": "post/1", "clip": spec.get("id", ""), "campanha": getattr(policy, "name", "") or spec.get("campaign", ""),
+    out: dict = {"schema": "post/1", "clip": spec.get("id", ""), "campanha": _slug_campanha(getattr(policy, "name", "") or spec.get("campaign", "")),
                  "titulo": titulo}
     alt = [str(t) for t in (spec.get("titles_alt") or []) if str(t).strip()][:5]
     if alt:
@@ -298,7 +304,7 @@ def to_post(pk: dict, spec: dict, policy, *, creditos: list[dict], base: dict, o
     out: dict = {
         "schema": "post/1",
         "clip": spec.get("id", "") or pk.get("clip", ""),
-        "campanha": getattr(policy, "name", "") or spec.get("campaign", ""),
+        "campanha": _slug_campanha(getattr(policy, "name", "") or spec.get("campaign", "")),
         "titulo": titles[0] if titles else "",
         "legenda_curta": pk.get("caption_short") or "",
         "descricao_yt": _com_creditos(pk.get("youtube_description") or "", creditos),
