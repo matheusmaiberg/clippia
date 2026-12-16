@@ -222,10 +222,10 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     if not recipe.get("broll", {}).get("enabled"):
         fs += preflight.broll_findings(spec, recipe, tl.final_dur)         # só `broll_receita_sem_suporte` (B-roll no spec de uma receita sem suporte)
     else:
-        from . import broll_slots
-        pl = broll_slots.plan(words, tl, reg_efetiva, recipe, spec_b, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
+        from . import broll_planner, broll_slots
+        pl = broll_planner.planejar(words, tl, recipe, spec_b, reg_efetiva, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
         seams = [pl_z[0] + broll_slots.params(recipe)["seam_guard_s"] for pl_z in pl["zonas"][2:]]
-        fs += preflight.broll_findings(spec_b, recipe, tl.final_dur, broll_slots.format_slots(pl), seams, broll_slots.hook_end(recipe))
+        fs += preflight.broll_findings(spec_b, recipe, tl.final_dur, broll_planner.formatar_sugestoes(pl), seams, pl["gancho_s"])
     if recipe.get("broll", {}).get("enabled") and spec_b.get("broll"):
         from .render import output_root, resolve_broll_file
         clip_dir = output_root(out_dir)
