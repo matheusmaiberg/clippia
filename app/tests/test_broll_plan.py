@@ -229,6 +229,27 @@ class IdentidadeEMescla(unittest.TestCase):
         self.assertEqual(out[0]["status"], "pendente")
         self.assertTrue(any("biblioteca" in a for a in avisos))
 
+    def test_rf4_i2_nome_duplicado_no_indice_nao_rebaixa_ok_valido(self):
+        # I2: dois itens com o mesmo `nome` — o 1º não é promovível, o 2º é. A linha guarda o nome:
+        # basta um match promovível (o código antigo retornava no primeiro match por nome/base).
+        nova = [{"n": 1, "inicio": 3.8, "fim": 5.8, "palavra": "belt", "mostrar": "x", "busca": "y", "arquivo": None, "src_start": None, "status": "pendente"}]
+        flags_ruim = {"revisado": False, "sensitive": False, "ai_generated": False, "licenca": "third-party"}
+        flags_boa = {**flags_ruim, "revisado": True}
+        indice = [{"arquivo": "asset:111111111111", "nome": "belt.mp4", "dur_s": 8.0, "termos": {}, "flags": flags_ruim},
+                  {"arquivo": "asset:222222222222", "nome": "belt.mp4", "dur_s": 8.0, "termos": {}, "flags": flags_boa}]
+        velha = {"n": 1, "inicio": 3.8, "fim": 5.8, "palavra": "belt", "mostrar": "velho", "busca": "y",
+                 "arquivo": "belt.mp4", "src_start": 1.0, "status": "ok"}
+        avisos = []
+        out = BP.mesclar(nova, [velha], indice=indice, avisos=avisos)
+        self.assertEqual((out[0]["status"], out[0]["arquivo"]), ("ok", "belt.mp4"))
+        self.assertEqual(avisos, [])
+        # E o match exato por `arquivo` vence o nome: linha com o asset não promovível não herda o promovível homônimo.
+        velha_ruim = {**velha, "arquivo": "asset:111111111111"}
+        avisos = []
+        out = BP.mesclar(nova, [velha_ruim], indice=indice, avisos=avisos)
+        self.assertEqual(out[0]["status"], "pendente")
+        self.assertTrue(any("biblioteca" in a for a in avisos))
+
     def test_rf8_candidatos_vao_para_o_retorno_nao_para_o_md(self):
         def textos(pts):
             return {k: {"mostrar": "cena belt", "busca": "belt"} for k in range(len(pts))}, "m", None

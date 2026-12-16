@@ -195,19 +195,22 @@ def linhas(pts: list[dict], textos: dict[int, dict] | None = None, sem_ia: bool 
 
 def _arquivo_valido(arquivo, indice) -> bool:
     """RF4: o arquivo da linha `ok` ainda valida pela porta do PRD-1 (`broll_reuse._promovivel`) no índice.
-    Casa por `arquivo` exato ou por nome/base (a linha pode guardar só o nome, o índice o `asset:<sha>`).
-    Sem índice (`None`, chamador direto sem biblioteca) confia na linha, como antes."""
+    Casa preferindo o `arquivo` exato e, sem ele, por nome/base (a linha pode guardar só o nome, o
+    índice o `asset:<sha>`): com `nome` duplicado no índice, basta UM match promovível (I2).
+    Sem índice (`None`, compat p/ chamador direto sem biblioteca) confia na linha, como antes —
+    o `montar` sempre passa o índice real."""
     if not arquivo:
         return False
     if indice is None:
         return True
     from pathlib import PurePath
     from . import broll_reuse as RU
+    exatos = [it for it in indice if str(it.get("arquivo", "")) == str(arquivo)]
+    if exatos:
+        return any(RU._promovivel(it) for it in exatos)
     base = PurePath(str(arquivo)).name
-    for it in indice:
-        if str(arquivo) in (str(it.get("arquivo", "")), str(it.get("nome", ""))) or PurePath(str(it.get("arquivo", ""))).name == base:
-            return RU._promovivel(it)
-    return False
+    por_nome = [it for it in indice if str(it.get("nome", "")) == str(arquivo) or PurePath(str(it.get("arquivo", ""))).name == base]
+    return any(RU._promovivel(it) for it in por_nome)
 
 
 def mesclar(novas: list[dict], antigas: list[dict], tol_s: float = 0.05, indice=None, avisos: list[str] | None = None) -> list[dict]:

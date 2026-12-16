@@ -2,7 +2,7 @@
 
 A F0 fixou a divergência A (`broll_plan.pontos`) × B (`broll_slots.plan/select`); a F2 removeu B
 e estes testes fixam, por eixo, a semântica escolhida na matriz (base A + `existing`/`density_cap`
-de B + `repeat_penalty`). A suíte `test_broll_planner` cobre os primitivos e casos extras.
+de B + `repeat_penalty`). Os primitivos ficam em `test_broll_slots`.
 """
 import sys
 import unittest
@@ -70,6 +70,26 @@ class MatrizUnificada(unittest.TestCase):
         self.assertTrue(any("gancho até 8.0s" in x for x in r["avisos"]))
         self.assertGreaterEqual(r["pontos"][0]["inicio"], r["gancho_s"])
 
+    def test_eixo_espacamento_fim_inicio(self):
+        ws = _fala(termos=CONCRETO)
+        r = _p(ws, R5)
+        pts = r["pontos"]
+        self.assertGreaterEqual(len(pts), 2)
+        for a, b in zip(pts, pts[1:]):                              # vence A: fim→início >= spacing_s da receita
+            self.assertGreaterEqual(b["inicio"] - a["fim"], R5["broll"]["spacing_s"] - 1e-6, (a, b))
+        # Borda pós-lacuna: janela vazia avança `fim_cob` sem escolhido; o planner novo aplica o
+        # spacing a partir do NOVO fim_cob (o A antigo usava lo=0 enquanto `chosen` estava vazio).
+        ws2 = [{"w": " champion", "s": 13.0, "e": 13.4, "p": 1.0},
+               {"w": " belt", "s": 14.0, "e": 14.4, "p": 1.0},
+               {"w": " knockout", "s": 22.0, "e": 22.4, "p": 1.0},
+               {"w": " arena", "s": 30.0, "e": 30.4, "p": 1.0}]
+        r2 = _p(ws2, R5)
+        self.assertTrue(any("sem palavra concreta viável" in x for x in r2["avisos"]))
+        self.assertEqual(r2["pontos"][0]["palavra"], "belt")        # janela 12,8 do champion ficou abaixo do lo=9,9+3=12,9
+        self.assertEqual(r2["pontos"][0]["inicio"], 13.8)
+        for a, b in zip(r2["pontos"], r2["pontos"][1:]):
+            self.assertGreaterEqual(b["inicio"] - a["fim"], R5["broll"]["spacing_s"] - 1e-6, (a, b))
+
     def test_eixo_repeat_penalty_desempata_a_repeticao(self):
         ws = _fala(termos={5: "Jose", 6: "Benavidez", 15: "champion", 19: "Jose", 20: "Benavidez"})
         reg = {"jose": {"nomes": ["Jose Benavidez"]}}
@@ -98,7 +118,7 @@ class Q3Overrides(unittest.TestCase):
         com_ov = R.load("podcasts/cheio/limpa", {"broll": {"cada_s": 17.0}})
         self.assertEqual(BS.params(com_ov)["gap_max_s"], 17.0)      # o mecanismo existe: overrides mudam a cadência efetiva
 
-    def test_q3_spec_novo_nao_carrega_overrides(self):
+    def test_q3_spec_novo_nao_carrega_overrides_broll(self):
         from tests.test_swarm_make_simple_plus import Base
         probe = Base(methodName="run")
         probe.setUpClass()
@@ -107,7 +127,10 @@ class Q3Overrides(unittest.TestCase):
             out, _ = probe.rodar()
             from core.cliplayout import read_spec
             spec = read_spec(Path(out[0]["spec"]))
-            self.assertNotIn("overrides", spec)                     # spec fresco (montar_spec) nunca grava `overrides` ⇒ os caminhos não divergem em produção
+            # Escopo estreito (revisão M1): nenhum caminho de produção grava `overrides.broll` — o
+            # template da campanha (montar.py:267-271 → policy.py:96-106) escreve só
+            # `overrides.hook.eyebrow`/`overrides.watermark.file`, que não tocam os params de B-roll.
+            self.assertNotIn("broll", spec.get("overrides") or {})
             md = Path(out[0]["broll_md"]).read_text(encoding="utf-8")
             self.assertIn("cadência: até 5 s", md)                   # cadência da receita base no caminho novo
         finally:
