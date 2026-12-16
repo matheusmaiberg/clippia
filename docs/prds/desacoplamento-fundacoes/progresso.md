@@ -32,4 +32,11 @@ Menores registrados (não bloqueantes): guarda nova subsume a do swarm (duplica�
 - [x] Parte 1 — `effects/api.py` + troca dos 10 imports do edit + guardas
 - [x] Parte 2 — `core/frame.py` (`frame_rgb` + `scene_cuts`) + troca em vision + guarda
 - [x] Parte 3 — completar `edit/api.py` (`review`) + fechar bypasses + guarda generalizada
-- [ ] Verificação final (suítes, grep dos alvos, relatório)
+- [x] Verificação final (suítes, grep dos alvos, relatório)
+
+## Verificação final (controlador, fresca — 2026-12-16)
+- `py -3.12 -m pytest app/tests/test_arquitetura.py app/tests/test_vision.py app/tests/test_effects_registry_cache.py -q` → **30 passed** (11,76s). Somando as suítes reportadas pelos implementadores por parte (132 + 117, com sobreposição), todas as áreas tocadas foram exercitadas.
+- Grep dos alvos: `factories.effects.core` em `factories/edit` = 0; `factories.edit.camera` em `factories/vision` = 0 matches.
+- Branch `feat/desacoplamento-fundacoes`: 7 commits sobre `cb2b86b` (PRD + 3 partes + 3 registros), 18 arquivos, +197/−49. Worktree limpa.
+- **Pulado:** `graphify update .` — o worktree não tem `graphify-out/graph.json` (artefato ignorado, não viaja com o worktree); rodar no checkout principal após o merge, onde o grafo existe.
+- **Pendente de decisão do usuário:** push da branch e abertura do PR no remoto; merge na branch de trabalho dele (`fix/cr-cdp-attach` tem `edit/graph.py` modificado não commitado — possível conflito na linha de import da Parte 1).
