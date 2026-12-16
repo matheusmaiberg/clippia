@@ -463,6 +463,57 @@ def _descobrir_folder_existente(c: Campaign, titulo: str, mid: str) -> tuple[str
     return f"C{cr.number:02d}", cr.folder, cr.number
 
 
+def _material_broll_render(c: Campaign, spec: dict, recipe: dict, folder: Path, md: Path, ep: str) -> dict:
+    """Material de B-roll que o render efetivamente usa, para a chave de cache do `make_ids` (F4):
+    os itens resolvidos como em `render.resolve_extras`/`helpers._plano_broll` (o `broll` do spec manda;
+    sem ele, os itens `ok` do `broll.md` cujo arquivo resolve e existe), cada um com a identidade do
+    arquivo resolvido (caminho relativo à campanha quando possível + sha1 do conteúdo; ref não
+    resolvida entra com resolved/sha1 `None`, mas a própria ref está no material). As linhas `ok`
+    do plano também entram (com a mesma identidade): trocar `arquivo`/`src_start` de uma linha `ok` —
+    inclusive para um arquivo ainda inexistente — muda a chave e força re-render."""
+    from core.hashing import sha1_file
+    from factories.edit.render import resolve_broll_file
+    episodio = str(spec.get("episode") or ep)
+    cache: dict[str, dict] = {}
+
+    def identidade(ref) -> dict:
+        ref = str(ref or "")
+        if ref not in cache:
+            resolved, sha1 = None, None
+            try:
+                p = resolve_broll_file(ref, c, folder, episodio)
+                try:
+                    resolved = str(p.relative_to(Path(c.root)))
+                except Exception:
+                    resolved = str(p)
+                if p.is_file():
+                    sha1 = sha1_file(p)
+            except (Exception, SystemExit):
+                resolved = None
+            cache[ref] = {"ref": ref, "resolved": resolved, "sha1": sha1}
+        return cache[ref]
+
+    if not ((recipe or {}).get("broll") or {}).get("enabled"):
+        return {"enabled": False, "items": []}
+    if spec.get("broll"):
+        return {"enabled": True, "origem": "spec",
+                "items": [{**b, "identidade": identidade(b.get("file"))} for b in spec["broll"]]}
+    from factories.edit import broll_plan as BP
+
+    def existe(nome: str) -> bool:
+        try:
+            return resolve_broll_file(nome, c, folder, episodio).exists()
+        except (Exception, SystemExit):
+            return False
+
+    plano = BP.carregar(md, existe)
+    return {"enabled": True, "origem": "broll_md",
+            "items": [{**b, "identidade": identidade(b.get("file"))} for b in plano["items"]],
+            "ok_rows": [{"n": r["n"], "inicio": r["inicio"], "fim": r["fim"], "arquivo": r["arquivo"],
+                         "src_start": r["src_start"], "identidade": identidade(r["arquivo"])}
+                        for r in plano["rows"] if r["status"] == "ok" and r.get("arquivo")]}
+
+
 def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflight_fn=None, render_fn=None, score_fn=None, spec_fn=None, indice=None, log=print) -> list[dict]:
     """`swarm make --ids`: por momento, clip.json `simple-plus` por código + `broll.md` + pré-voo (+ render e clip-score só sem ERRO). Um clipe nunca derruba os outros.
     `ctx_for(ep, run)` devolve o Ctx do episódio (só é chamado quando o plano precisa da IA). Injetáveis (testes sem subprocesso/rede): `preflight_fn(c, spec, recipe)`, `render_fn(c, spec, recipe, versao, cid)`, `score_fn(c, cid, rn)`, `spec_fn(c, ns, momento)`, `indice` (biblioteca)."""
@@ -539,12 +590,16 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
                 from core.yamlstrict import write_canonical as _wc_cp
                 _wc_cp(spec_p, spec)
                 res["motivos"] += [f"aviso: {w}" for w in warns[:4]]
-            # F4: cache no-op — mesmo spec+receita+versão reutiliza MP4/score da execução anterior.
-            render_key = sha1_json({"spec": spec, "recipe": recipe_nome, "version": versao})
-            st.update({"cid": cid, "folder": str(folder), "version": versao, "episode": ep, "render_key": render_key})
-            write_json(stf, st, indent=1)
+            # F4: cache no-op — a chave (spec+receita+versão+plano de B-roll resolvido e seus arquivos)
+            # só pode ser calculada DEPOIS de `montar_plano_broll`: editar o `broll.md` ou baixar asset
+            # novo entre execuções muda a chave e força re-render; plano idêntico mantém o cache.
+            # A chave anterior é capturada antes de qualquer escrita: o `render_key` persistido só
+            # avança quando o render correspondente é gravado (junto de `render`/`score`).
+            render_key_anterior = st.get("render_key")
             md = artifact(folder, cid, versao, "broll.md")
             pb = BP.montar_plano_broll(c, lambda pts: BP.textos_do_plano(ctx_for(ep, run).ask, pts), spec, recipe, words, md, cid=cid, mid=mid, titulo=titulo, versao=versao, numero=num, receita=recipe_nome, indice=indice)
+            render_key = sha1_json({"spec": spec, "recipe": recipe_nome, "version": versao,
+                                    "broll": _material_broll_render(c, spec, recipe, folder, md, ep)})
             res["passos"]["broll_plan"] = {"ok": True, **pb}
             res["clip_dir"], res["spec"], res["broll_md"] = str(folder), str(spec_p), str(md)
             res["label"] = f"{mid} {titulo}"
@@ -559,7 +614,7 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
                 if getattr(a, "render", False):
                     cached_rd = st.get("render") or {}
                     if (cached_rd.get("ok") and cached_rd.get("mp4") and Path(cached_rd["mp4"]).is_file()
-                            and st.get("render_key") == render_key):
+                            and render_key_anterior == render_key):
                         rd = {**cached_rd, "cache": True}
                         res["passos"]["render"] = rd
                         res["status"], res["mp4"], res["md"] = "renderizado", rd["mp4"], rd.get("md")
@@ -578,7 +633,7 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
                             res["passos"]["score"] = sc
                             if sc.get("ok") and sc.get("fora_da_meta"):
                                 res["motivos"] += [f"score: {x}" for x in sc["fora_da_meta"]]
-                            st.update({"render": rd, "score": sc})
+                            st.update({"render": rd, "score": sc, "render_key": render_key})
                             write_json(stf, st, indent=1)
         except SystemExit as e:
             res["status"], res["motivos"] = "falhou", res["motivos"] + [f"SystemExit: {str(e)[:300]}"]

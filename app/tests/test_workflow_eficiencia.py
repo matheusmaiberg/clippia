@@ -147,6 +147,43 @@ class MakeIdsCache(unittest.TestCase):
                 case._mp4.unlink()
             case.tearDown()
 
+    def test_plano_broll_mutado_rerenderiza(self):
+        """Editar o `broll.md` (src_start de uma linha ok) entre execuções muda o plano resolvido:
+        a 2ª execução NÃO pode devolver o MP4 cacheado; a 3ª (plano já estável) volta a bater no cache."""
+        from factories.edit import broll_plan as BP
+        from tests.test_swarm_make_simple_plus import Base
+
+        class Cache(Base):
+            def render_fn(self, c, spec, recipe, versao, cid):
+                self.render_chamadas.append((spec, recipe, versao, cid))
+                mp4 = self.root / "_cache_probe.mp4"
+                mp4.write_bytes(b"fake-mp4")
+                return {"ok": True, "rn": "simple-plus-a", "mp4": str(mp4), "md": None, "wall_s": 0.1, "falha": ""}
+
+        case = Cache(methodName="run")
+        Cache.setUpClass()
+        case.setUp()
+        idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0,
+                "termos": {"search": 2.0, "imagem": 2.0}, "origem": "assets/ep"}]
+        try:
+            out1, _ = case.rodar(render=True, indice=idx)
+            self.assertEqual(out1[0]["status"], "renderizado", out1[0].get("motivos"))
+            self.assertEqual(len(case.render_chamadas), 1)
+            md = Path(out1[0]["broll_md"])
+            h, rows = BP.parse_doc(md.read_text(encoding="utf-8"))
+            ok = next(r for r in rows if r["status"] == "ok")
+            ok["src_start"] = float(ok["src_start"] or 0.0) + 1.0
+            md.write_bytes(BP.render(rows, h).encode("utf-8"))
+            out2, _ = case.rodar(render=True, indice=idx)
+            self.assertEqual(out2[0]["status"], "renderizado", out2[0].get("motivos"))
+            self.assertEqual(len(case.render_chamadas), 2, "plano mutado deveria re-renderizar, não reusar o MP4 cacheado")
+            self.assertFalse(out2[0]["passos"]["render"].get("cache"))
+            out3, _ = case.rodar(render=True, indice=idx)
+            self.assertEqual(len(case.render_chamadas), 2, "plano idêntico ao da 2ª execução deveria reutilizar o MP4")
+            self.assertTrue(out3[0]["passos"]["render"].get("cache"))
+        finally:
+            case.tearDown()
+
 
 if __name__ == "__main__":
     unittest.main()
