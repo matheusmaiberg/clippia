@@ -5,7 +5,7 @@ Ordem fixa do grafo (não é plugin livre): concat -> layout (standard: zoom+cro
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from factories.effects.core.registry import Registry, get_registry, reset_registry  # noqa: F401  (reset_registry: para testes)
@@ -355,13 +355,12 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
                 "src_start": float(b["src_start"]),
                 "start": s,
                 "end": e,
+                "speed": b_speed,
             }
             if box:
                 params.update({"target_w": box[0], "target_h": box[1], "x0": bx0, "y0": by0})
             if br.get("fit"):
                 params["fit"] = br["fit"]
-            if "speed" in b:
-                params["speed"] = b_speed
             if T > 0:
                 params["in_s"] = T
                 params["in_curve"] = curve
@@ -373,7 +372,9 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
             if ain > 0:
                 params["alpha_in_s"] = ain
 
-            fx_out = broll_effect.build(params, broll_ctx)
+            # fps do ctx por item (FPS_OUT / b_speed), como o inline; o build lê cv["fps"].
+            item_ctx = replace(broll_ctx, canvas={**broll_ctx.canvas, "fps": FPS_OUT / b_speed})
+            fx_out = broll_effect.build(params, item_ctx)
             if fx_out.findings:
                 for f in fx_out.findings:
                     if f.get("nivel") == "ERRO":

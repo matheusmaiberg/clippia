@@ -111,22 +111,35 @@ class ParidadeFiltro(unittest.TestCase):
                 self.assertEqual(fg, lines)
                 self.assertEqual(inputs, bi)
 
-    def test_divergencias_conhecidas_issue_f3(self):
-        # speed≠1: efeito não recebe `speed` (fora do schema) ⇒ setpts sem dividir; inline divide.
-        fg, lines, _, _ = self._par({}, speed=1.15)
-        self.assertNotEqual(fg, lines)
-        self.assertIn("setpts=PTS-STARTPTS+", fg[0])
-        self.assertIn("setpts=(PTS-STARTPTS)/1.15+", lines[0])
-        # speed por item: fps do efeito = FPS_OUT/tl.speed; inline = fps_out/b_speed.
-        fg, lines, _, _ = self._par({}, item_speed=1.5)
-        self.assertNotEqual(fg, lines)
-        self.assertIn("fps=30.000000", fg[0])
-        self.assertIn("fps=20.000000", lines[0])
-        # blur/alpha sem in_s: guarda do efeito alinhada ao inline (sem deslize não há blur/fade).
+    def test_paridade_speed_e_blur_alpha_issue_f3(self):
+        """Issue #42 (C2): os casos que divergiam agora têm paridade verde efeito×inline (filtros+inputs)."""
+        # speed≠1: efeito recebe `speed` pelo schema e divide o setpts como o inline.
+        fg, lines, inputs, bi = self._par({}, speed=1.15)
+        self.assertEqual(fg, lines)
+        self.assertEqual(inputs, bi)
+        self.assertIn("setpts=(PTS-STARTPTS)/1.15+", fg[0])
+        # speed por item: fps do efeito = FPS_OUT/b_speed, como o inline.
+        fg, lines, inputs, bi = self._par({}, item_speed=1.5)
+        self.assertEqual(fg, lines)
+        self.assertEqual(inputs, bi)
+        self.assertIn("fps=20.000000", fg[0])
+        # blur/alpha sem in_s: ambos ignoram (sem deslize não há blur/fade).
         fg, lines, inputs, bi = self._par({"in_s": 0.0, "blur_sigma": 28, "alpha_in_s": 0.06})
         self.assertEqual(fg, lines)
         self.assertEqual(inputs, bi)
         self.assertNotIn("gblur=", fg[0])
+
+    def test_paridade_matriz_com_speed_item_fit_box_combo(self):
+        """Issue #42 (C2): matriz cruzada speed global × speed por item × combo × fit × box."""
+        for nome, kw in (("speed1.15+combo", dict(br=FULL, speed=1.15)),
+                         ("speed1.15+combo+fit", dict(br={**FULL, "fit": "fit"}, speed=1.15)),
+                         ("speed1.15+item0.85+combo+box", dict(br=FULL, speed=1.15, item_speed=0.85, box=True)),
+                         ("item1.5+settle sem in_s", dict(br={"in_s": 0.0, "settle_scale": 1.04, "settle_s": 0.4},
+                                                        speed=1.15, item_speed=1.5))):
+            with self.subTest(caso=nome):
+                fg, lines, inputs, bi = self._par(**kw)
+                self.assertEqual(fg, lines)
+                self.assertEqual(inputs, bi)
 
 
 if __name__ == "__main__":
