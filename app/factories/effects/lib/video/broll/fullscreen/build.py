@@ -58,8 +58,9 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
             }],
         )
 
-    # Resolver caminho do asset (resolvido pelo registry em ctx.assets)
-    asset_id = asset.split(":", 1)[1] if ":" in asset else asset
+    # Resolver caminho do asset (resolvido pelo registry em ctx.assets). Só tira o prefixo `asset:` —
+    # split genérico em `:` quebraria path Windows absoluto (`C:/…`) se a 1ª lookup falhar (PRD-3 P5/RF5).
+    asset_id = asset[len("asset:"):] if asset.startswith("asset:") else asset
     asset_path = ctx.assets.get_path(asset) or ctx.assets.get_path(asset_id)
     if asset_path is None:
         return FxOut(

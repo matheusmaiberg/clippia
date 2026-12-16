@@ -44,7 +44,7 @@ class TestBrollLayerFallback(unittest.TestCase):
     def _run(self, effect):
         recipe = {"canvas": {"w": 1080, "h": 1920, "source_w": 1920}, "broll": {"in_s": 0.12}}
         tl = Timeline(segments=[(0.0, 10.0)], speed=1.0)
-        broll = [{"file": "x.mp4", "src_start": 0.0, "start": 2.0, "end": 3.5}]
+        broll = [{"file": "C:/x.mp4", "src_start": 0.0, "start": 2.0, "end": 3.5}]
         orig = graph.Registry.discover
         graph.Registry.discover = staticmethod(lambda *a, **k: _FakeReg(effect))
         graph.reset_registry()

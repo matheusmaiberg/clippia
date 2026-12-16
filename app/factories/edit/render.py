@@ -28,6 +28,7 @@ from core.settings import load as settings
 
 from . import advanced, captions, cards as cards_mod, compliance, contact_sheet as contact_mod, graph, post, post_io, recipe as recipe_mod, resolve, scorecard, sfx_bus, title_overlay
 from .timeline import Timeline
+from .broll_resolve import resolve_broll_file, resolver as _resolver_broll, spec_efetivo as _spec_efetivo_broll  # noqa: F401  (migrado p/ broll_resolve no PRD-3; re-export p/ chamadores legados)
 from factories.effects.core.conflicts import mesclar_achados
 
 from core.cliplayout import (
@@ -789,45 +790,48 @@ def trim_alpha(src: Path, dst: Path) -> Path:
     return dst
 
 
-def resolve_broll_file(name: str, c: Campaign, clip_dir: Path | None, episode: str = "") -> Path:
-    """`asset:<sha12>` = resolvido pelo manifesto do episódio (`cliplayout.resolve_asset`); nome simples (sem pasta, sem {chave}, sem drive)
-    = `<clipe>/assets/<nome>`; absoluto e `{assets}`/`{identity}` seguem como estão. Sem fallback."""
-    if name.startswith("asset:"):
-        from core.cliplayout import resolve_asset
-        return resolve_asset(c.root, name, c.episode_id(episode))
-    p = Path(name)
-    if clip_dir is not None and p.name == name and "{" not in name:
-        return clip_dir / settings().naming.clipes["assets"] / name
-    return recipe_mod.resolve_path(name, c)
-
-
 def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | None = None, broll_md: Path | None = None) -> tuple[list[dict], dict | None, list[str]]:
     """B-roll (`spec.broll`) e trilha (`spec.music`): só valem se a receita liga (`broll.enabled` / `music.enabled`); senão viram aviso e são ignorados.
     Arquivos de B-roll e trilha são externos (nunca gerados por IA); caminhos aceitam {assets}/{identity} ou absolutos."""
     warns: list[str] = []
     broll: list[dict] = []
-    if broll_md is not None and not spec.get("broll") and recipe.get("broll", {}).get("enabled"):
-        from . import broll_plan                                          # plano da versão (`_fontes/<v>/broll.md`): só em memória, o clip.json não muda
+    # Precedência única (PRD-3 RF2/RF4): spec_efetivo decide spec × plano; resolver resolve os arquivos
+    # para absolutos devolvendo achados — aqui (modo render) ERRO vira raise; teto/grid/overlap/swoosh
+    # seguem neste chamador. Plano da versão (`_fontes/<v>/broll.md`): só em memória, o clip.json não muda.
+    plano_items = None
+    if broll_md is not None and recipe.get("broll", {}).get("enabled"):
+        from . import broll_plan
         def _existe(nome: str) -> bool:
             try:
                 return resolve_broll_file(nome, c, clip_dir, spec.get("episode", "")).exists()
             except SystemExit:
                 return False
         plano = broll_plan.carregar(broll_md, _existe)
-        inv = [f["msg"] for f in plano["achados"] if f["codigo"] == "broll_plano_invalido"]
-        if inv:
-            raise SystemExit(inv[0])
-        spec = {**spec, "broll": plano["items"]}
+        if plano["existe"]:
+            spec_ef, _ = _spec_efetivo_broll(spec, plano["items"])
+            if not spec.get("broll"):                                    # plano venceu: inválido aborta (manual autoral ignora o .md, como antes)
+                inv = [f["msg"] for f in plano["achados"] if f["codigo"] == "broll_plano_invalido"]
+                if inv:
+                    raise SystemExit(inv[0])
+            plano_items = plano["items"]
+            spec = spec_ef
+    if spec.get("broll") and recipe.get("broll", {}).get("enabled"):
+        itens, achados_res = _resolver_broll(
+            spec["broll"], resolve=lambda n: resolve_broll_file(n, c, clip_dir, spec.get("episode", "")))
+        erros_res = [f["msg"] for f in achados_res if f.get("nivel") == "ERRO"]
+        if erros_res:
+            raise SystemExit(erros_res[0])
+        spec = {**spec, "broll": itens}
     if spec.get("broll"):
         if not recipe.get("broll", {}).get("enabled"):
             warns.append(f"receita {recipe.get('name')} não liga broll: {len(spec['broll'])} B-roll(s) do clip.json ignorados")
             logevt.warn("brolls ignorados pela receita", codigo="broll_ignorado_receita",
                         qtd=len(spec["broll"]), receita=recipe.get("name"))
         else:
-            from . import broll_slots                                # teto ÚNICO: params(recipe) do planner (PRD-3 F0b/F2), sem literal próprio
-            max_s = float(broll_slots.params(recipe)["max_s"])
+            from . import broll_resolve as _BR                        # teto ÚNICO: params(recipe) (PRD-3 F0b/F1), sem literal próprio
+            max_s = float(_BR.params(recipe)["max_s"])
             for b in spec["broll"]:
-                f = resolve_broll_file(b["file"], c, clip_dir, spec.get("episode", ""))
+                f = Path(b["file"])        # já absoluto: resolver (acima) resolveu; re-resolver quebraria nome simples→absoluto e c=None
                 if not f.exists():
                     raise SystemExit(f"B-roll ausente: {f}")
                 if not (0 <= b["start"] < b["end"] <= tl.final_dur + 1e-6):

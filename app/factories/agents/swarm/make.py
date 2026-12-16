@@ -505,9 +505,8 @@ def _material_broll_render(c: Campaign, spec: dict, recipe: dict, folder: Path, 
 
     if not ((recipe or {}).get("broll") or {}).get("enabled"):
         return {"enabled": False, "items": []}
-    if spec.get("broll"):
-        return {"enabled": True, "items": [de_item(b) for b in spec["broll"]]}
     from factories.edit import broll_plan as BP
+    from factories.edit.broll_resolve import spec_efetivo
 
     def existe(nome: str) -> bool:
         try:
@@ -516,10 +515,13 @@ def _material_broll_render(c: Campaign, spec: dict, recipe: dict, folder: Path, 
             return False
 
     plano = BP.carregar(md, existe)
-    return {"enabled": True,
-            "items": [de_item(b) for b in plano["items"]],
-            "ok_rows": [identidade(r["arquivo"], r["inicio"], r["fim"], r["src_start"])
-                        for r in plano["rows"] if r["status"] == "ok" and r.get("arquivo")]}
+    # Precedência única (PRD-3 RF2): o vencedor é o que spec_efetivo escolhe — spec manual ou plano.
+    spec_ef, _ = spec_efetivo(spec, plano["items"] if plano["existe"] else None)
+    material = {"enabled": True, "items": [de_item(b) for b in (spec_ef.get("broll") or [])]}
+    if not spec.get("broll") and plano["existe"]:
+        material["ok_rows"] = [identidade(r["arquivo"], r["inicio"], r["fim"], r["src_start"])
+                               for r in plano["rows"] if r["status"] == "ok" and r.get("arquivo")]
+    return material
 
 
 def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflight_fn=None, render_fn=None, score_fn=None, spec_fn=None, indice=None, log=print) -> list[dict]:
