@@ -6,7 +6,6 @@ Formato (PRD swarm-simplificacao §7.6): cabeçalho livre + UMA tabela fixa de 9
 """
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -113,16 +112,29 @@ def render(rows: list[dict], header: str = "") -> str:
     return "\n".join(out) + "\n"
 
 
+_TIPOS_SCHEMA = {"pessoa": "pessoa", "pessoa?": "pessoa", "evento": "evento", "palavra": "generico", "generico": "generico"}
+
+
 def to_items(rows: list[dict], existe: Callable[[str], bool] | None = None) -> list[dict]:
-    """Itens `broll[]` do clip.json: só `status ok` com arquivo existente (`existe(nome)`; padrão: confia na linha)."""
+    """Itens `broll[]` do clip.json: só `status ok` com arquivo existente (`existe(nome)`; padrão: confia na linha).
+    RF6 (PRD-2): emite também `t_palavra`/`tipo`/`consulta` quando a linha os tem (linhas vindas do `.md`
+    não os têm — o formato não mudou; consumidores antigos ignoram os campos novos)."""
     out = []
     for r in rows:
         if r["status"] != "ok" or not r.get("arquivo"):
             continue
         if existe is not None and not existe(r["arquivo"]):
             continue
-        out.append({"file": r["arquivo"], "start": round(r["inicio"], 4), "end": round(r["fim"], 4),
-                    "src_start": float(r["src_start"] or 0.0), "termo": r["palavra"] if r["palavra"] != VAZIO else ""})
+        it = {"file": r["arquivo"], "start": round(r["inicio"], 4), "end": round(r["fim"], 4),
+              "src_start": float(r["src_start"] or 0.0), "termo": r["palavra"] if r["palavra"] != VAZIO else ""}
+        if r.get("t_palavra") is not None:
+            it["t_palavra"] = round(float(r["t_palavra"]), 4)
+        tipo = _TIPOS_SCHEMA.get(str(r.get("tipo") or ""))
+        if tipo:
+            it["tipo"] = tipo
+        if r.get("consulta"):
+            it["consulta"] = str(r["consulta"])
+        out.append(it)
     return sorted(out, key=lambda b: b["start"])
 
 
@@ -246,8 +258,15 @@ def linhas(pts: list[dict], textos: dict[int, dict] | None = None, sem_ia: bool 
         tx = (textos or {}).get(k) or {}
         busca = tx.get("busca") or pt.get("busca_codigo") or f"{pt['palavra']} {sufixo}".strip()
         mostrar = tx.get("mostrar") or f"[sem_ia] «{pt['palavra']}»: {pt['contexto']}"[:110]
-        rows.append({"n": k + 1, "inicio": pt["inicio"], "fim": pt["fim"], "palavra": pt["palavra"], "mostrar": mostrar, "busca": busca,
-                     "arquivo": None, "src_start": None, "status": "pendente"})
+        row = {"n": k + 1, "inicio": pt["inicio"], "fim": pt["fim"], "palavra": pt["palavra"], "mostrar": mostrar, "busca": busca,
+               "arquivo": None, "src_start": None, "status": "pendente"}
+        if pt.get("t_palavra") is not None or pt.get("t") is not None:      # RF6: viaja na linha (o `.md` não grava; `render` ignora)
+            row["t_palavra"] = pt.get("t_palavra") if pt.get("t_palavra") is not None else pt.get("t")
+        if pt.get("tipo"):
+            row["tipo"] = pt["tipo"]
+        if pt.get("busca_codigo"):
+            row["consulta"] = pt["busca_codigo"]
+        rows.append(row)
     return rows
 
 
@@ -281,45 +300,18 @@ def cabecalho_broll(*, titulo: str, cid: str, mid: str, versao: str, dur: float,
     return "\n".join(L)
 
 
-def _check_plano(pontos_n: int):
-    def check(d) -> str | None:
-        if not isinstance(d, dict) or not isinstance(d.get("pontos"), list):
-            return "campo 'pontos' (lista) ausente"
-        ids = [str(x.get("id")) for x in d["pontos"] if isinstance(x, dict)]
-        falta = [f"p{k + 1}" for k in range(pontos_n) if f"p{k + 1}" not in ids]
-        if falta:
-            return f"ids sem resposta: {', '.join(falta[:5])}"
-        for x in d["pontos"]:
-            if not isinstance(x, dict) or not str(x.get("mostrar", "")).strip() or not str(x.get("busca", "")).strip():
-                return f"ponto {x.get('id') if isinstance(x, dict) else x!r}: `mostrar` e `busca` são obrigatórios"
-        return None
-    return check
+# Textos de IA: dono atual é `broll_texts` (F1); re-export mantém os imports antigos (`BP.textos_do_plano`).
+from .broll_texts import textos_do_plano  # noqa: E402,F401
 
 
-def textos_do_plano(ask, pts: list[dict]) -> tuple[dict[int, dict], str, str | None]:
-    """1 chamada `broll_plan` por clipe: o que mostrar + busca de cada ponto (a IA nunca vê nem escreve segundos). -> (textos por índice, modelo, erro)."""
-    from core.llm_budget import BudgetExceeded
-    linhas = [f"- p{k + 1}: palavra «{p['palavra']}» · em volta: {p['contexto']}" + (f" · busca_do_codigo: {p['busca_codigo']}" if p.get("busca_codigo") else "")
-              for k, p in enumerate(pts)]
-    user = "# Pontos de B-roll do clipe\n" + "\n".join(linhas) + "\n"
-    try:
-        res = ask("broll_plan", "broll_plan", user, _check_plano(len(pts)), task="broll_plan")
-    except BudgetExceeded:
-        raise
-    except Exception as e:
-        return {}, "", f"{type(e).__name__}: {str(e)[:200]}"
-    out: dict[int, dict] = {}
-    for x in res.data.get("pontos", []):
-        m = re.fullmatch(r"p(\d+)", str(x.get("id", "")))
-        if m and 1 <= int(m.group(1)) <= len(pts):
-            out[int(m.group(1)) - 1] = {"mostrar": " ".join(str(x["mostrar"]).split())[:110], "busca": " ".join(str(x["busca"]).split())[:80]}
-    return out, res.model, None
+_AUTO = object()      # sentinela RF7: dependência não injetada → resolvida da campanha (comportamento atual)
 
 
 def montar_plano_broll(c, textos_fn, spec: dict, recipe: dict, words: list[dict], md: Path, *, cid: str, mid: str, titulo: str, versao: str, numero: int, receita: str = "podcasts/cheio/limpa",
-                       indice: list[dict] | None = None) -> dict:
+                       indice: list[dict] | None = None, gatilhos=_AUTO, registro=_AUTO) -> dict:
     """Gera/atualiza `_fontes/<v>/broll.md`. Pontos e tempos pelo código (`broll_plan.pontos`); 1 chamada de LLM (`textos_fn`, injetada: o swarm passa `textos_do_plano(ctx.ask, pontos)`) só para `mostrar`/`busca`;
-    biblioteca reaproveitada por palavra-chave (`broll_reuse`, só leitura). Re-execução: linha `ok`/`sem_material` fica; a linha do tempo igual não chama a IA de novo."""
+    biblioteca reaproveitada por palavra-chave (`broll_reuse`, só leitura). Re-execução: linha `ok`/`sem_material` fica; a linha do tempo igual não chama a IA de novo.
+    RF7: `indice` (biblioteca PRD-1), `gatilhos` (objeto) e `registro` (pessoas) são injetáveis; sem injeção, vêm da campanha como antes."""
     from core.atomicio import write_text
     from . import broll_reuse as RU, broll_slots as BS, people
     from .timeline import Timeline
@@ -333,10 +325,11 @@ def montar_plano_broll(c, textos_fn, spec: dict, recipe: dict, words: list[dict]
         except PlanoInvalido as e:
             raise SystemExit(f"{e}; corrija ou apague {md} (o swarm make não sobrescreve plano que não consegue ler)")
     igual = bool(antigas) and f"linha do tempo: {sha_tl}" in antigo_header
-    gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
-    reg, _ = people.registro_efetivo(c)
-    sufixo = gatilhos.busca_sufixo if gatilhos else ""
-    convidado = gatilhos.pessoas[0]["nome"] if (gatilhos and gatilhos.pessoas) else ""
+    if gatilhos is _AUTO:
+        gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
+    reg = people.registro_efetivo(c)[0] if registro is _AUTO else (registro or {})
+    sufixo = getattr(gatilhos, "busca_sufixo", "") if gatilhos else ""
+    convidado = gatilhos.pessoas[0]["nome"] if (gatilhos and getattr(gatilhos, "pessoas", None)) else ""
     pl = pontos(words, tl, recipe, spec, reg, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
     res = {"requisicoes_llm": 0, "modelo": "", "sem_ia": False, "avisos": pl["avisos"], "regerado": not igual}
     if igual:                                                       # mesma linha do tempo: o plano do usuário manda; só completa o que a biblioteca já tem
