@@ -10,8 +10,8 @@ Branch `feat/desacoplamento-ciclo2` (worktree isolada `feat-desacoplamento-ciclo
 - [x] Fase 1 — `vision/api.py` + `core/dictmerge.py` + quebrar `vision → edit` + guardas (commit `74061f9`, merge do controller após revisão aprovada).
 - [x] Fase 2 — `moments/api.py` + rotear o swarm + guardas (commit `da7ee0e`, merge do controller após revisão aprovada).
 - [x] Fase 3 — `motion/api.py` (`elements`) + rotear edit/swarm + guarda com exceção `interludes` (commit `1ab8c55`, merge do controller após revisão aprovada).
-- [ ] Fase 4 — `campaign/api.py`, `transcribe/api.py` + guarda genérica de fachadas.
-- [ ] Verificação final (suítes, AST independente, smokes, `graphify update .`, relatório).
+- [x] Fase 4 — `campaign/api.py`, `transcribe/api.py` + guarda genérica de fachadas (commit `39321b3`, merge do controller após revisão aprovada).
+- [x] Verificação final (suítes, AST independente, smokes, `graphify update .`, relatório).
 
 **Nenhum código, teste, settings ou receita alterado por este PRD.** Nenhuma suíte rodada sobre mudanças (só leitura/consulta).
 
@@ -54,11 +54,15 @@ Completa (commit `da7ee0e`). Implementador: DONE; revisor: spec ✅ + qualidade 
 Completa (commit `1ab8c55`). Implementador: DONE; revisor: spec ✅ + qualidade APROVADO, 0 achados. Guardas novas: `test_motion_api_sem_logica`, `test_motion_api_reexporta` (inclui `interludes` fora de `__all__`/`vars`), `test_factories_exceto_motion_so_importam_de_motion_pela_api` com exceção nomeada `("factories/edit/render.py","factories.motion.interludes")`. Testes reportados: arquitetura 31 passed; suíte alvo 80 passed + 23 subtests; smoke `ok` (motion.api não carrega interludes); AST só `render.py:541,573` permanecem lazy em interludes. Controller reconferiu fresco: arquitetura 31 passed e smoke ok. D1 respeitado.
 
 ### Fase 4 — Fronteiras `campaign`/`transcribe` + guarda genérica
-Pendente.
+Completa (commit `39321b3`). Implementador: DONE; revisor: spec ✅ + qualidade APROVADO, 0 achados. Guardas novas: `test_campaign_api_sem_logica`, `test_campaign_api_reexporta`, `test_transcribe_api_sem_logica`, `test_transcribe_api_reexporta`, `test_factories_com_api_so_sao_importadas_pela_api` (genérica; alvos via `fc.iter_dirs()`, exceção nomeada única `("factories/edit/render.py","factories.motion.interludes")`). Testes reportados: 77 passed na bateria da fase; smoke ok. Controller reconferiu fresco: arquitetura 36 passed; suíte alvo agregada das 4 fases 302 passed + 53 subtests (1 warning pré-existente deprecation `podcasts/standard`).
 
-## Verificação final
-
-Pendente. Inclui: `test_arquitetura.py` inteiro, suítes-alvo das 4 fases, varredura AST independente (0 violações exceto `interludes`), smokes de import, `graphify update .` após o merge final (grafo ignorado, não vai no commit), relatório feito/falhou/pulado/risco. Push/PR só com OK explícito do usuário.
+## Verificação final (controller, fresca — 2026-12-16)
+- `py -3.12 -m pytest app/tests/test_arquitetura.py -q` → **36 passed** (25.4s). (O delta 21→36 cobre as 15 guardas novas adicionadas nas Fases 1–4.)
+- Suíte alvo agregada das 4 fases (25 arquivos de teste listados no PRD): **302 passed, 1 warning, 53 subtests**.
+- Smokes de import: `factories.edit.api`, `factories.vision.api`, `factories.moments.api`, `factories.motion.api`, `factories.campaign.api`, `factories.transcribe.api` OK; `factories.edit.review` OK; `vision.track` sem import de `factories.edit` (AST) OK.
+- Varredura AST independente (regra da guarda genérica, fora de teste): ALVOS = assets/campaign/edit/effects/moments/motion/transcribe/vision → **0 violações**; exceção única confirmada = `factories/edit/render.py -> factories.motion.interludes` (X1/X2, D1). `vision` fora do `cli.py` sem `factories.edit` → 0.
+- `graphify update .` executado na worktree (AST only): 28 arquivos re-extraídos, grafo 17924 nós / 38053 arestas / 899 comunidades. `graphify-out/` segue ignorado e **não** entrou no commit (`git status -- graphify-out` vazio).
+- Sem mudança em `settings/`, receitas, `bruto/`, outputs ou comportamento de render. Não rodei `clip-review`/`gatilhos-approve`/render (proibidos).
 
 ## Débitos (regra DT-019)
 
