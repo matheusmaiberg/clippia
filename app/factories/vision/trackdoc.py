@@ -15,6 +15,11 @@ _TIPADOS = ("trechos", "chaves", "blocos", "janela_px", "fonte_w", "fonte_h",
             "fps_fonte", "avisos", "metricas", "params", "detector", "modelo", "chave")
 
 
+class TrackSemChavesError(ValueError):
+    """`chaves` ausente/vazia no doc do track: erro nomeado e tipado (mensagem estável
+    "trackdoc sem chaves"); as costuras o reconhecem pelo tipo, não pela string."""
+
+
 @dataclass(frozen=True)
 class TrackDocument:
     """Documento de tracking já parseado. Imutável na forma (tuplas); `blocos`/`metricas`/
@@ -39,9 +44,9 @@ class TrackDocument:
     @classmethod
     def from_dict(cls, doc: dict) -> "TrackDocument":
         """Parse único do dict cru do `track.json`. Chave opcional ausente -> default vazio;
-        `chaves` ausente/vazia -> ValueError nomeado (nada de KeyError espalhado)."""
+        `chaves` ausente/vazia -> TrackSemChavesError (ValueError nomeado; nada de KeyError)."""
         if not isinstance(doc, dict) or not doc.get("chaves"):
-            raise ValueError("trackdoc sem chaves")
+            raise TrackSemChavesError("trackdoc sem chaves")
         return cls._parse(doc)
 
     @classmethod

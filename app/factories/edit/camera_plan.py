@@ -19,7 +19,7 @@ from __future__ import annotations
 import importlib
 import re
 
-from factories.vision.trackdoc import TrackDocument
+from factories.vision.trackdoc import TrackDocument, TrackSemChavesError
 
 CUT_ZOOM_PREFIX = "video.zoom.cut-alternate"
 FREEZE_WINDOW_S = 0.25    # congela o centro do crop durante a rampa do zoom (só com cut-alternate declarado)
@@ -96,9 +96,7 @@ def _normalize_track(track_doc: dict | TrackDocument | None) -> TrackDocument | 
         raise TypeError(f"track_doc inesperado: {type(track_doc).__name__} (esperado dict, TrackDocument ou None)")
     try:
         return TrackDocument.from_dict(track_doc)
-    except ValueError as e:
-        if str(e) != "trackdoc sem chaves":
-            raise
+    except TrackSemChavesError:
         return TrackDocument._from_dict_allow_empty(track_doc)
 
 

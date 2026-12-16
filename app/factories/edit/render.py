@@ -774,15 +774,14 @@ def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, work: Pa
             except OSError:
                 target = legacy
     doc = T.track_for_clip(c, spec, recipe, src, tl, target)
-    from factories.vision.trackdoc import TrackDocument
+    from factories.vision.trackdoc import TrackDocument, TrackSemChavesError
     # `chaves` ausente segue erro (nomeado, era KeyError); lista vazia degrada como hoje.
     try:
         _td = TrackDocument.from_dict(doc)
-    except ValueError as e:
-        if str(e) == "trackdoc sem chaves" and "chaves" in doc:
-            _td = TrackDocument._from_dict_allow_empty(doc)
-        else:
+    except TrackSemChavesError:
+        if "chaves" not in doc:
             raise
+        _td = TrackDocument._from_dict_allow_empty(doc)
     m = _td.metricas
     logevt.step("face tracking", blocos=m.get("blocos"), chaves=len(_td.chaves), deteccao=m.get("deteccao"), terco_central=m.get("terco_central"), ec=m.get("ec"))
     return _td.graph_keys(), [f"[{a.split(':')[0]}] {a.split(':', 1)[1].strip()}" if ":" in a else a for a in _td.avisos], _td
@@ -1059,7 +1058,7 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     face_anchor = None
     camera_plan = None
     _fa = (recipe.get("captions") or {}).get("face_anchor") or {}
-    if _fa.get("enabled") and track_doc:
+    if _fa.get("enabled") and track_doc is not None:
         from .camera_plan import CameraPlan
         camera_plan = CameraPlan.build(recipe, tl, track_doc)   # plano único do render: legenda + crop + zoom
         face_anchor = camera_plan.anchor()
