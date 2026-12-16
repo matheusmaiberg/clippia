@@ -1,0 +1,20 @@
+# Progresso — Desacoplamento fundações seguras
+
+Branch `feat/desacoplamento-fundacoes` (worktree isolada, base `cb2b86b`). Orquestração: implementador → revisor → julgamento meu → merge/commit meu por parte.
+
+## Julgamento da revisão do PRD (subagente, 2026-12-16)
+Veredito do revisor: APROVAR COM AJUSTES. Julguei e **aceitei todos os pontos**:
+- C1 (crítico): fachada `effects/api.py` precisa re-exportar `validar_conflitos` + `ativos_do_clip` além de `mesclar_achados` (`helpers.py:26-27` usa as três via `CF`).
+- C2 (crítico): `track.py:453` importa `scene_cuts`, não `frame_rgb`. **Ruling:** mover `scene_cuts` junto para `core/frame.py` (sem exceção na guarda) — custo: um mover a mais, mesmo contexto.
+- I1: guarda da Parte 3 generalizada para todas as factories exceto `edit`, exceções vazias.
+- I2: imports trocados ficam no mesmo ponto (lazy preservado; só `audit/cli.py:15` top-level).
+- I3: eager-load de `triggers` via fachada em `graph.py`/`render.py` registrado como aceitável; call sites lazy permanecem lazy.
+- M1: guarda `test_effects_api_sem_logica` espelhada, explícita.
+- M2: aceite da Parte 3 por guarda AST, não por grep textual.
+- M3: `vision/cli.py:32,114,115` listados nominalmente.
+
+## Estado
+- [ ] Parte 1 — `effects/api.py` + troca dos 10 imports do edit + guardas
+- [ ] Parte 2 — `core/frame.py` (`frame_rgb` + `scene_cuts`) + troca em vision + guarda
+- [ ] Parte 3 — completar `edit/api.py` (`review`) + fechar bypasses + guarda generalizada
+- [ ] Verificação final (suítes, grep dos alvos, relatório)
