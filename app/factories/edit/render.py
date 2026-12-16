@@ -757,7 +757,7 @@ def demote_previous(out_dir: Path, rname_full: str, previous_version: str, campa
     return info
 
 
-def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, work: Path, rn: str, legacy_dir: Path | None = None) -> tuple[list[list[float]] | None, list[str], dict | None]:
+def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, work: Path, rn: str, legacy_dir: Path | None = None) -> tuple[list[list[float]] | None, list[str], "TrackDocument | None"]:
     """Face tracking (`recipe.tracking.enabled`): carrega/valida/recalcula `<rn>.track.json` e devolve as chaves `[t, cx]` do graph.
     O track.json é efêmero de trabalho (`work`, cache de render); se só existir o legado flat em
     `_fontes/`, ele é semeado uma vez para `work` (fallback de leitura, sem cópia dupla permanente).
@@ -774,9 +774,12 @@ def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, work: Pa
             except OSError:
                 target = legacy
     doc = T.track_for_clip(c, spec, recipe, src, tl, target)
-    m = doc.get("metricas", {})
-    logevt.step("face tracking", blocos=m.get("blocos"), chaves=len(doc["chaves"]), deteccao=m.get("deteccao"), terco_central=m.get("terco_central"), ec=m.get("ec"))
-    return doc["chaves"], [f"[{a.split(':')[0]}] {a.split(':', 1)[1].strip()}" if ":" in a else a for a in doc.get("avisos", [])], doc
+    from factories.vision.trackdoc import TrackDocument
+    # `chaves` ausente segue erro (nomeado, era KeyError); lista vazia degrada como hoje.
+    _td = TrackDocument.from_dict(doc) if doc.get("chaves") or "chaves" not in doc else TrackDocument._from_dict_allow_empty(doc)
+    m = _td.metricas
+    logevt.step("face tracking", blocos=m.get("blocos"), chaves=len(_td.chaves), deteccao=m.get("deteccao"), terco_central=m.get("terco_central"), ec=m.get("ec"))
+    return _td.graph_keys(), [f"[{a.split(':')[0]}] {a.split(':', 1)[1].strip()}" if ":" in a else a for a in _td.avisos], _td
 
 
 def trim_alpha(src: Path, dst: Path) -> Path:
