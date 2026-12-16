@@ -430,6 +430,41 @@ class DownloadAlimentaProjecao(unittest.TestCase):
                 # nenhum arquivo de mídia foi movido: segue em assets/ep1/broll/
                 self.assertTrue(r["arquivo"].is_file())
 
+    def test_legado_dispara_refresh_da_projecao(self):
+        """Fix I1: campanha sob roots.legado também atualiza a projeção (guarda por roots())."""
+        from tests.test_assets_catalog import settings_root, write_settings
+        import yaml
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            saida = root / "Cortes"
+            legado = root / "legado"
+            camp_root = legado / "podcast" / "show" / "camp"
+            settings_dir = root / "settings"
+            write_settings(settings_dir, saida, biblioteca=(root / "biblioteca").as_posix())
+            p = settings_dir / "paths.yaml"
+            d = yaml.safe_load(p.read_text(encoding="utf-8"))
+            d["roots"]["legado"] = legado.as_posix()
+            p.write_text(yaml.safe_dump(d), encoding="utf-8")
+            with settings_root(settings_dir):
+                camp_root.mkdir(parents=True)
+                c = campanha_com_clip(camp_root)
+                r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                         dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                         describer=fake_describer([]))
+                self.assertTrue(r["catalogo_atualizado"])
+                self.assertTrue((root / "biblioteca" / "_catalogo" / "index.json").is_file())
+
+    def test_fora_das_raizes_avisa_nomeado(self):
+        """Fix I2: fora de roots() o download NÃO toca a biblioteca real, mas avisa nomeado (nunca silêncio)."""
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                     dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner([]), describe=False)
+        self.assertFalse(r["catalogo_atualizado"])
+        self.assertIn("projeção do catálogo", buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

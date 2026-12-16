@@ -88,8 +88,15 @@ def _item(arquivo: Path, sha1: str, dur, meta: dict, extra: list[str], origem: s
         d = float(dur) if dur is not None else None
     except (TypeError, ValueError):
         d = None
+    flags = _flags(meta)
+    if d is None:
+        flags["dur_desconhecida"] = True   # R1 do PRD: sem duração o rank aceita, mas sinalizado
+    try:
+        caminho = str(arquivo.resolve())
+    except (OSError, RuntimeError):
+        caminho = str(arquivo)
     return {"arquivo": ref, "nome": arquivo.name, "dur_s": d, "termos": termos, "origem": origem,
-            "flags": _flags(meta)}
+            "flags": flags, "_caminho": caminho}
 
 
 def build_index(campaign_root: Path, domain: str | None = None, *, catalog_sources: dict | None = None) -> list[dict]:
@@ -103,8 +110,9 @@ def build_index(campaign_root: Path, domain: str | None = None, *, catalog_sourc
     Projeção do catálogo (RF1): além da varredura da campanha/sidecars legados, entra o resultado de
     `assets.api.projection` (catálogo global + biblioteca, com `duration_s` em memória). Sem
     `catalog_sources`, a projeção usa as fontes configuradas (settings) — mas só quando `campaign_root`
-    está sob `roots.saida` (universo configurado): fixture tmp fora das raízes não puxa a biblioteca
-    real do usuário. `catalog_sources` explícito (mesmo dict de `catalog.build`) força a projeção."""
+    está sob uma das raízes de campanha (`roots()`: saida + legado, o mesmo universo de `Campaign.find`);
+    fixture tmp fora das raízes não puxa a biblioteca real do usuário e degrada COM AVISO nomeado.
+    `catalog_sources` explícito (mesmo dict de `catalog.build`) força a projeção — e falha nomeada se ela quebrar."""
     from core.settings import domain_da_campanha
     from core.settings import load as settings
     s = settings()
@@ -113,11 +121,20 @@ def build_index(campaign_root: Path, domain: str | None = None, *, catalog_sourc
     manif = s.naming.clipes["manifesto"]
     out: list[dict] = []
     vistos: set[str] = set()
+    vistos_cam: set[str] = set()
 
     def add(it: dict | None) -> None:
-        if it and it["arquivo"] not in vistos:
-            vistos.add(it["arquivo"])
-            out.append(it)
+        # Dedup por ref E por caminho resolvido: sidecar legado sem sha1 gera ref=caminho e o mesmo
+        # arquivo pode reaparecer como `asset:<sha12>` pela projeção (M4 da revisão).
+        if not it:
+            return
+        cam = str(it.get("_caminho") or "")
+        if it["arquivo"] in vistos or (cam and cam in vistos_cam):
+            return
+        vistos.add(it["arquivo"])
+        if cam:
+            vistos_cam.add(cam)
+        out.append(it)
 
     assets = campaign_root / s.paths.pastas["assets"]
     if assets.is_dir():
@@ -164,16 +181,28 @@ def build_index(campaign_root: Path, domain: str | None = None, *, catalog_sourc
     # Projeção do catálogo (RF1): vídeos da biblioteca global / de outras campanhas que a varredura
     # acima não vê mas a renderização resolve (P1). Dedup por sha já feita; ordem: campanha/sidecars
     # primeiro (meta mais rica no manifesto), projeção completa o resto.
-    usar_proj = catalog_sources is not None
+    explicita = catalog_sources is not None
+    usar_proj = explicita
     if not usar_proj:
         try:
-            usar_proj = Path(campaign_root).resolve().is_relative_to(Path(s.paths.raiz_saida).resolve())
-        except (OSError, RuntimeError, ValueError):
+            from core.paths import roots
+            alvo = Path(campaign_root).resolve()
+            usar_proj = any(alvo.is_relative_to(Path(r).resolve()) for r in roots())
+        except (OSError, RuntimeError, ValueError, AttributeError) as e:
+            print(f"aviso: projeção do catálogo ignorada — não deu para conferir roots() ({e}); "
+                  "índice só da varredura da campanha")
             usar_proj = False
+        else:
+            if not usar_proj:
+                print(f"aviso: projeção do catálogo ignorada — campanha fora de roots.saida/roots.legado "
+                      f"({campaign_root}); índice só da varredura da campanha")
     if usar_proj:
         try:
             proj = api.projection(catalog_sources)
-        except (OSError, ValueError, SystemExit):
+        except (OSError, ValueError, KeyError, SystemExit) as e:
+            if explicita:
+                raise SystemExit(f"projeção do catálogo falhou com catalog_sources explícito: {e}") from e
+            print(f"aviso: projeção do catálogo falhou ({e}); índice segue só com a varredura da campanha")
             proj = []
         for p in proj:
             if not AS.domain_ok({"domains": p.get("domains"), "not_for": p.get("not_for"),
