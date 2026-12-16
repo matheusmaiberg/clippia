@@ -824,14 +824,16 @@ def resolve_extras(spec: dict, recipe: dict, tl, c: Campaign, clip_dir: Path | N
             logevt.warn("brolls ignorados pela receita", codigo="broll_ignorado_receita",
                         qtd=len(spec["broll"]), receita=recipe.get("name"))
         else:
+            from . import broll_slots                                # teto ÚNICO: params(recipe) do planner (PRD-3 F0b/F2), sem literal próprio
+            max_s = float(broll_slots.params(recipe)["max_s"])
             for b in spec["broll"]:
                 f = resolve_broll_file(b["file"], c, clip_dir, spec.get("episode", ""))
                 if not f.exists():
                     raise SystemExit(f"B-roll ausente: {f}")
                 if not (0 <= b["start"] < b["end"] <= tl.final_dur + 1e-6):
                     raise SystemExit(f"B-roll {b['start']}-{b['end']} fora do vídeo final (0-{tl.final_dur:.1f}s)")
-                if b["end"] - b["start"] > 2.0 + 0.05:                 # mesmo teto do pré-voo (preflight.BROLL_MAX_S), para quem chama `render` sem passar por ele
-                    raise SystemExit(f"B-roll {b['start']}-{b['end']} dura {b['end'] - b['start']:.2f}s; o teto é 2 s")
+                if b["end"] - b["start"] > max_s + 0.05:                 # +tolerância do pré-voo, para quem chama `render` sem passar por ele
+                    raise SystemExit(f"B-roll {b['start']}-{b['end']} dura {b['end'] - b['start']:.2f}s; o teto é {max_s:g} s")
                 fps = recipe["canvas"]["fps"]                           # início/fim no grid de quadros: a mesma entrada vira a mesma animação em qualquer clipe
                 s0, e0 = round(b["start"] * fps) / fps, min(round(b["end"] * fps) / fps, tl.final_dur)
                 broll.append({**b, "start": s0, "end": e0, "file": str(f), "src_start": float(b.get("src_start", 0))})
