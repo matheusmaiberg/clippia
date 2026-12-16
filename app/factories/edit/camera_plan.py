@@ -217,7 +217,7 @@ class CameraPlan:
         return float(self._zfn(self.cuts, self.z_amount, self.z_start_zoomed,
                                self.z_push_s, self.end_s, t))
 
-    def _intro_expr(self) -> str:
+    def intro_expr(self) -> str:
         """Expressão legada do intro-settle (ex-`graph._get_zoom_factor_expr`), byte-idêntica:
         `recipe.zoom.duration` está em domínio FINAL, mas o código antigo usava
         duration * speed na expressão PRE — replicado passando duration_s já multiplicado,
@@ -263,7 +263,7 @@ class CameraPlan:
     def zoom_expr(self) -> str:
         """Expressão ffmpeg completa do fator de zoom: intro-settle legado × zoom alternado
         por corte (quando declarado). Sem declaração, é só o intro legado (GG2)."""
-        intro_expr = self._intro_expr()
+        intro_expr = self.intro_expr()
         if self.zoom_decl is None:
             return intro_expr
         from factories.effects.core.contract import AssetView, EffectContext, Fmt
