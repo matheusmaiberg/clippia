@@ -4,8 +4,9 @@ Produtor (`vision/track.py`) continua montando o dict do cache; todo consumidor
 (`edit/camera_plan`, `render.resolve_track`, CLI de vision) parseia UMA vez aqui.
 A conversão tempo-de-origem -> tempo-concat mora SÓ aqui (`to_concat`/`cuts_concat`,
 matemática idêntica à antiga função de cortes do `camera_plan.py`).
-`to_dict()` faz round-trip lossless do doc de cache (tipos crus preservados; o formato em
-disco não muda, caches seguem válidos).
+`to_dict()` faz round-trip lossless para docs vindos de `from_dict`/`_from_dict_allow_empty`
+(valores crus do doc de entrada preservados; o formato em disco não muda, caches seguem
+válidos). Em construção direta sem parse, `to_dict()` serializa os campos canônicos.
 """
 from __future__ import annotations
 
@@ -23,7 +24,8 @@ class TrackSemChavesError(ValueError):
 
 def _num(value, where: str) -> float:
     """`float()` com o caminho do campo na mensagem: doc malformado falha cedo e localizável.
-    O tipo continua `ValueError` (mesmo contrato de antes); só a mensagem fica nomeada."""
+    `ValueError` malformado continua `ValueError`; entrada de tipo não numérico (`None`,
+    objeto) tem o `TypeError` convertido no mesmo `ValueError` nomeado. Sem exceção nova."""
     try:
         return float(value)
     except (TypeError, ValueError) as exc:
@@ -37,9 +39,13 @@ class TrackDocument:
     altera as views — `cuts_concat`/`to_dict` saem de snapshots tirados no parse, e
     `graph_keys` devolve cópias.
 
-    Parse é fail-fast: doc com campo numérico malformado (ex.: `chaves=[["abc", 900]]`)
-    levanta `ValueError` já no `from_dict` (e, portanto, no `__init__` do `CameraPlan`),
-    com o caminho do campo na mensagem. Não existe modo lazy.
+    Parse é fail-fast: campo numérico malformado (ex.: `chaves=[["abc", 900]]` ou
+    `blocos[].de`) levanta `ValueError` já no `from_dict`/`_from_dict_allow_empty` (e,
+    portanto, no `__init__` do `CameraPlan` e em todos os consumidores do parse), com o
+    caminho do campo na mensagem. `blocos[].de` entra na validação pelo snapshot de cortes,
+    então a garantia vale também p/ a CLI de vision e o render sem face_anchor. Não existe
+    modo lazy; o produtor (`vision/track.py`) escreve números válidos, então esse caminho
+    é inalcançável a partir dele.
     """
 
     trechos: tuple[tuple[float, float], ...] = ()
@@ -58,7 +64,8 @@ class TrackDocument:
     _extra: dict = field(default_factory=dict, compare=False, repr=False)
     _presentes: frozenset = field(default=frozenset(_TIPADOS), compare=False, repr=False)
     _raw: dict = field(default_factory=dict, compare=False, repr=False)
-    _cuts: tuple[float, ...] | None = field(default=None, compare=False, repr=False)
+    # `init=False`: `dataclasses.replace` não herda o cache; o `__post_init__` recalcula.
+    _cuts: tuple[float, ...] | None = field(default=None, init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         # Snapshot dos cortes no parse: mutação posterior dos dicts crus de `blocos` não
@@ -144,8 +151,9 @@ class TrackDocument:
     def cuts_concat(self) -> list[float]:
         """Instantes de troca de plano (tempo concat): emendas de trecho (início > 0) +
         fronteiras de bloco (`blocos[].de` em tempo de origem) dentro dos trechos.
-        Cópia do snapshot do parse: mutar `blocos` depois não muda esta view."""
-        return list(self._cuts or ())
+        Cópia do snapshot do parse: mutar `blocos` depois não muda esta view. Sem snapshot
+        (`_cuts is None`, ex. objeto sem `__post_init__`) calcula ao vivo em vez de []."""
+        return list(self._cuts_live() if self._cuts is None else self._cuts)
 
     def graph_keys(self) -> list[list[float]]:
         """Cópia das chaves `[t, cx, nose_dx, nose_dy, ...]` p/ o grafo; mutar a lista
@@ -153,15 +161,15 @@ class TrackDocument:
         return [list(k) for k in self.chaves]
 
     def to_dict(self) -> dict:
-        """Round-trip LOSSLESS do dict do cache: devolve os valores CRUS do parse, com os
-        tipos originais preservados (`fonte_w: 1920` continua int; `0.0` continua float) e
-        todos os extras. `json.dumps(td.to_dict(), sort_keys=True)` == `json.dumps(doc,
-        sort_keys=True)` para o doc de cache (ordem de chaves pode variar). O dict devolvido
-        é cópia: mutá-lo não afeta o documento, e mutações posteriores nos dicts públicos
-        (`blocos`/`metricas`/`params`) não refletem aqui — é snapshot do parse.
+        """Round-trip LOSSLESS para docs de `from_dict`/`_from_dict_allow_empty`: devolve os
+        valores CRUS DO DOC DE ENTRADA, com os tipos originais preservados (`fonte_w: 1920`
+        continua int; `0.0` continua float) e todos os extras. `json.dumps(td.to_dict(),
+        sort_keys=True)` == `json.dumps(doc, sort_keys=True)` (ordem de chaves pode variar).
+        O dict devolvido é cópia: mutá-lo não afeta o documento, e mutações posteriores nos
+        dicts públicos (`blocos`/`metricas`/`params`) não refletem aqui — é snapshot do parse.
 
-        Construção direta sem `from_dict` não tem snapshot cru: aí serializa os campos
-        tipados presentes no formato canônico."""
+        Construção direta sem parse (sem `_raw`) não tem doc de entrada: serializa os campos
+        tipados presentes em `_presentes` no formato canônico (defaults quando não passados)."""
         out = copy.deepcopy(self._extra)
         if self._raw:
             out.update(copy.deepcopy(self._raw))
