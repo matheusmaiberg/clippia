@@ -36,7 +36,7 @@ class CtxFalso:
         if self.falha:
             raise RuntimeError("modelo caiu")
         ids = [ln.split(":")[0].lstrip("- ") for ln in user.splitlines() if ln.startswith("- p")]
-        data = {"pontos": [{"id": i, "mostrar": f"imagem de {i}", "busca": f"search {i}"} for i in ids]}
+        data = {"pontos": [{"id": i, "mostrar": f"imagem de {i}", "busca": f"search footage {i}"} for i in ids]}
         assert validate(data) is None
         return SimpleNamespace(data=data, model="nvidia/fake:free")
 
@@ -206,7 +206,8 @@ class MakeIds(Base):
 
     def test_make_reaproveita_a_biblioteca(self):
         # arquivo da biblioteca que casa com todas as buscas ("search"), 8 s: serve a vários pontos com src_start diferentes
-        idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0, "termos": {"search": 2.0, "imagem": 2.0}, "origem": "assets/ep"}]
+        idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0, "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep",
+                "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
         out, _ = self.rodar(indice=idx)
         _, rows = BP.parse_doc(Path(out[0]["broll_md"]).read_text(encoding="utf-8"))
         oks = [r for r in rows if r["status"] == "ok"]

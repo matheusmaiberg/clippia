@@ -724,27 +724,13 @@ def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str =
 def broll_meta(f: Path) -> dict | None:
     """Metadados do B-roll direto do manifesto do episódio (`episode-assets/2`), sem sidecar.
 
-    Procura o `manifesto.json` em `<pasta do vídeo>/<manifesto>/` (layout legado) e em
-    `<pasta do vídeo>/../<manifesto>/` quando o vídeo está em `broll/` (layout do `download-asset`).
-    Devolve o item normalizado cujo `file` bate com o nome do vídeo, ou None."""
-    import json
-    from core import asset_schema as AS
-    from core.settings import load as settings
-    man = settings().naming.clipes["manifesto"]
-    cands = [f.parent / man / "manifesto.json"]
-    if f.parent.name == "broll":
-        cands.insert(0, f.parent.parent / man / "manifesto.json")
-    for mf in cands:
-        if not mf.is_file():
-            continue
-        try:
-            m = AS.normalize_episode_manifest(json.loads(mf.read_text(encoding="utf-8-sig")))
-        except (OSError, ValueError):
-            continue
-        for it in m.get("items", {}).values():
-            if str(it.get("file") or "") == f.name:
-                return it
-    return None
+    Delega à leitura única da porta de assets (RF6 do PRD broll-biblioteca):
+    `factories.assets.api.episode_item_for_file` procura o `manifesto.json` em
+    `<pasta do vídeo>/<manifesto>/` (layout legado) e em `<pasta do vídeo>/../<manifesto>/`
+    quando o vídeo está em `broll/` (layout do `download-asset`) e devolve o item normalizado
+    cujo `file` bate com o nome do vídeo, ou None."""
+    from factories.assets import api
+    return api.episode_item_for_file(f)
 
 
 def preroll_findings(spec: dict, resolve, probe_dur, tts_max_s: float = 0.0) -> list[dict]:
