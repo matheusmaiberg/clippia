@@ -196,10 +196,9 @@ class CameraPlan:
             decl = self.zoom_decl
             self.z_amount = float(decl.get("amount", 0.12))
             self.z_push_s = float(decl.get("push_s", 0) or 0)
-            _zs = decl.get("start_zoomed", True)
-            self.z_start_zoomed = _zs if isinstance(_zs, bool) else str(_zs).lower() not in ("0", "false", "no", "")
-            self._zfn = importlib.import_module(
-                "factories.effects.lib.video.zoom.cut-alternate.build").zoom_factor_at
+            _cmod = importlib.import_module("factories.effects.lib.video.zoom.cut-alternate.build")
+            self.z_start_zoomed = _cmod.parse_start_zoomed(decl.get("start_zoomed", True))
+            self._zfn = _cmod.zoom_factor_at
 
     @classmethod
     def build(cls, recipe: dict, tl=None, track_doc: dict | None = None, *,
