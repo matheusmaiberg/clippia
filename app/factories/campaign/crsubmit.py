@@ -294,18 +294,42 @@ def _http_json(url: str, metodo: str = "GET", timeout: float = 10.0):
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
-class _Sessao:
-    """Edge com perfil persistente + aba no Content Rewards; fetch same-origin com a sessão."""
+def normalizar_cdp_url(raw) -> str:
+    """URL base do CDP de um navegador JÁ aberto: '9222' | '127.0.0.1:9222' | 'http://host:porta/'.
+    Vazio = modo lançamento (Edge próprio com perfil dedicado)."""
+    u = str(raw or "").strip()
+    if not u:
+        return ""
+    if u.isdigit():
+        return f"http://127.0.0.1:{u}"
+    if "://" not in u:
+        u = "http://" + u
+    return u.rstrip("/")
 
-    def __init__(self, perfil: Path, headless: bool = False):
+
+class _Sessao:
+    """Edge com perfil persistente + aba no Content Rewards; fetch same-origin com a sessão.
+
+    Com `cdp_url` (modo attach): NÃO lança processo — anexa no navegador já aberto naquela
+    porta de depuração, abre uma aba nova para o trabalho e fecha SÓ essa aba no fim;
+    o navegador do usuário continua rodando. Sem `cdp_url`: lança o Edge dedicado (perfil)."""
+
+    def __init__(self, perfil: Path, headless: bool = False, cdp_url: str = ""):
         self.perfil = Path(perfil)
-        self.perfil.mkdir(parents=True, exist_ok=True)
-        self.porta = _porta_livre()
-        args = [_exe_navegador(), f"--remote-debugging-port={self.porta}", f"--user-data-dir={self.perfil}",
-                "--no-first-run", "--no-default-browser-check", "--disable-popup-blocking", "about:blank"]
-        if headless:
-            args.insert(1, "--headless=new")
-        self.proc = LAUNCH(args)
+        self.base_url = normalizar_cdp_url(cdp_url)
+        self._target_id = ""
+        if self.base_url:
+            self.porta = 0
+            self.proc = None
+        else:
+            self.perfil.mkdir(parents=True, exist_ok=True)
+            self.porta = _porta_livre()
+            self.base_url = f"http://127.0.0.1:{self.porta}"
+            args = [_exe_navegador(), f"--remote-debugging-port={self.porta}", f"--user-data-dir={self.perfil}",
+                    "--no-first-run", "--no-default-browser-check", "--disable-popup-blocking", "about:blank"]
+            if headless:
+                args.insert(1, "--headless=new")
+            self.proc = LAUNCH(args)
         self.cdp: _CDP | None = None
         try:
             self._esperar_depuracao()
@@ -318,14 +342,16 @@ class _Sessao:
         fim = time.monotonic() + timeout_s
         while time.monotonic() < fim:
             try:
-                _http_json(f"http://127.0.0.1:{self.porta}/json/version", timeout=3)
+                _http_json(f"{self.base_url}/json/version", timeout=3)
                 return
             except Exception:
                 SLEEP(0.5)
-        raise CRSubmitError(f"Edge não abriu a porta de depuração {self.porta} (perfil: {self.perfil})")
+        raise CRSubmitError(f"navegador não respondeu na depuração {self.base_url} (perfil: {self.perfil}); "
+                            "no modo attach, abra o navegador com --remote-debugging-port=<porta>")
 
     def _abrir_aba(self):
-        alvo = _http_json(f"http://127.0.0.1:{self.porta}/json/new?about:blank", metodo="PUT", timeout=15)
+        alvo = _http_json(f"{self.base_url}/json/new?about:blank", metodo="PUT", timeout=15)
+        self._target_id = str(alvo.get("id") or "")
         ws = alvo.get("webSocketDebuggerUrl") or ""
         if not ws:
             raise CRSubmitError("CDP não devolveu webSocketDebuggerUrl da aba")
@@ -337,6 +363,12 @@ class _Sessao:
         if self.cdp:
             self.cdp.fechar()
             self.cdp = None
+        if self._target_id and getattr(self, "proc", None) is None:    # attach: fecha só a nossa aba
+            try:
+                _http_json(f"{self.base_url}/json/close/{self._target_id}", timeout=5)
+            except Exception:
+                pass
+            self._target_id = ""
         proc = getattr(self, "proc", None)
         if proc:
             try:
@@ -389,14 +421,19 @@ def _eh_login(href: str, status: int) -> bool:
 
 
 def submeter(campaign_id: str, itens, *, perfil: Path, headless: bool = False,
-             ledger_norm=frozenset(), timeout_s: float = 60.0) -> dict:
+             ledger_norm=frozenset(), timeout_s: float = 60.0, cdp_url: str = "") -> dict:
     """Fluxo real: candidatos (dedupe no servidor) -> plano -> POST por plataforma.
-    Levanta LoginNecessario sem tentar POST se a sessão não estiver logada."""
+    Levanta LoginNecessario sem tentar POST se a sessão não estiver logada.
+    Com `cdp_url`, anexa no navegador já aberto (aba nova temporária, fechada no fim)."""
     url_camp = ORIGEM + CR_CAMPANHA_PATH.format(cid=campaign_id)
-    with _Sessao(perfil, headless=headless) as s:
+    with _Sessao(perfil, headless=headless, cdp_url=cdp_url) as s:
         s.navegar(url_camp)
         status, body, _ = s.fetch_api("GET", API_CANDIDATOS.format(cid=campaign_id), timeout=timeout_s)
         if _eh_login(s.href(), status):
+            if normalizar_cdp_url(cdp_url):
+                raise LoginNecessario(
+                    "sessão não logada no Content Rewards (navegador anexado via CDP); "
+                    "faça login no navegador aberto e rode o --submit de novo")
             raise LoginNecessario(
                 "sessão não logada no Content Rewards (perfil dedicado); rode uma vez "
                 "`clippia contentrewards-links --campaign <c> --clip <C##> --login` e faça login no navegador")
@@ -415,11 +452,12 @@ def submeter(campaign_id: str, itens, *, perfil: Path, headless: bool = False,
     return {"plano": plano, "resultados": resultados, "servidor_ja_cadastrados": len(servidor)}
 
 
-def garantir_login(campaign_id: str, *, perfil: Path, timeout_s: float = 180.0) -> bool:
+def garantir_login(campaign_id: str, *, perfil: Path, timeout_s: float = 180.0, cdp_url: str = "") -> bool:
     """Login ÚNICO manual: abre o perfil dedicado (visível) na campanha e espera o usuário logar.
+    Com `cdp_url`, espera o login numa aba nova do navegador já aberto (fechada ao concluir).
     Retorna True quando candidate-videos responder 200 fora de página de login."""
     url_camp = ORIGEM + CR_CAMPANHA_PATH.format(cid=campaign_id)
-    with _Sessao(perfil, headless=False) as s:
+    with _Sessao(perfil, headless=False, cdp_url=cdp_url) as s:
         s.navegar(url_camp)
         fim = time.monotonic() + timeout_s
         while time.monotonic() < fim:
