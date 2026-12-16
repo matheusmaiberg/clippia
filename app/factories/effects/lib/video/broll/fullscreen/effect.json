@@ -27,7 +27,7 @@
   },
   "anchor": {"type": "word", "lead_s": 0.2, "align": "start", "dur_s": [1.2, 2.0]},
   "cardinality": {"min": 0, "max": 12},
-  "temporal": {"min_gap_s": 3.0, "max_dur_s": 2.0, "guards": ["hook", "seam", "tail"], "overlap_with": {"video.broll.fullscreen": "erro"}},
+  "temporal": {"min_gap_s": 4.0, "max_dur_s": 2.0, "guards": ["hook", "seam", "tail"], "overlap_with": {"video.broll.fullscreen": "erro"}},
   "conflicts": [{"id": "video.zoom.punch-in", "regra": "sobreposicao_temporal", "nivel": "AVISO"}],
   "requires": [{"recipe_layout": ["standard"], "nivel": "ERRO", "codigo": "broll_receita_sem_suporte"}],
   "inputs": {"asset": {"type": "video", "label": "asset", "source": "asset:<id>", "description": "Vídeo do B-roll"}},
@@ -44,7 +44,7 @@
     "avoid_when": ["no gancho, na última 1 s ou a menos de 0,35 s de uma emenda", "palavra abstrata (respeito, legado, mentalidade)", "o momento é a reação no rosto do falante", "imagem negativa do convidado"],
     "triggers": {"detectors": ["lexicon:broll_eventos", "person_first_mention", "proper_noun_sequence"], "speech_patterns": ["relato de evento concreto", "nome próprio de lugar"]},
     "typical_dur_s": [1.2, 2.0],
-    "density": {"min_gap_s": 3.0, "max_per_min": 12, "coverage_gap_max_s": 15.0},
+    "density": {"min_gap_s": 4.0, "max_per_min": 12, "coverage_gap_max_s": 15.0},
     "examples": [
       {"fala": "I sleep in a hyperbaric chamber every night", "ancora": "hyperbaric", "decisao": "usar", "porque": "objeto concreto e incomum"},
       {"fala": "when I fought Tyson in 98", "ancora": "Tyson", "decisao": "usar", "porque": "primeira menção de pessoa famosa"}
