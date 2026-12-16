@@ -54,6 +54,35 @@ class BrollTrava(unittest.TestCase):
         for c in ("broll_ia", "broll_ausente"):
             self.assertNotIn(c, preflight.BROLL_TRAVA)             # regras da campanha: nunca caem com --ignore-broll
 
+    def test_max_s_da_receita_ponta_a_ponta(self):
+        """PRD-3 F0b: receita fixture com max_s=3 planeja (params/fit), o pré-voo aprova e o render
+        resolve com o MESMO teto — sem literal 2,0 no render. Item de 2,8 s: longo no default, ok no fixture."""
+        from factories.edit import broll_slots
+        from factories.edit import render
+        from factories.edit.timeline import Timeline
+
+        rec3 = {"name": "fixture-max3", "canvas": {"fps": 30}, "broll": {"enabled": True, "max_s": 3.0}}
+        p3 = broll_slots.params(rec3)
+        self.assertEqual(p3["max_s"], 3.0)
+        janela = broll_slots.fit(10.0, [], 40.0, p3)
+        self.assertIsNotNone(janela)
+        self.assertAlmostEqual(janela[1] - janela[0], 3.0, places=4)      # planner usa o teto da receita
+
+        item = [{"start": 5.0, "end": 7.8}]                                # 2,8 s
+        self.assertIn("broll_longo", [x["codigo"] for x in preflight.broll_findings({"broll": item}, ON, 20)])
+        self.assertEqual(preflight.broll_findings({"broll": item}, rec3, 20), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "assets").mkdir()
+            (d / "assets" / "b.mp4").write_bytes(b"v")
+            tl = Timeline([(0, 40)])
+            ok, _, _ = render.resolve_extras({"broll": [{"file": "b.mp4", "start": 4.4, "end": 7.2, "src_start": 0}]}, rec3, tl, None, d)
+            self.assertEqual(len(ok), 1)
+            with self.assertRaises(SystemExit) as cm:
+                render.resolve_extras({"broll": [{"file": "b.mp4", "start": 4.0, "end": 7.4, "src_start": 0}]}, rec3, tl, None, d)
+            self.assertIn("teto é 3 s", str(cm.exception))
+
     def test_receita_sem_broll_nao_checa(self):
         self.assertEqual(preflight.broll_findings({}, {"broll": {"enabled": False}}, 50.0), [])
         self.assertEqual(preflight.broll_findings({}, {}, 50.0), [])
@@ -140,6 +169,26 @@ class BrollFonte(unittest.TestCase):
         got = preflight.broll_source_findings({"broll": [{"file": "asset:x", "start": 3}]}, res)
         self.assertEqual([(x["nivel"], x["codigo"]) for x in got], [("ERRO", "broll_ausente")])
         self.assertIn("não encontrado", got[0]["msg"])
+
+    def test_broll_meta_delega_a_porta_de_assets(self):
+        """F2/RF6 (PRD broll-biblioteca): `broll_meta` lê pela porta única de `assets` e devolve
+        o MESMO item normalizado nos dois layouts (legado ao lado / broll/<ep>/_manifest)."""
+        self._meta(visual={"read_by": "ia 2026-01-01"}, defaults={"ai_generated": False})
+        it = preflight.broll_meta(self.f)
+        self.assertIsNotNone(it)
+        self.assertEqual(it["file"], "x.mp4")
+        self.assertEqual(it["defaults"]["ai_generated"], False)
+        ep = self.d / "ep1"
+        (ep / "broll").mkdir(parents=True); (ep / "_manifest").mkdir()
+        (ep / "broll" / "x.mp4").write_bytes(b"v")
+        self.d, self.man = ep, ep / "_manifest"
+        (self.man / "manifesto.json").write_text(json.dumps(
+            {"schema": "episode-assets/2", "episode": "ep1", "items": {}}), encoding="utf-8")
+        self._meta(visual={"read_by": "ia 2026-01-01"}, defaults={"ai_generated": False})
+        it2 = preflight.broll_meta(ep / "broll" / "x.mp4")
+        self.assertIsNotNone(it2)
+        self.assertEqual(it2["file"], "x.mp4")
+        self.assertIsNone(preflight.broll_meta(ep / "broll" / "nada.mp4"))
 
     def test_nao_revisado_e_aviso(self):
         self._meta(visual={"read_by": ""}, defaults={"ai_generated": None})

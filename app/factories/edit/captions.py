@@ -99,8 +99,8 @@ def _face_tag(t: float, est_w: float, cap: dict, anchor: dict) -> str:
     """Tag `\\pos`+`\\an` ao lado do rosto para o grupo que começa em `t`; "" se não cabe em nenhum lado.
     `anchor` vem de `faceplace.anchor` (pontos `(t, fx, fy)` já no frame final);
     `est_w` = largura estimada do bloco (horizontal: texto todo; vertical: maior palavra)."""
-    fx, fy = _anchor_at(anchor, t)
-    half, gap = anchor["half_px"], anchor["gap_px"]
+    fx, fy, half_at = _anchor_at(anchor, t)
+    half, gap = (half_at or anchor["half_px"]), anchor["gap_px"]
     right_x, left_x = fx + half + gap, fx - half - gap
     fits_r = right_x + est_w <= anchor["canvas_w"] - anchor["margin_r"]
     fits_l = left_x - est_w >= anchor["margin_l"]
@@ -116,15 +116,18 @@ def _face_tag(t: float, est_w: float, cap: dict, anchor: dict) -> str:
     return ""
 
 
-def _anchor_at(anchor: dict, t: float) -> tuple[float, float]:
+def _anchor_at(anchor: dict, t: float) -> tuple[float, float, float | None]:
+    """(fx, fy, half_px do ponto|None) — half por ponto existe quando o zoom alternado está ativo."""
     pts = anchor["points"]
     fx, fy = pts[0][1], pts[0][2]
-    for kt, kx, ky in pts:
-        if kt <= t:
-            fx, fy = kx, ky
+    half = pts[0][3] if len(pts[0]) > 3 else None
+    for p in pts:
+        if p[0] <= t:
+            fx, fy = p[1], p[2]
+            half = p[3] if len(p) > 3 else None
         else:
             break
-    return fx, fy
+    return fx, fy, half
 
 
 def _layout_group(g: list[dict], cap: dict, face_anchor: dict | None, stack: str) -> tuple[str, str, list[str] | None]:
@@ -139,8 +142,8 @@ def _layout_group(g: list[dict], cap: dict, face_anchor: dict | None, stack: str
     size = float(cap.get("size", 44))
     if stack == "arc":
         import math
-        fx, fy = _anchor_at(face_anchor, g[0]["s"])
-        R = face_anchor["half_px"] + face_anchor["gap_px"]   # raio até a borda da palavra (letra-guia), não ao centro
+        fx, fy, half_at = _anchor_at(face_anchor, g[0]["s"])
+        R = (half_at or face_anchor["half_px"]) + face_anchor["gap_px"]   # raio até a borda da palavra (letra-guia), não ao centro
         step = math.radians(float(cap.get("arc_step_deg", 14)))
         n = len(g)
         widths = [len(w["w"]) * size * 0.62 for w in g]
@@ -187,6 +190,12 @@ def events(words: list[dict], tl: Timeline, cap: dict, caption_cards: list[dict]
         ws = [w for w in ws if not any(c0 < w["e"] and w["s"] < c1 for c0, c1 in cards)]   # janela de cartão de legenda: a fala é substituída pelo texto do cartão
         groups, cur = [], []
         for w in ws:
+            if cur and face_anchor:
+                fx0, fy0, _h0 = _anchor_at(face_anchor, cur[-1]["s"])
+                fx1, fy1, _h1 = _anchor_at(face_anchor, w["s"])
+                _cuts = face_anchor.get("cuts") or []
+                if abs(fx1 - fx0) > 120 or abs(fy1 - fy0) > 120 or any(cur[-1]["s"] < c <= w["s"] for c in _cuts):
+                    groups.append(cur); cur = []   # corte de câmera no meio do grupo: reancora no plano novo
             if cur and len(cur[0]["w"]) + len(w["w"]) + 1 > cap["max_chars"]:
                 groups.append(cur); cur = []
             cur.append(w)

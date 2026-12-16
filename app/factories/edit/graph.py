@@ -5,13 +5,17 @@ Ordem fixa do grafo (não é plugin livre): concat -> layout (standard: zoom+cro
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from factories.effects.api import Registry, get_registry, reset_registry  # noqa: F401  (reset_registry: para testes)
 from factories.effects.api import EffectContext, Fmt, AssetView, FxOut
 from factories.effects.api import mesclar_achados
 from .timeline import Timeline
+from factories.vision.trackdoc import TrackDocument
+
+from .camera_plan import CameraPlan
+from .broll_resolve import erro_contrato_graph
 
 FPS_OUT = 30
 
@@ -37,59 +41,14 @@ def _merge_findings(target: list[dict] | None, novos: list[dict] | None, *, assu
     target[:] = mesclar_achados(target, norm)
 
 
-def _get_zoom_factor_expr(recipe: dict, tl: Timeline) -> str:
-    """Obtém a expressão do fator de zoom do modifier video.zoom.intro-settle.
-    
-    Para compatibilidade com golden tests (GG2), replica o comportamento legado:
-    - O recipe.zoom.duration está em domínio FINAL, mas o código antigo usava
-      duration * speed na expressão PRE. Replicamos isso passando duration_s
-      já multiplicado por speed para o modifier.
-    - Usa host_expr = "1" para obter apenas o fator de zoom (sem base_scale).
-    """
-    reg = get_registry()
-    
-    cv = recipe["canvas"]
-    zm = recipe.get("zoom", {"amount": 0, "duration": 1.5})
-    amount = zm.get("amount", 0)
-    duration = zm.get("duration", 1.5)
-    
-    # Se amount == 0, não há zoom
-    if amount == 0:
-        return "1"
-    
-    # Build video.zoom.intro-settle modifier com host_expr = "1"
-    modifier_effect = reg.get("video.zoom.intro-settle@1")
-    if not modifier_effect:
-        # Fallback: aplica zoom inline (comportamento legado)
-        dur_with_speed = duration * tl.speed
-        return f"(1+{amount}*pow(1-min(t/{dur_with_speed:.3f},1),2))"
-    
-    # Formatter para modifier (x-fmt do effect.json)
-    mod_fmt_map = {
-        "amount": "g",
-        "duration_s": ".3f",
-    }
-    mod_ctx = EffectContext(
-        canvas=cv,
-        tl=tl,
-        domain="pre",
-        label="V10",
-        inputs={},
-        upstream={},
-        host_exprs={"scale_factor": "1"},  # host_expr = 1 para obter só o zoom factor
-        fmt=Fmt(fmt_map=mod_fmt_map),
-        assets=AssetView(),
-    )
-    
-    # IMPORTANTE: Para compatibilidade golden (GG2), passamos duration_s = duration * speed
-    mod_params = {
-        "amount": amount,
-        "duration_s": duration * tl.speed,  # Replica bug legado para GG2
-        "curve": 2,
-    }
-    mod_out = modifier_effect.build(mod_params, mod_ctx)
-    
-    return mod_out.exprs.get("scale_factor", "1")
+def _get_zoom_factor_expr(recipe: dict, tl: Timeline, plan: CameraPlan | None = None) -> str:
+    """Expressão do fator de zoom: com plano, a dele completa (intro-settle × cut-alternate
+    quando declarado); sem plano, só o intro-settle legado — é o caminho do split, que não
+    recebe o zoom alternado. Todo o cálculo mora no `CameraPlan` (GG2: sem declaração de
+    zoom novo, a expressão é byte-idêntica à legada)."""
+    if plan is not None:
+        return plan.zoom_expr()
+    return CameraPlan(recipe, tl).intro_expr()
 
 
 def _get_scale_factor_expr(recipe: dict, tl: Timeline, layout_type: str) -> str:
@@ -328,7 +287,9 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
                  assets: AssetView = AssetView()) -> tuple[list[str], list[list[str]], str]:
     """B-roll: trechos de vídeo externo em TELA CHEIA por cima do podcast (o áudio do podcast segue; o áudio do B-roll é descartado).
     Tempos `start`/`end` são do vídeo FINAL; `src_start` é o ponto de entrada no arquivo. Fica abaixo de marca d'água, legenda e hook.
-    Usa o efeito video.broll.fullscreen via Registry; fallback para a cadeia inline se o efeito não for descoberto.
+    Caminho único: efeito video.broll.fullscreen via Registry (PRD-3 RF6/F3; `_broll_inline` removido após
+    paridade verde em filtros+inputs na matriz speed/blur/alpha/fit/box). Efeito ausente ou devolvendo
+    <2 filtros = ERRO nomeado — nunca fallback silencioso.
     """
     cv, speed = recipe["canvas"], tl.speed
     W, H = cv["w"], cv["h"]
@@ -372,101 +333,60 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
     broll_inputs: list[list[str]] = []
     br = recipe.get("broll", {})
     for k, b in enumerate(broll):
+        erro_contrato = erro_contrato_graph(b.get("file", ""))     # RF5: ao graph só chega file absoluto resolvido
+        if erro_contrato:
+            raise SystemExit(f"ERRO: {erro_contrato}")
+        if broll_effect is None:
+            raise SystemExit("ERRO: efeito video.broll.fullscreen@1 não descoberto no Registry "
+                             "(PRD-3 RF6): o B-roll exige o efeito, sem fallback inline")
         input_index = b0 + k
-        if broll_effect is not None:
-            b_speed = float(b.get("speed", speed))
-            s = b["start"] * b_speed          # domínio final (pós-speed)
-            e = b["end"] * b_speed            # domínio final (pós-speed)
-            T = float(br.get("in_s", 0.0)) * speed
-            curve = int(br.get("in_curve", 2))
-            sigma = float(br.get("blur_sigma", 0.0))
-            settle = float(br.get("settle_scale", 1.0))
-            ain = float(br.get("alpha_in_s", 0.0)) * speed
-            Z = float(br.get("settle_s", 0.4)) * speed
-
-            params: dict = {
-                "asset": b["file"],
-                "src_start": float(b["src_start"]),
-                "start": s,
-                "end": e,
-            }
-            if box:
-                params.update({"target_w": box[0], "target_h": box[1], "x0": bx0, "y0": by0})
-            if br.get("fit"):
-                params["fit"] = br["fit"]
-            if "speed" in b:
-                params["speed"] = b_speed
-            if T > 0:
-                params["in_s"] = T
-                params["in_curve"] = curve
-            if sigma > 0:
-                params["blur_sigma"] = sigma
-            if settle > 1.0:
-                params["settle_scale"] = settle
-                params["settle_s"] = Z
-            if ain > 0:
-                params["alpha_in_s"] = ain
-
-            fx_out = broll_effect.build(params, broll_ctx)
-            if fx_out.findings:
-                for f in fx_out.findings:
-                    if f.get("nivel") == "ERRO":
-                        raise SystemExit(f"broll.fullscreen effect build failed: {f.get('msg')}")
-            if len(fx_out.filters) >= 2:
-                fg.append(f"[{input_index}:v]{fx_out.filters[0]}[br{k}]")
-                fg.append(f"[{last}][br{k}]{fx_out.filters[1]}[bo{k}]")
-            else:
-                lines, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k, box, bx0, by0)
-                fg.extend(lines)
-                broll_inputs += bi
-                last = f"bo{k}"
-                continue
-            last = f"bo{k}"
-            broll_inputs += fx_out.inputs
-        else:
-            lines, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k, box, bx0, by0)
-            fg.extend(lines)
-            broll_inputs += bi
-            last = f"bo{k}"
-    return fg, broll_inputs, last
-
-
-def _broll_inline(recipe: dict, tl: Timeline, b: dict, input_index: int, W: int, H: int,
-                  speed: float, fps_out: int, br: dict, last: str, k: int,
-                  box: tuple[int, int] | None = None, bx0: int = 0, by0: int = 0) -> tuple[list[str], list[list[str]]]:
-    """Cadeia inline do B-roll (fallback quando o efeito Registry não está disponível).
-    Retorna DUAS linhas de filtro (preparo `[brK]` e overlay `[boK]`; o chamador junta com `;`) e a entrada -i, sem tocar na lista global de inputs.
-    """
-    b_speed = float(b.get("speed", speed))
-    s, e = b["start"] * b_speed, b["end"] * b_speed
-    bi = [["-ss", f"{b['src_start']:.3f}", "-t", f"{e - s + 0.3:.3f}", "-i", b["file"]]]
-    T = float(br.get("in_s", 0.0)) * speed
-    curve = int(br.get("in_curve", 2))
-    sigma, settle, ain = float(br.get("blur_sigma", 0)), float(br.get("settle_scale", 1.0)), float(br.get("alpha_in_s", 0)) * speed
-    TW, TH = box if box else (W, H)
-    if str(br.get("fit") or "fill") == "fit":
-        fit_chain = (f"scale={TW}:{TH}:force_original_aspect_ratio=decrease:flags=lanczos,"
-                     f"pad={TW}:{TH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1")
-    else:
-        fit_chain = (f"scale={TW}:{TH}:force_original_aspect_ratio=increase:flags=lanczos,"
-                     f"crop={TW}:{TH},setsar=1")
-    chain = f"[{input_index}:v]trim=duration={e - s:.4f},{fit_chain},fps={fps_out / b_speed:.6f},setpts={'(PTS-STARTPTS)/%g' % b_speed if b_speed != 1 else 'PTS-STARTPTS'}+{s:.4f}/TB"
-    if settle > 1.0:
+        b_speed = float(b.get("speed", speed))
+        s = b["start"] * b_speed          # domínio final (pós-speed)
+        e = b["end"] * b_speed            # domínio final (pós-speed)
+        T = float(br.get("in_s", 0.0)) * speed
+        curve = int(br.get("in_curve", 2))
+        sigma = float(br.get("blur_sigma", 0.0))
+        settle = float(br.get("settle_scale", 1.0))
+        ain = float(br.get("alpha_in_s", 0.0)) * speed
         Z = float(br.get("settle_s", 0.4)) * speed
-        chain += f",scale=w='trunc({TW}*(1+{settle - 1:.4f}*pow(1-clip((t-{s:.4f})/{Z:.4f},0,1),3))/2)*2':h=-2:eval=frame:flags=bicubic,crop={TW}:{TH}"
-    if T > 0 and (sigma > 0 or ain > 0):
-        chain += ",format=yuva420p"
+
+        params: dict = {
+            "asset": b["file"],
+            "src_start": float(b["src_start"]),
+            "start": s,
+            "end": e,
+            "speed": b_speed,
+        }
+        if box:
+            params.update({"target_w": box[0], "target_h": box[1], "x0": bx0, "y0": by0})
+        if br.get("fit"):
+            params["fit"] = br["fit"]
+        if T > 0:
+            params["in_s"] = T
+            params["in_curve"] = curve
         if sigma > 0:
-            chain += f",gblur=sigma={sigma:g}:sigmaV=0:steps=2:enable='between(t,{s:.4f},{s + 0.6 * T:.4f})'"
+            params["blur_sigma"] = sigma
+        if settle > 1.0:
+            params["settle_scale"] = settle
+            params["settle_s"] = Z
         if ain > 0:
-            chain += f",fade=t=in:st={s:.4f}:d={ain:.4f}:alpha=1"
-    chain += f"[br{k}]"
-    if T > 0:
-        x = f"{bx0}+(W-{bx0})*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),{curve})" if bx0 else f"W*pow(1-clip((t-{s:.4f})/{T:.4f},0,1),{curve})"
-    else:
-        x = f"{bx0}" if bx0 else "0"
-    ov = f"[{last}][br{k}]overlay=x='{x}':y={by0}:enable='between(t,{s:.4f},{e:.4f})':eof_action=pass:format=auto[bo{k}]"
-    return [chain, ov], bi
+            params["alpha_in_s"] = ain
+
+        # fps do ctx por item (FPS_OUT / b_speed), como o inline; o build lê cv["fps"].
+        item_ctx = replace(broll_ctx, canvas={**broll_ctx.canvas, "fps": FPS_OUT / b_speed})
+        fx_out = broll_effect.build(params, item_ctx)
+        if fx_out.findings:
+            for f in fx_out.findings:
+                if f.get("nivel") == "ERRO":
+                    raise SystemExit(f"broll.fullscreen effect build failed: {f.get('msg')}")
+        if len(fx_out.filters) < 2:
+            raise SystemExit(f"ERRO: efeito video.broll.fullscreen devolveu {len(fx_out.filters)} filtro(s) (<2) "
+                             f"para o B-roll {k} ({b.get('file')}): build inválido do efeito, sem fallback silencioso (PRD-3 RF6)")
+        fg.append(f"[{input_index}:v]{fx_out.filters[0]}[br{k}]")
+        fg.append(f"[{last}][br{k}]{fx_out.filters[1]}[bo{k}]")
+        last = f"bo{k}"
+        broll_inputs += fx_out.inputs
+    return fg, broll_inputs, last
 
 
 def _seg_audio_line(i: int, L: float, au: dict) -> str:
@@ -904,7 +824,8 @@ def _pipe_layout(recipe: dict, tl: Timeline, cx: str, cy: str,
                  sw: int, sh: int, W: int, H: int,
                  photos: list[dict] | None, vclips: list[dict] | None,
                  watermark: Path | None, grade: str | None = None,
-                 frame: list[str] | None = None) -> tuple[list[str], list[list[str]]]:
+                 frame: list[str] | None = None,
+                 plan: CameraPlan | None = None) -> tuple[list[str], list[list[str]]]:
     """Slots V10 (layout) — replica do graph.py original para GG2.
     Retorna (fg_additions, photo_inputs). `grade`/`frame`: só no layout com moldura 4:5 (efeitos de cor e de máscara)."""
     layout = recipe.get("layout", {"type": "standard"})["type"]
@@ -929,7 +850,7 @@ def _pipe_layout(recipe: dict, tl: Timeline, cx: str, cy: str,
     else:
         # Standard layout: replicar template antigo byte-a-byte para GG2
         cv = recipe["canvas"]
-        zoom_factor_expr = _get_zoom_factor_expr(recipe, tl)
+        zoom_factor_expr = _get_zoom_factor_expr(recipe, tl, plan)
 
         if frame:
             fg += _framed_window(recipe, tl, cx, sw, sh, zoom_factor_expr, grade, frame)
@@ -982,14 +903,15 @@ def _pipe_video_slots(fg: list[str], inputs: list[list[str]], last: str, idx: in
                       W: int, H: int, photos: list[dict] | None, vclips: list[dict] | None,
                       watermark: Path | None, overlay: Path | None, broll: list[dict] | None,
                       pops: list[dict], speed: float, ass_name: str,
-                      assets: AssetView | None = None) -> tuple[list[str], list[list[str]], str, int]:
+                      assets: AssetView | None = None,
+                      plan: CameraPlan | None = None) -> tuple[list[str], list[list[str]], str, int]:
     """Slots V10→V80 — replica do graph.py original para GG2."""
     # V10 layout
     grade = _color_grade_filter(recipe, tl, assets)
     frame = _mask_frame_lines(recipe, tl, assets)
     # grade NÃO entra no layout (antes: dentro da janela 4:5 ou logo após o layout, sempre antes do broll):
     # aplicada uma vez só DEPOIS dos inserts, para a grade ficar por cima do conteúdo e do broll.
-    lay_fg, photo_inputs = _pipe_layout(recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, None, frame)
+    lay_fg, photo_inputs = _pipe_layout(recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, None, frame, plan=plan)
     fg += lay_fg
 
     # V20 broll
@@ -1078,12 +1000,18 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
           vclips: list[dict] | None = None, overlay: Path | None = None,
           src_w: int | None = None, src_h: int | None = None,
           broll: list[dict] | None = None, music: dict | None = None, track: list[list[float]] | None = None,
-          loudnorm_measured: dict | None = None, *, assets: AssetView | None = None) -> Plan:
+          loudnorm_measured: dict | None = None, *, assets: AssetView | None = None,
+          track_doc: dict | TrackDocument | None = None, camera_plan: CameraPlan | None = None) -> Plan:
     """Constrói o filter_complex delegando a Registry + efeitos (slots V10→V80, A10→A40)."""
     cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]; W, H = cv["w"], cv["h"]
     sw = src_w if src_w else cv["source_w"]; sh = src_h if src_h else round(sw * 9 / 16)
     cx, cy = camera_exprs(recipe["framing"]["default_cx"], float(recipe.get("layout", {}).get("anchor_y_src", 0.0) or 0.0), cameras, tl)
     if track: cx = track_expr(track)
+    # Plano de câmera 1× por build (ou o que o render já montou): dono dos cortes, do zoom
+    # alternado e do freeze do crop. Sem track_doc/plano, os cortes vêm das chaves/câmeras.
+    cplan = camera_plan if camera_plan is not None else CameraPlan.build(
+        recipe, tl, track_doc, cameras=cameras, track_keys=track)
+    if track: cx = cplan.freeze_cx_expr(cx, keys=track)
     n = len(tl.segments)
     findings: list[dict] = []
     fg, inputs, last, idx = [], [], "bg", n
@@ -1091,7 +1019,7 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
         L = s1 - s0; inputs.append(["-ss", f"{s0:.3f}", "-t", f"{L:.3f}", "-i", str(src)])
         fg.append(f"[{i}:v]setpts=PTS-STARTPTS[v{i}]"); fg.append(_seg_audio_line(i, L, au))
     fg.append("".join(f"[v{i}][a{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=1[cv][ca]")
-    fg, inputs, last, idx = _pipe_video_slots(fg, inputs, last, idx, recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, overlay, broll, pops, speed, ass_name, assets=assets or AssetView())
+    fg, inputs, last, idx = _pipe_video_slots(fg, inputs, last, idx, recipe, tl, cx, cy, sw, sh, W, H, photos, vclips, watermark, overlay, broll, pops, speed, ass_name, assets=assets or AssetView(), plan=cplan)
     audio = "[cas]" if speed != 1.0 else "[ca]"
     tail, tail_inputs, audio, idx, _ = _audio_tail(recipe, tl, audio, idx, sfx, music, measured=loudnorm_measured,
                                                    assets=assets or AssetView(), findings_out=findings)

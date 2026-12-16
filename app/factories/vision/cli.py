@@ -161,17 +161,19 @@ def cmd_track(a) -> None:
     rn = output_stem(rname, "")
     out = metadados / f"{rn}.track.json"
     doc = T.track_for_clip(c, spec, recipe, src, tl, out, force=a.force)
+    from .trackdoc import TrackDocument
+    td = TrackDocument.from_dict(doc)
     segs = [tuple(s) for s in tl.segments]
-    cache = Path(c.cache_dir) / "track" / f"{T._cache_key(src, segs, doc['detector'])}.json"
+    cache = Path(c.cache_dir) / "track" / f"{T._cache_key(src, segs, td.detector)}.json"
     T.plot(doc, read_json(cache), metadados / f"{rn}.track.png")
     T.sheet(doc, src, metadados / f"{rn}.track-sheet.jpg")
-    m = doc["metricas"]
-    print(f"{a.clip}: {m['blocos']} blocos, {len(doc['chaves'])} chaves, detecção {m['deteccao']:.0%}, nariz no terço central {m['terco_central']:.0%}, EC {m.get('ec') if m.get('ec') is None else format(m['ec'], '.2%')}, "
+    m = td.metricas
+    print(f"{a.clip}: {m['blocos']} blocos, {len(td.chaves)} chaves, detecção {m['deteccao']:.0%}, nariz no terço central {m['terco_central']:.0%}, EC {m.get('ec') if m.get('ec') is None else format(m['ec'], '.2%')}, "
           f"vel p95 {m['vel_p95_px_fonte']} px/frame -> {out}")
-    for w in doc["avisos"]:
+    for w in td.avisos:
         print("  aviso:", w)
-    logevt.step("track", clip=a.clip, blocos=m["blocos"], chaves=len(doc["chaves"]), avisos=len(doc["avisos"]))
-    return {"clip": a.clip, "metricas": m, "avisos": doc["avisos"], "track": str(out)}
+    logevt.step("track", clip=a.clip, blocos=m["blocos"], chaves=len(td.chaves), avisos=len(td.avisos))
+    return {"clip": a.clip, "metricas": m, "avisos": list(td.avisos), "track": str(out)}
 
 
 def register(sub) -> None:

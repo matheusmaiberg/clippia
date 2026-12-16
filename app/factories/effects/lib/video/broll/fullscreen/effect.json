@@ -13,6 +13,7 @@
     "src_start": {"type": "float", "minimum": 0, "default": 0, "x-tempo": "asset", "x-fmt": ".3f", "description": "Ponto de entrada no arquivo do asset (domínio asset)"},
     "start": {"type": "float", "minimum": 0, "x-tempo": "final", "x-set-by": "anchor", "x-fmt": ".4f", "description": "Início no domínio final (pós-speed)"},
     "end": {"type": "float", "minimum": 0, "x-tempo": "final", "x-set-by": "anchor", "x-fmt": ".4f", "description": "Fim no domínio final (pós-speed)"},
+    "speed": {"type": "float", "default": 1.0, "x-set-by": "engine", "description": "Taxa de reprodução da fonte do B-roll por item (default = speed do timeline); o host já entrega start/end e fps do ctx convertidos por item, o build usa speed só no divisor do setpts"},
     "in_s": {"type": "float", "minimum": 0, "default": 0, "x-tempo": "final", "x-fmt": ".4f", "description": "Duração do deslize de entrada (domínio final)"},
     "in_curve": {"type": "int", "minimum": 1, "default": 2, "x-fmt": "g", "description": "Expoente da curva de easing do deslize"},
     "blur_sigma": {"type": "float", "minimum": 0, "default": 0, "x-fmt": "g", "description": "Sigma do desfoque horizontal durante o deslize"},
@@ -27,7 +28,7 @@
   },
   "anchor": {"type": "word", "lead_s": 0.2, "align": "start", "dur_s": [1.2, 2.0]},
   "cardinality": {"min": 0, "max": 12},
-  "temporal": {"min_gap_s": 3.0, "max_dur_s": 2.0, "guards": ["hook", "seam", "tail"], "overlap_with": {"video.broll.fullscreen": "erro"}},
+  "temporal": {"min_gap_s": 4.0, "max_dur_s": 2.0, "guards": ["hook", "seam", "tail"], "overlap_with": {"video.broll.fullscreen": "erro"}},
   "conflicts": [{"id": "video.zoom.punch-in", "regra": "sobreposicao_temporal", "nivel": "AVISO"}],
   "requires": [{"recipe_layout": ["standard"], "nivel": "ERRO", "codigo": "broll_receita_sem_suporte"}],
   "inputs": {"asset": {"type": "video", "label": "asset", "source": "asset:<id>", "description": "Vídeo do B-roll"}},
@@ -44,7 +45,7 @@
     "avoid_when": ["no gancho, na última 1 s ou a menos de 0,35 s de uma emenda", "palavra abstrata (respeito, legado, mentalidade)", "o momento é a reação no rosto do falante", "imagem negativa do convidado"],
     "triggers": {"detectors": ["lexicon:broll_eventos", "person_first_mention", "proper_noun_sequence"], "speech_patterns": ["relato de evento concreto", "nome próprio de lugar"]},
     "typical_dur_s": [1.2, 2.0],
-    "density": {"min_gap_s": 3.0, "max_per_min": 12, "coverage_gap_max_s": 15.0},
+    "density": {"min_gap_s": 4.0, "max_per_min": 12, "coverage_gap_max_s": 15.0},
     "examples": [
       {"fala": "I sleep in a hyperbaric chamber every night", "ancora": "hyperbaric", "decisao": "usar", "porque": "objeto concreto e incomum"},
       {"fala": "when I fought Tyson in 98", "ancora": "Tyson", "decisao": "usar", "porque": "primeira menção de pessoa famosa"}

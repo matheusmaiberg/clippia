@@ -36,7 +36,7 @@ class CtxFalso:
         if self.falha:
             raise RuntimeError("modelo caiu")
         ids = [ln.split(":")[0].lstrip("- ") for ln in user.splitlines() if ln.startswith("- p")]
-        data = {"pontos": [{"id": i, "mostrar": f"imagem de {i}", "busca": f"search {i}"} for i in ids]}
+        data = {"pontos": [{"id": i, "mostrar": f"imagem de {i}", "busca": f"search footage {i}"} for i in ids]}
         assert validate(data) is None
         return SimpleNamespace(data=data, model="nvidia/fake:free")
 
@@ -160,10 +160,13 @@ class MakeIds(Base):
 
     def test_make_uma_chamada_por_clipe(self):
         out, ctx = self.rodar()
-        self.assertEqual(ctx.calls, ["broll_plan"])                                         # 1 chamada; nenhuma do creator
-        self.assertEqual(out[0]["passos"]["broll_plan"]["requisicoes_llm"], 1)
-        user = ctx.users[0]
-        self.assertNotRegex(user, r"\d+\.\d+\s*s\b")                                       # a IA nunca vê segundos
+        _, rows = BP.parse_doc(Path(out[0]["broll_md"]).read_text(encoding="utf-8"))
+        lotes = -(-len(rows) // 8)                                                # F3 (PRD-2): teto de 8 pontos/lote
+        self.assertEqual(set(ctx.calls), {"broll_plan"})                          # só broll_plan; nenhuma do creator
+        self.assertEqual(len(ctx.calls), lotes)
+        self.assertEqual(out[0]["passos"]["broll_plan"]["requisicoes_llm"], lotes)
+        for user in ctx.users:
+            self.assertNotRegex(user, r"\d+\.\d+\s*s\b")                                       # a IA nunca vê segundos
 
     def test_make_nao_renderiza_com_broll_pendente(self):
         out, _ = self.rodar(render=True)
@@ -199,14 +202,19 @@ class MakeIds(Base):
         spec = _rs_sp3(spec_p)
         spec["segments"][0][1] -= 0.01                                                    # fim do corte mexeu: outra linha do tempo, mesmos pontos
         spec_p.write_text(json.dumps(spec), encoding="utf-8")
-        out2, ctx2 = self.rodar()
-        self.assertEqual(ctx2.calls, ["broll_plan"])
+        # RF4 (PRD-2): a linha `ok` só sobrevive porque o arquivo valida no índice injetado (porta do PRD-1)
+        idx = [{"arquivo": "canelo.mp4", "nome": "canelo.mp4", "dur_s": 20.0, "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep",
+                "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
+        out2, ctx2 = self.rodar(indice=idx)
+        self.assertEqual(set(ctx2.calls), {"broll_plan"})
+        self.assertEqual(len(ctx2.calls), out2[0]["passos"]["broll_plan"]["requisicoes_llm"])   # F3: nº de lotes executados
         _, rows2 = BP.parse_doc(md.read_text(encoding="utf-8"))
         self.assertEqual((rows2[0]["status"], rows2[0]["arquivo"]), ("ok", "canelo.mp4"))   # linha ok do usuário sobreviveu
 
     def test_make_reaproveita_a_biblioteca(self):
         # arquivo da biblioteca que casa com todas as buscas ("search"), 8 s: serve a vários pontos com src_start diferentes
-        idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0, "termos": {"search": 2.0, "imagem": 2.0}, "origem": "assets/ep"}]
+        idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0, "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep",
+                "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
         out, _ = self.rodar(indice=idx)
         _, rows = BP.parse_doc(Path(out[0]["broll_md"]).read_text(encoding="utf-8"))
         oks = [r for r in rows if r["status"] == "ok"]

@@ -650,19 +650,22 @@ def titulo_findings(spec: dict, words: list[dict], segs: list[tuple[float, float
              "msg": f"título cita {', '.join(missing)} mas essas palavras nunca são faladas no clipe: ouça/ajuste o título (só sinalização, nada é reescrito)"}]
 
 
-BROLL_CADA_S = 15.0
-BROLL_MAX_S = 2.0           # teto de cada B-roll na tela
+from . import broll_slots as _bs_defaults      # defaults ÚNICOS da cadência (PRD-3 F2): params do planner
+
+BROLL_CADA_S = float(_bs_defaults.DEFAULTS["gap_max_s"])
+BROLL_MAX_S = float(_bs_defaults.DEFAULTS["max_s"])           # teto de cada B-roll na tela (compat: download referencia o nome)
 BROLL_TOL_S = 0.05
-BROLL_ESPACO_S = 4.0        # folga mínima entre o fim de um B-roll e o início do próximo
+BROLL_ESPACO_S = float(_bs_defaults.DEFAULTS["spacing_s"])    # folga mínima entre o fim de um B-roll e o início do próximo
 BROLL_TRAVA = frozenset({"broll_obrigatorio", "broll_lacuna", "broll_longo", "broll_no_gancho", "broll_na_emenda", "broll_receita_sem_suporte",
                          "broll_pendente", "broll_plano_invalido"})   # só `--ignore-broll` libera; logo/IA/arquivo ausente seguem `--ignore-preflight`
 
 
 def broll_cadencia(recipe: dict | None) -> tuple[float, float, float]:
-    """(cada_s, max_s, spacing_s) da receita (`broll.cada_s`/`max_s`/`spacing_s`); padrões 15,0 / 2,0 / 4,0 (as outras receitas não mudam).
-    `cada_s` = maior trecho de FALA sem B-roll: do fim de um até o início do próximo."""
-    rb = (recipe or {}).get("broll") or {}
-    return float(rb.get("cada_s", BROLL_CADA_S)), float(rb.get("max_s", BROLL_MAX_S)), float(rb.get("spacing_s", BROLL_ESPACO_S))
+    """(cada_s, max_s, spacing_s) da receita — delega ao `params(recipe)` ÚNICO (planner/pré-voo/render,
+    PRD-3 F2 via `broll_resolve.cadencia`). `cada_s` = maior trecho de FALA sem B-roll: do fim de um até
+    o início do próximo. Defaults 15,0 / 2,0 / 4,0 vêm de `broll_slots.DEFAULTS` (sem segunda cópia)."""
+    from . import broll_resolve
+    return broll_resolve.cadencia(recipe)
 
 
 def broll_gaps(items: list[dict], final_dur: float, cada_s: float = BROLL_CADA_S) -> list[tuple[float, float]]:
@@ -724,27 +727,13 @@ def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str =
 def broll_meta(f: Path) -> dict | None:
     """Metadados do B-roll direto do manifesto do episódio (`episode-assets/2`), sem sidecar.
 
-    Procura o `manifesto.json` em `<pasta do vídeo>/<manifesto>/` (layout legado) e em
-    `<pasta do vídeo>/../<manifesto>/` quando o vídeo está em `broll/` (layout do `download-asset`).
-    Devolve o item normalizado cujo `file` bate com o nome do vídeo, ou None."""
-    import json
-    from core import asset_schema as AS
-    from core.settings import load as settings
-    man = settings().naming.clipes["manifesto"]
-    cands = [f.parent / man / "manifesto.json"]
-    if f.parent.name == "broll":
-        cands.insert(0, f.parent.parent / man / "manifesto.json")
-    for mf in cands:
-        if not mf.is_file():
-            continue
-        try:
-            m = AS.normalize_episode_manifest(json.loads(mf.read_text(encoding="utf-8-sig")))
-        except (OSError, ValueError):
-            continue
-        for it in m.get("items", {}).values():
-            if str(it.get("file") or "") == f.name:
-                return it
-    return None
+    Delega à leitura única da porta de assets (RF6 do PRD broll-biblioteca):
+    `factories.assets.api.episode_item_for_file` procura o `manifesto.json` em
+    `<pasta do vídeo>/<manifesto>/` (layout legado) e em `<pasta do vídeo>/../<manifesto>/`
+    quando o vídeo está em `broll/` (layout do `download-asset`) e devolve o item normalizado
+    cujo `file` bate com o nome do vídeo, ou None."""
+    from factories.assets import api
+    return api.episode_item_for_file(f)
 
 
 def preroll_findings(spec: dict, resolve, probe_dur, tts_max_s: float = 0.0) -> list[dict]:

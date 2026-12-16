@@ -251,11 +251,12 @@ def montar_spec(c, a, momento: dict | None = None):
     cid = a.id or RD.next_clip_id(c)
     spec["id"], spec["nome"] = cid, a.name
 
-    # Preservar brolls do clip.json anterior ao re-renderizar um clipe existente via cmd_clip /
-    # swarm make. O montar_spec monta o spec do zero e não conhece os brolls já declarados no
-    # clip.json anterior; sem isso eles são descartados e não entram no filtro ffmpeg.
+    # Preservar do clip anterior só broll com origem autoral declarada (`origem: manual` no item):
+    # broll legado preservado sem origem NÃO conta como manual e não pode trunfar o plano novo do
+    # broll.md (PRD-3 RF2/Q2, §7.1a) — sem declaração, o plano regenera os itens na versão nova.
     if a.id:
-        broll_antigos = _brolls_do_clip_existente(c, cid)
+        from .broll_resolve import itens_preservaveis
+        broll_antigos = itens_preservaveis(_brolls_do_clip_existente(c, cid))
         if broll_antigos:
             spec["broll"] = broll_antigos
             logevt.step("brolls preservados do clip anterior", cid=cid, qtd=len(broll_antigos))

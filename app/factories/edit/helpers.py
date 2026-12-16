@@ -27,10 +27,12 @@ def _fx_conflitos(spec: dict, recipe: dict, registry=None) -> list[dict]:
 
 
 def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md: Path | None) -> tuple[dict, list[dict]]:
-    """Spec efetivo (com o `broll[]` do `_fontes/<v>/broll.md`, só em memória) + achados do plano. O `broll` do clip.json manual manda (AVISO)."""
+    """Spec efetivo (com o `broll[]` do `_fontes/<v>/broll.md`, só em memória) + achados do plano.
+    Precedência e resolução na função única `broll_resolve` (PRD-3 RF2/RF4, modo pré-voo = achados,
+    nunca SystemExit): o `broll` do clip.json manual manda (AVISO `broll_plano_ignorado`)."""
     if broll_md is None or not recipe.get("broll", {}).get("enabled"):
         return spec, []
-    from . import broll_plan
+    from . import broll_plan, broll_resolve
     from .render import output_root, resolve_broll_file
     raiz, ep = output_root(out_dir), spec.get("episode", "")
 
@@ -43,10 +45,11 @@ def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md:
     plano = broll_plan.carregar(broll_md, existe)
     if not plano["existe"]:
         return spec, []
-    if spec.get("broll"):
-        return spec, [{"nivel": "AVISO", "codigo": "broll_plano_ignorado", "t": 0.0,
-                       "msg": f"o clip.json tem `broll` próprio: o {broll_plan.NOME} ({broll_md}) foi ignorado"}]
-    return {**spec, "broll": plano["items"]}, plano["achados"]
+    spec_b, achados = broll_resolve.spec_efetivo(spec, plano["items"], plano_detalhe=f" ({broll_md})")
+    if spec_b is spec:
+        return spec_b, achados                                   # manual venceu (spec_efetivo devolve o próprio spec): achados do plano não contam
+    itens, achados = broll_resolve.resolver(spec_b.get("broll"), achados=plano["achados"])
+    return {**spec_b, "broll": itens}, achados
 
 
 def _ids_referentes(refs: list[str], registro: dict[str, dict], policy=None) -> list[str] | None:
@@ -221,10 +224,10 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     if not recipe.get("broll", {}).get("enabled"):
         fs += preflight.broll_findings(spec, recipe, tl.final_dur)         # só `broll_receita_sem_suporte` (B-roll no spec de uma receita sem suporte)
     else:
-        from . import broll_slots
-        pl = broll_slots.plan(words, tl, reg_efetiva, recipe, spec_b, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
+        from . import broll_planner, broll_slots
+        pl = broll_planner.planejar(words, tl, recipe, spec_b, reg_efetiva, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
         seams = [pl_z[0] + broll_slots.params(recipe)["seam_guard_s"] for pl_z in pl["zonas"][2:]]
-        fs += preflight.broll_findings(spec_b, recipe, tl.final_dur, broll_slots.format_slots(pl), seams, broll_slots.hook_end(recipe))
+        fs += preflight.broll_findings(spec_b, recipe, tl.final_dur, broll_planner.formatar_sugestoes(pl), seams, pl["gancho_s"])
     if recipe.get("broll", {}).get("enabled") and spec_b.get("broll"):
         from .render import output_root, resolve_broll_file
         clip_dir = output_root(out_dir)
