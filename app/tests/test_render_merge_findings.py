@@ -489,3 +489,21 @@ class TestRenderGravaPostYaml(unittest.TestCase):
             info = _run_render_em(root, out_dir, SPEC_POST, "a")
             self.assertEqual((out_dir / "post.md").read_bytes(), manual)
             self.assertTrue(any(w.startswith("[post_md_manual]") for w in info["warnings"]), info["warnings"])
+
+
+class ResolveTrackTests(unittest.TestCase):
+    def test_devolve_trackdocument_e_avisos_formatados(self):
+        from factories.vision import track as T
+        from factories.vision.trackdoc import TrackDocument
+        doc = {"chaves": [[0.0, 900.0, 0.1, 0.0]], "janela_px": 500.0,
+               "metricas": {"blocos": 1, "deteccao": 0.9, "terco_central": 1.0, "ec": 1.0},
+               "avisos": ["tracking_sem_rosto: bloco 1.00-2.00s fica em cx=960 (padrão)", "aviso seco"]}
+        recipe = {"tracking": {"enabled": True}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(T, "track_for_clip", lambda *a, **k: doc):
+            chaves, avisos, td = render.resolve_track(
+                SimpleNamespace(cache_dir=tmp), {}, recipe, None, Path("s.mp4"), Path(tmp), "C01")
+        self.assertIsInstance(td, TrackDocument)
+        self.assertEqual(chaves, [[0.0, 900.0, 0.1, 0.0]])
+        self.assertEqual(avisos, ["[tracking_sem_rosto] bloco 1.00-2.00s fica em cx=960 (padrão)", "aviso seco"])
+        self.assertIs(render.resolve_track(SimpleNamespace(), {}, {}, None, Path("s.mp4"), Path(tmp), "C01")[2], None)
