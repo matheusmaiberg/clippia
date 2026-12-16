@@ -5,8 +5,10 @@ Produz: overlay de vídeo em tela cheia por 1,2 a 2 s, com entrada deslizante
 deslize e fade-in de alfa. O swoosh de áudio é um evento separado no
 adaptador de legado (não está aqui).
 
-Build puro: sem I/O/rede/relógio. Tempos já no domínio do slot (start/end em
-final, pós-speed; src_start em asset). speed NÃO aparece aqui (GG5).
+Build puro: sem I/O/rede/relógio. Tempos de timeline já no domínio do slot (start/end
+em pre, pós-speed do item; src_start em asset). `speed` é a taxa de reprodução da
+fonte por item (default = speed do timeline) e entra só no divisor do setpts; o host
+entrega start/end, fps do ctx e trim já convertidos por item.
 
 O índice do input ffmpeg e o label de entrada anterior são providos pelo
 graph.py (que monta a conexão [last][brN]overlay...[boN]). Este efeito retorna
@@ -44,7 +46,7 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     dur = end - start
 
     # Validação de intervalo (start < end). Duracao 1.2-2.0s eh validada na
-    # camada de pre-voo/validate (que conhece o speed); o efeito nao veem speed (GG5).
+    # camada de pre-voo/validate (que conhece o speed global do timeline).
     if start >= end:
         return FxOut(
             filters=[],
@@ -84,7 +86,7 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
     TH = int(params.get("target_h") or H)
     X0 = int(params.get("x0") or 0)
     Y0 = int(params.get("y0") or 0)
-    fps = cv["fps"]   # ja convertido pelo graph.py (pre/speed), sem speed aqui (GG5)
+    fps = cv["fps"]   # ja convertido pelo graph.py por item (FPS_OUT / b_speed)
 
     # Cadeia de vídeo do B-roll (sem label de entrada; o graph.py adiciona [{i}:v])
     dur_f = format(dur, ".4f")
@@ -122,8 +124,9 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
             f":h=-2:eval=frame:flags=bicubic,crop={TW}:{TH}"
         )
 
-    # Desfoque horizontal so durante o deslize + fade-in de alfa
-    if blur_sigma > 0 or alpha_in_s > 0:
+    # Desfoque horizontal so durante o deslize + fade-in de alfa. Sem in_s nao ha
+    # deslize: paridade com o inline (graph.py) ignora blur/alpha e nao forca yuva420p.
+    if in_s > 0 and (blur_sigma > 0 or alpha_in_s > 0):
         chain += ",format=yuva420p"
         if blur_sigma > 0:
             blur_end = start + 0.6 * in_s
@@ -150,6 +153,8 @@ def build(params: dict, ctx: EffectContext) -> FxOut:
 
     return FxOut(
         filters=[chain, overlay],
-        inputs=[["-ss", src_start_f, "-t", format((end - start) * speed + 0.3, ".3f"), "-i", asset_path.as_posix()]],
+        # start/end ja vem multiplicados pelo speed do item (dominio pre), como no inline;
+        # o -t do input usa a mesma duracao do trim (sem multiplicar por speed de novo).
+        inputs=[["-ss", src_start_f, "-t", format(end - start + 0.3, ".3f"), "-i", asset_path.as_posix()]],
         out="[br]",
     )

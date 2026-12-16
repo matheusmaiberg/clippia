@@ -29,11 +29,11 @@
 **Arquivos:** `app/factories/edit/preflight.py`, `app/factories/effects/lib/video/broll/fullscreen/effect.json` (só se o teste exigir correção), testes de efeitos.
 **Rollback:** defaults locais voltam; nenhum formato persiste.
 
-## F3 — Um caminho de desenho (RF6)
+## F3 — Um caminho de desenho (RF6) — FECHADO (issue #42)
 
-- [ ] Paridade efeito × inline: goldens de filtro + frames nos casos base/settle/blur/alpha/`fit`.
-- [ ] Filtro do efeito com <2 filtros ⇒ ERRO nomeado (fim do fallback silencioso).
-- [ ] `_broll_inline` removido; `test_graph_broll_music`/`test_effects_broll*` verdes.
+- [x] Paridade efeito × inline: goldens de filtro + paridade filtros/inputs nos casos base/settle/blur/alpha/`fit`/box/speed/item speed/blur-alpha sem `in_s` (comando ffmpeg idêntico ⇒ frames idênticos).
+- [x] Filtro do efeito com <2 filtros ⇒ ERRO nomeado (fim do fallback silencioso); efeito ausente no Registry ⇒ ERRO nomeado.
+- [x] `_broll_inline` removido; `test_graph_broll_music`/`test_effects_broll*` verdes.
 
 **Arquivos:** `app/factories/edit/graph.py`, `app/tests/golden/recipes/*broll*` (diff revisado).
 **Rollback:** restaurar `_broll_inline` do commit anterior (a remoção é o último commit da fase, isolado).

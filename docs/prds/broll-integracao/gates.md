@@ -18,12 +18,12 @@
 - [ ] Planner, `broll_findings` e render produzem o mesmo teto/cadência para a mesma receita (teste parametrizado com 2 receitas reais: `cada=5` e `cada=17`).
 - [ ] Teste de consistência do `effect.json` verde.
 
-## G3 — Camada única (F3)
+## G3 — Camada única (F3) — FECHADO (issue #42)
 
-- [ ] Paridade efeito×inline provada (filtros + frames) **antes** da remoção; diff de golden revisado.
-- [ ] Efeito devolvendo <2 filtros falha com ERRO nomeado (teste), nunca cai em silêncio para inline inexistente.
-- [ ] Item com `asset:` cru ou path relativo ao graph ⇒ ERRO de contrato (teste, incl. `C:/...`).
-- [ ] Suítes `test_graph_broll_music`, `test_effects_broll*`, `test_layers_receitas` verdes (esta última só se o WIP alheio tiver sido resolvido pelo dono — ver PRD-1/F0).
+- [x] Paridade efeito×inline provada (filtros + inputs; comando ffmpeg idêntico ⇒ frames idênticos) **antes** da remoção; golden `_stress__speed115_broll_music_sfx` revisado (só o `setpts` do B-roll mudou, alinhado ao inline).
+- [x] Efeito devolvendo <2 filtros falha com ERRO nomeado (teste), nunca cai em silêncio para inline inexistente.
+- [x] Item com `asset:` cru ou path relativo ao graph ⇒ ERRO de contrato (teste, incl. `C:/...`).
+- [x] Suítes `test_graph_broll_music`, `test_effects_broll*`, `test_layers_receitas` verdes (esta última só se o WIP alheio tiver sido resolvido pelo dono — ver PRD-1/F0).
 
 ## G4 — Compatibilidade geral
 
