@@ -12,6 +12,8 @@ from factories.effects.core.registry import Registry, get_registry, reset_regist
 from factories.effects.core.contract import EffectContext, Fmt, AssetView, FxOut
 from factories.effects.core.conflicts import mesclar_achados
 from .timeline import Timeline
+from factories.vision.trackdoc import TrackDocument
+
 from .camera_plan import CameraPlan
 from .broll_resolve import erro_contrato_graph
 
@@ -1041,7 +1043,7 @@ def build(recipe: dict, clip: dict, tl: Timeline, src: Path, ass_name: str, wate
           src_w: int | None = None, src_h: int | None = None,
           broll: list[dict] | None = None, music: dict | None = None, track: list[list[float]] | None = None,
           loudnorm_measured: dict | None = None, *, assets: AssetView | None = None,
-          track_doc: dict | None = None, camera_plan: CameraPlan | None = None) -> Plan:
+          track_doc: dict | TrackDocument | None = None, camera_plan: CameraPlan | None = None) -> Plan:
     """Constrói o filter_complex delegando a Registry + efeitos (slots V10→V80, A10→A40)."""
     cv, zm, speed, au = recipe["canvas"], recipe["zoom"], tl.speed, recipe["audio"]; W, H = cv["w"], cv["h"]
     sw = src_w if src_w else cv["source_w"]; sh = src_h if src_h else round(sw * 9 / 16)

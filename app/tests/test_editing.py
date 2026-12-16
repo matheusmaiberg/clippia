@@ -582,6 +582,31 @@ class CameraPlanTests(unittest.TestCase):
         self.assertAlmostEqual(pts_curto[1][1], 810.0, places=1)   # janela curta: so o voto de t=1 (olhar p/ esquerda)
         self.assertAlmostEqual(pts_padrao[1][1], 270.0, places=1)  # janela 1.5s: vizinhos + votam junto -> 1ª linha
 
+    def test_vote_window_s_tracking_vence_legado_e_default(self):
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 10)], 1.0)
+        doc = self._doc([[0.0, 1000.0, 0.5, 0.0], [1.0, 1000.0, -0.5, 0.0],
+                         [2.0, 1000.0, 0.5, 0.0], [3.0, 1000.0, 0.5, 0.0]])
+        gaze = {"face_side": "gaze", "face_lines": [0.25, 0.5, 0.75]}
+        # tracking=0.5 vence legado=1.5 explicito
+        rec = self._recipe(decl=False, vote_window_s=1.5, **gaze)
+        rec["tracking"] = {"vote_window_s": 0.5}
+        plan = CameraPlan.build(rec, tl, doc)
+        self.assertEqual(plan.vote_window_s, 0.5)
+        self.assertAlmostEqual(plan.face_points()[1][1], 810.0, places=1)
+        # tracking=1.5 vence legado=0.5 (precedencia nos dois sentidos)
+        rec2 = self._recipe(decl=False, vote_window_s=0.5, **gaze)
+        rec2["tracking"] = {"vote_window_s": 1.5}
+        plan2 = CameraPlan.build(rec2, tl, doc)
+        self.assertEqual(plan2.vote_window_s, 1.5)
+        self.assertAlmostEqual(plan2.face_points()[1][1], 270.0, places=1)
+        # so o legado (compat C06): vale o valor antigo
+        plan3 = CameraPlan.build(self._recipe(decl=False, vote_window_s=0.5, **gaze), tl, doc)
+        self.assertEqual(plan3.vote_window_s, 0.5)
+        # nenhum dos dois: default 1.5
+        plan4 = CameraPlan.build(self._recipe(decl=False, **gaze), tl, doc)
+        self.assertEqual(plan4.vote_window_s, 1.5)
+
     def test_zoom_expr_sem_declaracao_eh_o_intro_legado_e_com_declaracao_combina(self):
         from factories.edit.camera_plan import CameraPlan
         r = R.load("podcasts/standard")   # zoom amount 0.30, duration 2.5, speed 1.15 -> intro legado conhecido

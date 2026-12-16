@@ -505,7 +505,7 @@
       },
       "vote_window_s": {
        "type": "number",
-       "description": "janela (s) do voto de gaze ±; menor troca de lado mais rápido após corte de câmera (default 1.5)"
+       "description": "DEPRECATED: use recipe.tracking.vote_window_s (este segue aceito p/ specs vivos; tracking > este > 1.5). Janela (s) do voto de gaze ±; menor troca de lado mais rápido após corte de câmera (default 1.5)"
       },
       "smooth_s": {
        "type": "number",
@@ -987,6 +987,10 @@
     },
     "min_bloco_s": {
      "type": "number"
+    },
+    "vote_window_s": {
+     "type": "number",
+     "description": "janela (s) do voto de gaze ±; menor troca de lado mais rápido após corte de câmera (default 1.5; legado captions.face_anchor.vote_window_s segue aceito)"
     }
    },
    "required": [
