@@ -22,7 +22,7 @@ class Familias(unittest.TestCase):
             self.assertEqual(R.load(old), R.load(new))
 
     def test_raizes_sao_completas_e_variantes_estendem_a_raiz(self):
-        raizes = {"podcasts/cheio", "podcasts/interludio", "podcasts/dividido", "podcasts/janela-escura", "podcasts/janela-elegante"}
+        raizes = {"podcasts/cheio", "podcasts/interludio", "podcasts/dividido", "podcasts/janela-escura", "podcasts/janela-elegante", "podcasts/luxury"}
         for d in sorted(set(R.RECIPES_ROOT.joinpath("podcasts").rglob("recipe.yaml")) | set(R.RECIPES_ROOT.joinpath("podcasts").rglob("recipe.json"))):
             nome = d.parent.relative_to(R.RECIPES_ROOT).as_posix()
             bruto = R._read(nome)

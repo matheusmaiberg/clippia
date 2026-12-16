@@ -90,7 +90,7 @@ descricao: 'Dark Motivation / High-Retention Short — fundo preto, janela 4:5 c
 encode:
   audio_bitrate: 160k
   crf: 20
-  preset: veryfast
+  preset: fast
 end_fade:
   audio_s: 0.6
   video_s: 0.6
@@ -138,7 +138,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 layout:
   type: standard
 music:

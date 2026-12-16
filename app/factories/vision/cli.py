@@ -15,25 +15,50 @@ from core.settings import load as settings
 from core.cliplayout import clip_dir, parse_clip_ref
 
 
+def spec_explicito(a) -> Path | None:
+    """`--spec <clip.yaml|json>` explícito: contorna a resolução por pasta do clipe
+    (promovido/versão única — beco quando há 2+ versões sem render, rodada
+    guillaume). Sem a flag, None e o comportamento atual vale intacto."""
+    raw = str(getattr(a, "spec", "") or "").strip()
+    if not raw:
+        return None
+    p = Path(raw).expanduser()
+    if not p.is_file():
+        raise SystemExit(f"--spec {raw!r} não existe ou não é arquivo; passe o caminho do clip.yaml/clip.json da versão")
+    return p.resolve()
+
+
 def cmd_faces(a) -> None:
     from factories.edit import recipe as R, render as RD
     from . import face
 
     c = Campaign.find(a.campaign)
-    try:
-        cr = parse_clip_ref(c.root, str(a.clip))
-    except SystemExit as e:
-        raise SystemExit(f"--clip deve ser um id C## (ex.: C24), número (ex.: 1), ou 'NNN Título'; veio {a.clip!r}: {e}")
-    out_dir = clip_dir(c, cr.folder.name)
-    metadados = out_dir / settings().naming.clipes["metadados"]
-    from core.cliplayout import spec_path as _sp_vis, read_spec as _rs_vis, promoted_clip as _pc_vis
-    spec_path = _sp_vis(metadados)
-    if not spec_path.exists():
-        _prom = _pc_vis(out_dir)
-        spec_path = _prom[0] if _prom else spec_path
-    if not spec_path.exists():
-        raise SystemExit(f"clip {a.clip} não encontrado em {metadados}")
+    spec_exp = spec_explicito(a)
+    if spec_exp is not None:
+        spec_path = spec_exp
+        _meta = settings().naming.clipes["metadados"]
+        out_dir = spec_path.parent.parent.parent if spec_path.parent.parent.name == _meta else spec_path.parent.parent
+        metadados = spec_path.parent
+    else:
+        if not getattr(a, "clip", ""):
+            raise SystemExit("--clip ou --spec obrigatório (ex.: --clip C24 ou --spec cortes/024 Título/_fontes/a/clip.yaml)")
+        try:
+            cr = parse_clip_ref(c.root, str(a.clip))
+        except SystemExit as e:
+            raise SystemExit(f"--clip deve ser um id C## (ex.: C24), número (ex.: 1), ou 'NNN Título'; veio {a.clip!r}: {e}")
+        out_dir = clip_dir(c, cr.folder.name)
+        metadados = out_dir / settings().naming.clipes["metadados"]
+        from core.cliplayout import spec_path as _sp_vis, promoted_clip as _pc_vis, sole_version_spec as _sole_vis
+        spec_path = _sp_vis(metadados)
+        if not spec_path.exists():
+            _prom = _pc_vis(out_dir)
+            spec_path = _prom[0] if _prom else (_sole_vis(out_dir) or spec_path)
+        if not spec_path.exists():
+            raise SystemExit(f"clip {a.clip} não encontrado em {metadados}")
+    from core.cliplayout import read_spec as _rs_vis
     spec = _rs_vis(spec_path)
+    if not getattr(a, "clip", ""):
+        a.clip = str(spec.get("id") or out_dir.name)
     recipe = R.load(a.recipe or spec.get("recipe", "gaming/gameplay"))
     fr = recipe.get("framing", {})
     roi = tuple(float(x) for x in a.roi.split(",")) if a.roi else tuple(fr.get("webcam_roi") or ())
@@ -93,26 +118,40 @@ def cmd_track(a) -> None:
     from core.cliplayout import clip_dir, parse_clip_ref
 
     c = Campaign.find(a.campaign)
-    try:
-        cr = parse_clip_ref(c.root, str(a.clip))
-    except SystemExit as e:
-        raise SystemExit(f"--clip deve ser um id C## (ex.: C01), número (ex.: 1), ou 'NNN Título'; veio {a.clip!r}: {e}")
-    out_dir = clip_dir(c, cr.folder.name)
-    metadados = out_dir / settings().naming.clipes["metadados"]
-    from core.cliplayout import spec_path as _sp_vis2, read_spec as _rs_vis2, promoted_clip as _pc_vis2
-    spec_f = _sp_vis2(metadados)
-    if not spec_f.exists():                                  # layout novo: spec da versão promovida; legado: `<receita>.clip.json`
-        _prom2 = _pc_vis2(out_dir)
-        if _prom2:
-            spec_f = _prom2[0]
-    if not spec_f.exists():
-        found = sorted(metadados.glob("*.clip.json"))
-        if a.recipe:
-            found = [f for f in found if f.name == f"{output_stem(a.recipe, '')}.clip.json"] or found
-        if len(found) != 1:
-            raise SystemExit(f"{a.clip}: esperava 1 spec (clip.yaml/clip.json) em {metadados}, achei {[f.name for f in found] or 'nenhum'}; use --recipe")
-        spec_f = found[0]
+    spec_exp2 = spec_explicito(a)
+    if spec_exp2 is not None:
+        spec_f = spec_exp2
+        _meta2 = settings().naming.clipes["metadados"]
+        out_dir = spec_f.parent.parent.parent if spec_f.parent.parent.name == _meta2 else spec_f.parent.parent
+        metadados = spec_f.parent
+    else:
+        if not getattr(a, "clip", ""):
+            raise SystemExit("--clip ou --spec obrigatório (ex.: --clip C01 ou --spec cortes/001 Título/_fontes/a/clip.yaml)")
+        try:
+            cr = parse_clip_ref(c.root, str(a.clip))
+        except SystemExit as e:
+            raise SystemExit(f"--clip deve ser um id C## (ex.: C01), número (ex.: 1), ou 'NNN Título'; veio {a.clip!r}: {e}")
+        out_dir = clip_dir(c, cr.folder.name)
+        metadados = out_dir / settings().naming.clipes["metadados"]
+        from core.cliplayout import spec_path as _sp_vis2, promoted_clip as _pc_vis2, sole_version_spec as _sole_vis2
+        spec_f = _sp_vis2(metadados)
+        if not spec_f.exists():                                  # layout novo: spec da versão promovida; legado: `<receita>.clip.json`
+            _prom2 = _pc_vis2(out_dir)
+            if _prom2:
+                spec_f = _prom2[0]
+            elif _sole_vis2(out_dir):                            # spec sem render ainda (sem saida.json): única versão vale
+                spec_f = _sole_vis2(out_dir)
+        if not spec_f.exists():
+            found = sorted(metadados.glob("*.clip.json"))
+            if a.recipe:
+                found = [f for f in found if f.name == f"{output_stem(a.recipe, '')}.clip.json"] or found
+            if len(found) != 1:
+                raise SystemExit(f"{a.clip}: esperava 1 spec (clip.yaml/clip.json) em {metadados}, achei {[f.name for f in found] or 'nenhum'}; use --recipe ou --spec")
+            spec_f = found[0]
+    from core.cliplayout import read_spec as _rs_vis2
     spec = _rs_vis2(spec_f)
+    if not getattr(a, "clip", ""):
+        a.clip = str(spec.get("id") or out_dir.name)
     rname = a.recipe or spec["recipe"]
     recipe = R.load(rname, spec.get("overrides"))
     if not recipe.get("tracking", {}).get("enabled"):
@@ -139,7 +178,8 @@ def register(sub) -> None:
     sp = sub.add_parser("track", help="trajetória do rosto: o quadro segue a cabeça")
     add_campaign_args(sp)
     sp.set_defaults(fn=cmd_track)
-    sp.add_argument("--clip", required=True, help="id do clipe (C##)")
+    sp.add_argument("--clip", default="", help="id do clipe (C##); dispensável com --spec explícito")
+    sp.add_argument("--spec", default="", help="clip.yaml/clip.json explícito da versão: contorna a resolução por pasta (promovido/versão única)")
     sp.add_argument("--recipe", default="", help="padrão: recipe do clip.json (precisa de tracking.enabled)")
     sp.add_argument("--force", action="store_true", help="recalcula o track.json mesmo com chave igual (o cache bruto de detecção é mantido)")
     _register_faces(sub)
@@ -149,7 +189,8 @@ def _register_faces(sub) -> None:
     sp = sub.add_parser("faces", help="rastreia a webcam por detecção de rosto local (sem LLM)")
     add_campaign_args(sp)
     sp.set_defaults(fn=cmd_faces)
-    sp.add_argument("--clip", required=True, help="id do clipe (C##)")
+    sp.add_argument("--clip", default="", help="id do clipe (C##); dispensável com --spec explícito")
+    sp.add_argument("--spec", default="", help="clip.yaml/clip.json explícito da versão: contorna a resolução por pasta (promovido/versão única)")
     sp.add_argument("--recipe", default="", help="padrão: recipe do clip.json")
     sp.add_argument("--roi", default="", help="x0,y0,x1,y1 normalizados; padrão: framing.webcam_roi da receita")
     sp.add_argument("--step", type=float, default=0.5, help="passo de amostragem em segundos (padrão: 0.5)")

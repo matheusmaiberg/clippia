@@ -221,6 +221,7 @@ class Golden(unittest.TestCase):
         p, _ = self._par("completo")
         md = post.render_md(p)
         primeira, corpo = md.split("\n", 1)
+        self.assertIn("_fontes/post.yaml", primeira)
         self.assertIn(f"json_sha1={sha1_json(p)}", primeira)
         self.assertIn(f"corpo_sha1={sha1_text(corpo)}", primeira)
         self.assertIn("--campaign david-benavidez --clip C08", primeira)
@@ -394,6 +395,13 @@ class Seed(unittest.TestCase):
         self.assertEqual(p["origem"]["conteudo_sha1"], post.conteudo_sha1(p))
         self.assertEqual(p["base"]["texto_sha1"], post.texto_sha1(spec))
         self.assertEqual(p["base"]["versao"], "e")
+
+    def test_clip_yaml_valida(self):
+        # Layout novo: spec é clip.yaml — base.clip_json aceita yaml/yml (bug postsend × schema post/1)
+        base = dict(self.BASE, clip_json="clip.yaml")
+        p = post.seed(spec_c08(), POLICY, words=[], creditos=[], base=base, agora=AGORA, recipe={})
+        self.assertEqual(validar.validate_post(p), [])
+        self.assertEqual(erros(post.validate(p, POLICY)), [])
 
     def test_deterministico(self):
         self.assertEqual(self._seed(), self._seed())
@@ -952,7 +960,7 @@ class NaoTemChamadorDeProducao(unittest.TestCase):
 
     def test_so_testes_e_os_proprios_modulos(self):
         app = Path(__file__).resolve().parents[1]
-        dono = {"post.py", "validar.py", "compliance.py"}
+        dono = {"post.py", "validar.py", "compliance.py", "post_io.py", "postpack.py"}
         achados = []
         for p in app.rglob("*.py"):
             if "tests" in p.parts or "__pycache__" in p.parts or p.name in dono:

@@ -83,6 +83,22 @@ class DownloadEntryResult:
     status: str  # "ok" | "skip" | "failed:<code>"
     sha1: str = ""
     bytes: int = 0
+    # Cauda sanitizada do erro do adapter (ex.: stderr do yt-dlp truncado):
+    # sem isto a falha vira só ``failed:yt_dlp_falhou`` e ninguém diagnostica
+    # (rodada guillaume: ep2 EeSQL7M7Ps0 mudo). Vai no manifesto do run.
+    detalhe: str = ""
+
+
+def _detalhe_de_erro(exc: BaseException) -> str:
+    """Cauda do erro do adapter p/ o manifesto: ≤400 chars, whitespace colapsado.
+
+    Pares ``chave=valor`` (query/credencial em URL de erro) mascarados; a
+    mensagem do ``DownloadError`` já traz a cauda do stderr do yt-dlp.
+    """
+    import re
+
+    texto = re.sub(r"\S+=\S+", "[mascarado]", " ".join(str(exc).split()))
+    return texto[-400:].strip()
 
 
 @dataclass(frozen=True)
@@ -216,11 +232,16 @@ def _aplicar_entrada(
     except DownloadError as exc:
         _limpar_tmp(dest_tmp)
         return DownloadEntryResult(entry.kind, entry.video_id, entry.dest,
-                                   f"failed:{exc.code}")
-    except Exception:
+                                   f"failed:{exc.code}",
+                                   detalhe=_detalhe_de_erro(exc))
+    except Exception as exc:
         _limpar_tmp(dest_tmp)
+        # Exceção genérica: só o NOME do tipo — a mensagem pode carregar
+        # segredo/caminho e nunca vaza p/ o manifesto (garantia F5 pinada
+        # em teste). A cauda diagnosticável vem do DownloadError nomeado.
         return DownloadEntryResult(entry.kind, entry.video_id, entry.dest,
-                                   "failed:erro_inesperado")
+                                   "failed:erro_inesperado",
+                                   detalhe=type(exc).__name__)
     if not dest_tmp.is_file():
         return DownloadEntryResult(entry.kind, entry.video_id, entry.dest,
                                    "failed:adapter_sem_arquivo")

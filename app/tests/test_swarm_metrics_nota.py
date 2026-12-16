@@ -177,12 +177,13 @@ class RotulosHumanosTests(unittest.TestCase):
 
 
 class PromptNotaV2Tests(unittest.TestCase):
-    """RF22 — `nota_v2.md` (nova versão: sha1 novo, cache da nota invalidado)."""
+    """RF22 — `nota_v2.md` (nova versão: sha1 novo, cache da nota invalidado).
+    Rodada guillaume: `nota_v3.md` é a versão corrente (teto p/ fora-da-banda); v2/v1 intactos."""
 
     def test_prompt_carrega_a_versao_2_e_e_valido(self):
         p = prompt_store.load("nota")
-        self.assertEqual(p.version, 2)
-        self.assertEqual(p.path.name, "nota_v2.md")
+        self.assertEqual(p.version, 3)
+        self.assertEqual(p.path.name, "nota_v3.md")
         self.assertEqual(prompt_store.problems(p.path), [])
         self.assertEqual(p.id, "nota")
         self.assertEqual(p.task, "critic_cold_viewer")

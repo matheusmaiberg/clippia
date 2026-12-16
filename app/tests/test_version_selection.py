@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.cliplayout import promoted_clip  # noqa: E402
+from core.cliplayout import promoted_clip, sole_version_spec  # noqa: E402
 from core.paths import Campaign  # noqa: E402
 from factories.campaign import postsend as PS  # noqa: E402
 from factories.edit import cli as edit_cli  # noqa: E402
@@ -58,19 +58,38 @@ class PromotedSelectionTests(unittest.TestCase):
         self.assertEqual(mp4.name, "simple-e.mp4")
 
     def test_post_seo_usa_spec_promovido_nao_rascunho_g(self):
+        # Fluxo novo (F4): o alias delega ao post-build, que semeia `_fontes/post.yaml` do spec
+        # promovido. O spec da fixture não tem caption/description/keywords/cta, então o `seed`
+        # chama `compose` preguiçoso (descrição/tags/comentário) — `seen` ainda pina a versão.
         seen = []
 
-        def compose(spec, words, policy=None):
+        def compose(spec, words, policy=None, brands=None):
             seen.append(spec["title"])
-            return {"findings": [], "title": spec["title"], "tags": []}
+            return {"findings": [], "title": spec["title"],
+                    "description": f"{spec['title']} story from the stream today.",
+                    "tags": ["promoted"], "hashtags": ["DoubleCoverage"],
+                    "pinned_comment": "Question?"}
 
+        # O spec mínimo da fixture não tinha `id`; o contrato post/1 exige clip ^C\d+$
+        # (spec real clip/1 sempre tem id) — completa só o promovido, sem tocar o rascunho.
+        spec_e = self.folder / "_fontes" / "e" / "clip.json"
+        dados_e = json.loads(spec_e.read_text(encoding="utf-8"))
+        dados_e["id"] = "C02"
+        spec_e.write_text(json.dumps(dados_e), encoding="utf-8")
         args = Namespace(campaign="tmp", clip="C02", all=False)
         with mock.patch.object(edit_cli.Campaign, "find", return_value=self.c), \
              mock.patch("factories.edit.resolve.load_words", return_value=[]), \
              mock.patch("factories.edit.seo.compose", side_effect=compose), \
-             mock.patch("factories.edit.seo.render_md", return_value="seo\n"):
+             contextlib.redirect_stdout(io.StringIO()):
             edit_cli.cmd_post_seo(args)
         self.assertEqual(seen, ["PROMOTED"])
+        from factories.edit import post_io
+        post_yaml = self.folder / "_fontes" / "post.yaml"
+        self.assertTrue(post_yaml.is_file())
+        self.assertFalse((self.folder / "seo.md").exists())
+        post = post_io.load_post(self.folder)
+        self.assertEqual(post["titulo"], "PROMOTED")
+        self.assertEqual(post["base"]["versao"], "e")
 
     def test_post_send_dry_run_nao_mistura_mp4_e_texto_de_versoes(self):
         self.pack("e", "TEXTO PROMOVIDO #DoubleCoverage")
@@ -85,6 +104,31 @@ class PromotedSelectionTests(unittest.TestCase):
         self.assertIn("TEXTO PROMOVIDO #DoubleCoverage", text)
         self.assertNotIn("TEXTO RASCUNHO", text)
         self.assertIn("DRY-RUN: nada enviado", text)
+
+
+class SoleVersionSpecTests(unittest.TestCase):
+    """Rodada guillaume: spec sem render (sem saida.json) era invisível a faces/track."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.folder = Path(self.tmp.name) / "cortes" / "001 Teste"
+        vdir = self.folder / "_fontes" / "b"
+        vdir.mkdir(parents=True)
+        (vdir / "clip.yaml").write_text("schema: clip/1\n", encoding="utf-8")
+
+    def test_unica_versao_sem_saida_e_resolvida(self):
+        self.assertIsNone(promoted_clip(self.folder))
+        achado = sole_version_spec(self.folder)
+        self.assertIsNotNone(achado)
+        self.assertEqual(achado.name, "clip.yaml")
+        self.assertEqual(achado.parent.name, "b")
+
+    def test_duas_versoes_sem_promocao_nao_adivinha(self):
+        vdir2 = self.folder / "_fontes" / "c"
+        vdir2.mkdir(parents=True)
+        (vdir2 / "clip.json").write_text("{}", encoding="utf-8")
+        self.assertIsNone(sole_version_spec(self.folder))
 
 
 if __name__ == "__main__":

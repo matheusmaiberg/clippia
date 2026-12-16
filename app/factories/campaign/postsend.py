@@ -1,19 +1,36 @@
-"""`clippia post-send`: agenda um clipe no Postiz via CLI `postiz`. Sem --confirm é DRY-RUN (nada de upload nem posts:create).
+"""`clippia post-send`: agenda um clipe no Postiz via API HTTP (1 POST /public/v1/posts com todas as integrações do grupo; fallback nomeado p/ CLI `postiz` quando a API recusa) ou cria rascunho com `--draft`. Sem --confirm é DRY-RUN (nada de upload nem criação).
 `clippia postiz-accounts`: inventário SOMENTE LEITURA dos grupos/contas do Postiz (geral ou por campanha).
 `clippia contentrewards`: coletor dos links públicos pós-envio (posts:list) para o cadastro
 no Content Rewards até envio+30min; com --submit submete via API dentro da página logada
 (factories/campaign/crsubmit.py, perfil Edge dedicado; login único manual com --login).
 
-Grupo da campanha: `postiz.group` (id ou nome) em campanha.json; sem ele, casa pelo nome do influenciador.
+Grupo da campanha: `postiz.group` (id ou nome) em campanha.json; sem ele, `postiz_groups` de settings/campaigns.yaml
+(apelido -> grupo); sem nenhum dos dois, casa pelo nome do influenciador.
+Arquivo por plataforma: `--versions youtube=n,tiktok=o` resolve o MP4 de `_fontes/<letra>/` (saida.json) por
+plataforma; plataforma fora do mapa cai na versão promovida (comportamento legado, retrocompatível).
+Sem post.json nem *.post.json na versão, os textos são derivados na hora do envio com o gerador determinístico
+`seed` (factories/edit/post.py) a partir do clip.json da versão + campanha.json (hashtags_base, episodio_url, crédito).
 Plataformas: --platforms, ou `postiz.platforms` em campanha.json, ou vazio = todas as suportadas e conectadas no grupo.
 
-Nunca lê nem imprime env vars do Postiz (o binário as lê sozinho). Subprocesso e espera são trocáveis (RUN/SLEEP) para teste."""
+API (docs.postiz.com/public-api): base self-hosted `{POSTIZ_API_URL}/public/v1` (default `https://api.postiz.com/public/v1`), auth `Authorization: <chave>` sem imprimir a chave; precedência igual à do CLI: `~/.postiz/credentials.json` (OAuth, apiUrl+accessToken) senão env `POSTIZ_API_KEY`/`POSTIZ_API_URL`. Um `POST /posts` leva `posts[]` (1 item por integração, texto/settings próprios) e o servidor agrupa os posts (delete por grupo apaga o conjunto). Escrita NUNCA é repetida às cegas: 5xx ambíguo confirma via `GET /posts` antes de qualquer repetição; 4xx da API cai p/ o CLI nomeado. Subprocesso, espera e HTTP são trocáveis (RUN/SLEEP/HTTP) para teste; `--via cli` força o caminho antigo.
+
+Escrita no tracking: a cada post criado com --confirm, DEPOIS do registro interno
+`.clippia/postiz/<clip>.json`, grava/atualiza `documentos/tracking.md` da campanha
+(`postiz_id` = id do servidor, status draft/scheduled, datetime do envio; url_post =
+releaseURL quando o create devolve). Falha nessa escrita vira AVISO e não derruba o
+registro interno. Ponto de integração Content Rewards (futuro): com o post publicado,
+o submitter lê tracking (clip+plataforma, status posted) -> postiz_id -> releaseURL
+gravada em url_post via `campaign-tracking update`."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import time
+import urllib.error
+import urllib.request
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -24,6 +41,9 @@ from factories.campaign import contentrewards as _CRN
 
 RUN = subprocess.run
 SLEEP = time.sleep
+HTTP = None          # None = urllib real; injetável em teste: fn(method, url, headers, corpo_bytes|None) -> (status, texto)
+API_LIGADA = True    # False = só CLI (testes antigos); VIA==\"cli\" (--via cli) desliga por chamada em cmd_post_send
+VIA = ""             # \"cli\" força o caminho antigo nesta chamada; \"\"/\"api\"/\"auto\" seguem API_LIGADA
 PLATAFORMAS = ("youtube", "tiktok", "instagram", "facebook", "x")   # contrato post/1 + fallback de legenda curta
 COMENTARIO_FIXADO = ("youtube", "instagram")                        # plataformas que aceitam o 2º -c (comentário)
 
@@ -32,12 +52,130 @@ def _postiz(*args: str):
     return run_postiz(args, runner=RUN, timeout=600, comando=_comando)
 
 
+def _trecho(txt: str) -> str:
+    """Trecho sanitizado da saída p/ diagnóstico (≤200 chars, sem segredo óbvio).
+
+    Colapsa whitespace e corta em 200; pares ``chave=valor`` (query/token em
+    URL de erro 502/503) são mascarados — o erro real aparece sem vazar
+    credencial embutida na saída.
+    """
+    limpo = re.sub(r"\S+=\S+", "[mascarado]", " ".join(str(txt or "").split()))
+    limpo = limpo[:200].strip()
+    return limpo or "(saída vazia)"
+
+
 def _json(txt: str):
-    """Saída do postiz: cabeçalho + JSON (raw_decode tolera texto depois do JSON)."""
+    """Saída do postiz: cabeçalho + JSON (raw_decode tolera texto depois do JSON).
+
+    Sem JSON (502/503 HTML na queda do servidor), o SystemExit carrega o
+    trecho sanitizado da saída — o erro real não fica escondido atrás de
+    "não devolveu JSON" (rodada guillaume: custou tentativas manuais).
+    """
     try:
         return extract_json(txt)
     except ValueError as exc:
-        raise SystemExit("postiz não devolveu JSON") from exc
+        raise SystemExit(f"postiz não devolveu JSON legível: {_trecho(txt)}") from exc
+
+
+def _api_creds():
+    """(base `/public/v1`, chave) da API; (None, None) sem credencial ou com API desligada. Nunca devolve/loga a chave fora dos headers."""
+    if not API_LIGADA or VIA == "cli":
+        return None, None
+    cred = Path.home() / ".postiz" / "credentials.json"     # mesmo arquivo do CLI (OAuth)
+    try:
+        d = json.loads(cred.read_text(encoding="utf-8")) if cred.is_file() else {}
+    except (OSError, ValueError):
+        d = {}
+    base, key = str(d.get("apiUrl") or "").strip(), str(d.get("accessToken") or "").strip()
+    if not (base and key):
+        base, key = (os.environ.get("POSTIZ_API_URL") or "https://api.postiz.com").strip(), (os.environ.get("POSTIZ_API_KEY") or "").strip()
+    if not key:
+        return None, None
+    base = base.rstrip("/")
+    return (base if base.endswith("/public/v1") else base + "/public/v1"), key
+
+
+def _http_real(method, url, headers, corpo):
+    req = urllib.request.Request(url, data=corpo, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+    except Exception as e:  # rede/DNS/timeout: status 0 = ambíguo (nunca repetir escrita às cegas)
+        return 0, str(e)
+
+
+def _api(metodo: str, caminho: str, json_body=None, arquivo: Path | None = None, leitura: bool = False):
+    """HTTP na API do Postiz -> (status, dados_parseados|None, erro_sanitizado). Leitura repete 3x em 0/5xx/429; escrita 1x."""
+    base, key = _api_creds()
+    if not key:
+        return 0, None, "sem credencial da API (POSTIZ_API_KEY ausente e ~/.postiz/credentials.json sem accessToken)"
+    headers = {"Authorization": key}
+    corpo = None
+    if arquivo is not None:
+        limite = "----clippia" + uuid.uuid4().hex
+        tipo = "video/mp4" if arquivo.suffix.lower() == ".mp4" else "application/octet-stream"
+        cab = (f"--{limite}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{arquivo.name}\"\r\n"
+               f"Content-Type: {tipo}\r\n\r\n").encode()
+        corpo = cab + arquivo.read_bytes() + f"\r\n--{limite}--\r\n".encode()
+        headers["Content-Type"] = f"multipart/form-data; boundary={limite}"
+    elif json_body is not None:
+        corpo = json.dumps(json_body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    fn = HTTP or _http_real
+    tentativas = 3 if leitura else 1
+    status, dados, erro = 0, None, ""
+    for n in range(1, tentativas + 1):
+        status, txt = fn(metodo, base + caminho, headers, corpo)
+        if status in (200, 201) and txt:
+            try:
+                return status, json.loads(txt), ""
+            except ValueError:
+                return status, None, f"API {metodo} {caminho} devolveu JSON ilegível: {_trecho(txt)}"
+        erro = f"API {metodo} {caminho} HTTP {status}: {_trecho((txt or '').replace(key, '[mascarado]'))}"
+        if n < tentativas and (status == 0 or status == 429 or status >= 500):
+            SLEEP(n)
+        else:
+            break
+    return status, dados, erro
+
+
+def _api_lista(caminho: str):
+    """GET de lista via API -> (lista|None, erro). None = indisponível/recusada (caller cai p/ CLI nomeado)."""
+    status, dados, erro = _api("GET", caminho, leitura=True)
+    if status in (200, 201) and isinstance(dados, list):
+        return dados, ""
+    return None, erro or f"API GET {caminho} sem lista (HTTP {status})"
+
+
+def _postiz_json(*args: str, tentativas: int = 3):
+    """Leitura do Postiz com retry curto (backoff 1s, 2s) em falha transitória.
+
+    Só caminhos de LEITURA (``integrations:groups``/``integrations:list``):
+    resposta sem JSON ou ``returncode != 0`` (502/503 de proxy na queda)
+    repete até ``tentativas``; erro permanente sai intacto na última
+    tentativa — o trecho do erro real vai na mensagem, nunca mascarado.
+    ``posts:create``/``upload`` NÃO passam por aqui (escrita: retry cego
+    duplicaria post; ``upload`` já tem o retry próprio).
+    """
+    ultimo = None
+    for n in range(1, tentativas + 1):
+        p = _postiz(*args)
+        if p.returncode == 0:
+            try:
+                return _json(p.stdout or "")
+            except SystemExit as exc:
+                ultimo = exc
+        else:
+            ultimo = SystemExit(
+                f"postiz {' '.join(args)} falhou (código {p.returncode}): "
+                f"{_trecho(p.stderr or p.stdout or '')}")
+        if n < tentativas:
+            SLEEP(n)
+    raise ultimo
+
+
 
 
 def _quando(raw: str) -> str:
@@ -51,7 +189,7 @@ def _quando(raw: str) -> str:
     return fmt_z(d)[:-1] + ".000Z"
 
 
-def _upload(mp4: Path) -> str:
+def _upload_cli(mp4: Path) -> str:
     for n in (1, 2, 3):
         p = _postiz("upload", str(mp4))
         try:
@@ -65,15 +203,23 @@ def _upload(mp4: Path) -> str:
     raise SystemExit("upload falhou 3x (sem path/status ready)")
 
 
+def _upload(mp4: Path):
+    """-> (media_id, path). API primeiro (POST /upload multipart; mídia duplicada é inofensiva, retry 3x); recusa cai p/ CLI nomeado."""
+    if _api_creds()[1]:
+        ultimo = ""
+        for n in (1, 2, 3):
+            status, dados, ultimo = _api("POST", "/upload", arquivo=mp4)
+            if status in (200, 201) and isinstance(dados, dict) and dados.get("path") and dados.get("status", "ready") == "ready":
+                return str(dados.get("id") or uuid.uuid4().hex[:12]), str(dados["path"])
+            if n < 3:
+                SLEEP(5 * n)
+        print(f"[postiz] upload via API recusado ({ultimo}); subindo via CLI")
+    return uuid.uuid4().hex[:12], _upload_cli(mp4)
+
+
 def _cfg_postiz(c) -> dict:
     """Bloco `postiz` de campanha.json ({} se não houver)."""
-    from core.atomicio import read_json
-    get = getattr(c, "config", None)
-    if not callable(get):
-        return {}
-    p = get("campanha.json")
-    cfg = read_json(p) if p.exists() else {}
-    return cfg.get("postiz") or {}
+    return _campanha_cfg(c).get("postiz") or {}
 
 
 def _campanha_cfg(c) -> dict:
@@ -84,6 +230,17 @@ def _campanha_cfg(c) -> dict:
         return {}
     p = get("campanha.json")
     return read_json(p) if p.exists() else {}
+
+
+def _grupo_settings(c) -> str:
+    """Grupo do Postiz de settings/campaigns.yaml (`postiz_groups:`) para esta campanha; "" = sem declaração."""
+    from core.settings import postiz_group, postiz_group_da_campanha
+    root = getattr(c, "root", None)
+    if root is not None:
+        return postiz_group_da_campanha(root)
+    nome = getattr(c, "name", "")
+    return postiz_group(nome) if isinstance(nome, str) else ""
+
 
 def _credito_nome(cfg: dict, policy) -> str:
     """Nome do crédito genérico da campanha (sem prefixo "Credit:"): campo explícito; senão o cabeçalho do `perfil`
@@ -97,6 +254,7 @@ def _credito_nome(cfg: dict, policy) -> str:
     perfil = str(cfg.get("perfil") or "").split(" (")[0]
     perfil = re.split(r"\s[—–-]\s", perfil, maxsplit=1)[0].strip()
     return perfil if perfil and len(perfil) <= 80 else ""
+
 
 def _linhas_finais(desc: str, episodio_url: str, credito_nome: str) -> str:
     """Acrescenta CTA do episódio completo e crédito à descrição do YouTube (antes da linha final de hashtags, se houver)."""
@@ -114,6 +272,26 @@ def _linhas_finais(desc: str, episodio_url: str, credito_nome: str) -> str:
         corpo = "\n".join(linhas[:-1]).rstrip("\n")
         return (corpo + "\n\n" if corpo else "") + "\n".join(adds) + "\n\n" + ultima
     return desc.rstrip("\n") + "\n\n" + "\n".join(adds)
+
+
+def _versions_map(raw) -> dict:
+    """`--versions youtube=n,tiktok=o` -> {plataforma: letra da versão}. Plataforma/letra inválida = erro claro."""
+    out = {}
+    for part in str(raw or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            raise SystemExit(f"--versions inválido: {part!r} (use plataforma=versão, ex. youtube=n,tiktok=o)")
+        pl, v = (s.strip() for s in part.split("=", 1))
+        pl = pl.lower()
+        if pl not in PLATAFORMAS:
+            raise SystemExit(f"--versions: plataforma desconhecida {pl!r} (use {','.join(PLATAFORMAS)})")
+        if not v or "/" in v or "\\" in v or ".." in Path(v).parts:
+            raise SystemExit(f"--versions: versão inválida para {pl}: {v!r}")
+        out[pl] = v
+    return out
+
 
 def _de_post1(d: dict, plats) -> dict:
     """Textos por plataforma a partir de um dict post/1 (efetivo; título base p/ tiktok/facebook)."""
@@ -136,6 +314,15 @@ def _textos(c, folder: Path, plats, version_dir: Path | None = None) -> tuple[di
     from factories.edit import post as P
     from core.policy import FilePolicy
     pol = FilePolicy().load(c)
+    if version_dir is None:
+        # Derivação pós-render lê SEMPRE a cópia da versão PROMOVIDA em _fontes/<v>/
+        # (spec/post.json daquela versão), nunca o primeiro spec/post.json sob _fontes/
+        # — um spec-fonte editado depois do render não pode mudar o texto do MP4 já
+        # promovido. Sem promovida, vale o legado rglob abaixo.
+        from core.cliplayout import promoted_clip as _promoted_clip
+        _prom = _promoted_clip(folder)
+        if _prom is not None:
+            version_dir = _prom[0].parent
     fx = version_dir if version_dir is not None else folder / "_fontes"
     p1 = fx / "post.json" if version_dir is not None else (next(iter(sorted(fx.rglob("post.json"))), None) if fx.is_dir() else None)
     if p1 is not None and not p1.is_file():
@@ -190,24 +377,44 @@ def _textos(c, folder: Path, plats, version_dir: Path | None = None) -> tuple[di
 
 
 def _grupos():
-    """Grupos (customers) do Postiz, normalizados para {id, name}."""
-    p = _postiz("integrations:groups")
-    grupos = _json(p.stdout or "")
+    """Grupos (customers) do Postiz, normalizados para {id, name}. API primeiro; recusa cai p/ CLI nomeado."""
+    if _api_creds()[1]:
+        dados, erro = _api_lista("/groups")
+        if dados is not None:
+            return [{"id": str(g.get("id", "")), "name": str(g.get("name", ""))} for g in dados if isinstance(g, dict)]
+        print(f"[postiz] API de grupos indisponível ({erro}); lendo via CLI")
+    grupos = _postiz_json("integrations:groups")
     return [{"id": str(g.get("id", "")), "name": str(g.get("name", ""))} for g in (grupos or []) if isinstance(g, dict)]
 
 
+def _lista_integracoes(grupo: str | None = None):
+    """Integrações (todas ou do grupo) via API; recusa cai p/ CLI nomeado. Mesma normalização dos dois caminhos."""
+    if _api_creds()[1]:
+        caminho = "/integrations" + (f"?group={grupo}" if grupo else "")
+        dados, erro = _api_lista(caminho)
+        if dados is not None:
+            return dados
+        print(f"[postiz] API de integrações indisponível ({erro}); lendo via CLI")
+    args = ("integrations:list", "--group", grupo) if grupo else ("integrations:list",)
+    return _postiz_json(*args)
+
+
 def _customer_id(c) -> str:
-    """Id do grupo do Postiz: `postiz.group` de campanha.json (id ou nome) ou, sem ele, o nome do influenciador."""
+    """Id do grupo do Postiz: `postiz.group` de campanha.json (id ou nome); sem ele, `postiz_groups:` de
+    settings/campaigns.yaml; sem nenhum dos dois, o nome do influenciador."""
     grupos = _grupos()
     g = str(_cfg_postiz(c).get("group") or "").strip()
+    fonte = "campanha.json"
+    if not g:
+        g, fonte = _grupo_settings(c), "settings/campaigns.yaml (postiz_groups)"
     nome = str(getattr(c, "influenciador", "") or "").strip()
     group_id, erro = resolve_group(grupos, g, nome)
     if erro == "sem_fonte":
         raise SystemExit("campanha não tem influenciador (c.influenciador vazio) e campanha.json não tem postiz.group; use --integration <id>")
     if erro == "nao_encontrado":
         if g:
-            raise SystemExit(f"postiz.group {g!r} de campanha.json não bate com nenhum grupo do Postiz; use --integration <id>")
-        raise SystemExit(f"nenhum grupo do Postiz bate com o influenciador '{nome}'; configure postiz.group em campanha.json ou use --integration <id>")
+            raise SystemExit(f"grupo {g!r} ({fonte}) não bate com nenhum grupo do Postiz; use --integration <id>")
+        raise SystemExit(f"nenhum grupo do Postiz bate com o influenciador '{nome}'; configure postiz.group em campanha.json, postiz_groups em settings/campaigns.yaml ou use --integration <id>")
     if erro == "ambiguo":
         matches = matching_groups(grupos, g, nome)
         detalhes = ", ".join(f"'{x['name']}' (id={x['id']})" for x in matches)
@@ -219,16 +426,19 @@ def _canais(a, c) -> dict:
     """-> {integration_id: plataforma} a postar."""
     ids = [i for i in (a.integration or "").split(",") if i]
     if ids:
-        lista = _json(_postiz("integrations:list").stdout or "")
+        lista = _lista_integracoes()
         sel = [i for i in lista if i["id"] in ids]
         if len(sel) != len(ids):
             raise SystemExit("--integration: id não encontrado em integrations:list")
         return {i["id"]: i["identifier"] for i in sel}
     customer_id = _customer_id(c)
-    lista = _json(_postiz("integrations:list", "--group", customer_id).stdout or "")
+    lista = _lista_integracoes(customer_id)
     if not lista:
         raise SystemExit(f"nenhuma integração no grupo da campanha '{c.influenciador}' (customer_id={customer_id}); use --integration <id>")
-    raw = a.platforms or ",".join(str(p) for p in (_cfg_postiz(c).get("platforms") or []))
+    explicita = bool(str(getattr(a, "platforms", "") or "").strip())
+    cfg_plats = [str(p) for p in (_cfg_postiz(c).get("platforms") or [])] if not explicita else []
+    raw = str(a.platforms or "").strip() or ",".join(cfg_plats)
+    da_campanha = not explicita and bool(cfg_plats)
     if not raw:    # vazio = todas as suportadas e conectadas (não desabilitadas) no grupo
         raw = ",".join(p for p in PLATAFORMAS if any((not i.get("disabled")) and i.get("identifier") == p for i in lista))
     plats = [p for p in raw.split(",") if p]
@@ -239,9 +449,20 @@ def _canais(a, c) -> dict:
     out = {}
     for pl in plats:
         cand = [i for i in lista if not i.get("disabled") and i["identifier"] == pl]
+        if len(cand) == 0 and da_campanha:
+            # postiz.platforms da campanha é desejo, não exigência: plataforma sem canal
+            # no grupo (ex.: instagram fora do grupo business) era o "0 canais" que
+            # bloqueava o clipe inteiro sem --platforms (guillaume C006). Pular nomeando;
+            # --platforms explícito segue barrando (o usuário pediu aquela plataforma).
+            print(f"[postiz] AVISO: plataforma {pl} de postiz.platforms sem canal no grupo "
+                  f"{customer_id}; pulando (use --platforms/--integration p/ forçar)")
+            continue
         if len(cand) != 1:
             raise SystemExit(f"{pl}: {len(cand)} canais no grupo da campanha '{c.influenciador}'; use --integration <id>")
         out[cand[0]["id"]] = pl
+    if not out:
+        raise SystemExit(f"nenhuma plataforma de postiz.platforms tem canal no grupo da campanha "
+                         f"'{c.influenciador}' (customer_id={customer_id}); use --platforms ou --integration <id>")
     return out
 
 
@@ -264,14 +485,133 @@ def _settings(pl: str, t: dict, vis: str) -> dict:
     return {**base, **custom}
 
 
+def _payload_api(canais: dict, textos: dict, perguntas: dict, mp4_por_pl: dict, midias: dict, vis: str, tipo_post: str, data: str) -> dict:
+    """Payload do POST /public/v1/posts: UM post agrupado, 1 item por integração (texto/settings/mídia próprios por plataforma).
+
+    `midias` = {str(mp4): (media_id, path)} já subidos. 2º item de `value` = comentário fixado (mesmo mapeamento do CLI: 2º -c), só nas plataformas de COMENTARIO_FIXADO."""
+    itens = []
+    for iid, pl in canais.items():
+        t = textos[pl]
+        mid, path = midias[str(mp4_por_pl[pl])]
+        valor = [{"content": t["texto"], "image": [{"id": mid, "path": path}], "delay": 0}]
+        if perguntas.get(pl) and pl in COMENTARIO_FIXADO:
+            valor.append({"content": perguntas[pl], "image": [], "delay": 0})
+        itens.append({"integration": {"id": iid}, "value": valor,
+                      "settings": {"__type": pl, **_settings(pl, t, vis)}})
+    return {"type": tipo_post, "date": data, "shortLink": False, "tags": [], "posts": itens}
+
+
+def _confirma_via_lista(data: str, canais: dict, textos: dict):
+    """5xx ambíguo na criação: GET /posts na janela da data e casa por integração+conteúdo. Lista completa -> [{postId, integration}]; senão None (NÃO repetir a escrita)."""
+    try:
+        d = datetime.strptime(data, "%Y-%m-%dT%H:%M:%S.000Z").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    ini = (d - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    fim = (d + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    status, dados, _ = _api("GET", f"/posts?startDate={ini}&endDate={fim}", leitura=True)
+    if status not in (200, 201):
+        return None
+    posts = dados.get("posts") if isinstance(dados, dict) else dados
+    if not isinstance(posts, list):
+        return None
+    achados = {}
+    for p in posts:
+        if not isinstance(p, dict):
+            continue
+        iid = str((p.get("integration") or {}).get("id") or "")
+        pl = canais.get(iid)
+        if pl and (p.get("content") or "") == textos[pl]["texto"] and p.get("id"):
+            achados[iid] = {"postId": str(p["id"]), "integration": iid}
+    return [achados[i] for i in canais if i in achados] if len(achados) == len(canais) else None
+
+
+def _cria_via_api(payload: dict, data: str, canais: dict, textos: dict):
+    """POST /posts 1x -> (resp_lista|None, erro, ambiguo). 200/201 normaliza; 4xx = recusa (fallback CLI seguro); 5xx/0 confere via lista e, sem confirmar, NÃO repete."""
+    status, dados, erro = _api("POST", "/posts", json_body=payload)
+    if status in (200, 201) and dados is not None:
+        itens = dados if isinstance(dados, list) else [dados]
+        resp = [{"postId": str(x.get("postId") or x.get("id") or ""), "integration": str(x.get("integration") or "")}
+                for x in itens if isinstance(x, dict)]
+        if resp and all(r["postId"] for r in resp):
+            return resp, "", False
+        return None, f"API POST /posts HTTP {status} sem postId por integração: {_trecho(str(dados)[:200])}", False
+    if 400 <= status < 500 and status != 429:
+        return None, erro, False
+    confirmado = _confirma_via_lista(data, canais, textos)
+    if confirmado:
+        print(f"[postiz] API devolveu HTTP {status} mas a lista confirmou o post criado; seguindo com os ids da lista (sem repetir a escrita)")
+        return confirmado, "", False
+    return None, (f"{erro}; escrita NÃO repetida (pode ter criado) — confira GET /posts na janela de {data} "
+                  f"antes de re-rodar com --again"), True
+
+
+def _resp_item(resp):
+    """Item do post criado: o servidor devolve lista [{postId, integration, releaseURL?}]; dict também aceito."""
+    if isinstance(resp, list):
+        return next((x for x in resp if isinstance(x, dict)), {})
+    return resp if isinstance(resp, dict) else {}
+
+
+def _postiz_id_da_resposta(resp) -> str:
+    it = _resp_item(resp)
+    for k in ("postId", "post_id", "id"):
+        if it.get(k):
+            return str(it[k])
+    return ""
+
+
+def _release_url(resp) -> str:
+    it = _resp_item(resp)
+    for k in ("releaseURL", "releaseUrl", "release_url", "url_post"):
+        if it.get(k):
+            return str(it[k])
+    return ""
+
+
+def _grava_tracking(c, clip_ref, clip_arg: str, plataforma: str, resp, draft: bool, data: str) -> str:
+    """Vínculo Postiz -> tracking.md após o registro interno .clippia/postiz ser gravado.
+    Cria o tracking.md com os defaults do `campaign-tracking init` (TrackingFile.create)
+    quando ausente; mesma postiz_id já presente = idempotente (add_publicacao ignora)."""
+    from factories.campaign.models import ClipEntry, PlatformPost
+    from factories.campaign.tracking import TrackingFile
+    tf = TrackingFile.create(c)
+
+    def _num(ref_id):
+        m = re.fullmatch(r"[Cc]?(\d+)", str(ref_id).strip())
+        return int(m.group(1)) if m else None
+
+    clip = next((x for x in tf.data.clips if _num(x.clip_id) is not None and _num(x.clip_id) == clip_ref.number), None)
+    if clip is None:
+        arg = str(clip_arg).strip()
+        clip_id = arg.upper() if re.fullmatch(r"[Cc]\d+", arg) else f"C{clip_ref.number:03d}"
+        clip = ClipEntry(clip_id=clip_id, titulo=clip_ref.title or arg)
+        tf.data.clips.append(clip)
+    postiz_id = _postiz_id_da_resposta(resp)
+    if not postiz_id:
+        raise ValueError("posts:create não devolveu o id do post")
+    pub = PlatformPost(
+        plataforma=plataforma,
+        status="draft" if draft else "scheduled",
+        postiz_id=postiz_id,
+        url_post=_release_url(resp),
+        datetime_post=data,
+    )
+    tf.add_publicacao(clip.clip_id, pub)
+    return postiz_id
+
+
 def cmd_post_send(a, campanha=None) -> None:
+    global VIA
     from core import atomicio
     from core.cliplayout import parse_clip_ref, promoted_clip
+    VIA = str(getattr(a, "via", "auto") or "auto")
     if campanha is None:
         from core.paths import Campaign
         campanha = Campaign.find(a.campaign)
     c = campanha
-    folder = parse_clip_ref(c.root, a.clip).folder
+    clip_ref = parse_clip_ref(c.root, a.clip)
+    folder = clip_ref.folder
     mp4s = sorted(folder.glob("*.mp4"), key=lambda m: m.stat().st_mtime)
     if not mp4s:
         raise SystemExit(f"sem mp4 em {folder}")
@@ -287,7 +627,37 @@ def cmd_post_send(a, campanha=None) -> None:
         print(f"[pré-voo ignorado por decisão do usuário] {e[:160]}")
     canais = _canais(a, c)
     plats = [p for p in PLATAFORMAS if p in canais.values()]
-    textos, pergunta, erros = _textos(c, folder, plats, version_dir=promoted_dir)
+    mapa = _versions_map(getattr(a, "versions", ""))
+    # Agrupa plataformas pela versão pedida (None = promovida/legado, comportamento atual).
+    # Plataforma NO mapa com versão sem clip+saida/MP4 = erro claro; FORA do mapa = promovida (documentado).
+    grupos_v: dict = {}
+    for pl in plats:
+        grupos_v.setdefault(mapa.get(pl), []).append(pl)
+    textos, perguntas, mp4_por_pl, erros = {}, {}, {}, []
+    for letra, pls in grupos_v.items():
+        if letra:
+            from core.cliplayout import version_clip
+            rec = version_clip(folder, letra)
+            fontes_nome = folder / "_fontes" / letra
+            if rec is None:
+                raise SystemExit(f"--versions: {', '.join(pls)} pede versão {letra!r} sem clip.json/saida.json em {fontes_nome}")
+            if rec[2] is None:
+                raise SystemExit(f"--versions: {', '.join(pls)} versão {letra!r} sem MP4 em {folder} (saida.json recipe={rec[1].get('recipe')!r})")
+            vdir, mp4d = rec[0].parent, rec[2]
+        else:
+            vdir = promoted_dir
+            if promoted:
+                if promoted[2] is None:
+                    raise SystemExit(f"MP4 promovido não encontrado para a versão {promoted_dir.name} em {folder}")
+                mp4d = promoted[2]
+            else:
+                mp4d = mp4s[-1]                         # legado sem saida.json
+        t, perg, e = _textos(c, folder, pls, version_dir=vdir)
+        textos.update(t)
+        erros += e
+        for pl in pls:
+            perguntas[pl] = perg
+            mp4_por_pl[pl] = mp4d
     if erros:
         raise SystemExit("texto reprovado: " + "; ".join(erros[:5]))
     data = _quando(a.when)
@@ -297,26 +667,58 @@ def cmd_post_send(a, campanha=None) -> None:
     if ja & set(canais) and not a.again:
         raise SystemExit(f"já postado em {sorted(ja & set(canais))}; use --again para repostar")
     vis = "private" if a.private else "public"      # decisão do usuário 2026-12-10: tudo público; `--private` só por pedido
-    if promoted:
-        if promoted[2] is None:
-            raise SystemExit(f"MP4 promovido não encontrado para a versão {promoted_dir.name} em {folder}")
-        mp4 = promoted[2]
-    else:
-        mp4 = mp4s[-1]                         # legado sem saida.json
+    draft = bool(getattr(a, "draft", False))        # --draft: posts:create -t draft (rascunho); ortogonal a --private
+    tipo_post = "draft" if draft else "schedule"
     for iid, pl in canais.items():
         t = textos[pl]
         extra = f" título={t['titulo'][:100]!r} visibilidade={vis}" if pl == "youtube" else ""
-        print(f"[{'POSTAR' if a.confirm else 'DRY-RUN'}] {pl} id={iid} data={data}{extra}\n  arquivo: {mp4}\n  texto: {t['texto']}\n  comentário fixado: {pergunta}")
+        if draft:
+            extra += " tipo=draft"
+        print(f"[{'POSTAR' if a.confirm else 'DRY-RUN'}] {pl} id={iid} data={data}{extra}\n  arquivo: {mp4_por_pl[pl]}\n  texto: {t['texto']}\n  comentário fixado: {perguntas[pl]}")
     if not a.confirm:
+        if VIA != "cli" and _api_creds()[1]:
+            print(f"payload API: POST /public/v1/posts tipo={tipo_post} data={data} integrações={len(canais)} (1 chamada agrupada; mídia sobe só com --confirm)")
         print("DRY-RUN: nada enviado. Use --confirm para postar.")
         return
-    url = _upload(mp4)
+    midias: dict = {}
+    for pl in plats:                              # um upload por arquivo distinto (--versions pode variar por plataforma)
+        if str(mp4_por_pl[pl]) not in midias:
+            midias[str(mp4_por_pl[pl])] = _upload(mp4_por_pl[pl])
+    resp_lista, via_usada = None, "cli"
+    if VIA == "api" and not _api_creds()[1]:
+        raise SystemExit("--via api sem credencial (POSTIZ_API_KEY ausente e ~/.postiz/credentials.json sem accessToken); use --via auto/cli")
+    if VIA != "cli" and _api_creds()[1]:
+        payload = _payload_api(canais, textos, perguntas, mp4_por_pl, midias, vis, tipo_post, data)
+        resp_lista, erro_api, ambiguo = _cria_via_api(payload, data, canais, textos)
+        if ambiguo:
+            raise SystemExit(f"criação via API ambígua: {erro_api}")
+        if resp_lista:
+            via_usada = "api"
+            print(f"[postiz] post criado via API (1 chamada, {len(canais)} integração(ões), tipo={tipo_post})")
+        else:
+            print(f"[postiz] API recusou criar ({erro_api}); fallback CLI (1 posts:create por integração)")
+    if resp_lista:
+        por_int = {r["integration"]: r for r in resp_lista}
+        for idx, (iid, pl) in enumerate(canais.items()):
+            url = midias[str(mp4_por_pl[pl])][1]
+            resp = por_int.get(iid) or (resp_lista[idx] if idx < len(resp_lista) else {})
+            reg["posts"].append({"integracao": iid, "plataforma": pl, "data": data, "midia": url, "arquivo": mp4_por_pl[pl].name, "visibilidade": vis if pl == "youtube" else "", "resposta": resp, "via": via_usada, **({"estado": "draft"} if draft else {}), **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
+            atomicio.write_json(reg_p, reg, indent=2)
+            print(f"{'rascunho' if draft else 'agendado'} {pl} -> {reg_p}")
+            try:
+                pid = _grava_tracking(c, clip_ref, a.clip, pl, resp, draft, data)
+                print(f"tracking {pl} vinculado (postiz_id={pid})")
+            except Exception as e:  # noqa: BLE001 - tracking é espelho; nunca derruba o envio
+                print(f"AVISO: tracking não atualizado para {pl} ({e}); registro interno preservado em {reg_p}")
+        return
     for iid, pl in canais.items():
+        url = midias[str(mp4_por_pl[pl])][1]
         t = textos[pl]
         st = _settings(pl, t, vis)
+        # -s é exigido pelo CLI postiz mesmo com -t draft: mantém a data resolvida (--when) como no agendamento.
         cmd = ["posts:create", "-c", t["texto"], "-m", url] \
-            + (["-c", pergunta] if pergunta and pl in COMENTARIO_FIXADO else []) \
-            + ["-i", iid, "-s", data, "-t", "schedule"] \
+            + (["-c", perguntas[pl]] if perguntas[pl] and pl in COMENTARIO_FIXADO else []) \
+            + ["-i", iid, "-s", data, "-t", tipo_post] \
             + (["--settings", json.dumps(st)] if st else [])
         p = _postiz(*cmd)
         if p.returncode != 0:
@@ -325,9 +727,16 @@ def cmd_post_send(a, campanha=None) -> None:
             resp = _json(p.stdout or "")
         except (SystemExit, ValueError):
             resp = {}
-        reg["posts"].append({"integracao": iid, "plataforma": pl, "data": data, "midia": url, "visibilidade": vis if pl == "youtube" else "", "resposta": resp, **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
+        reg["posts"].append({"integracao": iid, "plataforma": pl, "data": data, "midia": url, "arquivo": mp4_por_pl[pl].name, "visibilidade": vis if pl == "youtube" else "", "resposta": resp, "via": via_usada, **({"estado": "draft"} if draft else {}), **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
         atomicio.write_json(reg_p, reg, indent=2)
-        print(f"agendado {pl} -> {reg_p}")
+        print(f"{'rascunho' if draft else 'agendado'} {pl} -> {reg_p}")
+        # Vínculo com o tracking DEPOIS do registro interno: falha aqui vira AVISO
+        # (o post já existe no servidor e o registro .clippia/postiz está gravado).
+        try:
+            pid = _grava_tracking(c, clip_ref, a.clip, pl, resp, draft, data)
+            print(f"tracking {pl} vinculado (postiz_id={pid})")
+        except Exception as e:  # noqa: BLE001 - tracking é espelho; nunca derruba o envio
+            print(f"AVISO: tracking não atualizado para {pl} ({e}); registro interno preservado em {reg_p}")
 
 
 # Núcleo CR em factories/campaign/contentrewards.py; daqui só o adapter CLI
@@ -595,12 +1004,14 @@ def _linha_integracao(i: dict) -> str:
 
 def cmd_postiz_accounts(a, campanha=None) -> None:
     """Inventário SOMENTE LEITURA: grupos do Postiz e, com --campaign, as contas do grupo resolvido da campanha."""
+    global VIA
+    VIA = ""
     if a.campaign:
         from core.paths import Campaign
         c = campanha if campanha is not None else Campaign.find(a.campaign)
         gid = _customer_id(c)
         gname = next((g["name"] for g in _grupos() if g["id"] == gid), "?")
-        lista = _json(_postiz("integrations:list", "--group", gid).stdout or "")
+        lista = _lista_integracoes(gid)
         print(f"campanha: {c.name} (influenciador: {c.influenciador or '-'})")
         print(f"grupo postiz: {gname} ({gid})")
         for i in lista:
@@ -610,7 +1021,7 @@ def cmd_postiz_accounts(a, campanha=None) -> None:
         return
     print("grupos do Postiz:")
     for g in _grupos():
-        lista = _json(_postiz("integrations:list", "--group", g["id"]).stdout or "")
+        lista = _lista_integracoes(g["id"])
         print(f"  {g['name']} ({g['id']}): {len(lista)} integração(ões)")
         for i in lista:
             print(_linha_integracao(i))
@@ -622,13 +1033,16 @@ def add_parser(sub) -> None:
     p.add_argument("--clip", required=True)
     p.add_argument("--episode", default="")
     p.add_argument("--platforms", default="", help=f"vírgula: {','.join(PLATAFORMAS)}; vazio = postiz.platforms da campanha ou todas as suportadas conectadas no grupo")
+    p.add_argument("--versions", default="", help="mapa plataforma=versão do clipe, ex. youtube=n,tiktok=o,facebook=n (MP4+texto de _fontes/<letra>/); plataforma fora do mapa usa a promovida; sem a flag, tudo na promovida")
     p.add_argument("--integration", default="", help="ids de integração separados por vírgula (pula a resolução de grupo)")
     p.add_argument("--when", default="+12m", help="+Nm/+Nh a partir de agora ou ISO 8601")
     p.add_argument("--public", action="store_true", help="(padrão desde 2026-12-10; mantido por compatibilidade)")
-    p.add_argument("--private", action="store_true", help="YouTube privado")
+    p.add_argument("--private", action="store_true", help="YouTube privado (ortogonal a --draft: vale quando o rascunho for publicado)")
+    p.add_argument("--draft", action="store_true", help="cria rascunho no Postiz (-t draft) em vez de agendar; -s continua exigido pelo CLI (usa --when); sem --confirm é dry-run")
     p.add_argument("--confirm", action="store_true")
     p.add_argument("--again", action="store_true")
     p.add_argument("--ignore-preflight", action="store_true", help="posta mesmo com ERRO no pré-voo (só por decisão explícita do usuário; fica registrado)")
+    p.add_argument("--via", choices=("auto", "api", "cli"), default="auto", help="auto (padrão): API 1 chamada agrupada, CLI só em recusa; api: exige API; cli: caminho antigo 1 posts:create por integração")
     p.set_defaults(fn=cmd_post_send)
     q = sub.add_parser("postiz-accounts", help="lista grupos e contas conectadas do Postiz (somente leitura)")
     q.add_argument("--campaign", default="", help="com campanha: resolve o grupo dela e lista as contas; sem: lista todos os grupos")

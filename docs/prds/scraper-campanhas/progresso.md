@@ -921,3 +921,63 @@ API→embedded nem códigos existentes.
     `teto_novas_pastas_excedido`); nada de
     decide/promote/download/clip/render; `app/core/settings.py` intocado;
     nada apagado; sem commit.
+
+Task FiltroOrcamento: review spec ✅ (núcleo correto; ressalvas de observabilidade), sem Critical (2026-12-15)
+Task FiltroOrcamento: minor (deferred): teto exato $100k só unitário no _motivo_filtro, sem tick e2e criando a 10_000_000¢
+Task FiltroOrcamento: minor (deferred): min=max=0 aceito pelo loader vira impossível passar sem erro (fail-closed silencioso) — max com minimo=1
+Task FiltroOrcamento: minor (deferred): contador discovered infla ×3 entre termos (semântica pré-existente; tetos não distorcidos)
+Task FiltroOrcamento: minor (deferred): DEFAULT_SEARCHES no código segue só podcast vs shipped yaml com 3 termos; exemplo do PRD/RF20 sem os campos novos
+Task FiltroOrcamento: minor (deferred): construção direta de ScraperConfig com min>max não dá erro nomeado (fail-closed no filtro)
+Task FiltroOrcamento: fix round 1/5 dispatched — só o Important do resumo humano da CLI incluir orcamento_total_fora_da_faixa, retomando implementador no Ember
+Task FiltroOrcamento: fix round 1/5 (1 addressed, 0 open — re-review limpa, sem quebra nova)
+Task FiltroOrcamento: complete (review clean + fix round limpo; commit da feature neste HEAD — ver git log)
+
+## Filtro orçamento 5k-100k
+
+Implementador único, sem subagentes, sem commit nesta rodada, só fakes (nenhum browser/rede real). TDD: testes RED primeiro (`Ran 38 tests — FAILED (failures=3, errors=6)`: atributo ausente, `created=2` indevido no filtro, `status_inativo != orcamento_total_fora_da_faixa`), depois GREEN mínimo.
+
+**Mudanças (arquivo:linha):**
+- `app/scraper/config.py:16-25` — constantes `DEFAULT_BUDGET_TOTAL_MIN_CENTS=500_000` / `DEFAULT_BUDGET_TOTAL_MAX_CENTS=10_000_000`; `:62-63` campos em `ScraperConfig` (arquivo ausente = mesmos defaults); `:204-215` loader valida inteiros ≥0 via `inteiro(...)` e `min ≤ max` com `ScraperConfigError` nomeado `filters.budget_total_min_cents` (detalhe cita o max) — loader puro, zero escrita em config inválida.
+- `app/scraper/tick.py:61` — contador `orcamento_total_fora_da_faixa` em `CONTADORES_INICIAIS`; `:151-170` `_motivo_filtro`: após `budget_missing`, faixa inclusiva (`< min` ou `> max`), antes de status/CPM/restante/progresso. Refresh (`_refresh`) não chama o filtro — comportamento intacto.
+- `settings/scraper.yaml:8-9,16-17` — `discover.searches: [podcast, gaming, business]`; `filters.budget_total_min_cents: 500000`, `filters.budget_total_max_cents: 10000000`.
+- `docs/prds/scraper-campanhas/prd.md:336-337` (§7.12.1) — 2 campos no exemplo de `filters`; `app/scraper/README.md:144-145` — cláusula da faixa inclusiva só-descoberta no bullet do tick (o README não enumerava defaults numéricos).
+- `app/tests/test_scraper_tick.py` — `ConfigTests` estendido (defaults ausentes, settings do repo com searches/faixa, casos nomeados tipo/faixa/min>max, faixa zero válida + arquivo intacto na inválida); classe nova `MotivoFiltroOrcamentoTotalTests` (3 testes); `test_filtro_com_motivos_sem_pasta` +2 cards fora da faixa; `test_refresh_nao_filtra_orcamento_total_fora_da_faixa` e `test_multiplas_buscas_dedupe_mesmo_card` novos.
+
+**Testes nomeados:** `test_fronteiras_inclusivas_e_fora_da_faixa` (499999¢ falha, 500000¢ passa, 10000000¢ passa, 10000001¢ falha), `test_budget_missing_precede_faixa_e_faixa_precede_status` (total None/0 e gasto None → `budget_missing`; fora da faixa + paused → faixa), `test_faixa_vem_da_config_nao_constante_hardcoded` (600k–700k via config), `test_faixa_orcamento_total_zero_valida_e_invalida_nao_toca_arquivo`, `test_refresh_nao_filtra_orcamento_total_fora_da_faixa` (pasta $1k refreshada, contador 0), `test_multiplas_buscas_dedupe_mesmo_card` (3 buscas → discovered=3, created=1, detail_fetches=1).
+
+**Comando + saída:** `py -3.12 -m unittest discover -s app/tests -p "test_scraper_tick.py"` → `Ran 38 tests — OK`; suíte completa `py -3.12 -m unittest discover -s app/tests -p "test_scraper_*.py"` → `Ran 385 tests in 44.898s — OK` (379+6); `test_arquitetura.py` → 17 OK; `test_cli_registry.py` → 13 OK; `test_settings.py` (de `app/`) → 7 OK; `graphify update .` → exit 0 (16018 nós). Graphify consultado antes de grep/read (`graphify query "ScraperConfig filters tick _motivo_filtro"`).
+
+Ruling: sem branch/commit — instrução expressa do controlador ("sem commit nesta rodada") vence o rito do executing-plans; árvore já estava suja em `fix/broll-fit-janela` com mudanças alheias, intocadas — custo: nada, o controlador commita.
+Ruling: `min > max` nomeia `filters.budget_total_min_cents` (detalhe cita `filters.budget_total_max_cents` e os valores) — custo se o consumidor esperava o campo max: mensagem errada só no campo, nunca silenciosa.
+Ruling: ordem faixa logo após `budget_missing` e antes de `status_inativo` (leitura literal do dispatch) — campanha fora da faixa + paused conta como faixa, não status — custo: contador de status subconta nesse cruzamento.
+Ruling: `DEFAULT_SEARCHES` do código segue `("podcast",)`; os 3 termos valem no shipped yaml — custo: `ScraperConfig()` direto (testes/fakes) busca só podcast, produção via settings busca os 3.
+
+**Elicitação (Red Team + YAGNI):**
+- Fronteira inclusiva: pintada nas 4 bordas em unitário + tick (abaixo/acima sem pasta; piso exato já criava pasta no teste de criação pré-existente, 500_000¢) — sem off-by-one.
+- Total ausente: None/0/spent-None continuam `budget_missing` antes da faixa — faixa nunca lê total ausente.
+- Fixtures: nenhuma precisou escala — os defaults sintéticos já eram 500_000¢ (piso inclusivo) em `payload`/`semear_pasta`/promote/browser-edge; os $1.000 do texto de `pagina_detalhe` é gasto, não total. Suíte 385/385 confirma sem ajuste.
+- Refresh/expurgo: filtro não chama no refresh nem no purge — pasta viva fora da faixa segue refreshada (pinado) e só sai por decisão do usuário/encerramento (F11 intacto).
+- Multi-busca: 3 termos duplicam `discovered` (semântica pré-existente por termo) mas `vistos` deduplica antes de detalhe/criação (pinado).
+- YAGNI removido: validação em `__post_init__` do dataclass (loader puro é o padrão dos demais campos; `min>max` via construção direta falha fechado — todo total reprova), filtro sobre campos já persistidos/índice, qualquer mudança em CPM/restante/progresso/status ou em campanhas já criadas.
+
+**Concerns:** (1) Contador `discovered` infla ×3 com as 3 buscas (pré-existente, semântica por termo). (2) Card na faixa com detalhe fora dela reprova pelo detalhe (2ª chamada a `_motivo_filtro`) — coberto pela mesma função, sem teste tick dedicado. (3) `min=max=0` é config válida pela regra ≥0, mas na prática reprova tudo (total 0 = `budget_missing`, >0 = fora da faixa) — fail-closed aceito. (4) Sem commit: diff escopado em 7 arquivos (+este ledger); verificar `git diff` antes de commitar.
+
+## Filtro orçamento fix round 1
+
+Important do reviewer (só este; minors deferred intactos, sem commit): resumo humano do `cmd_tick` omitia o motivo novo — JSON do run tinha `orcamento_total_fora_da_faixa`, stdout não.
+
+- **Mudança:** `app/factories/scraper/cli.py:854-858` — `"orcamento_total_fora_da_faixa"` incluído na tupla `motivos` do resumo humano (logo após `budget_missing`), mesma linha/formato `nome=contagem` dos demais; nenhuma outra linha de saída mudou.
+- **Teste:** `CliTickTests.test_cmd_tick_resumo_humano_mostra_orcamento_total_fora_da_faixa` (`app/tests/test_scraper_tick.py:979-993`) — card fake 499_999¢ via `cmd_tick` (provider/fetcher fakes, `redirect_stdout`): asserta contador JSON `=1`, stdout contém `orcamento_total_fora_da_faixa=1` e nenhuma pasta criada. RED antes do fix: `AssertionError: 'orcamento_total_fora_da_faixa=1' not found in ... descobertas=3 criadas=0 ...` (385→39 testes, failures=1 só neste).
+- **Comando + saída:** `py -3.12 -m unittest discover -s app/tests -p "test_scraper_tick.py"` → `Ran 39 tests in 3.239s — OK`; suíte completa `py -3.12 -m unittest discover -s app/tests -p "test_scraper_*.py"` → `Ran 386 tests in 44.255s — OK` (385+1).
+- **Concerns:** nenhum novo — lista continua fixa/manual (motivo futuro esquecido na tupla repetiria o bug; derivar de `CONTADORES_INICIAIS` filtrado seria o desenho, mas foge do escopo mínimo deste round). Sem commit.
+
+## Diagnóstico warnings missing (locale_ptbr/category/hashtags/episodes) — 2026-12-15
+
+Leitura offline dos snapshots mais recentes em `data/campaigns/<uuid>/` (31 pastas com snapshot na hora da análise; o dispatch citava 21 — o diretório cresceu entre o spawn e a leitura), `atual.json` e `brief.txt`, sem rede/tick real. Nenhum código alterado nesta rodada (ver causa por warning).
+
+- **`category_missing` = ausência real (1/31), NÃO bug de mapeamento.** A categoria mora em `configuration.content.contentCategories` (lista de 1 objeto `{id,name}`) em 30/31 detalhes; o parser a encontra pelo deep-search de `contentCategories` (`app/scraper/parse/campaign.py:483-502`) — 30/31 `atual.json` com categoria preenchida e só 1 warning. Na pasta faltante o detalhe não tem `configuration.content` nenhum (30/31 têm) e nenhuma query do snapshot tem chave `categor*` — ausência real no payload coletado.
+- **`hashtags_missing` = ausência no payload p/ 13/21; fonte errada (brief) p/ 8/21.** A chave aplicada é `configuration.rules.caption.hashtags` (lista de strings) em apenas 7/31 — todas lidas (`campaign.py:533-537`); o fallback de hashtags em `configuration.content.guidelines` resolve +3 (10/31 com `caption_hashtags` no modelo). Nos 21 restantes: 13 sem `#tags` em guidelines/description/inner_text nem no brief baixado (ausência real); **8 com `#tags` (1–6 distintas; 7/8 perto de keyword caption/hashtag) só no texto do brief externo** (`brief.txt`/snapshot `briefs[]`, presente em 19/31) — o coletor injeta do brief só episódios (`contentrewards.py:537`), nunca hashtags, e os writers projetam hashtags só do modelo (`writers/regras_md.py:39-45`), embora o `REGRAS.md` embuta o brief inteiro (`:137-147`). Fix adiado p/ rodada própria (sem caminho/teste existente de hashtag-de-brief; injeção pós-parse divergiria do replay — precedente do fix round 2 dos episódios): entrada exata = extrair em `_fetch_briefs` (`sources/contentrewards.py:537`, via `_hashtags_from_text` de `parse/campaign.py:160`) e passar como parâmetro novo ao re-parse (`:367`), precedência caption > guidelines > brief, + teste espelho de `test_ryan_com_fetcher_popula_episodios_gdoc_e_snapshot_sanitizado` (`test_scraper_briefs.py:415`) e paridade de replay.
+- **`episodes_missing` = ausência real pelo extrator fechado (12/31).** Só sai quando ≥1 brief foi buscado e o total (brief + `payload_rules`) é 0 (`contentrewards.py:372-375`). Nos 12: brief buscado sem URL de episódio classificável (`parse/episodes.py:112-154` — YouTube/Drive-file/Dropbox-`/scl/fi/`; pasta Drive é não-episódio por desenho) e `rules.source.links` do payload só existe em 3/31 (1 gera ref). Sem brief buscado (12/31) o warning nem aparece, por ruling F4.
+- **`locale_ptbr` = informativo (30/31), ruído de apresentação.** Emitido quando o texto visível é pt-BR (`campaign.py:422-423`) — é proveniência do parse, não ausência. Nenhum consumer de backend trata os 4 códigos como gate (grep: só testes pinam presença; tick/promote/writers apenas propagam a lista; o único gate do desktop é `group_match_divergente` em `desktop/src-tauri/src/lib.rs:589`). A UI renderiza todos com `⚠` igual (`desktop/src/App.tsx:660-662`) — recomendação registrada (sem editar desktop nesta rodada): tratar `locale_ptbr` como info (ex.: selo "pt-BR" ou lista separada), reservando `⚠` p/ `*_missing` reais.
+- Merge card×detail: sem perda observada — `campaigns/discover-card` está presente em só 1/31 snapshots de detalhe (o `base=detail or card` de `campaign.py:396` não perdeu categoria/hashtag do card em nenhum caso; o card do discover/search nem expõe categoria/hashtags nos campos que `_campos_do_payload` lê, `sources/discover.py:103-126`).
+- **Testes:** `test_scraper_campaign.py` + `test_scraper_collector.py` + `test_scraper_briefs.py` → `Ran 63 tests — OK`; suíte `test_scraper_*.py` → `Ran 388 tests — OK`. Sem código tocado → sem `graphify update`.

@@ -450,8 +450,17 @@ def seam_findings(levels: list[dict], thr_db: float, segs: list[tuple[float, flo
             out.append({"nivel": "AVISO", "codigo": "emenda_sem_pausa", "t": 0.0,
                         "msg": f"emenda {lv['emenda'] + 1}: fala contínua emendada em fronteira de palavra ({lv['fim_db']:.0f}/{lv['inicio_db']:.0f} dB): confira de ouvido"})
         else:
+            sug = ""
+            if aligned and words and lv["emenda"] < len(seams):
+                end_t, start_t = seams[lv["emenda"]]
+                antes = next((w["w"].strip() for w in reversed(words) if w["e"] <= end_t + 0.03), "")
+                depois = next((w["w"].strip() for w in words if w["s"] >= start_t - 0.03), "")
+                if antes and depois:
+                    sug = (f" — sugestão: junte os trechos dessa emenda ou mova o corte para a pausa "
+                           f"entre «{antes}» e «{depois}» (`clippia seams` mostra os vales; "
+                           f"juntar = fundir os trechos no spec)")
             out.append({"nivel": "ERRO" if worst > thr_db + 15 else "AVISO", "codigo": "emenda_em_fala", "t": 0.0,
-                        "msg": f"emenda {lv['emenda'] + 1}: energia {lv['fim_db']:.0f}/{lv['inicio_db']:.0f} dB (limite {thr_db:.0f}): corte em cima de fala"})
+                        "msg": f"emenda {lv['emenda'] + 1}: energia {lv['fim_db']:.0f}/{lv['inicio_db']:.0f} dB (limite {thr_db:.0f}): corte em cima de fala{sug}"})
     return out
 
 
@@ -581,7 +590,11 @@ def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, f
         tok = last["w"].strip()
         nxt = next((w for w in words if w["s"] >= last["e"] - 0.01 and w is not last and w["s"] != last["s"]), None)
         continues = nxt is not None and nxt["s"] - last["e"] < 0.6
-        if tok.endswith(",") or (not _TERMINAL.search(tok) and (continues or tok.lower().strip(".,!?") in _DANGLING)):
+        # Pausa real no fim do trecho (cauda de silêncio mantida no corte) encerra a
+        # fala mesmo sem pontuação do Whisper: não é frase truncada pelo corte.
+        tail_pause = bool(segs) and segs[-1][1] - last["e"] >= 0.6
+        if tok.endswith(",") or (not _TERMINAL.search(tok) and not tail_pause
+                                  and (continues or tok.lower().strip(".,!?") in _DANGLING)):
             out.append({"nivel": "ERRO", "codigo": "final_incompleto", "t": script[-1]["t"],
                         "msg": f"o clipe termina em frase incompleta: «…{script[-1]['text'][-40:]}»"})
     ph = spec.get("phases")
@@ -596,7 +609,8 @@ def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, f
         out.append({"nivel": "ERRO" if estendido else "AVISO",
                     "codigo": "fases_obrigatorias" if estendido else "sem_fases", "t": 0.0,
                     "msg": ("corte estendido sem `phases` no clip.json: declare hook/setup/tension/[twist]/payoff em segundos do clipe final "
-                            "(o pré-voo não consegue provar que o gancho se cumpre)" if estendido else
+                            "(specs montados pelo builder a partir de --moment/--units/--segs ganham phases default — 1º trecho=hook, "
+                            "último=payoff, miolo=setup/tension — ajuste os tempos no clip.yaml; o pré-voo não consegue provar que o gancho se cumpre)" if estendido else
                             "clip.json sem `phases` (hook/setup/tension/[twist]/payoff): checagem narrativa só heurística")})
         if len(segs) >= 2 and all(b[0] >= a[0] for a, b in zip(segs, segs[1:])):
             out.append({"nivel": "AVISO", "codigo": "sem_cold_open", "t": 0.0,

@@ -344,5 +344,64 @@ class ValidationTests(unittest.TestCase):
         self.assertIsNone(parse_clip_number("C/01"))
 
 
+class ContentHashEncodeTests(unittest.TestCase):
+    def test_encode_entra_no_hash(self):
+        """Troca só-de-encode (veryfast->fast) muda o hash; mesmo encode não muda."""
+        from core.cliplayout import content_hash
+        spec = {"id": "C001", "recipe": "podcasts/janela-elegante"}
+        h_fast = content_hash(spec, "podcasts/janela-elegante", 5, [], {"preset": "fast", "crf": 20})
+        h_fast2 = content_hash(spec, "podcasts/janela-elegante", 5, [], {"preset": "fast", "crf": 20})
+        h_very = content_hash(spec, "podcasts/janela-elegante", 5, [], {"preset": "veryfast", "crf": 20})
+        self.assertEqual(h_fast, h_fast2)
+        self.assertNotEqual(h_fast, h_very)
+
+    def test_engine_entra_no_hash(self):
+        """Rodada 9-C: marcador do motor (captions/graph) entra no hash — fix de
+        captions.py muda a identidade e libera re-render (não barra como idêntico)."""
+        from core.cliplayout import content_hash, engine_marker
+        spec = {"id": "C001", "recipe": "podcasts/janela-elegante"}
+        enc = {"preset": "fast", "crf": 20}
+        h1 = content_hash(spec, "podcasts/janela-elegante", 5, [], enc, engine="motor-v1")
+        h2 = content_hash(spec, "podcasts/janela-elegante", 5, [], enc, engine="motor-v2")
+        self.assertNotEqual(h1, h2)
+        self.assertEqual(h1, content_hash(spec, "podcasts/janela-elegante", 5, [], enc, engine="motor-v1"))
+        self.assertTrue(engine_marker())   # default lê os arquivos reais, estável no processo
+        self.assertEqual(content_hash(spec, "podcasts/janela-elegante", 5, [], enc),
+                         content_hash(spec, "podcasts/janela-elegante", 5, [], enc))
+
+
+class VersoesSpecSemSaidaTests(unittest.TestCase):
+    def _clip(self, tmp: Path) -> Path:
+        pasta = tmp / "001 Teste"
+        pasta.mkdir()
+        return pasta
+
+    def test_lista_spec_sem_saida_quando_ha_renderizada(self):
+        """Rodada 9-E (só listagem/dry-run): spec sem saida.json ao lado de versão
+        renderizada = candidato a órfão; a renderizada nunca é candidata."""
+        import tempfile
+        from core.cliplayout import versoes_spec_sem_saida
+        with tempfile.TemporaryDirectory() as d:
+            pasta = self._clip(Path(d))
+            for v, saida in (("a", True), ("b", False), ("c", False)):
+                vd = pasta / "_fontes" / v
+                vd.mkdir(parents=True)
+                (vd / "clip.yaml").write_text("schema: clip/1\n", encoding="utf-8")
+                if saida:
+                    (vd / "saida.json").write_text("{}", encoding="utf-8")
+            self.assertEqual([p.name for p in versoes_spec_sem_saida(pasta)], ["b", "c"])
+
+    def test_spec_unico_sem_saida_nao_eh_candidato(self):
+        """Sem nenhuma versão renderizada, o spec único é fluxo pré-render (faces/track)."""
+        import tempfile
+        from core.cliplayout import versoes_spec_sem_saida
+        with tempfile.TemporaryDirectory() as d:
+            pasta = self._clip(Path(d))
+            vd = pasta / "_fontes" / "a"
+            vd.mkdir(parents=True)
+            (vd / "clip.yaml").write_text("schema: clip/1\n", encoding="utf-8")
+            self.assertEqual(versoes_spec_sem_saida(pasta), [])
+
+
 if __name__ == "__main__":
     unittest.main()

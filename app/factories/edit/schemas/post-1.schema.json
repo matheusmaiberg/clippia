@@ -36,7 +36,7 @@
     "conteudo_sha1": {"type": "string", "pattern": "^[0-9a-f]{40}$"}}},
   "base": {"type": "object", "required": ["versao", "clip_json", "clip_json_sha1", "texto_sha1", "campos_sha1", "trechos"], "additionalProperties": false, "properties": {
     "versao": {"type": "string", "pattern": "^([a-z]|v\\d+)?$"},
-    "clip_json": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+\\.json$"},
+    "clip_json": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+\\.(json|yaml|yml)$"},
     "clip_json_sha1": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
     "texto_sha1": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
     "campos_sha1": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{12}$"}},

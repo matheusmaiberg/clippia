@@ -14,7 +14,7 @@ from core.cliargs import add_campaign_args
 from core.paths import PROJECT_ROOT, Campaign
 from core.settings import load as settings
 from core.units_index import units_for
-from core.cliplayout import parse_clip_ref, parse_clip_number, clip_dir, layout_of, scan_clips, iter_clip_folders
+from core.cliplayout import parse_clip_ref, parse_clip_number, clip_dir, layout_of, scan_clips, iter_clip_folders, safe_title
 from factories import stages  # noqa: F401  (registra o estágio units, usado por units_for)
 from factories.edit import migrate as MG
 from . import review as RV
@@ -50,6 +50,18 @@ def _validar_version(valor: str) -> str:
     return v
 
 
+def _ref_pasta_build(c: Campaign, cid: str, nome: str = "") -> str:
+    """Referência de pasta do build: `--id C004 --name "Focus on my eyes"` ->
+    `004 Focus on my eyes` (antes saía `004` pelada: o `--name` ia só p/ o spec).
+
+    Com pasta já existente do número (layout novo OU legada `C004`), a
+    resolução por número devolve a existente intacta — título só nomeia pasta
+    NOVA, nunca renomeia nem quebra `clip-rename`/layout legado."""
+    numero = parse_clip_ref(c.root, str(cid)).number
+    titulo = safe_title(nome or "")
+    return f"{numero:03d} {titulo}" if titulo else str(cid)
+
+
 def _validar_run(valor: str) -> str:
     """run é um nome de pasta dentro de runs/, não um caminho livre."""
     v = str(valor or "").strip()
@@ -67,15 +79,31 @@ def cmd_clip(a) -> None:
     if a.run:
         _validar_run(a.run)
     _validar_version(getattr(a, "version", ""))
+    if getattr(a, "render", False) and (getattr(a, "preflight_only", False) or getattr(a, "spec_only", False)):
+        raise SystemExit("--render conflita com --preflight-only/--spec-only: "
+                         "`clip` sem essas flags já encadeia build -> pré-voo -> render")
     spec, recipe, words, warns = montar_spec(c, a)
     cid = spec["id"]
-    out_dir = clip_dir(c, cid)
-    # Spec SEMPRE persistido antes do pré-voo (_fontes/<v>/clip.json, -a/-b sem sobrescrever
-    # entregue) — inclusive com --preflight-only, que continua sem renderizar.
-    from .helpers import _persistir_spec, validar_spec_estrito
-    validar_spec_estrito(spec)
-    spec_p = _persistir_spec(c, spec, out_dir, getattr(a, "version", ""),
-                             recipe_name=recipe.get("name", ""), recipe_version=recipe.get("version", ""))
+    # Validar ANTES de criar a pasta e rollback se a persistência falhar: tentativa
+    # falida não pode deixar pasta vazia envenenando o id (pasta "002" da rodada
+    # guillaume bloqueava o --id C002 seguinte). Spec persistido (arquivo) nunca é removido.
+    from core.cliplayout import remove_empty_clip_folder
+    ref_pasta = _ref_pasta_build(c, cid, getattr(a, "name", "") or "")
+    candidata = parse_clip_ref(c.root, ref_pasta).folder
+    pre_existed = candidata.exists()
+    try:
+        from .helpers import _persistir_spec, validar_spec_estrito
+        validar_spec_estrito(spec)
+        out_dir = clip_dir(c, ref_pasta)
+        # Spec SEMPRE persistido antes do pré-voo (_fontes/<v>/clip.json, -a/-b sem sobrescrever
+        # entregue) — inclusive com --preflight-only, que continua sem renderizar.
+        spec_p = _persistir_spec(c, spec, out_dir, getattr(a, "version", ""),
+                                 recipe_name=recipe.get("name", ""), recipe_version=recipe.get("version", ""),
+                                 recipe_encode=recipe.get("encode"))
+    except BaseException:
+        if not pre_existed:
+            remove_empty_clip_folder(candidata)
+        raise
     print(f"  spec: {spec_p}")
     bmd = _broll_md(out_dir, getattr(a, "version", ""), spec_p.parent)
     _preflight(c, spec, recipe, words, out_dir, a, broll_md=bmd, spec_dir=spec_p.parent)
@@ -137,6 +165,34 @@ def cmd_render(a) -> None:
         new, rep = seams.snap_segments(seams.Audio(wav), words, [tuple(s) for s in spec["segments"]], units=idx0.units)
         spec["segments_origem"], spec["segments"], spec["snap_report"] = spec["segments"], [list(s) for s in new], rep
         print("  emendas ajustadas ao vale de silêncio:", sum(1 for r in rep if r["acao"] != "-"), "emenda(s) mexida(s);", sum(1 for r in rep if r["ruim_depois"]), "com fala dos dois lados")
+    # Antes do pré-voo (P0, rodada guillaume): template da campanha (só o que
+    # falta — explícito do autor vence) e câmeras automáticas quando a receita
+    # tem tracking e o spec está com cameras vazias. Mudou = spec regravado.
+    _mudou_spec = False
+    from core.policy import FilePolicy as _FP_render
+    _tpl_render = _FP_render().load(c).clip_template
+    if not _tpl_render.vazio():
+        _aplic_render = _tpl_render.aplicar(spec)
+        if _aplic_render:
+            _mudou_spec = True
+            logevt.step("template de clipe da campanha aplicado", clip=cid, campos=_aplic_render)
+    if (rec.get("tracking", {}).get("enabled") and not spec.get("cameras")
+            and not spec.get("no_camera") and spec.get("camera_decision") != "no_camera"):
+        from factories.vision import autocam as _AC_render
+        _janelas_auto, _warns_ac = _AC_render.detectar_janelas(
+            RD.find_source(c, spec), [tuple(s) for s in spec["segments"]], rec,
+            comando_manual=_AC_render.comando_manual_faces(c.name, spec=str(spec_path)))
+        spec["cameras"] = _janelas_auto
+        _mudou_spec = True
+        print(f"  câmeras automáticas: {len(_janelas_auto)} janela(s) detectada(s) -> {spec_path}")
+        for _w in _warns_ac[:5]:
+            print("  aviso:", _w)
+    if _mudou_spec:
+        if spec_path.suffix == ".yaml":
+            from core.yamlstrict import write_canonical as _wc_render
+            _wc_render(spec_path, spec)
+        else:
+            write_json(spec_path, spec, indent=1)
     bmd = _broll_md(out_dir, getattr(a, "version", ""), spec_path.parent)
     _preflight(c, spec, rec, words, out_dir, a, broll_md=bmd, spec_dir=spec_path.parent)
     prova = bool(getattr(a, "contact_sheet", False))
@@ -230,51 +286,247 @@ def cmd_clip_score(a) -> None:
     return {"clipes": scores}
 
 
-def cmd_post_seo(a) -> None:
-    """Gera/valida `cortes/C##/seo.md` (título, descrição, tags, miniatura, comentário fixado) a partir do clip.json."""
+def _post_targets(c: Campaign, a) -> list[Path]:
+    """Pastas dos clipes pedidos (`--clip C##` ou `--all`), padrão de `scan_clips`+`parse_clip_number`."""
+    if not getattr(a, "clip", "") and not getattr(a, "all", False):
+        raise SystemExit("informe --clip C## ou --all")
+    clip_number = parse_clip_number(a.clip) if getattr(a, "clip", "") else None
+    if a.clip and clip_number is None:
+        raise SystemExit(f"--clip {a.clip!r} inválido: use C## (ex.: C08)")
+    targets = [cr.folder for cr in scan_clips(c.root)
+               if not a.clip or cr.number == clip_number]
+    if not targets:
+        raise SystemExit("nenhum clipe encontrado (use --clip C## ou --all)")
+    return targets
+
+
+def _post_achado(nivel: str, codigo: str, caminho: str, msg: str) -> dict:
+    return {"nivel": nivel, "codigo": codigo, "caminho": caminho, "msg": msg}
+
+
+def _post_erros_str(achados: list[dict]) -> str:
+    return "\n".join(f"  {f.get('codigo', 'post')}: {f.get('msg', '')}"
+                     for f in achados if f.get("nivel") == "ERRO")
+
+
+def _post_recipe(spec: dict) -> dict:
+    """Receita resolvida do spec para o fallback `base_tags` da semente; `{}` se não resolver (como em `post_io`)."""
+    nome = spec.get("recipe")
+    if not isinstance(nome, str) or not nome.strip():
+        return {}
+    try:
+        from . import recipe as _recipe_mod
+        return _recipe_mod.load(nome, spec.get("overrides"))
+    except Exception:
+        return {}
+
+
+def _post_stale(post_contract, existente: dict, spec: dict, nome: str) -> list[dict]:
+    try:
+        return list(post_contract.stale(existente, spec))
+    except SystemExit:
+        raise
+    except Exception as e:
+        raise SystemExit(f"{nome}: post_invalido: post existente inválido para comparar com o spec vigente: "
+                         f"{type(e).__name__}: {e}") from e
+
+
+def cmd_post_build(a) -> None:
+    """Cria/atualiza `_fontes/post.yaml` + `post.md` derivado (contrato post/1) a partir do spec vigente.
+
+    Sem post: semeia via `post_io.ensure` (créditos `[]` — aqui não há contexto de pops/fotos/b-roll;
+    o caminho normal com créditos é o do render). Com post: origem `ia` nunca é tocada (use
+    `swarm post --regen`); edição manual (`conteudo_sha1` divergente) valida e roda `refresh_base`
+    preservando o conteúdo. `--refresh` só re-semeia origem `render` stale (nunca `ia`/`usuario`).
+    Validate com ERRO recusa listando `codigo: msg` e não grava nada.
+    """
+    from datetime import datetime as _dt
+    from core.hashing import sha1_file
     from core.policy import FilePolicy
-    from . import seo as SEO, resolve as RS
-    from core.cliplayout import promoted_clip, scan_clips, spec_path as _sp_seo, read_spec as _rs_seo, has_spec as _has_spec_seo, version_dirs
+    from core.cliplayout import read_spec as _rs_post
+    from . import post as post_contract, post_io, resolve as RS
 
     c = Campaign.find(a.campaign)
     policy = FilePolicy().load(c)
-    metadados = settings().naming.clipes["metadados"]
-    if not a.clip and not a.all:
-        raise SystemExit("informe --clip C## ou --all")
-    targets = []
-    clip_number = parse_clip_number(a.clip) if a.clip else None
-    for cr in scan_clips(c.root):
-        if a.clip and clip_number is not None and cr.number != clip_number:
-            continue
-        d = cr.folder
-        spec_path = _sp_seo(d / metadados)
-        if not spec_path.exists():
-            # Layout novo: saida.json + MP4 na raiz identificam a versão promovida.
-            promoted = promoted_clip(d)
-            if promoted:
-                spec_path = promoted[0]
-            else:
-                # Fallback legado sem saida.json: mantém a versão alfabética mais recente.
-                versoes = [p for p in version_dirs(d) if p.name != metadados and _has_spec_seo(p)]
-                if versoes:
-                    spec_path = _sp_seo(versoes[-1])
-        if spec_path.exists():
-            targets.append((d, spec_path))
-    if not targets:
-        raise SystemExit("nenhum clip.json encontrado (use --clip C## ou --all)")
+    refresh = bool(getattr(a, "refresh", False))
     done = []
-    for d, spec_path in targets:
-        spec = _rs_seo(spec_path)
-        words = RS.load_words(c, spec.get("episode", "episodio"))
-        seo = SEO.compose(spec, words, policy=policy)
-        erros = [f for f in seo["findings"] if f["nivel"] == "ERRO"]
-        if erros:
-            raise SystemExit(f"{d.name}: seo inválido:\n  " + "\n  ".join(e["msg"] for e in erros))
-        out = d / "seo.md"
-        write_text(out, SEO.render_md(spec, seo))
-        done.append({"clip": d.name, "seo": str(out), "titulo": seo["title"], "tags": len(seo["tags"])})
-        print(f"{d.name}: {out}  ({len(seo['tags'])} tags, título {len(seo['title'])}/100)")
+    for d in _post_targets(c, a):
+        nome = d.name
+        vig = post_io.vigente(d)
+        if vig is None:
+            raise SystemExit(f"{nome}: sem versao vigente (nenhum clip.yaml/clip.json promovido ou único em _fontes/)")
+        versao, spec_path = vig
+        spec = _rs_post(spec_path)
+        try:
+            words = RS.load_words(c, spec.get("episode", "episodio"))
+        except (OSError, KeyError, ValueError, TypeError):
+            words = []  # sem transcript utilizável: a semente usa os campos SEO do spec quando presentes
+        ppath = post_io.post_path(d)
+        if not ppath.is_file():
+            post_, _criado, achados = post_io.ensure(c, d, spec, versao, spec_path, policy, words, [])
+            erros = [f for f in (achados or []) if f.get("nivel") == "ERRO"]
+            if post_ is None or erros:
+                detalhe = _post_erros_str(achados or []) or "  post_invalido: semente recusada pela validação"
+                raise SystemExit(f"{nome}: post invalido, nada gravado:\n{detalhe}")
+            for f in achados or []:
+                print(f"  aviso: [{f.get('codigo', 'post')}] {f.get('caminho', '')}: {f.get('msg', '')}")
+            r = post_io.write_md(d, post_)
+            if not r.get("escrito") and r.get("motivo") == "post_md_manual":
+                print(f"  aviso: [post_md_manual] post.md manual (sem cabecalho valido) nao foi tocado: {d / 'post.md'}")
+            done.append({"clip": nome, "acao": "criado", "post": str(ppath),
+                         "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito"))})
+            print(f"{nome}: {ppath} + post.md derivado")
+            continue
+        existente = post_io.load_post(d)
+        origem = existente.get("origem") or {}
+        gerado = origem.get("gerado_por", "")
+        if gerado == "ia":
+            raise SystemExit(f"{nome}: post de origem ia nao e tocado pelo post-build; "
+                             "se so falta o .md, rode `swarm post` (sem `--regen` re-deriva so o `.md` do cache); "
+                             "para gerar texto novo, use `swarm post --regen`")
+        divergente = post_contract.conteudo_sha1(existente) != origem.get("conteudo_sha1")
+        if refresh:
+            if gerado != "render":
+                raise SystemExit(f"{nome}: --refresh so em origem render (atual: {gerado or 'ausente'}); nada alterado")
+            if divergente:
+                raise SystemExit(f"{nome}: edicao manual detectada (conteudo_sha1 divergente); "
+                                 "--refresh nao sobrescreve — rode post-build sem --refresh para atualizar a base")
+            ach_stale = _post_stale(post_contract, existente, spec, nome)
+            if not ach_stale:
+                r = post_io.write_md(d, existente)
+                print(f"{nome}: nada a fazer (post vigente)")
+                if not r.get("escrito") and r.get("motivo") == "post_md_manual":
+                    print(f"  aviso: [post_md_manual] post.md manual (sem cabecalho valido) nao foi tocado: {d / 'post.md'}")
+                done.append({"clip": nome, "acao": "nada_a_fazer", "post": str(ppath),
+                             "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito"))})
+                continue
+            base = {"versao": versao, "clip_json": spec_path.name, "clip_json_sha1": sha1_file(spec_path)}
+            semeado = post_contract.seed(spec, policy, words=list(words or []),
+                                         creditos=list(existente.get("creditos") or []), base=base,
+                                         agora=_dt.now().isoformat(timespec="seconds"),
+                                         recipe=_post_recipe(spec), gerado_por="render")
+            ach = post_contract.validate(semeado, policy)
+            if any(f.get("nivel") == "ERRO" for f in ach):
+                raise SystemExit(f"{nome}: post invalido, nada gravado:\n{_post_erros_str(ach)}")
+            post_io.save_post(d, semeado)
+            r = post_io.write_md(d, semeado)
+            if not r.get("escrito") and r.get("motivo") == "post_md_manual":
+                print(f"  aviso: [post_md_manual] post.md manual (sem cabecalho valido) nao foi tocado: {d / 'post.md'}")
+            done.append({"clip": nome, "acao": "resemeado", "post": str(ppath),
+                         "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito"))})
+            print(f"{nome}: {ppath} re-semeado do spec vigente + post.md derivado")
+            continue
+        # Sem --refresh: valida o existente; edição manual preserva conteúdo via refresh_base.
+        try:
+            ach_val = post_contract.validate(existente, policy)
+        except Exception as e:
+            raise SystemExit(f"{nome}: post invalido, nada gravado:\n  post_invalido: {type(e).__name__}: {e}") from e
+        if any(f.get("nivel") == "ERRO" for f in ach_val):
+            raise SystemExit(f"{nome}: post invalido, nada gravado:\n{_post_erros_str(ach_val)}")
+        ach_stale = _post_stale(post_contract, existente, spec, nome)
+        stale_erros = [f for f in ach_stale if f.get("nivel") == "ERRO"]
+        if divergente or (gerado == "usuario" and stale_erros):
+            novo = post_io.refresh_base(existente, spec, versao, spec_path)
+            ach_novo = post_contract.validate(novo, policy)
+            if any(f.get("nivel") == "ERRO" for f in ach_novo):
+                raise SystemExit(f"{nome}: post invalido, nada gravado:\n{_post_erros_str(ach_novo)}")
+            post_io.save_post(d, novo)
+            r = post_io.write_md(d, novo)
+            acao = "base_atualizada"
+        else:
+            r = post_io.write_md(d, existente)
+            acao = "stale" if stale_erros else "ok"
+            for f in ach_stale:
+                print(f"  aviso: [{f.get('codigo', 'post_stale')}] {f.get('caminho', '')}: {f.get('msg', '')}")
+        if not r.get("escrito") and r.get("motivo") == "post_md_manual":
+            print(f"  aviso: [post_md_manual] post.md manual (sem cabecalho valido) nao foi tocado: {d / 'post.md'}")
+        done.append({"clip": nome, "acao": acao, "post": str(ppath),
+                     "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito"))})
+        print(f"{nome}: {ppath} ({acao}) + post.md derivado")
     return {"clipes": done, "total": len(done)}
+
+
+def cmd_post_check(a) -> None:
+    """Só leitura: confere `_fontes/post.yaml` + `post.md` derivado contra a política e o spec vigente.
+
+    Por clipe: sem post ⇒ ERRO `post_ausente`; `validate` + `stale` (sem vigente ⇒ ERRO
+    `sem_versao_vigente`) + `post.md` ≠ `render_md(post)` em bytes ⇒ ERRO `post_md_divergente`;
+    `conteudo_sha1` divergente ⇒ AVISO `post_json_editado`. Qualquer ERRO ⇒ `SystemExit` com o resumo.
+    """
+    from core.policy import FilePolicy
+    from core.cliplayout import read_spec as _rs_check
+    from . import post as post_contract, post_io
+
+    c = Campaign.find(a.campaign)
+    policy = FilePolicy().load(c)
+    resultados = []
+    for d in _post_targets(c, a):
+        nome = d.name
+        achados: list[dict] = []
+        ppath = post_io.post_path(d)
+        if not ppath.is_file():
+            achados.append(_post_achado("ERRO", "post_ausente", "$",
+                                        f"{ppath}: post.yaml ausente; gere com post-build"))
+        else:
+            try:
+                existente = post_io.load_post(d)
+            except SystemExit as e:
+                achados.append(_post_achado("ERRO", "post_invalido", "$", str(e)))
+                existente = None
+            if existente is not None:
+                try:
+                    achados += list(post_contract.validate(existente, policy))
+                except Exception as e:
+                    achados.append(_post_achado("ERRO", "post_invalido", "$",
+                                                f"post_invalido: {type(e).__name__}: {e}"))
+                vig = post_io.vigente(d)
+                if vig is None:
+                    achados.append(_post_achado("ERRO", "sem_versao_vigente", "$",
+                                                "sem versao vigente (nenhum clip.yaml/clip.json promovido ou único em _fontes/)"))
+                else:
+                    spec = _rs_check(vig[1])
+                    try:
+                        achados += list(post_contract.stale(existente, spec))
+                    except Exception as e:
+                        achados.append(_post_achado("ERRO", "post_invalido", "$.base",
+                                                    f"post_invalido: {type(e).__name__}: {e}"))
+                try:
+                    esperado = post_contract.render_md(existente).encode("utf-8")
+                except Exception as e:
+                    achados.append(_post_achado("ERRO", "post_invalido", "$",
+                                                f"post_invalido: {type(e).__name__}: {e}"))
+                else:
+                    md_path = d / "post.md"
+                    atual = md_path.read_bytes() if md_path.is_file() else None
+                    if atual != esperado:
+                        if (existente.get("origem") or {}).get("gerado_por", "") == "ia":
+                            msg_md = ("post.md divergente de _fontes/post.yaml; para `post.yaml` de origem ia, "
+                                      "rode `swarm post` (sem `--regen` re-deriva so o `.md`)")
+                        else:
+                            msg_md = "post.md divergente de _fontes/post.yaml; regenere com post-build"
+                        achados.append(_post_achado("ERRO", "post_md_divergente", "$", msg_md))
+                origem = existente.get("origem") or {}
+                if post_contract.conteudo_sha1(existente) != origem.get("conteudo_sha1"):
+                    achados.append(_post_achado("AVISO", "post_json_editado", "$.origem.conteudo_sha1",
+                                                "conteudo_sha1 divergente do registrado (edicao manual do post)"))
+        for f in achados:
+            print(f"  {f.get('nivel', ''):5} {nome}: [{f.get('codigo', 'post')}] {f.get('msg', '')}")
+        resultados.append({"clip": nome,
+                           "achados": achados,
+                           "erros": sum(1 for f in achados if f.get("nivel") == "ERRO"),
+                           "avisos": sum(1 for f in achados if f.get("nivel") == "AVISO")})
+    total_erros = sum(r["erros"] for r in resultados)
+    if total_erros:
+        linhas = "\n".join(f"  {r['clip']}: {f.get('codigo', 'post')}: {f.get('msg', '')}"
+                             for r in resultados for f in r["achados"] if f.get("nivel") == "ERRO")
+        raise SystemExit(f"post-check: {total_erros} ERRO(s):\n{linhas}")
+    return {"clipes": resultados, "total": len(resultados)}
+
+
+def cmd_post_seo(a) -> None:
+    """DEPRECADO: alias de `post-build` (não gera mais `seo.md`)."""
+    print("DEPRECADO: use post-build")
+    return cmd_post_build(a)
 
 
 def cmd_validate(a) -> None:
@@ -661,12 +913,22 @@ def register(sub) -> None:
     sp.add_argument("--recipe", default="", help="uma receita (ex.: podcasts/cheio/limpa)")
     sp.add_argument("--spec", default="", help="um clip.json")
     sp.add_argument("--all", action="store_true", help="as 12 receitas; com --campaign, também todos os clip.json dela")
-    sp = sub.add_parser("post-seo", help="gera seo.md (título/descrição/tags/miniatura/comentário) dos clipes")
+    sp = sub.add_parser("post-seo", help="(deprecado) alias de post-build: gera _fontes/post.yaml + post.md dos clipes")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_post_seo)
     sp.add_argument("--clip", default="", help="id do clipe, ex.: C01")
     sp.add_argument("--all", action="store_true", help="todos os clipes com clip.json")
+    sp.add_argument("--refresh", action="store_true", help="(alias) só origem render stale; padrão: como post-build")
+    sp = sub.add_parser("post-build", help="gera/atualiza _fontes/post.yaml + post.md derivado dos clipes")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_post_build)
+    sp.add_argument("--clip", default="", help="id do clipe, ex.: C08")
+    sp.add_argument("--all", action="store_true", help="todos os clipes com versão vigente")
+    sp.add_argument("--refresh", action="store_true", help="só origem render stale: re-semeia do spec vigente (ia/usuario recusados)")
+    sp = sub.add_parser("post-check", help="só leitura: confere _fontes/post.yaml + post.md contra política e spec vigente")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_post_check)
+    sp.add_argument("--clip", default="", help="id do clipe, ex.: C08")
+    sp.add_argument("--all", action="store_true", help="todos os clipes da campanha")
     sp = sub.add_parser("clip"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip)
-    sp.add_argument("--name", default="", help="nome descritivo (vai no clip.json e no .md; a pasta é C01, C02...)")
+    sp.add_argument("--name", default="", help="nome descritivo (vai no clip.json e nomeia a pasta nova: `004 Focus on my eyes`; pasta existente nunca é renomeada)")
     sp.add_argument("--id", default="", help="id do clipe no formato C## (ex.: C005; aceita 005 ou 5 e normaliza para C005); padrão: próximo livre")
     sp.add_argument("--recipe", default="podcasts/interludio/simples")
     g = sp.add_mutually_exclusive_group(required=True)
@@ -690,6 +952,7 @@ def register(sub) -> None:
     sp.add_argument("--ignore-preflight", action="store_true", help="renderiza mesmo com ERRO no pré-voo (não libera a trava de B-roll)")
     sp.add_argument("--ignore-broll", action="store_true", help="libera só a trava de B-roll (lacuna, teto, gancho, emenda); decisão explícita do usuário")
     sp.add_argument("--strict", action="store_true", help="em --preflight-only, sai com codigo != 0 quando houver ERRO")
+    sp.add_argument("--render", action="store_true", help="explícito: encadeia build -> câmeras automáticas -> pré-voo -> render (é o padrão sem --preflight-only/--spec-only)")
     sp.add_argument("--spec-only", action="store_true", help="monta tudo e valida, sem renderizar")
     sp = sub.add_parser("render"); add_campaign_args(sp); sp.set_defaults(fn=cmd_render)
     sp.add_argument("--spec", required=True); sp.add_argument("--recipe"); sp.set_defaults(campaign=None)

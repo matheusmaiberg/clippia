@@ -48,7 +48,7 @@ descricao: 'Split vertical Full HD (1080x1920) para Fortnite Creative/UEFN: webc
 encode:
   audio_bitrate: 160k
   crf: 20
-  preset: veryfast
+  preset: fast
 framing:
   anchor_y_src: 320
   default_cx: 1155
@@ -91,7 +91,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 layout:
   anchor_y_src: 320
   aspect_tol: 0.03
@@ -230,7 +230,7 @@ steps:
   params:
     audio_bitrate: 160k
     crf: 20
-    preset: veryfast
+    preset: fast
   type: render
 version: 5
 watermark:

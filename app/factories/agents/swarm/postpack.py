@@ -1,24 +1,24 @@
 """`swarm-post`: gera/regera SÓ o pacote de postagem (SEO) de um clipe já existente, sem renderizar nada.
-Lê <campanha>/cortes/C##/<metadados>/<clip>.json (+ ficha da história do mapa do episódio), pede ao creator v2 em MODO SÓ POSTAGEM (1 requisição; 1 de reparo se a descrição
-reprovar no código), valida por código (agentes/seo.py + creator.clean_*) e escreve:
-  cortes/C##/<metadados>/<clip>.post.json   pacote validado + descartes + avisos (cache: sem --regen reaproveita, 0 requisição)
-  cortes/C##/post.md                        .md de postagem (UM por clipe, não por versão de vídeo) com TUDO em blocos de código (nunca sobrescreve MP4 nem o .md do render)
-  e, só se o clipe for `clip-ai-draft.json`, acrescenta description_yt/caption_short/keywords/hashtags ao próprio rascunho.
+Lê <campanha>/cortes/C##/<metadados>/<clip>.json (+ ficha da história do mapa do episódio), pede ao creator v2 em MODO SÓ POSTAGEM (1 requisição; 1 de reparo se o pacote
+reprovar no código) e grava o arquivo único de postagem:
+  cortes/C##/<metadados>/post.yaml   contrato post/1 (origem `ia`); `post.md` na raiz do clipe é derivado dele via `post_io.write_md`
+Descartes/avisos da IA vão para `<run_dir>/post-<cid>.json`. Cache: `post.yaml` origem `ia` sem --regen reaproveita com 0 requisição
+(só regenera o `post.md`); origem `usuario`/editado à mão sem --regen é recusa nomeada. Nada é escrito no clip.json.
 """
 from __future__ import annotations
 
+import copy
+import re
 from datetime import datetime
 from pathlib import Path
 
 from core import campaign_cfg
-from core.atomicio import read_json, write_json, write_text
+from core.atomicio import read_json, write_json
 from core.paths import Campaign
-from core.cliplayout import clip_dir, parse_clip_ref, artifact
+from core.cliplayout import clip_dir, parse_clip_ref
 
 from . import make
 from .agentes import creator, episode_map, seo
-
-SEO_KEYS = (("description_yt", "youtube_description"), ("caption_short", "caption_short"), ("keywords", "keywords"), ("hashtags", "hashtags"))
 
 
 class PostEnv:
@@ -50,7 +50,7 @@ def user_message(env: PostEnv, spec: dict, mp: dict | None, stories: list[dict],
          f"id: post | título de trabalho: {spec.get('title', '-')} | hook_text informado: {spec.get('hook')} | duração ~{env.tl.final_dur:.0f}s | programa/perfil: {cfg['perfil']}",
          "ficha(s) da história:"] + [f"  {episode_map._story_line(s)}" for s in stories] + ["ROTEIRO (ordem de reprodução):"] + script_text(env)
     if retry:
-        L += ["", "## A TENTATIVA ANTERIOR FOI REPROVADA PELO CÓDIGO (corrija e devolva o pacote completo de novo):"] + [f"- {d['campo']}: {d['motivo']}" for d in retry]
+        L += ["", "## A TENTATIVA ANTERIOR FOI REPROVADA PELO CÓDIGO (corrija e devolva o pacote completo de novo):"] + [f"- {d['campo']}: {d.get('motivo') or d.get('msg', '')}" for d in retry]
     return "\n".join(L) + "\n"
 
 
@@ -74,22 +74,9 @@ def clean(raw: dict, env: PostEnv, ev: set[str]) -> dict:
             "avisos": sg["avisos"], "descartes": drops}
 
 
-def _mp4_stem(c: Campaign, cid: str, spec: dict) -> str:
-    from core.cliplayout import clip_dir, parse_clip_ref
-    try:
-        cr = parse_clip_ref(c.root, cid)
-    except SystemExit:
-        return str(spec.get("recipe", "clip")).split("/")[-1]
-    clip_folder = clip_dir(c, cr.folder.name)
-    rn = str(spec.get("recipe", "clip")).split("/")[-1]
-    mp4s = sorted(clip_folder.glob(f"{rn}*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if not mp4s:                                                  # sem MP4 da receita do rascunho: o MP4 mais recente do clipe (ex.: advanced-papel-a)
-        mp4s = sorted(clip_folder.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
-    return mp4s[0].stem if mp4s else rn
-
-
 def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run_dir: Path, episode: str = "episodio", log=print) -> dict:
-    from factories.edit.api import post, recipe as R
+    from factories.edit.api import post, post_io, recipe as R
+    from core.hashing import sha1_file
     if spec_name:
         p = Path(spec_name)
         if p.name != spec_name or p.is_absolute() or ".." in p.parts or "/" in spec_name or "\\" in spec_name:
@@ -103,7 +90,34 @@ def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run
         raise SystemExit(f"{spec_path} não existe")
     from core.cliplayout import read_spec as _rs_pp
     spec = _rs_pp(spec_path)
-    side = spec_path.with_name(spec_path.stem + ".post.json")
+    try:
+        cr = parse_clip_ref(c.root, cid)
+    except SystemExit as e:
+        raise SystemExit(f"{cid}: {e}")
+    clip_folder = clip_dir(c, cr.folder.name)
+    md_path = clip_folder / "post.md"
+    req0 = client.budget.session
+    existente = post_io.load_post(clip_folder)
+    if existente is not None and not regen:
+        origem_ex = existente.get("origem") or {}
+        if origem_ex.get("gerado_por") == "usuario" or post.conteudo_sha1(existente) != origem_ex.get("conteudo_sha1"):
+            raise SystemExit(f"{cid}: _fontes/post.yaml tem origem 'usuario' ou foi editado à mão (conteudo_sha1 diverge); "
+                             "use --regen para sobrescrever")
+        if origem_ex.get("gerado_por") == "ia":
+            post_io.write_md(clip_folder, existente)
+            log(f"[{cid}] post.yaml existente (origem ia) em {post_io.post_path(clip_folder)} (use --regen para refazer; 0 requisição)")
+            runfile = run_dir / f"post-{cid}.json"
+            extra = read_json(runfile) if runfile.exists() else {}
+            pk = {"titles": [existente.get("titulo", ""), *(existente.get("titulos_alt") or [])],
+                  "cta_question": (existente.get("cta") or {}).get("pergunta", ""), "tags": list(existente.get("tags_yt") or []),
+                  "caption_short": existente.get("legenda_curta", ""), "youtube_description": existente.get("descricao_yt", ""),
+                  "keywords": list(existente.get("tags_yt") or []), "hashtags": list(existente.get("hashtags") or []),
+                  "avisos": extra.get("avisos", []), "descartes": extra.get("descartes", []),
+                  "clip": cid, "spec": spec_path.name, "model": origem_ex.get("modelo", ""), "generated": origem_ex.get("em", ""),
+                  "requisicoes": 0, "prompt": origem_ex.get("prompt", "creator_v2")}
+            pk["md"], pk["pacote"] = str(md_path), str(post_io.post_path(clip_folder))
+            pk["requisicoes_nesta_execucao"] = client.budget.session - req0
+            return pk
     ctx = make.make_ctx(c, client, catalog, run_dir, spec.get("episode") or episode)
     recipe = R.load(spec["recipe"])
     env = PostEnv(ctx, spec, recipe)
@@ -111,41 +125,44 @@ def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run
     t0, t1 = min(a for a, _ in env.segs), max(b for _, b in env.segs)
     stories = seo.stories_overlapping(env.idx, (mp or {}).get("stories") or [], t0, t1)
     ev = seo.evidence_tokens(env.played, stories, mp, campaign_cfg.load(c), t0, t1, env.idx)
-    req0 = client.budget.session
-    if side.exists() and not regen:
-        pk = read_json(side)
-        log(f"[{cid}] pacote existente em {side.name} (use --regen para refazer; 0 requisição)")
-    else:
-        retry, pk, model = None, None, ""
-        for tentativa in (1, 2):
-            res = ctx.ask("creator", "creator", user_message(env, spec, mp, stories, retry), _validate, task="post")
-            model = res.model
-            raw = next(x for x in res.data["packages"] if isinstance(x, dict) and x.get("id") == "post")
-            pk = clean(raw, env, ev)
-            bad = [d for d in pk["descartes"] if d["campo"] in ("youtube_description", "caption_short", "title")]
-            if pk["youtube_description"] and pk["titles"] and pk["caption_short"]:
-                break
-            retry = bad or [{"campo": "pacote", "motivo": "título, legenda curta ou descrição vazios"}]
-            log(f"[{cid}] tentativa {tentativa} reprovada no código: {[d['campo'] for d in retry]}")
-        pk.update({"clip": cid, "spec": spec_path.name, "model": model, "generated": datetime.now().isoformat(timespec="seconds"), "requisicoes": client.budget.session - req0,
-                   "prompt": "creator_v2"})
-        write_json(side, pk, indent=1)
-    if spec_path.name == "clip-ai-draft.json" and pk["youtube_description"]:     # rascunho: o clip.json carrega o pacote (clipes autorais não são tocados)
-        spec.update({k: pk[v] for k, v in SEO_KEYS if pk.get(v)})
-        write_json(spec_path, spec, indent=1)
-    md_spec = {**spec, **{k: pk[v] for k, v in SEO_KEYS if pk.get(v)}, "titles_alt": pk["titles"], "title": pk["titles"][0] if pk["titles"] else spec.get("title", ""),
-               "cta_question": pk.get("cta_question") or spec.get("cta_question", "")}
-    rname = _mp4_stem(c, cid, spec)
     from core.policy import FilePolicy
-    from core.cliplayout import clip_dir, artifact, parse_clip_ref
-    md = post.make_md(md_spec, recipe, rname, env.tl.final_dur, env.segs, policy=FilePolicy().load(env.c))
-    try:
-        cr = parse_clip_ref(c.root, cid)
-    except SystemExit as e:
-        raise SystemExit(f"{cid}: {e}")
-    clip_folder = clip_dir(c, cr.folder.name)
-    md_path = artifact(clip_folder, cid, "", "post.md")  # gerado UMA vez por clipe (SEO); o render não sobrescreve
-    write_text(md_path, md)
-    pk["md"], pk["pacote"] = str(md_path), str(side)
+    policy = FilePolicy().load(c)
+    creditos = copy.deepcopy((existente or {}).get("creditos") or [])
+    # `base` descreve o spec do qual o texto derivou (o escolhido), todo do mesmo `spec_path`:
+    # versão é o nome do pai quando ele é `<v>` ([a-z]|v\d+); spec direto em metadados => "".
+    _pai = spec_path.parent.name
+    versao = _pai if re.fullmatch(r"([a-z]|v\d+)", _pai) else ""
+    base = {"versao": versao, "clip_json": spec_path.name, "clip_json_sha1": sha1_file(spec_path),
+            "texto_sha1": post.texto_sha1(spec), "campos_sha1": post.campos_sha1(spec), "trechos": post.trechos(spec)}
+    retry, pk, model, novo = None, None, "", None
+    for tentativa in (1, 2):
+        res = ctx.ask("creator", "creator", user_message(env, spec, mp, stories, retry), _validate, task="post")
+        model = res.model
+        raw = next(x for x in res.data["packages"] if isinstance(x, dict) and x.get("id") == "post")
+        pk = clean(raw, env, ev)
+        if pk["youtube_description"] and pk["titles"] and pk["caption_short"]:
+            origem = {"gerado_por": "ia", "modelo": model, "prompt": "creator_v2",
+                      "em": datetime.now().isoformat(timespec="seconds"), "run": run_dir.name}
+            cand = post.to_post(pk, spec, policy, creditos=creditos, base=base, origem=origem)
+            erros = [a for a in post.validate(cand, policy) if a["nivel"] == "ERRO"]
+            if not erros:
+                novo = cand
+                break
+            retry = [{"campo": a["caminho"], "msg": a["msg"]} for a in erros]
+            pk["descartes"] += retry
+        else:
+            bad = [d for d in pk["descartes"] if d["campo"] in ("youtube_description", "caption_short", "title")]
+            retry = bad or [{"campo": "pacote", "motivo": "título, legenda curta ou descrição vazios"}]
+        log(f"[{cid}] tentativa {tentativa} reprovada no código: {[d['campo'] for d in retry]}")
+    if novo is None:
+        raise SystemExit(f"{cid}: pacote de postagem reprovado pelo código (validate post/1) após 1 reparo: "
+                         f"{[d['campo'] for d in retry or []]}; _fontes/post.yaml NÃO foi gravado")
+    pk.update({"clip": cid, "spec": spec_path.name, "model": model, "generated": datetime.now().isoformat(timespec="seconds"),
+               "requisicoes": client.budget.session - req0, "prompt": "creator_v2"})
+    pacote = post_io.save_post(clip_folder, novo)
+    post_io.write_md(clip_folder, novo)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    write_json(run_dir / f"post-{cid}.json", {"descartes": pk["descartes"], "avisos": pk["avisos"]}, indent=1)
+    pk["md"], pk["pacote"] = str(md_path), str(pacote)
     pk["requisicoes_nesta_execucao"] = client.budget.session - req0
     return pk

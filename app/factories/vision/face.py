@@ -55,7 +55,10 @@ def faces(rgb: np.ndarray, min_score: float = MIN_SCORE) -> list[dict]:
         kp = d.keypoints                                 # normalizados; índice 2 = ponta do nariz (0/1 olhos, 3 boca, 4/5 orelhas)
         nx = float(kp[2].x) * rgb.shape[1] if kp and len(kp) > 2 else x + w / 2
         ny = float(kp[2].y) * rgb.shape[0] if kp and len(kp) > 2 else y + h / 2
-        out.append({"x": x, "y": y, "w": w, "h": h, "cx": x + w / 2, "cy": y + h / 2, "nx": nx, "ny": ny, "score": score})
+        ex = (float(kp[0].x) + float(kp[1].x)) / 2 * rgb.shape[1] if kp and len(kp) > 1 else nx
+        ey = (float(kp[0].y) + float(kp[1].y)) / 2 * rgb.shape[0] if kp and len(kp) > 1 else ny
+        out.append({"x": x, "y": y, "w": w, "h": h, "cx": x + w / 2, "cy": y + h / 2, "nx": nx, "ny": ny,
+                    "ex": ex, "ey": ey, "score": score})
     return out
 
 
@@ -69,16 +72,27 @@ def _in_roi(face: dict, roi: tuple[float, float, float, float] | None, w: int, h
 
 def detect_center(src: Path, t: float, roi: tuple[float, float, float, float] | None,
                   source_w: float, source_h: float | None = None,
-                  min_score: float = MIN_SCORE, prefer: tuple[float, float] | None = None) -> tuple[float, float] | None:
+                  min_score: float = MIN_SCORE, prefer: tuple[float, float] | None = None,
+                  multi: list | None = None) -> tuple[float, float] | None:
     """Centro (cx, cy) em pixels da ORIGEM do rosto dentro da ROI; None se não houver.
 
     Com `prefer` (centro anterior, em px da origem), escolhe o rosto MAIS PRÓXIMO em vez do mais confiável:
     quando duas pessoas estão no quadro, evita trocar de identidade a cada amostra. Sem `prefer`, vale o
     maior score. Os 5 primeiros argumentos são iguais aos de `edit/camera.face_box`.
+
+    `multi` (lista opcional, saída): recebe True quando o frame tem 2+ rostos
+    comparáveis (largura >=60% do maior, mesma régua do track) — o `prefer`
+    escolheu um deles sem saber quem fala; `track` vira isso em aviso nomeado.
     """
     from factories.edit import camera                 # import lazy (evita ciclo vision -> edit -> vision)
     rgb = camera.frame_rgb(Path(src), float(t), SAMPLE_W, SAMPLE_H)
     found = [f for f in faces(rgb, min_score) if _in_roi(f, roi, SAMPLE_W, SAMPLE_H)]
+    if multi is not None:
+        if found:
+            maior = max(f["w"] for f in found)
+            multi.append(sum(1 for f in found if f["w"] >= 0.6 * maior) >= 2)
+        else:
+            multi.append(False)
     if not found:
         return None
     h_src = float(source_h) if source_h else float(source_w) * SAMPLE_H / SAMPLE_W
@@ -110,11 +124,19 @@ def track(src: Path, segments: list[tuple[float, float]], roi: tuple[float, floa
         n = max(1, int(round((s1 - s0) / step)))
         times = [s0 + (s1 - s0) * k / n for k in range(n + 1)]
 
+        seg_multi: list[bool] = []
+
         def sample(t: float, ref: tuple[float, float]):
+            caixa: list[bool] = []
             try:
-                return detect(Path(src), t, roi, source_w, source_h, prefer=ref)
+                pos = detect(Path(src), t, roi, source_w, source_h, prefer=ref, multi=caixa)
             except TypeError:                    # detectores injetados/testes com assinatura curta
-                return detect(Path(src), t, roi, source_w, source_h)
+                try:
+                    pos = detect(Path(src), t, roi, source_w, source_h, prefer=ref)
+                except TypeError:
+                    pos = detect(Path(src), t, roi, source_w, source_h)
+            seg_multi.append(bool(caixa[-1]) if caixa else False)
+            return pos
 
         raw: list[tuple[float, float] | None] = []
         ref = (float(default_cx), float(default_cy))
@@ -123,6 +145,11 @@ def track(src: Path, segments: list[tuple[float, float]], roi: tuple[float, floa
             raw.append(pos)
             if pos is not None:
                 ref = pos
+        if any(seg_multi):
+            _ts = ", ".join(f"{t:.1f}s" for t, m in zip(times, seg_multi) if m)
+            warns.append(
+                f"{s0:.1f}-{s1:.1f}s bloco multirosto ({_ts}): câmera escolheu rosto "
+                f"possivelmente errado — confira (preferência pelo rosto anterior)")
         smoothed: list[tuple[float, float] | None] = []
         for i, pos in enumerate(raw):
             if pos is None:

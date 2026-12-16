@@ -59,7 +59,7 @@ def _run_render(findings: list[dict], interludes: bool = False, recipe_extra: di
             st.enter_context(mock.patch.object(render, "validate_interludes", lambda *a, **k: (iseq, [], {})))
             st.enter_context(mock.patch.object(render, "make_interludes", lambda *a, **k: (None, [], inter_info)))
             st.enter_context(mock.patch.object(render, "resolve_extras", lambda *a, **k: ([], None, [])))
-            st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [])))
+            st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [], None)))
             st.enter_context(mock.patch.object(render, "probe_video", lambda p: {"w": 1920, "h": 1080}))
             st.enter_context(mock.patch.object(render.advanced, "apply_caption_fixes", lambda w, f: w))
             st.enter_context(mock.patch.object(render.captions, "build_ass", lambda *a, **k: ""))
@@ -105,7 +105,7 @@ def _run_render_real(findings: list[dict], loudnorm: bool = False) -> dict:
             st.enter_context(mock.patch.object(render, "validate_interludes", lambda *a, **k: ([], [], {})))
             st.enter_context(mock.patch.object(render, "make_interludes", lambda *a, **k: (None, [], {})))
             st.enter_context(mock.patch.object(render, "resolve_extras", lambda *a, **k: ([], None, [])))
-            st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [])))
+            st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [], None)))
             st.enter_context(mock.patch.object(render, "probe_video", lambda p: {"w": 1920, "h": 1080}))
             st.enter_context(mock.patch.object(render.advanced, "apply_caption_fixes", lambda w, f: w))
             st.enter_context(mock.patch.object(render.captions, "build_ass", lambda *a, **k: ""))
@@ -173,6 +173,31 @@ class TestRenderRealCueBed(unittest.TestCase):
             self.assertIn(t, info["warnings"])
 
 
+class TestSfxAusentePreflight(unittest.TestCase):
+    """Rodada guillaume: sfx[].file da receita inexistente = ERRO nomeado no pré-voo, não no render."""
+
+    def test_sfx_inexistente_vira_erro_nomeado(self):
+        from factories.edit.timeline import Timeline
+        r = {"sfx": [{"file": "{assets}/sons/riser/fantasma.mp3", "at_s": 0.0}]}
+        c = SimpleNamespace(cache_dir=Path(tempfile.gettempdir()))
+        with mock.patch.object(render.recipe_mod, "resolve_path", lambda f, c: Path("/tmp") / "fantasma.mp3"):
+            pf = render.audio_findings(r, Timeline([(0.0, 6.0)], 1.0), c)
+        erros = [f for f in pf if f["codigo"] == "sfx_ausente" and f["nivel"] == "ERRO"]
+        self.assertEqual(len(erros), 1, pf)
+        self.assertIn("fantasma.mp3", erros[0]["msg"])
+
+    def test_sfx_existente_sem_erro(self):
+        from factories.edit.timeline import Timeline
+        with tempfile.TemporaryDirectory() as td:
+            arq = Path(td) / "riser.mp3"
+            arq.write_bytes(b"x")
+            r = {"sfx": [{"file": "{assets}/riser.mp3", "at_s": 0.0}]}
+            c = SimpleNamespace(cache_dir=Path(tempfile.gettempdir()))
+            with mock.patch.object(render.recipe_mod, "resolve_path", lambda f, c: arq):
+                pf = render.audio_findings(r, Timeline([(0.0, 6.0)], 1.0), c)
+            self.assertEqual([f for f in pf if f["codigo"] == "sfx_ausente"], [])
+
+
 class TestGFonteEffectsSinteticos(unittest.TestCase):
     """G-FONTE além do B-roll (fixtures sintéticas): o que o pré-voo lê do áudio (`render.audio_findings`, chamado por
     `helpers._preflight`) é o que o render reporta; e `effects[]` com sfx.cue, music.bed-ducked e macro.interlude.ducked
@@ -208,3 +233,259 @@ class TestGFonteEffectsSinteticos(unittest.TestCase):
         self.assertEqual(gap[0]["nivel"], "ERRO")
         chaves = [(f["codigo"], f.get("msg")) for f in a]
         self.assertEqual(len(chaves), len(set(chaves)), a)
+
+
+class TestCreditosFor(unittest.TestCase):
+    """`creditos_for` (post/1): créditos estruturados dos sidecars; PD/CC0/sem licença omite, dedup por texto."""
+
+    def _arquivo(self, td, nome, *, author="Jane Doe", licenca="CC BY 4.0", com_sidecar=True):
+        import json
+        p = Path(td) / nome
+        p.write_bytes(b"x")
+        if com_sidecar:
+            Path(str(p) + ".meta.json").write_text(
+                json.dumps({"source": {"author": author, "site": "Wikimedia Commons",
+                                       "license": licenca, "page": "https://example.org/foto"}}), encoding="utf-8")
+        return p
+
+    def _creditos(self, **kw):
+        args = {"foto_files": [], "pop_files": [], "broll_files": [], "vsrc_credit": None}
+        args.update(kw)
+        return render.creditos_for({}, **args)
+
+    def test_broll_cc_by_vira_item_broll_com_autor_e_licenca(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = self._arquivo(td, "broll.mp4", author="John Clip")
+            out = self._creditos(broll_files=[b])
+        self.assertEqual(len(out), 1, out)
+        self.assertEqual(out[0]["tipo"], "broll")
+        self.assertIn("John Clip", out[0]["texto"])
+        self.assertEqual(out[0].get("licenca"), "CC BY 4.0")
+
+    def test_broll_sem_sidecar_e_foto_pd_cc0_omitem(self):
+        with tempfile.TemporaryDirectory() as td:
+            sem = self._arquivo(td, "sem.mp4", com_sidecar=False)
+            pd = self._arquivo(td, "pd.jpg", licenca="Public domain")
+            cc0 = self._arquivo(td, "cc0.jpg", licenca="CC0")
+            sem_lic = self._arquivo(td, "semlic.jpg", licenca="")
+            out = self._creditos(foto_files=[pd, cc0, sem_lic], broll_files=[sem])
+        self.assertEqual(out, [])
+
+    def test_foto_e_pop_cc_by_tipo_foto_com_licenca_e_sem_duplicar(self):
+        with tempfile.TemporaryDirectory() as td:
+            f = self._arquivo(td, "foto.jpg")
+            out = self._creditos(foto_files=[f], pop_files=[f])
+        self.assertEqual(len(out), 1, out)
+        self.assertEqual(out[0]["tipo"], "foto")
+        self.assertIn("Jane Doe", out[0]["texto"])
+        self.assertEqual(out[0].get("licenca"), "CC BY 4.0")
+
+    def test_vsrc_credit_vira_item_video(self):
+        out = self._creditos(vsrc_credit="Canal Exemplo")
+        self.assertEqual(out, [{"texto": "Video: Canal Exemplo", "tipo": "video"}])
+
+    def _broll_episodio(self, td, sidecar, *, imagem=False):
+        """Layout real do episódio: assets/ep1/broll/clip.mp4 + _manifest/clip.mp4.meta.json (video-meta/1).
+        `imagem=True` adiciona o sidecar image-style (CC BY) ao lado do arquivo, como no teste de fallback."""
+        import json
+        broll = Path(td) / "assets" / "ep1" / "broll"
+        broll.mkdir(parents=True)
+        p = broll / "clip.mp4"
+        p.write_bytes(b"x")
+        if imagem:
+            Path(str(p) + ".meta.json").write_text(json.dumps(
+                {"source": {"author": "John Clip", "site": "Wikimedia Commons",
+                            "license": "CC BY 4.0", "page": "https://example.org/foto"}}), encoding="utf-8")
+        man = Path(td) / "assets" / "ep1" / "_manifest"
+        man.mkdir(parents=True)
+        (man / "clip.mp4.meta.json").write_text(
+            sidecar if isinstance(sidecar, str) else json.dumps(sidecar, ensure_ascii=False), encoding="utf-8")
+        return p
+
+    def _item_fallback_imagem(self):
+        return {"texto": "B-roll: John Clip / Wikimedia Commons / CC BY 4.0 (https://example.org/foto)",
+                "tipo": "broll", "licenca": "CC BY 4.0"}
+
+    def test_broll_episodio_usa_credito_do_sidecar_do_manifesto(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = self._broll_episodio(td, {"credito": "Canal X — Vídeo (https://exemplo)",
+                                          "defaults": {"licenca": "terceiros"}})
+            out = self._creditos(broll_files=[b])
+        self.assertEqual(out, [{"texto": "Canal X — Vídeo (https://exemplo)", "tipo": "broll",
+                                "licenca": "terceiros"}])
+
+    def test_broll_episodio_sem_credito_no_sidecar_omite(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = self._broll_episodio(td, {"defaults": {"licenca": "terceiros"}})
+            out = self._creditos(broll_files=[b])
+        self.assertEqual(out, [])
+
+    def test_broll_episodio_sidecar_quebrado_omite_sem_crashar(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = self._broll_episodio(td, "{quebrado")
+            out = self._creditos(broll_files=[b])
+        self.assertEqual(out, [])
+
+    def test_broll_episodio_quebrado_com_imagem_cai_no_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = self._broll_episodio(td, "{quebrado", imagem=True)
+            out = self._creditos(broll_files=[b])
+        self.assertEqual(out, [self._item_fallback_imagem()])
+
+    def test_broll_episodio_sem_credito_com_imagem_cai_no_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = self._broll_episodio(td, {"defaults": {"licenca": "terceiros"}}, imagem=True)
+            out = self._creditos(broll_files=[b])
+        self.assertEqual(out, [self._item_fallback_imagem()])
+
+    def test_broll_episodio_pd_com_imagem_cai_no_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = self._broll_episodio(td, {"credito": "Canal X — Vídeo (https://exemplo)",
+                                          "defaults": {"licenca": "public domain"}}, imagem=True)
+            out = self._creditos(broll_files=[b])
+        self.assertEqual(out, [self._item_fallback_imagem()])
+
+    def test_broll_episodio_valido_suprime_o_fallback_imagem(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = self._broll_episodio(td, {"credito": "Canal X — Vídeo (https://exemplo)",
+                                          "defaults": {"licenca": "terceiros"}}, imagem=True)
+            out = self._creditos(broll_files=[b])
+        self.assertEqual(out, [{"texto": "Canal X — Vídeo (https://exemplo)", "tipo": "broll",
+                                "licenca": "terceiros"}])
+
+
+SPEC_POST = {**SPEC,
+             "campaign": "teste-campanha",
+             "title": "Boxer Proves Everyone Wrong In Gym Story",
+             "caption_short": "A young boxer was told he did not belong, then he proved everyone wrong #boxing #gymstory",
+             "description_yt": "A young boxer walks into a famous gym and earns respect after a hard win. "
+                               "He tells the full story in this short clip.\n\n#boxing #gymstory",
+             "cta_question": "Have you ever proved someone wrong?",
+             "hashtags": ["boxing", "gymstory"],
+             "keywords": ["boxing story", "gym story", "underdog story"]}
+
+
+def _run_render_em(root: Path, out_dir: Path, spec: dict, version_letter: str, layout: str = "legado") -> dict:
+    """Molde de `_run_render_real` num `root`/`out_dir` dados (permite renders repetidos na mesma pasta)."""
+    recipe = dict(RECIPE)
+    recipe["post"] = {"title_max": 100, "base_tags": []}
+    policy = SimpleNamespace(marca_dagua="nenhuma")
+
+    def fake_call(cmd, cwd=None):
+        Path(cmd[-1]).write_bytes(b"mp4")
+        return 0
+
+    with ExitStack() as st:
+        st.enter_context(mock.patch.object(render, "output_root", lambda p: p))
+        st.enter_context(mock.patch.object(render, "layout_of", lambda p: layout))
+        st.enter_context(mock.patch.object(render, "next_version", lambda *a, **k: version_letter))
+        st.enter_context(mock.patch.object(render, "version_dir",
+                                           lambda d, v: d / "_fontes" / v if layout == "novo" else d / "v"))
+        if layout == "novo":
+            # Efêmero dentro do tmp, sem TTL real e sem a guarda de identidade barrar o 2º render
+            # (o objeto do teste é o post, não a guarda): cache/rebaixamento ficam sob `root`.
+            st.enter_context(mock.patch.object(render, "render_cache_dir",
+                                               lambda camp, folder, v: root / "cache" / (v or "a")))
+            st.enter_context(mock.patch.object(render, "limpar_cache_render", lambda camp: 0))
+            st.enter_context(mock.patch.object(render, "find_identical_version", lambda *a, **k: None))
+        st.enter_context(mock.patch.object(validar_mod, "validate_clip", lambda s: []))
+        st.enter_context(mock.patch.object(validar_mod, "validate_recipe", lambda r: []))
+        st.enter_context(mock.patch.object(validar_mod, "split", lambda fs: ([], list(fs))))
+        st.enter_context(mock.patch.object(validar_mod, "fmt", str))
+        st.enter_context(mock.patch.object(render, "FilePolicy", lambda: SimpleNamespace(load=lambda c: policy)))
+        st.enter_context(mock.patch.object(render.recipe_mod, "load", lambda *a, **k: dict(recipe)))
+        st.enter_context(mock.patch.object(render, "resolve", SimpleNamespace(load_words=lambda *a, **k: [])))
+        st.enter_context(mock.patch.object(render, "find_source", lambda c, s: root / "src.mp4"))
+        st.enter_context(mock.patch.object(render, "resolve_pops", lambda *a, **k: ([], [])))
+        st.enter_context(mock.patch.object(render, "resolve_photos", lambda *a, **k: ([], [])))
+        st.enter_context(mock.patch.object(render, "validate_interludes", lambda *a, **k: ([], [], {})))
+        st.enter_context(mock.patch.object(render, "make_interludes", lambda *a, **k: (None, [], {})))
+        st.enter_context(mock.patch.object(render, "resolve_extras", lambda *a, **k: ([], None, [])))
+        st.enter_context(mock.patch.object(render, "resolve_track", lambda *a, **k: (None, [], None)))
+        st.enter_context(mock.patch.object(render, "probe_video", lambda p: {"w": 1920, "h": 1080}))
+        st.enter_context(mock.patch.object(render.advanced, "apply_caption_fixes", lambda w, f: w))
+        st.enter_context(mock.patch.object(render.captions, "build_ass", lambda *a, **k: ""))
+        st.enter_context(mock.patch.object(render.graph, "build",
+                                           lambda *a, **k: graph.Plan("", [], "[ca]", [])))
+        st.enter_context(mock.patch.object(render, "measure_loudness",
+                                           lambda *a, **k: ({"input_i": "-20", "input_tp": "-2", "input_lra": "7",
+                                                             "input_thresh": "-30", "target_offset": "0"}, "")))
+        st.enter_context(mock.patch.object(render, "verify_loudness", lambda *a, **k: {"ok": True}))
+        st.enter_context(mock.patch.object(render.subprocess, "call", side_effect=fake_call))
+        c = SimpleNamespace(cache_dir=root / "cache", root=root) if layout == "novo" else SimpleNamespace(cache_dir=root / "cache")
+        return render.render(c, dict(spec), out_dir, dry=False)
+
+
+class TestRenderGravaPostYaml(unittest.TestCase):
+    """F3: o render grava `_fontes/post.yaml` + `post.md` derivado e nunca sobrescreve o existente."""
+
+    def test_render_grava_post_yaml_e_md_derivado_sem_sobrescrever(self):
+        from factories.edit import post, post_io
+        policy = SimpleNamespace(marca_dagua="nenhuma")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / "clipe"
+            out_dir.mkdir()
+            _run_render_em(root, out_dir, SPEC_POST, "a")
+            self.assertEqual({p.name for p in out_dir.glob("*.mp4")}, {"cheio-a.mp4"})
+            self.assertEqual({p.name for p in out_dir.glob("*.md")}, {"post.md"})
+            caminho = post_io.post_path(out_dir)
+            self.assertEqual(caminho, out_dir / "_fontes" / "post.yaml")
+            self.assertTrue(caminho.is_file())
+            carregado = post_io.load_post(out_dir)
+            self.assertEqual([f for f in post.validate(carregado, policy) if f["nivel"] == "ERRO"], [])
+            yaml1 = caminho.read_bytes()
+            md1 = (out_dir / "post.md").read_bytes()
+            self.assertEqual(md1, post.render_md(carregado).encode("utf-8"))
+            _run_render_em(root, out_dir, SPEC_POST, "b")          # outra versão, mesmo texto
+            self.assertEqual(caminho.read_bytes(), yaml1)
+            self.assertEqual((out_dir / "post.md").read_bytes(), md1)
+            self.assertEqual(list(out_dir.rglob("*.creditos.txt")), [])
+
+    def test_render_novo_grava_post_yaml_na_promocao(self):
+        """Layout novo: a chamada pós-`saida.json` usa o `clip.yaml` da versão (`_spec_path(vdir)`).
+
+        Pina o que o helper compartilhado com o legado não pina: conjuntos da raiz após
+        promoção/rebaixamento e `base.clip_json`/`clip_json_sha1` do spec novo — um
+        `spec_path` errado degrada em silêncio (warning) sem este caso.
+        """
+        from core.hashing import sha1_file
+        from factories.edit import post, post_io
+        policy = SimpleNamespace(marca_dagua="nenhuma")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / "clipe"
+            out_dir.mkdir()
+            _run_render_em(root, out_dir, SPEC_POST, "a", layout="novo")
+            self.assertEqual({p.name for p in out_dir.glob("*.mp4")}, {"cheio-a.mp4"})
+            self.assertEqual({p.name for p in out_dir.glob("*.md")}, {"post.md"})
+            self.assertEqual(list(out_dir.rglob("*.creditos.txt")), [])
+            caminho = post_io.post_path(out_dir)
+            self.assertEqual(caminho, out_dir / "_fontes" / "post.yaml")
+            self.assertTrue(caminho.is_file())
+            carregado = post_io.load_post(out_dir)
+            self.assertEqual(carregado["base"]["clip_json"], "clip.yaml")
+            self.assertEqual(carregado["base"]["versao"], "a")
+            self.assertEqual(carregado["base"]["clip_json_sha1"],
+                             sha1_file(out_dir / "_fontes" / "a" / "clip.yaml"))
+            self.assertEqual([f for f in post.validate(carregado, policy) if f["nivel"] == "ERRO"], [])
+            yaml1 = caminho.read_bytes()
+            md1 = (out_dir / "post.md").read_bytes()
+            self.assertEqual(md1, post.render_md(carregado).encode("utf-8"))
+            _run_render_em(root, out_dir, SPEC_POST, "b", layout="novo")          # outra versão, mesmo texto
+            self.assertEqual({p.name for p in out_dir.glob("*.mp4")}, {"cheio-b.mp4"})   # a rebaixada saiu da raiz
+            self.assertEqual({p.name for p in out_dir.glob("*.md")}, {"post.md"})
+            self.assertEqual(caminho.read_bytes(), yaml1)
+            self.assertEqual((out_dir / "post.md").read_bytes(), md1)
+            self.assertEqual(list(out_dir.rglob("*.creditos.txt")), [])
+
+    def test_post_md_manual_fica_intacto_apos_o_render(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_dir = root / "clipe"
+            out_dir.mkdir()
+            manual = b"post escrito a mao, sem cabecalho\n"
+            (out_dir / "post.md").write_bytes(manual)
+            info = _run_render_em(root, out_dir, SPEC_POST, "a")
+            self.assertEqual((out_dir / "post.md").read_bytes(), manual)
+            self.assertTrue(any(w.startswith("[post_md_manual]") for w in info["warnings"]), info["warnings"])

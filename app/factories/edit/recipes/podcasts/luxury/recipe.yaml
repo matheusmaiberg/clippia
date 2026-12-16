@@ -1,0 +1,208 @@
+audio:
+  edge_fade_s: 0.015
+  loudnorm:
+    I: -13.7
+    LRA: 11
+    TP: -1.5
+broll:
+  alpha_in_s: 0.06
+  blur_sigma: 28
+  cada_s: 17.0
+  density_cap_s: 5.0
+  enabled: false
+  in_curve: 3
+  in_s: 0.12
+  max_s: 2.0
+  seam_guard_s: 3.0
+  settle_s: 0.4
+  settle_scale: 1.04
+  spacing_s: 3.0
+  swoosh: '{assets}/sons/whoosh/dragon-studio-simple-whoosh-382724.mp3'
+  swoosh_lead_s: 0.15
+  swoosh_volume: 0.7
+  tail_guard_s: 1.0
+canvas:
+  fps: 30
+  h: 1920
+  source_w: 1920
+  w: 1080
+captions:
+  align: 2
+  case: asis
+  color: FFFFFF
+  enabled: true
+  font: Arial
+  highlight: false
+  hold_after_s: 0.35
+  margin_r: 64
+  margin_v: 414
+  max_chars: 22
+  min_event_s: 0.08
+  outline: 0
+  outline_color: '000000'
+  shadow: 1
+  size: 44
+  words_per_group: 3
+color_grade:
+  blacks: -15
+  contrast: 25
+  enabled: false
+  highlights: -15
+  lut_file: ''
+  saturation: -8
+  shadows: -20
+  sharpen: 25
+  temperature: -25
+  tint: 3
+  vibrance: 0
+  vignette_intensity: 20
+  vignette_softness: 60
+  whites: -5
+cut_rules:
+  filler_max_words: 5
+  filler_regex:
+  - ^(you know what i'?m saying)\??$
+  - ^(you know)\??$
+  - ^(right)\??$
+  - ^(yeah)\.?$
+  - ^(man)\.?$
+  - ^(uh+|um+)\.?$
+  lead_trim_max_words: 3
+  lead_trim_regex:
+  - ^(let's go|all right|alright|okay|ok|yeah|yes|so|well|man|look|listen|oh|wow|damn)$
+  lead_trim_words:
+  - so
+  - well
+  max_total_s: 60
+  min_total_s: 25
+  neighbor_gap_s: 0.02
+  pad_end_s: 0.15
+  pad_start_s: 0.08
+dead_air:
+  enabled: true
+  keep_s: 0.25
+  min_gap_s: 0.45
+descricao: 'Luxury (variação da janela-elegante p/ guillaume-dulude): fundo BRANCO (layout.bg 0xFFFFFF -> pad/máscara/moldura via knob bg_color, fallback preto), janela 4:5 (1004x1254 em 1080x1920) deslocada para baixo (offset_y=207), cantos r=42 visíveis sobre o branco, SEM abertura animada; eyebrow persistente escuro #555555 Arial 29 com ponto dourado #F8CD43 (sobrescrevível via overrides.hook.eyebrow); manchete: L1 Arial Bold PRETA #111111 (hook.line1_color) 69, L2 serifada itálica dourada #F8CD43 (Georgia 82); legenda frase Arial Bold 44 BRANCA sem contorno, sombra levíssima (captions.color/outline/shadow) baixa na janela (margin_v=414) — legenda mora sobre o vídeo escuro, então fica branca como na elegante; resto idêntico à elegante (dead_air, loudnorm, tracking agil, riser/música, fade final, watermark).'
+encode:
+  audio_bitrate: 160k
+  crf: 20
+  preset: fast
+end_fade:
+  audio_s: 0.6
+  video_s: 0.6
+framing:
+  default_cx: 960
+  mask:
+    animate_open:
+      duration_s: 0.5
+      enabled: false
+    aspect: '4:5'
+    corner_radius: 42
+    enabled: true
+    offset_y: 207
+    width: 1004
+hook:
+  align: 7
+  bottom_y: 340
+  duration_s: 9999
+  enabled: true
+  eyebrow: • DR. GUILLAUME DULUDE
+  eyebrow_color: '555555'
+  eyebrow_dot_color: F8CD43
+  eyebrow_gap_size: 30
+  eyebrow_size: 29
+  eyebrow_spacing: 1
+  fade_in_ms: 0
+  fade_out_ms: 0
+  font: Arial
+  line1_color: '111111'
+  line1_font: Arial
+  line1_size: 69
+  line2_color: F8CD43
+  line2_font: Georgia
+  line2_italic: true
+  line2_size: 82
+  margin_l: 64
+  margin_r: 64
+  shadow: 2
+  size: 66
+  start_s: 0.1
+  top_y: 285
+layers:
+- id: layout
+  params:
+    type: standard
+- id: broll
+  params:
+    enabled: false
+- id: grade
+  params:
+    enabled: false
+- id: texto
+  params:
+    captions_enabled: true
+    hook_enabled: true
+- id: marca
+  params:
+    file: true
+- id: audio
+  params:
+    loudnorm: true
+- id: encode
+  params:
+    crf: 20
+    preset: fast
+layout:
+  bg: '0xFFFFFF'
+  type: standard
+music:
+  enabled: true
+  fade_s: 1.5
+  file: C:/Users/mathe/Music/Music for Shorts/Songs/Songs/Call Me.mp3
+  start_s: 34
+  volume: 0.14
+name: podcasts/luxury
+pop:
+  enabled: false
+post:
+  base_tags: []
+  title_max: 100
+progress_bar:
+  enabled: false
+schema: recipe/1
+sfx:
+- at_s: 0
+  file: '{assets}/sons/riser/u_1pruylktlg-riser-7-130957.mp3'
+  role: riser
+  skip_s: 1.0
+  volume: 0.6
+speed: 1.0
+tracking:
+  enabled: true
+  preset: agil
+version: 5
+voice_process:
+  compressor_attack_ms: 10
+  compressor_makeup_db: 2
+  compressor_ratio: 3
+  compressor_release_ms: 120
+  compressor_threshold_db: -18
+  enabled: true
+  highpass_hz: 80
+  low_boost_db: 3
+  low_boost_hz: 120
+  presence_boost_db: 2
+  presence_boost_hz: 3500
+watermark:
+  crop_alpha: true
+  file: '{identity}/watermark-instagram.png'
+  margin_bottom: 160
+  margin_top: 574
+  opacity: 1
+  position: top-center
+  width: 410
+zoom:
+  amount: 0.08
+  duration: 1.5
+  mode: ken-burns
+  to: 1.08

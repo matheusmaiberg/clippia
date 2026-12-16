@@ -333,6 +333,8 @@ settings/scraper.yaml      schema: clippia/scraper-config/1
     max_refresh_fetches_per_run: 30     # só refresh de candidatas conhecidas; a mais stale primeiro
   filters:                        # folha de card primeiro (§7.12.2); valores default propostos (Q9)
     cpm_max_min_cents: 100
+    budget_total_min_cents: 500000
+    budget_total_max_cents: 10000000
     budget_remaining_min_cents: 50000
     budget_progress_max_bps: 9000
     status_in: [active]

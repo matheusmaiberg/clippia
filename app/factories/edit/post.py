@@ -73,52 +73,30 @@ def seo_block(spec: dict, *, policy=None) -> str:
 
 # Checklist vem de `CampaignPolicy.checklist` + `REGRAS.md` + hard rules da campanha;
 # não há `LEGACY_CHECKLIST` global nem `#DoubleCoverage` injetado.
-def make_md(spec: dict, recipe: dict, rname: str, final_dur: float, segments: list[tuple[float, float]], credits: list[str] | None = None,
+def make_md(spec: dict, recipe: dict, rname: str = "", final_dur: float = 0.0, segments: list[tuple[float, float]] | None = None, credits: list[str] | None = None,
             *, policy=None) -> str:
-    title, tags = title_from(spec), hashtags(spec, recipe, policy=policy)
-    first_tag = tags.split()[0] if tags.split() else ""
-    srcs = ", ".join(f"{a:.1f}–{b:.1f} s" for a, b in segments)
-    spd = recipe["speed"]
-    cred = ("\n## Créditos de imagem (obrigatório pela licença: colar na descrição do post)\n" + "\n".join(f"- {x}" for x in credits) + "\n") if credits else ""
-    cta = (f"\n## Comentário fixado (pergunta de opinião)\n```\n{spec['cta_question']}\n```\n" if spec.get("cta_question") else "")
+    """`post.md` = SÓ o pacote SEO (`seo_block`): título (±alt), legenda curta, descrição do
+    YouTube, tags e hashtags — sem as seções repetidas por plataforma (YouTube/TikTok/Reels/X),
+    sem o cabeçalho técnico (receita/duração/trechos), sem CTA solto e sem checklist.
+    (`rname`/`final_dur`/`segments` seguem na assinatura por compatibilidade com os chamadores.)
+
+    Spec antigo, sem nenhum campo SEO (`seo_block` == ""): fallback título+hashtags, como o
+    `make_md` legado montava legenda/descrição — o arquivo nunca nasce vazio.
+    Créditos de imagem ficam no fim quando há (obrigatório pela licença).
+    """
     seo_txt = seo_block(spec, policy=policy)
-    checklist = "\n".join(policy.checklist) if policy is not None and getattr(policy, "checklist", ()) else ""
-    yt_desc = spec.get("description_yt") or f"{title}{chr(10)}{chr(10)}{tags}"
-    short = spec.get("caption_short") or f"{title} {tags}"
-    reels = spec.get("caption_short") or f"{title}{chr(10)}{chr(10)}{tags}"
-    return f"""# {spec.get('id', '')} {spec.get('nome', spec.get('slug', ''))} · receita `{rname}`
-
-Clipe: `{rname}.mp4` · {final_dur:.1f} s{f" (x{spd:g} de velocidade)" if spd != 1 else ""} · 1080x1920 · trechos da origem: {srcs}
-
-{seo_txt}## YouTube Shorts
-Título ({len(title) + 1 + len(first_tag)}/{recipe['post']['title_max']}):
-```
-{title} {first_tag}
-```
-Descrição:
-```
-{yt_desc}
-```
-
-## TikTok
-```
-{short}
-```
-
-## Instagram Reels
-```
-{reels}
-```
-
-## X
-```
-{title} {tags}
-```
-
-{cta}{cred}
-## Antes de postar (REGRAS.md)
-{checklist}
-"""
+    if not seo_txt:
+        title, tag_str = title_from(spec), hashtags(spec, recipe, policy=policy)
+        tag_list = [t.lstrip("#") for t in tag_str.split()]
+        fallback = {**spec,
+                    "caption_short": f"{title} {tag_str}".strip(),
+                    "description_yt": f"{title}\n\n{tag_str}".strip() if tag_str else title,
+                    "keywords": list(spec.get("keywords") or tag_list),
+                    "hashtags": tag_list}
+        seo_txt = seo_block(fallback, policy=policy)
+    cred = ("## Créditos de imagem (obrigatório pela licença: colar na descrição do post)\n"
+            + "\n".join(f"- {x}" for x in credits) + "\n") if credits else ""
+    return seo_txt + cred
 
 
 # ======================================================================= contrato post/1 (PRD post-json §7)
@@ -140,7 +118,7 @@ TEXTO_KEYS = ("title", "titles_alt", "hook", "cta_question", "caption_short", "d
 _HASHTAG = re.compile(r"[A-Za-z0-9]{2,30}")
 _HASH_TOKEN = re.compile(r"(?<![\w/&])#\w+")                 # #tag de verdade: não conta o # de URL (x.com/#a), de "C#" nem de "&#39;"
 _URL = re.compile(r"https?://\S+")
-_HEADER = re.compile(r"<!-- GERADO de _fontes/post\.json \(post/1\) · json_sha1=([0-9a-f]{40}) · corpo_sha1=([0-9a-f]{40}) · ")
+_HEADER = re.compile(r"<!-- GERADO de _fontes/post\.yaml \(post/1\) · json_sha1=([0-9a-f]{40}) · corpo_sha1=([0-9a-f]{40}) · ")
 
 
 def trechos(spec: dict) -> list[list[float]]:
@@ -190,6 +168,12 @@ def efetivo(post: dict, plataforma: str) -> dict:
 
 
 # ------------------------------------------------------------------ semente determinística (§7.6)
+def _slug_campanha(valor) -> str:
+    """`campanha` do post/1 casa `^[a-z0-9-]+$`: nome cru de pasta/policy com `_`/espaço vira slug (nunca bloqueia a semente)."""
+    slug = re.sub(r"[^a-z0-9-]+", "-", str(valor or "").lower()).strip("-")
+    return slug or "sem-campanha"
+
+
 def _dedup_hashtags(tags) -> list[str]:
     seen, out = set(), []
     for t in tags:
@@ -221,6 +205,33 @@ def _com_creditos(desc: str, creditos: list[dict]) -> str:
     return desc.rstrip("\n") + "\n\n" + linha
 
 
+def _plataformas_com_caption(spec: dict, policy) -> dict:
+    """`plataformas` do post/1 com a legenda POR PLATAFORMA do molde da campanha.
+
+    Precedência: (1) `caption_short` EXPLÍCITA do autor/IA no spec — se existe e
+    é diferente da genérica renderizada (`caption_tpl`), é autoral e NENHUM
+    override IG/TT é gerado (caem para a `legenda_curta`); (2) template declarado
+    em `clip.caption_by_platform` (instagram/tiktok no schema post/1) — vale
+    quando a `caption_short` falta ou é igual à genérica (caso do `aplicar()`);
+    (3) genérica do `aplicar()`. Plataforma sem chave não ganha override.
+    Policy sem `clip_template` (testes/simples) = só YouTube.
+    """
+    plataformas: dict = {"youtube": {"visibilidade": "private"}}        # Q8
+    tpl = getattr(policy, "clip_template", None)
+    mapa = tpl.caption_map() if tpl is not None and hasattr(tpl, "caption_map") else {}
+    if not mapa:
+        return plataformas
+    autoral = str(spec.get("caption_short") or "")
+    if autoral and autoral != tpl.caption_for(spec, None):
+        return plataformas
+    for pl in ("instagram", "tiktok"):
+        if pl in mapa:
+            txt = tpl.caption_for(spec, pl)
+            if txt:
+                plataformas[pl] = {"legenda": txt}
+    return plataformas
+
+
 def seed(spec: dict, policy, *, words: list[dict], creditos: list[dict], base: dict, agora: str, recipe: dict,
          gerado_por: str = "render") -> dict:
     """`post/1` inicial e determinístico a partir do clip.json (campos SEO do clip primeiro; o que faltar vem de `seo.compose`).
@@ -246,13 +257,22 @@ def seed(spec: dict, policy, *, words: list[dict], creditos: list[dict], base: d
     hashtags = _dedup_hashtags(tags) or _dedup_hashtags(comp()["hashtags"])
     linha_tags = " ".join("#" + h for h in hashtags)
     legenda = spec.get("caption_short") or f"{titulo} {linha_tags}".strip()
+    if not spec.get("caption_short"):                      # rodada guillaume: seed sem caption gerava só o título
+        _handles = [str(h).strip().lstrip("@") for h in (getattr(policy, "handles", ()) or ()) if str(h).strip()]
+        if _handles:
+            _follow = "Follow " + " and ".join("@" + h for h in _handles) + " for more"
+            if _follow not in legenda:
+                legenda = f"{legenda}\n{_follow}".strip()
     if spec.get("description_yt"):
         desc = spec["description_yt"]
+    elif getattr(policy, "clip_template", None) is not None and hasattr(policy.clip_template, "description_yt_for") \
+            and policy.clip_template.description_yt_for(spec):
+        desc = policy.clip_template.description_yt_for(spec)
     else:
         desc = comp()["description"] + ("\n\n" + linha_tags if linha_tags else "")
     creditos = copy.deepcopy(list(creditos))
     desc = _com_creditos(desc, creditos)
-    out: dict = {"schema": "post/1", "clip": spec.get("id", ""), "campanha": getattr(policy, "name", "") or spec.get("campaign", ""),
+    out: dict = {"schema": "post/1", "clip": spec.get("id", ""), "campanha": _slug_campanha(getattr(policy, "name", "") or spec.get("campaign", "")),
                  "titulo": titulo}
     alt = [str(t) for t in (spec.get("titles_alt") or []) if str(t).strip()][:5]
     if alt:
@@ -264,12 +284,42 @@ def seed(spec: dict, policy, *, words: list[dict], creditos: list[dict], base: d
         "hashtags": hashtags,
         "cta": {"pergunta": spec.get("cta_question") or comp()["pinned_comment"], "fixar": True},
         "creditos": creditos,
-        "plataformas": {"youtube": {"visibilidade": "private"}},        # Q8
+        "plataformas": _plataformas_com_caption(spec, policy),
         "checklist": list(getattr(policy, "checklist", ()) or ()),
     })
     out["origem"] = {"gerado_por": gerado_por, "em": agora, "conteudo_sha1": conteudo_sha1(out)}
     out["base"] = {"versao": base["versao"], "clip_json": base["clip_json"], "clip_json_sha1": base["clip_json_sha1"], "texto_sha1": texto_sha1(spec),
                    "campos_sha1": campos_sha1(spec), "trechos": trechos(spec)}
+    return out
+
+
+def to_post(pk: dict, spec: dict, policy, *, creditos: list[dict], base: dict, origem: dict) -> dict:
+    """`post/1` a partir do pacote limpo da IA (`postpack.clean`): título = 1º de `titles`, resto vira `titulos_alt`.
+
+    `base` já montada no formato da semente pelo chamador (`texto_sha1`/`campos_sha1`/`trechos` do spec);
+    `origem` entra com `conteudo_sha1` recalculado aqui. Função pura: não valida (quem chama usa `validate`).
+    """
+    titles = [str(t) for t in (pk.get("titles") or [])]
+    creditos = copy.deepcopy(list(creditos or []))
+    out: dict = {
+        "schema": "post/1",
+        "clip": spec.get("id", "") or pk.get("clip", ""),
+        "campanha": _slug_campanha(getattr(policy, "name", "") or spec.get("campaign", "")),
+        "titulo": titles[0] if titles else "",
+        "legenda_curta": pk.get("caption_short") or "",
+        "descricao_yt": _com_creditos(pk.get("youtube_description") or "", creditos),
+        "tags_yt": _tags_yt(pk.get("keywords") or []),
+        "hashtags": _dedup_hashtags(list(getattr(policy, "hashtags_base", ()) or ()) + list(pk.get("hashtags") or [])),
+        "cta": {"pergunta": pk.get("cta_question") or "", "fixar": True},
+        "creditos": creditos,
+        "plataformas": _plataformas_com_caption(spec, policy),
+        "checklist": list(getattr(policy, "checklist", ()) or ()),
+    }
+    alt = titles[1:6]
+    if alt:
+        out["titulos_alt"] = alt
+    out["origem"] = {**origem, "conteudo_sha1": conteudo_sha1(out)}
+    out["base"] = copy.deepcopy(base)
     return out
 
 
@@ -319,10 +369,10 @@ def _corpo(post: dict) -> str:
 
 
 def render_md(post: dict) -> str:
-    """`post.md` = função pura do `post.json`: mesmo JSON => mesmos bytes (UTF-8 sem BOM, LF). Linha 1 = cabeçalho de origem com `corpo_sha1`."""
+    """`post.md` = função pura do `post.yaml`: mesmo post => mesmos bytes (UTF-8 sem BOM, LF). Linha 1 = cabeçalho de origem com `corpo_sha1`."""
     corpo = _corpo(post)
-    cab = (f"<!-- GERADO de _fontes/post.json (post/1) · json_sha1={sha1_json(post)} · corpo_sha1={sha1_text(corpo)} · "
-           f"NÃO EDITE: edite _fontes/post.json e rode `clippia post-build --campaign {re.sub('[^a-z0-9-]', '_', str(post['campanha']))} --clip {post['clip']}` -->")
+    cab = (f"<!-- GERADO de _fontes/post.yaml (post/1) · json_sha1={sha1_json(post)} · corpo_sha1={sha1_text(corpo)} · "
+           f"NÃO EDITE: edite _fontes/post.yaml e rode `clippia post-build --campaign {re.sub('[^a-z0-9-]', '_', str(post['campanha']))} --clip {post['clip']}` -->")
     return cab + "\n" + corpo
 
 

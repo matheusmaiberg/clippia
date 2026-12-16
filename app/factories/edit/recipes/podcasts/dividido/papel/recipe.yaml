@@ -21,7 +21,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 layout:
   bg: '0xE9E0C9'
   lead_s: 0.1

@@ -45,7 +45,7 @@ descricao: 'RAIZ. Vídeo 9:16 cru: sem zoom, marca d''água, pops, sfx nem hook;
 encode:
   audio_bitrate: 160k
   crf: 20
-  preset: veryfast
+  preset: fast
 framing:
   default_cx: 540
 hook:
@@ -71,7 +71,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 layout:
   type: standard
 name: podcasts/cheio

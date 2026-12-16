@@ -44,7 +44,7 @@ descricao: 'RAIZ. 9:16 com zoom-out de abertura, hook, pops, riser, 1,15x e INTE
 encode:
   audio_bitrate: 160k
   crf: 20
-  preset: veryfast
+  preset: fast
 framing:
   default_cx: 960
 hook:
@@ -88,7 +88,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 layout:
   type: standard
 name: podcasts/interludio
@@ -245,7 +245,7 @@ steps:
   params:
     audio_bitrate: 160k
     crf: 20
-    preset: veryfast
+    preset: fast
   type: render
 version: 1
 watermark:

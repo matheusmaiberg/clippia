@@ -79,7 +79,7 @@ class TestIntactos(unittest.TestCase):
     def test_prompt_moments_sha1_e_caminho_novo(self):
         p = APP / "prompts" / "moments_v1.md"
         self.assertEqual(_sha1(p), SHA1_PROMPT_MOMENTS)          # v1 CONGELADO: não muda um byte
-        p2 = APP / "prompts" / "moments_v2.md"                    # v2 em uso (banda por placeholder)
+        p2 = APP / "prompts" / "moments_v3.md"                    # v3 em uso (nota_viral v3; banda por placeholder)
         from factories.moments import llm
         self.assertEqual(llm.PROMPT.resolve(), p2.resolve())
         # Normalize line endings for cross-platform comparison (CRLF vs LF)

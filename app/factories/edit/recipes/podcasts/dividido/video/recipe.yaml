@@ -17,7 +17,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 layout:
   aspect_tol: 0.03
   bg: '0x101010'
@@ -129,5 +129,5 @@ steps:
   params:
     audio_bitrate: 160k
     crf: 20
-    preset: veryfast
+    preset: fast
   type: render

@@ -43,7 +43,7 @@ Primeira rodada (2026-11-30): descoberta de momentos **só por texto**, sem edi�
 | `stages` | units, align | `stages/cli.py` |
 | `assets` / `download` | assets-scan, assets-check, assets-find, assets-fetch / download-episode, download-asset | `assets/cli.py` / `download/` (porta `Downloader` + adaptador yt-dlp; episódio em `bruto/`, asset em `cortes/C##/assets/` com sidecar `video-meta/1` e folha de quadros) |
 | `reference` | ref-add, ref-analyze, ref-style | `reference/cli.py` + `reference/reference.py` |
-| `edit` | clip, render, seams, clip-score, post-seo | `edit/cli.py` (+ `helpers.py`: pré-voo e scorecard; o motor e os dados na mesma pasta) |
+| `edit` | clip, render, seams, clip-score, post-build, post-check, post-seo (alias) | `edit/cli.py` (+ `helpers.py`: pré-voo e scorecard; o motor e os dados na mesma pasta) |
 | `audit` | clip-audit | `audit/cli.py` + `audit/audit.py` (agrega pré-voo/score/spec em `errors/1`) |
 | `transcribe` / `cutout` / `inspecao` | transcribe / cutout / words | `<nome>/cli.py` |
 | `agents/models` | llm-models-refresh, llm-ping, prompts-check, llm-budget, llm-task-smoke | `factories/agents/models/` (grupo `agents`: subpasta = factory, módulo `factories.agents.<nome>`) |

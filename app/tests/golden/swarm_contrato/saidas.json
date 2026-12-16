@@ -34,28 +34,27 @@
  },
  "post": {
   "arquivos": [
-   "cortes/001 m426/_fontes/a/clip.post.json",
+   "cortes/001 m426/_fontes/post.yaml",
    "cortes/001 m426/post.md"
   ],
   "md": "post.md",
-  "pacote": "clip.post.json",
+  "pacote": "post.yaml",
   "pasta": "<NNN Titulo>",
-  "post.json": [
-   "avisos",
-   "caption_short",
+  "post.yaml": [
+   "base",
+   "campanha",
+   "checklist",
    "clip",
-   "cta_question",
-   "descartes",
-   "generated",
+   "creditos",
+   "cta",
+   "descricao_yt",
    "hashtags",
-   "keywords",
-   "model",
-   "prompt",
-   "requisicoes",
-   "spec",
-   "tags",
-   "titles",
-   "youtube_description"
+   "legenda_curta",
+   "origem",
+   "plataformas",
+   "schema",
+   "tags_yt",
+   "titulo"
   ],
   "retorno": [
    "avisos",

@@ -110,6 +110,127 @@ class FilePolicyTests(unittest.TestCase):
         self.assertEqual(p.fontes_sha1, ())
 
 
+class CaptionPorPlataformaTests(unittest.TestCase):
+    """Item 1: `clip.caption_by_platform` (mapa plataforma->template) + `description_yt_tpl`."""
+
+    def _policy(self, bloco):
+        from core.policy import CampaignPolicy, clip_template_de
+        return CampaignPolicy(name="guillaume-dulude", clip_template=clip_template_de({"clip": bloco}))
+
+    def test_mapa_resolve_por_plataforma_e_cai_para_generico(self):
+        from core.policy import clip_template_de
+        tpl = clip_template_de({"clip": {
+            "caption_tpl": "{hook} generico.",
+            "caption_by_platform": {
+                "Instagram": "{hook} Follow @guillaume.dulude for more.",
+                "tiktok": "{hook} Follow @dr.guillaume.dulude for more.",
+                "": "ignorar", "x": 123, "youtube": "  ",
+            },
+            "description_yt_tpl": "{hook} Descricao YT @DrGuillaumeDulude.",
+        }})
+        self.assertEqual(tpl.caption_map(), {
+            "instagram": "{hook} Follow @guillaume.dulude for more.",
+            "tiktok": "{hook} Follow @dr.guillaume.dulude for more.",
+        })
+        spec = {"hook": ["Finding anyone?"], "title": "T"}
+        self.assertEqual(tpl.caption_for(spec, "instagram"),
+                         "Finding anyone? Follow @guillaume.dulude for more.")
+        self.assertEqual(tpl.caption_for(spec, "tiktok"),
+                         "Finding anyone? Follow @dr.guillaume.dulude for more.")
+        # Facebook sem chave declarada: cai para o genérico.
+        self.assertEqual(tpl.caption_for(spec, "facebook"), "Finding anyone? generico.")
+        self.assertEqual(tpl.description_yt_for(spec), "Finding anyone? Descricao YT @DrGuillaumeDulude.")
+
+    def test_aplicar_preenche_descricao_do_molde_e_respeita_explicito(self):
+        p = self._policy({
+            "caption_tpl": "{hook} generico.",
+            "description_yt_tpl": "{hook} Descricao do molde.",
+        })
+        spec = {"hook": ["L1"], "title": "T"}
+        aplicados = p.clip_template.aplicar(spec)
+        self.assertEqual(spec["description_yt"], "L1 Descricao do molde.")
+        self.assertIn("description_yt", aplicados)
+        # Explícito do autor vence os dois moldes.
+        spec2 = {"hook": ["L1"], "caption_short": "do autor", "description_yt": "descrita pelo autor"}
+        self.assertEqual(p.clip_template.aplicar(spec2), [])
+        self.assertEqual(spec2["description_yt"], "descrita pelo autor")
+
+    def test_seed_grava_caption_por_plataforma_e_facebook_usa_base(self):
+        p = self._policy({
+            "caption_tpl": "{hook} Dr. Guillaume Dulude explains it. Follow for more.",
+            "caption_by_platform": {
+                "instagram": "{hook} Dr. Guillaume Dulude (@guillaume.dulude) explains it. "
+                             "Follow @guillaume.dulude for more psychology that actually helps.",
+                "tiktok": "{hook} @dr.guillaume.dulude explains it. "
+                          "Follow @dr.guillaume.dulude for more psychology that actually helps.",
+            },
+            "description_yt_tpl": "{hook} Follow @DrGuillaumeDulude for more.",
+        })
+        spec = {"id": "C09", "title": "Finding anyone?", "hook": ["Finding anyone?"],
+                "segments": [(0.0, 10.0)], "keywords": ["psychology"]}
+        out = post.seed(spec, p, words=[], creditos=[],
+                        base={"versao": "b", "clip_json": "clip.yaml", "clip_json_sha1": "0" * 40},
+                        agora="2026-12-15T00:00:00", recipe={})
+        self.assertEqual(post.efetivo(out, "instagram")["legenda"],
+                         "Finding anyone? Dr. Guillaume Dulude (@guillaume.dulude) explains it. "
+                         "Follow @guillaume.dulude for more psychology that actually helps.")
+        self.assertEqual(post.efetivo(out, "tiktok")["legenda"],
+                         "Finding anyone? @dr.guillaume.dulude explains it. "
+                         "Follow @dr.guillaume.dulude for more psychology that actually helps.")
+        # Sem chave declarada, facebook cai para a legenda base (genérica).
+        self.assertNotIn("facebook", out["plataformas"])
+        self.assertEqual(post.efetivo(out, "facebook")["legenda"], out["legenda_curta"])
+        # Descrição do YouTube sai do molde quando o spec não a declara.
+        self.assertEqual(out["descricao_yt"], "Finding anyone? Follow @DrGuillaumeDulude for more.")
+
+    def test_campanha_sem_chave_nova_comporta_como_hoje(self):
+        p = self._policy({"caption_tpl": "{hook} generico."})
+        spec = {"id": "C09", "title": "T", "hook": ["L1"], "caption_short": "legenda do autor",
+                "segments": [(0.0, 10.0)], "keywords": ["psychology"]}
+        out = post.seed(spec, p, words=[], creditos=[],
+                        base={"versao": "b", "clip_json": "clip.yaml", "clip_json_sha1": "0" * 40},
+                        agora="2026-12-15T00:00:00", recipe={})
+        self.assertEqual(out["plataformas"], {"youtube": {"visibilidade": "private"}})
+        self.assertEqual(post.efetivo(out, "instagram")["legenda"], "legenda do autor")
+        self.assertEqual(post.efetivo(out, "tiktok")["legenda"], "legenda do autor")
+
+    def test_caption_explicita_diferente_da_generica_vence_by_platform(self):
+        # Revisor: autoral (IA/usuário) SEMPRE vence o template declarado ("Write your own caption").
+        p = self._policy({
+            "caption_tpl": "{hook} generico.",
+            "caption_by_platform": {
+                "instagram": "{hook} Follow @guillaume.dulude for more.",
+                "tiktok": "{hook} Follow @dr.guillaume.dulude for more.",
+            },
+        })
+        spec = {"id": "C09", "title": "T", "hook": ["L1"], "caption_short": "AUTORAL explicita",
+                "segments": [(0.0, 10.0)], "keywords": ["psychology"]}
+        out = post.seed(spec, p, words=[], creditos=[],
+                        base={"versao": "b", "clip_json": "clip.yaml", "clip_json_sha1": "0" * 40},
+                        agora="2026-12-15T00:00:00", recipe={})
+        self.assertNotIn("instagram", out["plataformas"])
+        self.assertNotIn("tiktok", out["plataformas"])
+        self.assertEqual(post.efetivo(out, "instagram")["legenda"], "AUTORAL explicita")
+        self.assertEqual(post.efetivo(out, "tiktok")["legenda"], "AUTORAL explicita")
+
+    def test_caption_igual_a_generica_do_aplicar_perde_para_by_platform(self):
+        # caption_short idêntica à genérica renderizada = veio do aplicar(); o template da plataforma vence.
+        p = self._policy({
+            "caption_tpl": "{hook} generico.",
+            "caption_by_platform": {
+                "instagram": "{hook} Follow @guillaume.dulude for more.",
+                "tiktok": "{hook} Follow @dr.guillaume.dulude for more.",
+            },
+        })
+        spec = {"id": "C09", "title": "T", "hook": ["L1"], "caption_short": "L1 generico.",
+                "segments": [(0.0, 10.0)], "keywords": ["psychology"]}
+        out = post.seed(spec, p, words=[], creditos=[],
+                        base={"versao": "b", "clip_json": "clip.yaml", "clip_json_sha1": "0" * 40},
+                        agora="2026-12-15T00:00:00", recipe={})
+        self.assertEqual(post.efetivo(out, "instagram")["legenda"], "L1 Follow @guillaume.dulude for more.")
+        self.assertEqual(post.efetivo(out, "tiktok")["legenda"], "L1 Follow @dr.guillaume.dulude for more.")
+
+
 class FindTMinTests(unittest.TestCase):
     def test_explicito_vence_e_sem_explicito_usa_campanha(self):
         p = SimpleNamespace(t_min=0.0)
@@ -122,12 +243,60 @@ class PostPolicyTests(unittest.TestCase):
         p = SimpleNamespace(hashtags_base=("fortnitecreative", "uefn"))
         self.assertEqual(post.hashtags(SPEC, RECIPE, policy=p), "#fortnitecreative #uefn")
 
-    def test_checklist_vem_da_policy_sem_vazar_double_coverage(self):
+    def test_handles_da_policy_entram_no_seed_sem_caption(self):
+        # Rodada guillaume: seed sem caption_short gerava só o título (sem handle/CTA do brief).
+        p = SimpleNamespace(hashtags_base=("uefn",), marcas_bloqueadas=(), checklist=(),
+                            handles=("drguillaumedulude",), name="tmp")
+        spec = {"id": "C01", "title": "Respect is a science", "segments": [(0.0, 10.0)], "keywords": ["respect"]}
+        out = post.seed(spec, p, words=[], creditos=[],
+                        base={"versao": "b", "clip_json": "clip.yaml", "clip_json_sha1": "0" * 40},
+                        agora="2026-12-15T00:00:00", recipe={})
+        self.assertIn("Follow @drguillaumedulude for more", out["legenda_curta"])
+        # Com caption_short do creator (sem ordem de CTA no brief), seed não mexe.
+        spec2 = {**spec, "caption_short": "A quiet short."}
+        out2 = post.seed(spec2, p, words=[], creditos=[],
+                         base={"versao": "b", "clip_json": "clip.yaml", "clip_json_sha1": "0" * 40},
+                         agora="2026-12-15T00:00:00", recipe={})
+        self.assertEqual(out2["legenda_curta"], "A quiet short.")
+
+    def test_make_md_so_seo_sem_checklist_nem_plataformas(self):
+        # post.md = só o pacote SEO: hashtags da policy, sem checklist, sem seções por
+        # plataforma (TikTok/Reels/X), sem cabeçalho técnico (duração/trechos) e sem CTA.
         p = SimpleNamespace(hashtags_base=("fortnitecreative", "uefn"), checklist=("- [ ] English only",))
-        md = post.make_md(SPEC, RECIPE, "split", 10.0, [(0.0, 10.0)], policy=p)
+        spec = {**SPEC, "cta_question": "Which line would you cross?"}
+        md = post.make_md(spec, RECIPE, "split", 10.0, [(0.0, 10.0)], policy=p)
         self.assertIn("#fortnitecreative", md)
-        self.assertIn("- [ ] English only", md)
+        self.assertNotIn("- [ ] English only", md)
         self.assertNotIn("#DoubleCoverage", md)
+        self.assertNotIn("## TikTok", md)
+        self.assertNotIn("## Instagram Reels", md)
+        self.assertNotIn("## YouTube Shorts", md)
+        self.assertNotIn("trechos da origem", md)
+        self.assertNotIn("Which line would you cross?", md)
+
+    def test_make_md_com_campos_seo_imprime_o_pacote(self):
+        spec = {**SPEC, "caption_short": "Legenda curta aqui",
+                "description_yt": "Descrição completa do vídeo.",
+                "keywords": ["respect", "boundaries"], "hashtags": ["respect"]}
+        md = post.make_md(spec, RECIPE, "split", 10.0, [(0.0, 10.0)])
+        self.assertIn("## Pacote de postagem (SEO)", md)
+        self.assertIn("Legenda curta aqui", md)
+        self.assertIn("Descrição completa do vídeo.", md)
+        self.assertIn("respect, boundaries", md)
+
+    def test_make_md_spec_antigo_sem_seo_cai_pra_titulo_e_tags(self):
+        # Sem description_yt/caption_short/keywords o seo_block é "" — o post.md
+        # legado montava título+tags; o fallback mantém esse mínimo (não fica vazio).
+        md = post.make_md(SPEC, RECIPE, "split", 10.0, [(0.0, 10.0)])
+        self.assertIn("## Pacote de postagem (SEO)", md)
+        self.assertIn("Test title", md)
+        self.assertIn("#fortnite", md)
+
+    def test_make_md_mantem_creditos_obrigatorios(self):
+        spec = {**SPEC, "description_yt": "Descrição."}
+        md = post.make_md(spec, RECIPE, "split", 10.0, [(0.0, 10.0)], ["Foto: alguém (CC BY)"])
+        self.assertIn("## Créditos de imagem", md)
+        self.assertIn("- Foto: alguém (CC BY)", md)
 
 
 class SourceTests(unittest.TestCase):

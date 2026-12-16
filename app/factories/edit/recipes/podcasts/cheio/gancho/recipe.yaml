@@ -45,7 +45,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 music:
   enabled: true
   fade_s: 1.5

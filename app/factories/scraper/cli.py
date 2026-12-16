@@ -49,6 +49,12 @@ local (``skipped_browser_unavailable``, exit 0); live, o tick recebe o
 ``HttpFetcher`` concreto p/ briefs/capa. ``login`` abre o perfil dedicado
 headed em ``https://contentrewards.com/login``, espera o Enter do usuário
 (nunca digita credencial), fecha e imprime o próximo passo.
+
+Rodada guillaume (P3): ``collect <url>`` coleta UMA URL explícita do usuário
+p/ a prateleira reusando o provider live do tick + collector + persistência
+da prateleira — URL explícita é intenção do usuário, então sem filtro RF20
+de descoberta (nem teto de pastas novas); pasta existente = relatório
+``ja_existente``, zero escrita.
 """
 from __future__ import annotations
 
@@ -94,12 +100,15 @@ def _carregar_snapshot(caminho: str) -> dict:
         raise SystemExit("scraper project: snapshot.queries deve ser um objeto")
     # I4: objeto único (golden cru) vira lista de 1; lista exige só dicts.
     # Escalar/não-dict é erro nomeado — nunca embrulhar e deixar o parser ignorar.
+    # Rodada guillaume: entradas `null` dentro da lista (ex.: [null] em
+    # submissions/summary/campaign) são ruído do collector, não erro — filtrar
+    # None (lista que só tinha null vira lista vazia) sem rejeitar o snapshot.
     normalizadas: dict[str, list] = {}
     for chave, valor in consultas.items():
         if isinstance(valor, dict):
             normalizadas[chave] = [valor]
-        elif isinstance(valor, list) and all(isinstance(item, dict) for item in valor):
-            normalizadas[chave] = list(valor)
+        elif isinstance(valor, list) and all(item is None or isinstance(item, dict) for item in valor):
+            normalizadas[chave] = [item for item in valor if item is not None]
         else:
             tipo = type(valor).__name__
             raise SystemExit(
@@ -270,7 +279,7 @@ def cmd_project(a, *, postiz_reader=None, attr_runner=None) -> dict:
     if not getattr(a, "snapshot", None):
         raise SystemExit("scraper project: --snapshot é obrigatório (exceto com --rollback)")
 
-    from scraper.writers.campanha_json import merge_hashtags
+    from scraper.writers.campanha_json import merge_hashtags, seed_marca_dagua
     from scraper.writers.fontes import merge_fontes
     from scraper.writers.regras_md import write_projections
 
@@ -334,8 +343,13 @@ def cmd_project(a, *, postiz_reader=None, attr_runner=None) -> dict:
         print(f"  journal: {journal} (rollback: clippia scraper project --campaign {a.campaign} --rollback {run_id})")
 
     hashtags = merge_hashtags(root, campaign.briefing.caption_hashtags, dry_run=dry_run)
+    # Brief que proíbe logo/watermark semeia marca_dagua=nenhuma (só se ausente).
+    marca = seed_marca_dagua(root, campaign.briefing.description, dry_run=dry_run)
     fontes = merge_fontes(root, campaign.episodes, dry_run=dry_run)
-    projecoes = write_projections(root, campaign, dry_run=dry_run)
+    # O brief completo do snapshot (gdoc capturado) vai para o REGRAS.md via
+    # `brief_text` — sem isto a projeção saía com o placeholder "Brief externo
+    # não incluído" mesmo com o texto no snapshot (caso guillaume).
+    projecoes = write_projections(root, campaign, brief_text=_brief_text_do_snapshot(snap), dry_run=dry_run)
     if journal is not None and manifesto is not None:
         _registrar_sidecars_novos(root, journal, manifesto)
 
@@ -416,6 +430,7 @@ def cmd_project(a, *, postiz_reader=None, attr_runner=None) -> dict:
         "journal": str(journal) if journal else None,
         "hashtags_adicionadas": hashtags.added,
         "hashtags_base": hashtags.hashtags,
+        "marca_dagua_semeada": marca.semeada,
         "fontes_adicionados": fontes.added,
         "fontes_ja_presentes": fontes.skipped,
         "fontes_criado": fontes.created,
@@ -431,6 +446,20 @@ def cmd_project(a, *, postiz_reader=None, attr_runner=None) -> dict:
         "canais_grupo": grupo_id,
         "folder_art": folder_art_dict,
     }
+
+
+def _brief_text_do_snapshot(snap: dict) -> str | None:
+    """Texto do primeiro brief do snapshot com conteúdo; None se não houver.
+
+    É a fonte do `brief_text` do REGRAS.md: o snapshot guarda o brief do gdoc
+    em `briefs[].text`, mas o `project` nunca o repassava ao projetor.
+    """
+    for b in (snap or {}).get("briefs") or []:
+        if isinstance(b, dict):
+            texto = str(b.get("text") or "").strip()
+            if texto:
+                return texto
+    return None
 
 
 def _campanha_do_snapshot(snap: dict, rotulo: str):
@@ -544,6 +573,8 @@ def cmd_download(a) -> dict:
     for r in res.entries:
         print(f"  {r.status} {r.kind}:{r.video_id} -> {r.dest}"
               + (f" sha1={r.sha1}" if r.sha1 else ""))
+        if getattr(r, "detalhe", ""):
+            print(f"    detalhe: {r.detalhe}")
     return {
         "campanha": str(root),
         "dry_run": False,
@@ -552,7 +583,8 @@ def cmd_download(a) -> dict:
         "journal": str(res.journal_path),
         "entradas": [
             {"kind": r.kind, "video_id": r.video_id, "dest": r.dest,
-             "status": r.status, "sha1": r.sha1, "bytes": r.bytes}
+             "status": r.status, "sha1": r.sha1, "bytes": r.bytes,
+             "detalhe": getattr(r, "detalhe", "")}
             for r in res.entries
         ],
     }
@@ -713,9 +745,12 @@ def cmd_metrics(a, *, provider=None, clock=None) -> dict:
 
 
 def _construir_provider_edge(config) -> object:
-    """F1: Edge pareado via CDP a partir de ``browser:`` em ``settings/scraper.yaml``.
+    """F1: Edge via CDP a partir de ``browser:`` em ``settings/scraper.yaml``.
 
-    Levanta a exceção nomeada do adaptador quando não há sessão — o chamador
+    Anexa à instância já aberta na porta CDP se houver; senão sobe a dedicada
+    com ``--user-data-dir`` = ``browser.user_data_dir`` explícito ou, vazio
+    ele, o ``browser.profile_dir`` (ver ``construir_provider_edge``). Levanta a
+    exceção nomeada do adaptador quando nada disso há sessão — o chamador
     degrada para ``provider=None`` (manutenção local + ``skipped_browser_unavailable``).
     """
     from scraper.browser_edge import construir_provider_edge
@@ -729,9 +764,11 @@ def _construir_provider_live(config) -> object:
     Playwright só é montado quando o perfil dedicado existe em disco e o
     pacote é importável (``construir_provider_playwright`` recusa nomeado sem
     tocar launcher nos dois casos — sem perfil o primeiro acesso é o login
-    headed, nunca um contexto headless vazio). Indisponível, tenta o Edge
-    pareado pré-existente (comportamento atual); se ele também recusar, a
-    recusa ``provider_indisponivel`` do Playwright é a que sobe e o
+    headed, nunca um contexto headless vazio). Indisponível, tenta o Edge:
+    anexa ao CDP já no ar ou sobe a instância dedicada com
+    ``--user-data-dir=browser.profile_dir`` (sessão persiste em disco; a
+    instância sobida é encerrada no ``close()`` do provider). Se ele também
+    recusar, a recusa ``provider_indisponivel`` do Playwright é a que sobe e o
     ``cmd_tick`` degrada p/ manutenção local (``skipped_browser_unavailable``,
     exit 0), nunca traceback cru.
 
@@ -843,8 +880,9 @@ def cmd_tick(a, *, provider=None, fetcher=None, clock=None, shelf_root=None,
         f"detalhes={c.get('detail_fetches', 0)} refresh={c.get('refresh_fetches', 0)}"
     )
     motivos = [
-        nome for nome in ("cpm_abaixo_piso", "orcamento_restante_baixo", "progresso_alto",
-                          "status_inativo", "budget_missing", "skip_tombstone",
+        nome for nome in ("cpm_abaixo_piso", "cpm_desconhecido", "orcamento_restante_baixo", "progresso_alto",
+                          "status_inativo", "budget_missing", "orcamento_total_fora_da_faixa",
+                          "skip_tombstone",
                           "skip_promovida", "skip_existente", "teto_detalhe_excedido",
                           "teto_novas_pastas_excedido")
         if c.get(nome)
@@ -859,6 +897,173 @@ def cmd_tick(a, *, provider=None, fetcher=None, clock=None, shelf_root=None,
     for aviso in resultado.warnings:
         print(f"  AVISO: {aviso}")
     return {"prateleira": str(raiz), **resultado.to_dict()}
+
+
+def cmd_collect(a, *, provider=None, fetcher=None, clock=None, shelf_root=None,
+                config_path=None, provider_factory=None) -> dict:
+    """Rodada guillaume (P3): coleta de UMA URL explícita p/ a prateleira.
+
+    Espelha ``cmd_tick`` no provider: caminho normal monta o provider live via
+    ``_construir_provider_live`` (Playwright/Edge) e injeta o ``HttpFetcher``
+    concreto p/ brief/capa; ``provider_factory``/``provider``/``fetcher`` são
+    costura de teste, não flag. Diferente do tick, coleta EXIGE provider —
+    sem nenhum, erro nomeado ``browser_indisponivel`` e nada escrito (nunca
+    finge que coletou). URL explícita = intenção do usuário: sem filtro RF20
+    nem teto de pastas; pasta existente ⇒ ``ja_existente`` com zero escrita
+    (a checagem vem antes de montar o provider). ``--dry-run`` coleta em
+    memória e não escreve nada.
+    """
+    from core.paths import prateleira_root
+    from core.settings import SETTINGS_ROOT
+    from scraper.config import ScraperConfigError, load_scraper_config
+    from scraper.tick import external_id_do_target, run_collect_url
+
+    raiz = Path(shelf_root) if shelf_root is not None else prateleira_root()
+    target = str(getattr(a, "url", "") or "").strip()
+    try:
+        external_id = external_id_do_target(target)
+    except ValueError as exc:
+        raise SystemExit(f"scraper collect: {exc}") from exc
+    from scraper.shelf import pasta_da_campanha
+
+    pasta = pasta_da_campanha(raiz, external_id)
+    dry_run = bool(getattr(a, "dry_run", False))
+    if pasta.is_dir():
+        print(f"=== scraper collect: ja_existente {external_id} ===")
+        print(f"  prateleira: {raiz}")
+        print(f"  pasta: {pasta} (nada escrito; rode nova coleta só removendo a pasta)")
+        return {
+            "prateleira": str(raiz),
+            "external_id": external_id,
+            "status": "ja_existente",
+            "pasta": str(pasta),
+            "dry_run": dry_run,
+            "index_changed": False,
+            "warnings": [],
+        }
+    caminho_cfg = Path(config_path) if config_path is not None else SETTINGS_ROOT / "scraper.yaml"
+    try:
+        config = load_scraper_config(caminho_cfg)
+    except (ScraperConfigError, OSError) as exc:
+        raise SystemExit(f"scraper collect: {exc}") from exc
+    provedor = provider
+    proprio = False
+    if provedor is None:
+        fabrica = provider_factory or _construir_provider_live
+        try:
+            provedor = fabrica(config)
+        except Exception as exc:
+            codigo = str(getattr(exc, "code", "") or type(exc).__name__)
+            raise SystemExit(
+                f"scraper collect: browser_indisponivel: {codigo} "
+                "(Edge dedicado da porta CDP não subiu/anexou; rode `clippia scraper login` "
+                "se a sessão do CR expirou); nada foi escrito"
+            ) from exc
+        proprio = True
+        if fetcher is None:
+            from scraper.sources.http import HttpFetcher
+
+            fetcher = HttpFetcher()
+    try:
+        resultado = run_collect_url(
+            raiz, target, config=config, provider=provedor, fetcher=fetcher,
+            clock=clock, dry_run=dry_run)
+    except ValueError as exc:
+        raise SystemExit(f"scraper collect: {exc}") from exc
+    finally:
+        if proprio:
+            fechar = getattr(provedor, "close", None)
+            if callable(fechar):
+                try:
+                    fechar()
+                except Exception:
+                    pass
+    prefixo = "[dry-run] " if dry_run else ""
+    print(f"=== scraper collect: {resultado['status']} {external_id} ===")
+    print(f"  {prefixo}prateleira: {raiz}")
+    print(f"  {prefixo}pasta: {resultado['pasta']}")
+    print(f"  {prefixo}titulo: {resultado.get('titulo', '')}")
+    print(f"  {prefixo}snapshot: {resultado.get('snapshot_ref', '')}")
+    if resultado.get("index_changed"):
+        print(f"  {prefixo}index.yaml regenerado")
+    for aviso in resultado.get("warnings", []):
+        print(f"  AVISO: {aviso}")
+    print("  próximo passo: clippia scraper decide <external_id> aprovar --destino <tipo/influenciador/campanha>")
+    return {"prateleira": str(raiz), **resultado}
+
+
+def cmd_submit(a, *, provider=None, config_path=None, provider_factory=None) -> dict:
+    """Rodada guillaume (P1): submete UM link público no Content Rewards.
+
+    `external_id` vem de `documentos/campanha.yaml` da campanha resolvida por
+    `--campaign`; provider live é o mesmo do tick/collect via
+    ``_construir_provider_live`` (``provider``/``provider_factory`` são costura
+    de teste, não flag). Sem provider = erro nomeado ``browser_indisponivel``
+    (nunca finge envio). Sucesso só com "Clipe enviado" no DOM; janela de
+    30 min/conta barrada = códigos nomeados do `scraper.submit`. TikTok upload
+    direto continua manual (app Postiz não aprovado) — aqui só o link entra.
+    """
+    from core.paths import Campaign
+    from core.settings import SETTINGS_ROOT
+    from scraper.config import ScraperConfigError, load_scraper_config
+    from scraper.submit import SubmitError, run_submit
+
+    campanha = Campaign.find(a.campaign)
+    root = campanha.root
+    external_id = _external_id_da_campanha(root)
+    if not external_id:
+        raise SystemExit(
+            "scraper submit: external_id ausente em documentos/campanha.yaml "
+            f"({root}); rode `clippia scraper project` antes; nada foi enviado"
+        )
+    url_post = str(getattr(a, "url", "") or "").strip()
+    if not url_post.lower().startswith(("http://", "https://")):
+        raise SystemExit(
+            f"scraper submit: --url deve ser o link público do post (veio {url_post!r}); "
+            "nada foi enviado"
+        )
+    caminho_cfg = Path(config_path) if config_path is not None else SETTINGS_ROOT / "scraper.yaml"
+    try:
+        config = load_scraper_config(caminho_cfg)
+    except (ScraperConfigError, OSError) as exc:
+        raise SystemExit(f"scraper submit: {exc}") from exc
+    provedor = provider
+    proprio = False
+    if provedor is None:
+        fabrica = provider_factory or _construir_provider_live
+        try:
+            provedor = fabrica(config)
+        except Exception as exc:
+            codigo = str(getattr(exc, "code", "") or type(exc).__name__)
+            raise SystemExit(
+                f"scraper submit: browser_indisponivel: {codigo} "
+                "(Edge dedicado da porta CDP não subiu/anexou; rode `clippia scraper login` "
+                "se a sessão do CR expirou); nada foi enviado"
+            ) from exc
+        proprio = True
+    try:
+        resultado = run_submit(provedor, external_id, url_post)
+    except SubmitError as exc:
+        raise SystemExit(f"scraper submit: {exc.code}: {exc}") from exc
+    finally:
+        if proprio:
+            fechar = getattr(provedor, "close", None)
+            if callable(fechar):
+                try:
+                    fechar()
+                except Exception:
+                    pass
+    print(f"=== scraper submit: {resultado['status']} {external_id} ===")
+    print(f"  campanha: {root}")
+    print(f"  url: {url_post}")
+    print(f"  página: {resultado['pagina']}")
+    print(f"  confirmação: {resultado['confirmacao']}")
+    return {
+        "campanha": str(root),
+        "external_id": external_id,
+        "url": url_post,
+        **resultado,
+    }
 
 
 def _provider_login_padrao(profile_dir, *, headless, channel) -> object:
@@ -1330,6 +1535,21 @@ def register(sub) -> None:
     )
     ptick.add_argument("--dry-run", action="store_true", help="zero escrita (nem cadeado/índice/pastas); só o plano pelos contadores")
     ptick.set_defaults(fn=cmd_tick)
+    pcollect = subs.add_parser(
+        "collect",
+        help="coleta UMA URL explícita do usuário p/ a prateleira (P3; sem filtro RF20 — URL explícita é intenção; pasta existente = ja_existente, zero escrita)",
+    )
+    pcollect.add_argument("url", help="URL CR da campanha (ou UUID puro)")
+    pcollect.add_argument("--dry-run", action="store_true",
+                          help="coleta em memória; zero escrita na prateleira")
+    pcollect.set_defaults(fn=cmd_collect)
+    psubmit = subs.add_parser(
+        "submit",
+        help="submete UM link público no Content Rewards da campanha (abre a página, cola o link, envia e confirma 'Clipe enviado')",
+    )
+    psubmit.add_argument("--campaign", required=True, help="apelido da campanha em settings/campaigns.yaml (external_id de documentos/campanha.yaml)")
+    psubmit.add_argument("--url", required=True, help="link público do post já publicado (YouTube/TikTok/...)")
+    psubmit.set_defaults(fn=cmd_submit)
     plogin = subs.add_parser(
         "login",
         help="login manual no perfil dedicado (F12): abre headed em contentrewards.com/login, espera Enter, nunca digita credencial",

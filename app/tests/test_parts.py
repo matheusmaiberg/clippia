@@ -397,9 +397,11 @@ class Seams(unittest.TestCase):
         self.assertTrue(1.0 <= t <= 1.12, t)
         self.assertLess(db, au.threshold())
         au2 = self.make_audio([(2.0, 1.0), (1.0, 0.0005)])                        # fala contínua em 0-2 s (silêncio só depois: define o piso)
+        # Rodada 5: borda DENTRO de palavra longa EXPANDE até o fim inteiro dela e o
+        # silêncio seguinte (nunca corta fonema) — antes devolvia t=1,0 sem vale.
         t2, found2, _ = seams.snap(au2, [{"w": " x", "s": 0.0, "e": 2.0, "p": 1}], 1.0, "end")
-        self.assertFalse(found2)
-        self.assertEqual(t2, 1.0)
+        self.assertTrue(found2)
+        self.assertGreaterEqual(t2, 1.98)
 
     def test_seam_levels_and_findings(self):
         from factories.edit import preflight, seams

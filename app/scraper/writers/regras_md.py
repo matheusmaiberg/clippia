@@ -50,6 +50,12 @@ def _linhas_payout(campaign: Campaign) -> list[str]:
         return ["- (sem payout no snapshot)"]
     linhas: list[str] = []
     for row in campaign.payout:
+        if not row.cpm_cents and not row.min_clip_cents and not row.max_clip_cents:
+            # Snapshot sem taxa (ex.: guillaume: `fee` sem semântica confirmada,
+            # `payout-terms/mine` vazio): dizer "não confirmado", nunca US$ 0.00
+            # como se fosse valor real — payout não se inventa.
+            linhas.append(f"- {row.platform}: taxa não confirmada no snapshot (sem CPM/payout informado)")
+            continue
         modo = "até" if row.cpm_mode == "ate" else "fixo"
         linhas.append(
             f"- {row.platform}: {_usd(row.cpm_cents)} por 1K ({modo}); "

@@ -70,7 +70,7 @@ effects:
 encode:
   audio_bitrate: 160k
   crf: 20
-  preset: veryfast
+  preset: fast
 extends: podcasts/cheio
 framing:
   default_cx: 960
@@ -103,7 +103,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 layout:
   type: standard
 music:

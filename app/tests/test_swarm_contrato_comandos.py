@@ -6,11 +6,13 @@ Regerar de propósito (só com decisão do usuário): `SWARM_CONTRATO_UPDATE=1`.
 from __future__ import annotations
 
 import contextlib
+import copy
 import inspect
 import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -144,26 +146,44 @@ class Mass(unittest.TestCase):
 class Saidas(Base):
     """Fixture da F7: clipe real em `cortes/<NNN Título>/_fontes/a/clip.json` gerado por `make_ids`; ctx falso."""
 
+    def setUp(self):
+        super().setUp()
+        # O nome aleatório do tmpdir pode conter '_' (rejeitado pelo pattern ^[a-z0-9-]+$ de $.campanha no post/1):
+        # renomeia a raiz para um nome seguro e reaponta campanha/run (o conteúdo se move junto).
+        from core.paths import Campaign
+        seguro = self.root.parent / f"clippia-campanha-teste-{os.getpid()}"
+        if seguro.exists():
+            shutil.rmtree(seguro)
+        os.rename(self.root, seguro)
+        self._t.name = str(seguro)
+        self.root = seguro
+        self.c = Campaign(root=self.root)
+        self.run = self.c.runs / "20261209-000000_swarm"
+
     def _clipe(self):
         out, _ = self.rodar()
         return Path(out[0]["spec"])
 
-    def test_post(self):
-        spec = self._clipe()
+    _DADOS_OK = {"packages": [{"id": "post", "titles": ["A fight story you have not heard"], "tags": ["boxing"], "caption_short": "Short caption here.",
+                               "youtube_description": "A long description about boxing and the fight that nobody remembers. This moment shows a real turning point in the conversation, with a clear story, strong reactions and a finish that fans keep talking about long after the episode ends. Watch till the end and tell us who you think wins this fight. It is the kind of clip that deserves a second watch with the sound on.",
+                               "keywords": ["boxing"], "hashtags": ["#boxing"],
+                               "cta_question": "Who wins?"}]}
+
+    def _run_post(self, spec, data, regen=False):
+        """postpack.run com ctx falso (0 rede); chamadas em self._post_calls (lista viva, mesmo se run lançar)."""
+        self._post_calls = []
 
         class Ctx:
             def __init__(s, real):
                 s.__dict__.update(real.__dict__)
                 s._real = real
-                s.calls = []
+                s.calls = self._post_calls
 
             def ask(s, capability, prompt_id, user, validate, **kw):
                 s.calls.append((capability, prompt_id))
-                d = {"packages": [{"id": "post", "titles": ["A fight story you have not heard"], "tags": ["boxing"], "caption_short": "Short caption here.",
-                                   "youtube_description": "A long description about boxing and the fight that nobody remembers.", "keywords": ["boxing"], "hashtags": ["#boxing"],
-                                   "cta_question": "Who wins?"}]}
+                d = copy.deepcopy(data)
                 assert validate(d) is None
-                return SimpleNamespace(data=d, model="nvidia/fake")
+                return SimpleNamespace(data=d, model="nvidia/fake:free")
 
             def __getattr__(s, k):
                 return getattr(s._real, k)
@@ -173,12 +193,98 @@ class Saidas(Base):
             return Ctx(real_make_ctx(c, client, catalog, run, episode))
         cl = SimpleNamespace(budget=SimpleNamespace(session=0))
         with mock.patch.object(make, "make_ctx", fake_ctx):
-            pk = postpack.run(self.c, spec.parent.parent.parent.name.split()[0], "clip", False, cl, {}, self.run, replay.EPISODE, log=lambda *x: None)
+            return postpack.run(self.c, spec.parent.parent.parent.name.split()[0], spec.stem, regen, cl, {}, self.run, replay.EPISODE, log=lambda *x: None)
+
+    def test_post(self):
+        spec = self._clipe()
+        pk = self._run_post(spec, self._DADOS_OK)
         pasta = spec.parent.parent.parent
-        side = json.loads((spec.parent / "clip.post.json").read_text(encoding="utf-8"))
-        _Gold.check(self, "post", {"retorno": _keys(pk, 0), "post.json": _keys(side, 0), "md": Path(pk["md"]).name, "pacote": Path(pk["pacote"]).name,
-                                   "arquivos": [a for a in _arquivos(self.root) if a.startswith("cortes/") and a.endswith(("post.md", "post.json"))],
+        from factories.edit import post as post_mod, post_io
+        from core.policy import FilePolicy
+        p = post_io.load_post(pasta)
+        self.assertIsNotNone(p)
+        self.assertEqual([f for f in post_mod.validate(p, FilePolicy().load(self.c)) if f["nivel"] == "ERRO"], [])
+        self.assertEqual((pasta / "post.md").read_bytes(), post_mod.render_md(p).encode("utf-8"))
+        self.assertEqual(list((pasta / "_fontes").rglob("*.post.json")), [])
+        _Gold.check(self, "post", {"retorno": _keys(pk, 0), "post.yaml": _keys(p, 0), "md": Path(pk["md"]).name, "pacote": Path(pk["pacote"]).name,
+                                   "arquivos": [a for a in _arquivos(self.root) if a.startswith("cortes/") and a.endswith(("post.md", "post.yaml"))],
                                    "pasta": re.sub(r"^\d{3} .*$", "<NNN Titulo>", pasta.name)})
+
+    def test_post_cache_ia_zero_requisicoes(self):
+        spec = self._clipe()
+        self._run_post(spec, self._DADOS_OK)
+        self.assertEqual(len(self._post_calls), 1)
+        pk = self._run_post(spec, self._DADOS_OK)
+        self.assertEqual(self._post_calls, [])
+        self.assertEqual(pk["requisicoes_nesta_execucao"], 0)
+
+    def test_post_usuario_recusa_sem_regen(self):
+        spec = self._clipe()
+        self._run_post(spec, self._DADOS_OK)
+        pasta = spec.parent.parent.parent
+        from factories.edit import post_io
+        p = post_io.load_post(pasta)
+        p["origem"]["gerado_por"] = "usuario"          # conteudo_sha1 excludes `origem`: hash still honest, field alone refuses
+        post_io.save_post(pasta, p)
+        with self.assertRaises(SystemExit):
+            self._run_post(spec, self._DADOS_OK)
+        p = post_io.load_post(pasta)
+        p["origem"]["gerado_por"] = "ia"
+        p["titulo"] = "Titulo editado a mao"           # manual edit: conteudo_sha1 diverges
+        post_io.save_post(pasta, p)
+        with self.assertRaises(SystemExit):
+            self._run_post(spec, self._DADOS_OK)
+
+    def test_post_base_do_spec_escolhido_nao_do_vigente(self):
+        """F5 fix: `base` descreve o spec do qual o texto derivou (o escolhido), mesmo com outra versão vigente."""
+        spec_a = self._clipe()
+        pasta = spec_a.parent.parent.parent
+        from core import yamlstrict
+        from core.cliplayout import read_spec
+        from core.hashing import sha1_file
+        from factories.edit import post as post_mod, post_io
+        spec_g = {**read_spec(spec_a), "title": "Titulo da versao g completamente diferente"}
+        gdir = pasta / "_fontes" / "g"
+        gdir.mkdir(parents=True, exist_ok=True)
+        yamlstrict.write_canonical(gdir / "clip.yaml", spec_g)
+        (gdir / "saida.json").write_text(json.dumps({"promovida": True}), encoding="utf-8")
+        self.assertEqual(post_io.vigente(pasta)[0], "g")     # setup: quem manda é a g
+        self._run_post(spec_a, self._DADOS_OK)
+        p = post_io.load_post(pasta)
+        self.assertEqual(p["base"]["versao"], "a")
+        self.assertEqual(p["base"]["clip_json"], "clip.yaml")
+        self.assertEqual(p["base"]["clip_json_sha1"], sha1_file(spec_a))
+        self.assertEqual(p["base"]["texto_sha1"], post_mod.texto_sha1(read_spec(spec_a)))
+        self.assertEqual([f for f in post_mod.stale(p, read_spec(spec_a)) if f["nivel"] == "ERRO"], [])
+
+    def test_mass_post_regenera_md_quando_md_sumiu(self):
+        """F5 fix: post.yaml ia sem post.md NÃO é skip — o passo chama o postpack (cache) e o .md volta derivado."""
+        spec = self._clipe()
+        self._run_post(spec, self._DADOS_OK)
+        pasta = spec.parent.parent.parent
+        (pasta / "post.md").unlink()
+        from core.cliplayout import read_spec
+        from factories.edit import post as post_mod, post_io
+        cid = read_spec(spec)["id"]
+        mdir = self.run / "mass"
+        mdir.mkdir(parents=True, exist_ok=True)
+        (mdir / f"{cid}.json").write_text(json.dumps({"saidas": {"standard": {"mp4": "x.mp4"}}, "requisicoes": 0}), encoding="utf-8")
+        a = SimpleNamespace(recipes="", post=True)
+        cl = SimpleNamespace(budget=SimpleNamespace(session=0))
+        res = make.mass_one(self.c, SimpleNamespace(), cl, {}, cid, a, self.run, log=lambda *x: None)
+        self.assertNotIn("ja_existia", res["post"])
+        self.assertTrue((pasta / "post.md").exists())
+        self.assertEqual((pasta / "post.md").read_bytes(), post_mod.render_md(post_io.load_post(pasta)).encode("utf-8"))
+
+    def test_post_invalido_retry_e_systemexit_sem_gravar(self):
+        spec = self._clipe()
+        dados = copy.deepcopy(self._DADOS_OK)
+        dados["packages"][0].update(tags=[], hashtags=[])   # post fica com hashtags []: ERRO no validate post/1
+        with self.assertRaises(SystemExit):
+            self._run_post(spec, dados)
+        self.assertEqual(len(self._post_calls), 2)     # 1 tentativa + 1 reparo
+        pasta = spec.parent.parent.parent
+        self.assertFalse((pasta / "_fontes" / "post.yaml").exists())
 
     def test_visual_plan(self):
         spec = self._clipe()

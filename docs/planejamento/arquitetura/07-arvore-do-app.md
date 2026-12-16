@@ -15,7 +15,7 @@ app/
     eval/                 metrics, silver (gabarito prata), blind (julgamento cego e rótulos) + cli.py: eval, blind, score
     assets/               manifest.py (biblioteca de elementos, ver abaixo), meta, commons, describe, catalog + api.py (porta pública, só imports) + cli.py: assets-* (incl. assets-describe: visão NVIDIA no bloco visual; assets-catalog: catálogo por sha1)
     reference/            reference.py (referências de estilo) + cli.py: ref-*
-    edit/                 FÁBRICA DE EDIÇÃO (ver seção abaixo): cli.py + helpers.py (clip, render, seams, clip-score, post-seo) e o motor:
+    edit/                 FÁBRICA DE EDIÇÃO (ver seção abaixo): cli.py + helpers.py (clip, render, seams, clip-score, post-build, post-check, post-seo alias) e o motor:
                           recipe timeline captions graph camera resolve post render preflight seams scorecard compliance people cards advanced sfx_bus seo
       recipes/<tipo>/<nome>/recipe.json    o formato (podcasts/standard, split, split-cards, advanced-papel...)
     vision/               face.py + cli.py (faces): detecção LOCAL de rosto (MediaPipe, modelo versionado), contrato faceboxes/1

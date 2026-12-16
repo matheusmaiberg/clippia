@@ -1,9 +1,12 @@
 """Adaptador live do Edge pareado (F1) atrás da porta ``BrowserProvider``.
 
-Dirige o Edge **do usuário** via CDP (DevTools protocol) na porta configurada
+Dirige o Edge via CDP (DevTools protocol) na porta configurada
 (default 9222): se já houver endpoint respondendo, anexa criando um alvo novo
 ``about:blank`` (nunca sequestra a aba aberta); senão, sobe ``msedge.exe`` com
-``--remote-debugging-port`` + ``--user-data-dir`` do perfil pareado configurado.
+``--remote-debugging-port`` + ``--user-data-dir`` dedicado — o pareado explícito
+(``browser.user_data_dir``) ou, na factory, o ``browser.profile_dir`` dedicado
+do Playwright quando o pareado está vazio (sessão do CR persiste em disco;
+instância lançada por nós é encerrada no ``close()``, attach alheio não).
 Nunca importa cookie, nunca pede senha, nunca usa o perfil principal do usuário
 (defesa explícita no launch). Quem loga no Content Rewards é o usuário, no
 Edge dele; página de login/bot-check vira ``BrowserSessionError`` nomeado, que
@@ -435,7 +438,8 @@ class EdgeBrowserProvider:
         if self._user_data_dir is None:
             raise BrowserSessionError(
                 "browser_indisponivel",
-                "CDP fora e browser.user_data_dir vazio: sem launch (só attach)")
+                "CDP fora e sem user-data-dir dedicado (browser.user_data_dir "
+                "vazio e sem browser.profile_dir de fallback): sem launch")
         # Expande %VAR% / ~/ ANTES de validar: literal não expandido escaparia
         # da comparação. Recusa igual OU descendente da raiz principal
         # (User Data, Default, Profile N, junction p/ qualquer um deles) —
@@ -466,22 +470,28 @@ class EdgeBrowserProvider:
             self._proc = subprocess.Popen(
                 comando, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + self._startup_timeout_s
-        while True:
-            if self._proc is not None and hasattr(self._proc, "poll") \
-                    and self._proc.poll() is not None:
-                raise BrowserSessionError(
-                    "browser_indisponivel",
-                    f"Edge pareado saiu antes do CDP responder (exit {self._proc.poll()})")
-            try:
-                self._client = self._conectar_alvo_novo()
-                return
-            except (BrowserSessionError, OSError):
-                pass
-            if time.monotonic() >= deadline:
-                raise BrowserSessionError(
-                    "browser_indisponivel",
-                    f"CDP não respondeu em {self._startup_timeout_s:.1f}s após subir o Edge")
-            time.sleep(min(self._poll_s, max(deadline - time.monotonic(), 0.001)))
+        try:
+            while True:
+                if self._proc is not None and hasattr(self._proc, "poll") \
+                        and self._proc.poll() is not None:
+                    raise BrowserSessionError(
+                        "browser_indisponivel",
+                        f"Edge pareado saiu antes do CDP responder (exit {self._proc.poll()})")
+                try:
+                    self._client = self._conectar_alvo_novo()
+                    return
+                except (BrowserSessionError, OSError):
+                    pass
+                if time.monotonic() >= deadline:
+                    raise BrowserSessionError(
+                        "browser_indisponivel",
+                        f"CDP não respondeu em {self._startup_timeout_s:.1f}s após subir o Edge")
+                time.sleep(min(self._poll_s, max(deadline - time.monotonic(), 0.001)))
+        except BaseException:
+            # Launch falhou (exit precoce/timeout/porta ocupada): encerra SÓ a
+            # instância que subimos — tick horário não pode empilhar órfãos.
+            self._encerrar_proc_lancado()
+            raise
 
     def close(self) -> None:
         """Fecha o alvo criado e o WS; encerra o Edge **só se nós o subimos**."""
@@ -499,6 +509,10 @@ class EdgeBrowserProvider:
                 pass
             self._client = None
             self._target_id = None
+        self._encerrar_proc_lancado()
+
+    def _encerrar_proc_lancado(self) -> None:
+        """Encerra o ``msedge.exe`` **só se nós o subimos** (``self._proc``)."""
         if self._proc is not None:
             try:
                 self._proc.terminate()
@@ -641,18 +655,46 @@ class EdgeBrowserProvider:
             time.sleep(min(self._poll_s, max(deadline - time.monotonic(), 0.001)))
 
 
-def construir_provider_edge(config: Any) -> EdgeBrowserProvider:
+def construir_provider_edge(config: Any, **overrides: Any) -> EdgeBrowserProvider:
     """Adapter ligado a partir de ``ScraperConfig`` (browser_*), já conectado.
 
     Levanta ``BrowserSessionError`` quando não há sessão — quem chama (``cmd_tick``)
     degrada para ``provider=None`` (comportamento atual), nunca traceback cru.
+
+    Fallback de launch: com ``browser.user_data_dir`` vazio e ``launch`` ligado,
+    o ``--user-data-dir`` do Edge sobe é o ``browser.profile_dir`` dedicado
+    (resolvido/validado pela mesma regra do Playwright: relativo → raiz do
+    repo; raiz/cwd/perfil principal do usuário recusados). Assim o tick sobe
+    sozinho a instância dedicada na porta CDP quando nem o Playwright (perfil
+    ausente) nem o attach pegam, e a sessão do CR persiste entre ticks nesse
+    diretório. ``user_data_dir`` explícito vence sempre (como antes); sem os
+    dois, segue só-attach. ``overrides`` repassa costuras de teste ao provider.
     """
-    provedor = EdgeBrowserProvider(
-        port=int(getattr(config, "browser_port", DEFAULT_CDP_PORT)),
-        user_data_dir=getattr(config, "browser_user_data_dir", "") or None,
-        edge_exe=getattr(config, "browser_edge_exe", "") or None,
-        launch=bool(getattr(config, "browser_launch", True)),
-        startup_timeout_s=int(getattr(config, "browser_startup_timeout_ms", 15_000)) / 1000.0,
-    )
+    launch = bool(getattr(config, "browser_launch", True))
+    user_data_dir: Any = getattr(config, "browser_user_data_dir", "") or None
+    if user_data_dir is None and launch:
+        profile_dir = str(getattr(config, "browser_profile_dir", "") or "").strip()
+        if profile_dir:
+            from scraper.sources.browser_playwright import (
+                PlaywrightProviderError,
+                resolver_profile_dir,
+            )
+
+            try:
+                user_data_dir = resolver_profile_dir(profile_dir)
+            except PlaywrightProviderError as exc:
+                raise BrowserSessionError(
+                    "browser_indisponivel",
+                    f"browser.profile_dir recusado p/ launch dedicado: {exc}") from exc
+    kwargs: dict[str, Any] = {
+        "port": int(getattr(config, "browser_port", DEFAULT_CDP_PORT)),
+        "user_data_dir": user_data_dir,
+        "edge_exe": getattr(config, "browser_edge_exe", "") or None,
+        "launch": launch,
+        "startup_timeout_s": int(
+            getattr(config, "browser_startup_timeout_ms", 15_000)) / 1000.0,
+    }
+    kwargs.update(overrides)
+    provedor = EdgeBrowserProvider(**kwargs)
     provedor.connect()
     return provedor

@@ -44,7 +44,7 @@ Ambos com 1080x1920 e do **mesmo momento** do episódio (capítulo "Getting Hit 
 
 ## Padrões de montagem já fixados no `make_clip.py` (preferência do usuário, não medidos)
 - Hook (texto nos primeiros 2,8 s): fonte 77 px, base a y=560 (altura da cabeça, logo acima dos olhos), 2ª linha em amarelo. `--hook-size`, `--hook-bottom-y`.
-- Legenda palavra a palavra, 2 palavras por vez, palavra falada em amarelo, **sempre em uma linha**: eventos sem sobreposição (sobreposição faz o libass empilhar em 2 linhas) e grupo de no máximo 16 caracteres.
+- Legenda palavra a palavra, 2 palavras por vez, palavra falada em amarelo, **sempre em uma linha**: eventos sem sobreposição (sobreposição faz o libass empilhar em 2 linhas) e grupo de no máximo 16 caracteres. *(Atualização: hoje o modo é por receita e opt-in — frase com highlight amarelo/`color_cycle`, ou `kinetic` palavra a palavra fraseada com ênfase permanente e `stack` vertical/arco ao lado do rosto via `face_anchor`; ver `captions.py` e `arquitetura/19`.)*
 - Barra de progresso, marca d'água no topo esquerdo e zoom-out 30% em 2,5 s.
 
 ## Registro de decisões

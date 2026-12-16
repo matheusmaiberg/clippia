@@ -79,6 +79,8 @@ class CampaignsCfg:
     # Mapa opcional apelido -> domínio de uso (enum DOMAINS, core.asset_schema). Default: vazio
     # (toda campanha fica em "general" = sem filtro de domínio). Schema continua clippia/campaigns/1.
     domains: dict[str, str] = field(default_factory=dict)
+    # Mapa opcional apelido -> grupo do Postiz (nome/id), p/ post-send sem postiz.group em campanha.json.
+    postiz_groups: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -116,7 +118,8 @@ def load() -> Settings:
         clipes=_mapa(naming, "clipes", ("prefixo", "metadados", "assets", "manifesto")),
         documentos={"moments": "moments.md", **_mapa(naming, "documentos", ("regras", "fontes"))},
     )
-    c = CampaignsCfg(aliases=_mapa(campaigns, "aliases", ()), domains=_domains_campanhas(campaigns))
+    c = CampaignsCfg(aliases=_mapa(campaigns, "aliases", ()), domains=_domains_campanhas(campaigns),
+                     postiz_groups=_postiz_groups_campanhas(campaigns))
     return Settings(paths=p, naming=n, campaigns=c)
 
 
@@ -151,6 +154,20 @@ def _domains_campanhas(campaigns: dict[str, Any]) -> dict[str, str]:
     return out
 
 
+def _postiz_groups_campanhas(campaigns: dict[str, Any]) -> dict[str, str]:
+    """Mapa opcional `postiz_groups:` de campaigns.yaml (apelido -> grupo do Postiz, texto não vazio)."""
+    raw = campaigns.get("postiz_groups") or {}
+    if not isinstance(raw, dict):
+        raise SystemExit("settings: campaigns.postiz_groups deve ser mapa apelido -> grupo (texto)")
+    out: dict[str, str] = {}
+    for k, v in raw.items():
+        g = str(v).strip()
+        if not g:
+            raise SystemExit(f"settings: campaigns.postiz_groups.{k} deve ser texto não vazio")
+        out[str(k).strip().lower()] = g
+    return out
+
+
 def _norm_rel(txt: str) -> str:
     return str(txt).strip().replace("\\", "/").strip("/").lower()
 
@@ -171,6 +188,36 @@ def campaign_domain(nome: str) -> str:
         if a == alvo:
             return d
     return "general"
+
+
+def _mapa_por_alias(mapa: dict[str, str], nome: str) -> str:
+    """Valor de `mapa` (apelido -> valor) para um apelido OU caminho relativo de campanha."""
+    if not mapa:
+        return ""
+    s = load()
+    chave = _norm_rel(nome)
+    if chave in mapa:
+        return mapa[chave]
+    alvo = _norm_rel(s.campaigns.aliases.get(chave, chave))
+    for alias, valor in mapa.items():
+        if _norm_rel(s.campaigns.aliases.get(alias, alias)) == alvo:
+            return valor
+    return ""
+
+
+def postiz_group(nome: str) -> str:
+    """Grupo do Postiz declarado em campaigns.yaml (`postiz_groups:`) para um apelido/caminho; "" = sem declaração."""
+    return _mapa_por_alias(load().campaigns.postiz_groups, nome)
+
+
+def postiz_group_da_campanha(root: Path) -> str:
+    """Grupo do Postiz da campanha dona de ``root``; fora das raízes, casa pelo nome da pasta. Sem declaração = ""."""
+    s = load()
+    root = Path(root)
+    for r in (s.paths.raiz_saida, s.paths.raiz_legado):
+        if root == r or root.is_relative_to(r):
+            return postiz_group(root.relative_to(r).as_posix())
+    return postiz_group(root.name)
 
 
 def domain_da_campanha(root: Path) -> str:

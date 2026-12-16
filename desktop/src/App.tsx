@@ -1437,6 +1437,7 @@ export default function App() {
                     <span className="progresso-restante">
                       restante <b>{dinheiro(c.budget_remaining_cents)}</b>
                     </span>
+                    <span className="participantes"><Ico d={ICO.pessoas} size={14} /> {c.participants}</span>
                   </div>
                 )}
                 <div className="acoes">

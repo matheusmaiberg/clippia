@@ -34,7 +34,8 @@ Use `--campaign <sufixo>` (ex.: `shannon-briggs`, `financial-audit`, `puffco`). 
 | Render + score | `clippia render --campaign <c> --spec <clip.json> --recipe <receita> [--version a]` → `clippia clip-score --campaign <c> --clip C## [--all]` (conferir frames do MP4 final) |
 | Emendas | `clippia seams --campaign <c> --clip C##` |
 | Assets / B-roll | `clippia assets-scan/check/find/fetch/describe/migrate-schema` · `assets-catalog build\|check\|export\|migrate` · `clippia download-asset --campaign <c> --clip C## --url <link> --start <s> --dur <s> --note "o que aparece"` → referenciar no spec como `asset:<sha12>` |
-| Postar | `clippia swarm post --campaign <c> --clip C##` (pacote no dir da versão promovida) → `clippia post-send --campaign <c> --clip C## --confirm\|--draft [--versions youtube=n,tiktok=o] [--when +0m]` (`--when +0m` = imediato; público por padrão, `--private` só YouTube; sem `--confirm` é dry-run) |
+| Postar | `clippia swarm post --campaign <c> --clip C##` (grava `_fontes/post.yaml` origem `ia`, contrato `post/1`) → `clippia post-send --campaign <c> --clip C## --confirm\|--draft [--versions youtube=n,tiktok=o] [--when +0m]` (`--when +0m` = imediato; público por padrão, `--private` só YouTube; sem `--confirm` é dry-run) |
+| Postagem do clipe (fonte única) | `clippia post-build --campaign <c> [--clip C## \| --all] [--refresh]` → gera/atualiza `cortes/C##/_fontes/post.yaml` (fonte; edite este) + `cortes/C##/post.md` **derivado** (nunca edite o `.md`; `--refresh` só re-semeia origem `render` stale, nunca `ia`/`usuario`) · `clippia post-check --campaign <c> [--clip C## \| --all]` (só leitura: confere `post.yaml` + `post.md` derivado contra política e spec vigente; ERRO ⇒ exit≠0) · `clippia post-seo ...` **DEPRECADO**: alias de `post-build` (imprime o aviso e delega; **não grava mais `seo.md`**). O render também grava o `post.yaml` via `post_io.ensure` (só cria, nunca sobrescreve) |
 | Content Rewards pós-envio | ver abaixo |
 
 ### Content Rewards — dentro da janela de 30 min do envio
@@ -76,6 +77,7 @@ Regras de camada que já custaram retrabalho (detalhe em `referencias/comandos.m
 4. Logger: único log rolante `.cache/clippia/ultimas-1000.log` (UTF-8 com BOM, últimas 1000 linhas) + `.jsonl` por comando (`.cache/clippia/<comando>-<timestamp>.jsonl`, eventos `STEP/INFO/WARN/ERROR/ARQUIVO/METRICA/FIM`, segredos mascarados). Leia o `.jsonl` para saber **o que** o comando fez.
 5. Para inspecionar um clipe: `clippia words`/`clip-score`, não despejar a transcrição inteira. Nunca ecoar `.env`/chaves.
 
+6. Frame/conferência visual e limites do pré-voo: manual 23 §§3–4 e Apêndice B.
 ## Erros comuns (sintoma → correção)
 
 | Sintoma | Correção |

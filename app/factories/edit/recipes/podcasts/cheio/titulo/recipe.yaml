@@ -21,7 +21,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 name: podcasts/cheio/titulo
 overlay:
   engine: hyperframes-title

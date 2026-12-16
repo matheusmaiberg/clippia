@@ -31,6 +31,11 @@ class MakeIdsReal(unittest.TestCase):
         cls.fx = replay.load()
 
     def setUp(self):
+        # Rodada 7 (câmeras automáticas no montar): o vídeo fake não tem frames
+        # p/ o MediaPipe ler — detector injetado (centro fixo), resto do montar real.
+        import factories.vision.face as _VF
+        self._detect_orig = _VF.detect_center
+        _VF.detect_center = lambda _s, _t, _roi, _sw, _sh=None, prefer=None: (960.0, 360.0)
         self._t = tempfile.TemporaryDirectory(prefix="make-real-")
         self.root = Path(self._t.name)
         self.c = replay._campaign(self.root, self.fx)
@@ -47,6 +52,8 @@ class MakeIdsReal(unittest.TestCase):
         self.pre, self.rend, self.sc = [], [], []
 
     def tearDown(self):
+        import factories.vision.face as _VF
+        _VF.detect_center = self._detect_orig
         self._t.cleanup()
 
     def preflight_fn(self, c, spec, recipe):

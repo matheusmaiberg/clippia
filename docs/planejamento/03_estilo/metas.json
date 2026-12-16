@@ -3,7 +3,8 @@
   "fonte": {
     "refs": ["fluxo-claude-edicao-4-passos", "ia-editou-video-fitfolio"],
     "genero": "tutorial-pt (referências) + medição dos clipes do próprio podcast",
-    "aviso": "Meta derivada de referência de OUTRO gênero nunca passa de 'aviso'. Troque pelas medianas de 3-5 referências de clip channels de podcast esportivo em inglês quando houver."
+    "aviso": "Meta derivada de referência de OUTRO gênero nunca passa de 'aviso'. Troque pelas medianas de 3-5 referências de clip channels de podcast esportivo em inglês quando houver.",
+    "nota_dur_pausas": "Rodada 5 guillaume-dulude (2026-12-15): dur_s 20..45 e pauses_ge_350ms <=3 são RELATÓRIO (sev aviso), nunca trava de render. A receita janela-elegante é desenhada para ~45 s: um 45,3 s estoura a meta por desenho+padding, não por defeito — NÃO relaxar o número sem mediana de referências do gênero (ver prd.md §Rodada 5). Pausas >=350 ms contam também as pausas naturais da fala entre 350-450 ms (abaixo do min_gap_s=450 do dead_air da receita): apertar o dead_air só com evidência de que essas pausas pesam no ritmo, não para perseguir a meta."
   },
   "metas": {
     "first_word_s": {"max": 0.3, "sev": "erro"},

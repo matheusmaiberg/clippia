@@ -26,5 +26,6 @@ Lar canônico da arquitetura do `app/`, um documento por tema (~22). Cada docume
 | 20 | `20-presets-e-camadas.md` | Presets e camadas (captions, tracking) | **movido (2026-12-14)** |
 | 21 | `21-seo-postagem.md` | IA SEO: `creator_v3` e `swarm post` | **movido (2026-12-14)** |
 | 22 | `22-scraper-e-descoberta-de-campanha.md` | Bootstrap/scrape de campanha (novo — PRD `scraper-campanhas`) | **ponteiro** |
+| 23 | `23-manual-operacional-agente.md` | Manual operacional do agente novo canal/campanha: boot, coleta→projeção→transcribe→swarm, clip (guest×host, pré-voo, frames, TP), Postiz/TikTok, submit CR, armadilhas, gates do usuário, tempos medidos | **criado (2026-12-15)** |
 
 Regras para quem mover uma fatia: texto íntegro para o doc novo; no monolito fica o título + ponteiro de 1 linha; regenerar `architecture.indice.md` e rodar `indice_check.py` + `links.py --graph` no mesmo passo; atualizar o status aqui e no mapa.

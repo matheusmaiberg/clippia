@@ -46,7 +46,7 @@ descricao: RAIZ. Podcast em cima e fotos embaixo, 1,15x. Base de split/*.
 encode:
   audio_bitrate: 160k
   crf: 20
-  preset: veryfast
+  preset: fast
 framing:
   default_cx: 960
 hook:
@@ -74,7 +74,7 @@ layers:
 - id: encode
   params:
     crf: 20
-    preset: veryfast
+    preset: fast
 layout:
   anchor_y_src: 400
   auto_photos: true
@@ -200,7 +200,7 @@ steps:
   params:
     audio_bitrate: 160k
     crf: 20
-    preset: veryfast
+    preset: fast
   type: render
 version: 2
 watermark:
