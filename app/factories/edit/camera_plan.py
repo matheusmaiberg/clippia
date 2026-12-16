@@ -142,6 +142,16 @@ def _tl_splice_cuts(tl) -> list[float]:
     return [c for c in cs if c > 0]
 
 
+def resolve_vote_window_s(recipe: dict) -> float:
+    """Janela (s) do voto de gaze, resolvida 1×: `tracking.vote_window_s` >
+    legado `captions.face_anchor.vote_window_s` (specs vivos, ex. C06) > default 1.5."""
+    trk = (recipe.get("tracking") or {}).get("vote_window_s")
+    if trk is not None:
+        return float(trk)
+    fa = ((recipe.get("captions") or {}).get("face_anchor") or {}).get("vote_window_s")
+    return float(fa) if fa is not None else 1.5
+
+
 def _cut_zoom_decl(recipe: dict) -> dict | None:
     """Params de `video.zoom.cut-alternate` declarados em recipe.effects; None se ausente."""
     for item in recipe.get("effects") or []:
@@ -179,6 +189,7 @@ class CameraPlan:
         self.tl = tl
         self.track_doc = track_doc
         self.zoom_decl = _cut_zoom_decl(recipe)
+        self.vote_window_s = resolve_vote_window_s(recipe)
         if track_doc is not None:
             self.cuts = _cuts_from_doc(track_doc)
         elif track_keys:
@@ -307,7 +318,7 @@ class CameraPlan:
         scale = float(mask_w) / janela
         flines = face_lines(recipe)
         _half = float(knobs.get("face_half_px", 190))
-        vote_w = float(knobs.get("vote_window_s", 1.5))
+        vote_w = self.vote_window_s
         fonte_w = float((doc or {}).get("fonte_w") or cv.get("source_w") or 0)
         out = []
         for k in raw:
@@ -365,7 +376,7 @@ class CameraPlan:
         clamp = float(knobs.get("dev_clamp_px", 120))
         fy = float(knobs["y"]) if knobs.get("y") is not None else top + float(knobs.get("y_frac", 0.16)) * win_h
         gaze = knobs.get("face_side", "fixed") == "gaze" and any(len(k) > 2 for k in raw)
-        vote_w = float(knobs.get("vote_window_s", 1.5))
+        vote_w = self.vote_window_s
         _cols, rows = grid_lines(recipe)
         flines = face_lines(recipe)
         tem_dy = any(len(k) > 3 for k in raw)
