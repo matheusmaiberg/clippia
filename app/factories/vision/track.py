@@ -450,8 +450,8 @@ def _cache_key(src: Path, segments, detector: str) -> str:
 
 
 def scene_cuts_for(src: Path, segments, thr: float) -> list[list[float]]:
-    from factories.edit import camera
-    return [[c for c in camera.scene_cuts(src, s0, s1, thr) if s0 + 0.05 < c < s1 - 0.05] for s0, s1 in segments]
+    from core.frame import scene_cuts
+    return [[c for c in scene_cuts(src, s0, s1, thr) if s0 + 0.05 < c < s1 - 0.05] for s0, s1 in segments]
 
 
 def track_for_clip(c, spec: dict, recipe: dict, src: Path, tl, out_json: Path, force: bool = False,
@@ -531,14 +531,14 @@ def plot(doc: dict, det: list[dict], png: Path) -> None:
 def sheet(doc: dict, src: Path, jpg: Path, every_s: float = 1.0) -> None:
     """Contact sheet 1 frame/s da FONTE 16:9 com o recorte (retângulo) e o nariz detectado."""
     import cv2
-    from factories.edit import camera
+    from core.frame import frame_rgb
     k = np.array(doc["chaves"])
     segs, janela = doc["trechos"], doc["janela_px"]
     tiles, o = [], 0.0
     for a, b in segs:
         t = 0.0
         while t < b - a:
-            fr = camera.frame_rgb(src, a + t, 480, 270).astype(np.uint8)
+            fr = frame_rgb(src, a + t, 480, 270).astype(np.uint8)
             fr = np.ascontiguousarray(fr[:, :, ::-1])
             sc = 480 / doc.get("fonte_w", 1920)
             cx = float(np.interp(o + t, k[:, 0], k[:, 1]))

@@ -159,6 +159,12 @@ class TestDependencias(unittest.TestCase):
                  if m == "factories.effects.core" or m.startswith("factories.effects.core.")]
         self.assertEqual(ruins, [])
 
+    def test_vision_nao_importa_edit_camera(self):
+        """`vision` não importa `factories.edit.camera` (frame_rgb/scene_cuts moram em `core.frame`)."""
+        ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "vision") for m in imports_of(p, APP)
+                 if m == "factories.edit.camera" or m.startswith("factories.edit.camera.")]
+        self.assertEqual(ruins, [])
+
     def test_edit_api_sem_logica(self):
         """G4.2: `edit/api.py` só tem import/`__all__`: 0 def/class, <= 40 linhas."""
         p = APP / "factories" / "edit" / "api.py"
