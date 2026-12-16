@@ -464,40 +464,49 @@ def _descobrir_folder_existente(c: Campaign, titulo: str, mid: str) -> tuple[str
 
 
 def _material_broll_render(c: Campaign, spec: dict, recipe: dict, folder: Path, md: Path, ep: str) -> dict:
-    """Material de B-roll que o render efetivamente usa, para a chave de cache do `make_ids` (F4):
-    os itens resolvidos como em `render.resolve_extras`/`helpers._plano_broll` (o `broll` do spec manda;
-    sem ele, os itens `ok` do `broll.md` cujo arquivo resolve e existe), cada um com a identidade do
-    arquivo resolvido (caminho relativo à campanha quando possível + sha1 do conteúdo; ref não
-    resolvida entra com resolved/sha1 `None`, mas a própria ref está no material). As linhas `ok`
-    do plano também entram (com a mesma identidade): trocar `arquivo`/`src_start` de uma linha `ok` —
-    inclusive para um arquivo ainda inexistente — muda a chave e força re-render."""
+    """Material de B-roll que o render efetivamente usa, para a chave de cache do `make_ids` (F4, PRD-3 RF1):
+    SÓ a identidade resolvida de cada item — `{file, start, end, src_start, sha1}`, onde `file` é o caminho
+    resolvido (relativo à campanha quando possível; ref crua quando não resolve) e `sha1` é o hash do
+    CONTEÚDO do arquivo (mudar o conteúdo mantendo o nome muda a chave; content-addressed não é exigido).
+    Campos cosméticos (`termo`/`n`/label/busca/…) NUNCA entram: renumerar ou reetiquetar uma linha não muda
+    o que o render desenha, então não pode forçar re-render espúrio. Itens: os de `spec.broll` quando
+    presente, senão os `ok` do `broll.md` cujo arquivo existe + as linhas `ok` (mesma identidade, sem `n`):
+    trocar `arquivo`/`src_start` de uma linha `ok` — inclusive para arquivo ainda inexistente — muda a
+    chave (o item some das resolvidas e/ou a linha ok muda) e força re-render."""
     from core.hashing import sha1_file
     from factories.edit.render import resolve_broll_file
     episodio = str(spec.get("episode") or ep)
     cache: dict[str, dict] = {}
 
-    def identidade(ref) -> dict:
+    def resolvido(ref) -> tuple[str, str | None]:
         ref = str(ref or "")
         if ref not in cache:
-            resolved, sha1 = None, None
+            file, sha1 = ref, None
             try:
                 p = resolve_broll_file(ref, c, folder, episodio)
                 try:
-                    resolved = str(p.relative_to(Path(c.root)))
+                    file = str(p.relative_to(Path(c.root)))
                 except Exception:
-                    resolved = str(p)
+                    file = str(p)
                 if p.is_file():
                     sha1 = sha1_file(p)
             except (Exception, SystemExit):
-                resolved = None
-            cache[ref] = {"ref": ref, "resolved": resolved, "sha1": sha1}
+                file, sha1 = ref, None
+            cache[ref] = (file, sha1)
         return cache[ref]
+
+    def identidade(file_ref, start, end, src_start) -> dict:
+        file, sha1 = resolvido(file_ref)
+        return {"file": file, "start": float(start or 0.0), "end": float(end or 0.0),
+                "src_start": float(src_start or 0.0), "sha1": sha1}
+
+    def de_item(b: dict) -> dict:
+        return identidade(b.get("file"), b.get("start"), b.get("end"), b.get("src_start"))
 
     if not ((recipe or {}).get("broll") or {}).get("enabled"):
         return {"enabled": False, "items": []}
     if spec.get("broll"):
-        return {"enabled": True, "origem": "spec",
-                "items": [{**b, "identidade": identidade(b.get("file"))} for b in spec["broll"]]}
+        return {"enabled": True, "items": [de_item(b) for b in spec["broll"]]}
     from factories.edit import broll_plan as BP
 
     def existe(nome: str) -> bool:
@@ -507,10 +516,9 @@ def _material_broll_render(c: Campaign, spec: dict, recipe: dict, folder: Path, 
             return False
 
     plano = BP.carregar(md, existe)
-    return {"enabled": True, "origem": "broll_md",
-            "items": [{**b, "identidade": identidade(b.get("file"))} for b in plano["items"]],
-            "ok_rows": [{"n": r["n"], "inicio": r["inicio"], "fim": r["fim"], "arquivo": r["arquivo"],
-                         "src_start": r["src_start"], "identidade": identidade(r["arquivo"])}
+    return {"enabled": True,
+            "items": [de_item(b) for b in plano["items"]],
+            "ok_rows": [identidade(r["arquivo"], r["inicio"], r["fim"], r["src_start"])
                         for r in plano["rows"] if r["status"] == "ok" and r.get("arquivo")]}
 
 

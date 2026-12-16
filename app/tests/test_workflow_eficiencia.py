@@ -163,8 +163,12 @@ class MakeIdsCache(unittest.TestCase):
         case = Cache(methodName="run")
         Cache.setUpClass()
         case.setUp()
+        # `footage` (não `imagem`): é o termo da busca que o CtxFalso gera ("search footage pN"); e `flags`
+        # da porta do PRD-1 (`_arquivo_valido`) — sem os dois, o planejador deixa as linhas pendentes e o
+        # pré-voo reprova antes do cache (elicitação F0a; o fixture do experimento era pré-PRD-2).
         idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0,
-                "termos": {"search": 2.0, "imagem": 2.0}, "origem": "assets/ep"}]
+                "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep",
+                "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
         try:
             out1, _ = case.rodar(render=True, indice=idx)
             self.assertEqual(out1[0]["status"], "renderizado", out1[0].get("motivos"))
@@ -181,6 +185,91 @@ class MakeIdsCache(unittest.TestCase):
             out3, _ = case.rodar(render=True, indice=idx)
             self.assertEqual(len(case.render_chamadas), 2, "plano idêntico ao da 2ª execução deveria reutilizar o MP4")
             self.assertTrue(out3[0]["passos"]["render"].get("cache"))
+        finally:
+            case.tearDown()
+
+    def test_plano_broll_arquivo_mutado_rerenderiza(self):
+        """Trocar o `arquivo` de uma linha `ok` do `broll.md` entre execuções muda a identidade resolvida
+        (`file`) ⇒ re-renderiza; execução idêntica seguinte volta ao cache (PRD-3 RF1/G0)."""
+        from factories.edit import broll_plan as BP
+        from tests.test_swarm_make_simple_plus import Base
+
+        class Cache(Base):
+            def render_fn(self, c, spec, recipe, versao, cid):
+                self.render_chamadas.append((spec, recipe, versao, cid))
+                mp4 = self.root / "_cache_probe.mp4"
+                mp4.write_bytes(b"fake-mp4")
+                return {"ok": True, "rn": "simple-plus-a", "mp4": str(mp4), "md": None, "wall_s": 0.1, "falha": ""}
+
+        case = Cache(methodName="run")
+        Cache.setUpClass()
+        case.setUp()
+        _flags = {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}
+        idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0,
+                "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep", "flags": _flags},
+               {"arquivo": "asset:def789abc123", "nome": "y.mp4", "dur_s": 20.0,
+                "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep", "flags": _flags}]
+        try:
+            out1, _ = case.rodar(render=True, indice=idx)
+            self.assertEqual(out1[0]["status"], "renderizado", out1[0].get("motivos"))
+            self.assertEqual(len(case.render_chamadas), 1)
+            md = Path(out1[0]["broll_md"])
+            h, rows = BP.parse_doc(md.read_text(encoding="utf-8"))
+            ok = next(r for r in rows if r["status"] == "ok")
+            ok["arquivo"] = "asset:def789abc123"
+            md.write_bytes(BP.render(rows, h).encode("utf-8"))
+            out2, _ = case.rodar(render=True, indice=idx)
+            self.assertEqual(out2[0]["status"], "renderizado", out2[0].get("motivos"))
+            self.assertEqual(len(case.render_chamadas), 2, "arquivo mutado deveria re-renderizar, não reusar o MP4 cacheado")
+            self.assertFalse(out2[0]["passos"]["render"].get("cache"))
+            out3, _ = case.rodar(render=True, indice=idx)
+            self.assertEqual(len(case.render_chamadas), 2, "plano idêntico ao da 2ª execução deveria reutilizar o MP4")
+            self.assertTrue(out3[0]["passos"]["render"].get("cache"))
+        finally:
+            case.tearDown()
+
+    def test_identidade_broll_ignora_termo_n_e_muda_com_conteudo(self):
+        """Identidade da chave (PRD-3 F0a): `termo`/`n`/label NÃO entram (re-render espúrio); mudar o
+        CONTEÚDO do arquivo mantendo o nome muda o sha1 ⇒ chave muda. Cobre spec.broll e linhas do .md."""
+        from factories.agents.swarm import make
+        from factories.edit import broll_plan as BP
+        from tests.test_swarm_make_simple_plus import Base
+
+        case = Base(methodName="run")
+        Base.setUpClass()
+        case.setUp()
+        try:
+            bruto = case.root / "clip.mp4"
+            bruto.write_bytes(b"conteudo-v1")
+            recipe = {"broll": {"enabled": True}}
+            folder = case.root / "pasta-clipe"
+            md = case.root / "broll-test.md"
+
+            def mat_spec(termo):
+                return make._material_broll_render(
+                    case.c, {"episode": "ep", "broll": [{"file": str(bruto), "start": 1.0, "end": 3.0,
+                                                         "src_start": 0.5, "termo": termo, "label": termo}]},
+                    recipe, folder, md, "ep")
+
+            m1 = mat_spec("alpha")
+            self.assertEqual(m1, mat_spec("outro-termo"), "termo/label não podem entrar na identidade")
+            bruto.write_bytes(b"conteudo-v2-diferente")
+            self.assertNotEqual(m1, mat_spec("alpha"), "conteúdo novo com o mesmo nome deve mudar a chave (sha1)")
+            self.assertEqual(m1["items"][0]["file"], mat_spec("alpha")["items"][0]["file"])
+
+            row = {"n": 1, "inicio": 1.0, "fim": 3.0, "palavra": "alpha", "mostrar": "m", "busca": "b",
+                   "arquivo": str(bruto), "src_start": 0.5, "status": "ok"}
+            md.write_bytes(BP.render([row]).encode("utf-8"))
+            spec_sem_broll = {"episode": "ep"}
+            md1 = make._material_broll_render(case.c, spec_sem_broll, recipe, folder, md, "ep")
+            row2 = {**row, "n": 7, "palavra": "outra-palavra"}
+            md.write_bytes(BP.render([row2]).encode("utf-8"))
+            md2 = make._material_broll_render(case.c, spec_sem_broll, recipe, folder, md, "ep")
+            self.assertEqual(md1, md2, "`n`/`palavra` (termo) não podem entrar na identidade da chave")
+            row3 = {**row, "arquivo": str(case.root / "outro.mp4")}
+            md.write_bytes(BP.render([row3]).encode("utf-8"))
+            self.assertNotEqual(md1, make._material_broll_render(case.c, spec_sem_broll, recipe, folder, md, "ep"),
+                                "trocar `arquivo` de linha ok deve mudar a chave")
         finally:
             case.tearDown()
 
