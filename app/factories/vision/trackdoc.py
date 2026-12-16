@@ -3,7 +3,7 @@
 Produtor (`vision/track.py`) continua montando o dict do cache; todo consumidor
 (`edit/camera_plan`, `render.resolve_track`, CLI de vision) parseia UMA vez aqui.
 A conversão tempo-de-origem -> tempo-concat mora SÓ aqui (`to_concat`/`cuts_concat`,
-matemática idêntica à antiga `_cuts_from_doc` de `camera_plan.py`).
+matemática idêntica à antiga função de cortes do `camera_plan.py`).
 `to_dict()` faz round-trip: o formato em disco não muda (caches seguem válidos).
 """
 from __future__ import annotations
