@@ -43,7 +43,7 @@ def _fail(e: Exception, key: str) -> int:
     if isinstance(e, (NotFreeModel, LLMError)):
         return EXIT_ERROR
     if isinstance(e, SystemExit):
-        raise
+        raise e
     # Validação (SystemExit com mensagem de validação) -> EXIT_VALIDATION
     return EXIT_VALIDATION
 
