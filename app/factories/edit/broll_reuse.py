@@ -1,8 +1,12 @@
-"""Reaproveitamento da biblioteca de B-roll (PRD swarm-simplificacao §7.6.1). Índice SÓ LEITURA, em memória; não baixa nada.
+"""Reaproveitamento da biblioteca de B-roll (PRD swarm-simplificacao §7.6.1 + PRD broll-biblioteca). Índice SÓ LEITURA, em memória; não baixa nada.
 
-`build_index(campaign_root)` varre `assets/<ep>/_manifest/` (manifesto + sidecars) e `cortes/*/assets/_manifest/*.meta.json`.
-`rank(ponto, indice, usados)` ordena por palavra-chave e escolhe `src_start` por janela livre do arquivo. O mesmo arquivo serve a vários clipes
-(sem penalidade entre clipes); repetir o mesmo trecho DENTRO do mesmo clipe é penalizado. Asset marcado como IA ou sem arquivo é ignorado.
+`build_index(campaign_root)` é adapter sobre a projeção do catálogo (`factories.assets.api.projection`, RF1):
+varre `assets/<ep>/_manifest/` da campanha (manifesto lido pela porta única, RF6) + sidecars legados de
+`cortes/*/assets/_manifest/*.meta.json` e soma os vídeos do catálogo/biblioteca que a varredura não vê (P1) —
+o universo ranqueável passa a cobrir o resolvível. `rank(ponto, indice, usados)` ordena por `busca`+palavra-âncora
+(RF4) e escolhe `src_start` por janela livre. O mesmo arquivo serve a vários clipes (sem penalidade entre clipes);
+repetir o mesmo trecho DENTRO do mesmo clipe é penalizado. Asset marcado como IA ou sem arquivo é ignorado;
+`preencher` só promove a `ok` quem tem proveniência revisada (RF3), o resto vira sugestão na linha.
 """
 from __future__ import annotations
 
@@ -88,13 +92,19 @@ def _item(arquivo: Path, sha1: str, dur, meta: dict, extra: list[str], origem: s
             "flags": _flags(meta)}
 
 
-def build_index(campaign_root: Path, domain: str | None = None) -> list[dict]:
-    """Lista `{arquivo (asset:<sha12> ou caminho), nome, dur_s, termos{termo: peso}, origem}`. Duplicatas (mesmo sha) contam uma vez.
+def build_index(campaign_root: Path, domain: str | None = None, *, catalog_sources: dict | None = None) -> list[dict]:
+    """Lista `{arquivo (asset:<sha12> ou caminho), nome, dur_s, termos{termo: peso}, origem, flags}`. Duplicatas (mesmo sha) contam uma vez.
 
     `domain`: filtro de domínio (PRD asset-library-catalog F3) aplicado na montagem do índice — None =
     resolve pela campanha dona de `campaign_root` (settings/campaigns.yaml `domains:`); fora das raízes ou
     sem declaração = 'general' = sem filtro. Asset com `not_for` no domínio ativo é descartado; asset sem
-    `domains` (não classificado) serve pra tudo."""
+    `domains` (não classificado) serve pra tudo.
+
+    Projeção do catálogo (RF1): além da varredura da campanha/sidecars legados, entra o resultado de
+    `assets.api.projection` (catálogo global + biblioteca, com `duration_s` em memória). Sem
+    `catalog_sources`, a projeção usa as fontes configuradas (settings) — mas só quando `campaign_root`
+    está sob `roots.saida` (universo configurado): fixture tmp fora das raízes não puxa a biblioteca
+    real do usuário. `catalog_sources` explícito (mesmo dict de `catalog.build`) força a projeção."""
     from core.settings import domain_da_campanha
     from core.settings import load as settings
     s = settings()
@@ -113,7 +123,7 @@ def build_index(campaign_root: Path, domain: str | None = None) -> list[dict]:
     if assets.is_dir():
         for ep in sorted(d for d in assets.iterdir() if d.is_dir()):
             mdir = ep / manif
-            itens = AS.normalize_episode_manifest(_jl(mdir / "manifesto.json")).get("items") or {}
+            itens = api.episode_manifest(mdir / "manifesto.json").get("items") or {}
             for sha, it in itens.items():
                 arq = (it or {}).get("file")
                 if not arq:
@@ -151,6 +161,29 @@ def build_index(campaign_root: Path, domain: str | None = None) -> list[dict]:
                     continue
                 tech = meta.get("technical") or {}
                 add(_item(clip / s.naming.clipes["assets"] / sc.name[:-len(".meta.json")], str(tech.get("sha1") or ""), tech.get("duration_s"), meta, [], f"cortes/{clip.name}"))
+    # Projeção do catálogo (RF1): vídeos da biblioteca global / de outras campanhas que a varredura
+    # acima não vê mas a renderização resolve (P1). Dedup por sha já feita; ordem: campanha/sidecars
+    # primeiro (meta mais rica no manifesto), projeção completa o resto.
+    usar_proj = catalog_sources is not None
+    if not usar_proj:
+        try:
+            usar_proj = Path(campaign_root).resolve().is_relative_to(Path(s.paths.raiz_saida).resolve())
+        except (OSError, RuntimeError, ValueError):
+            usar_proj = False
+    if usar_proj:
+        try:
+            proj = api.projection(catalog_sources)
+        except (OSError, ValueError, SystemExit):
+            proj = []
+        for p in proj:
+            if not AS.domain_ok({"domains": p.get("domains"), "not_for": p.get("not_for"),
+                                  "visual": p.get("visual")}, domain):
+                continue
+            meta = {"visual": p.get("visual") or {},
+                    "defaults": {"license": p.get("license"), "ai_generated": p.get("ai_generated")},
+                    "technical": {"duration_s": p.get("duration_s"), "sha1": p.get("sha1")}}
+            add(_item(p["caminho"], str(p["sha1"]), p.get("duration_s"), meta,
+                      list(p.get("tags") or []) + [p.get("notes") or ""], p.get("origem") or "biblioteca"))
     return out
 
 

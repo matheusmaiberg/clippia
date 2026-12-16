@@ -473,6 +473,96 @@ def itens_biblioteca(index: dict, base: str = "assets_root") -> dict[str, dict]:
     return {sha: it for sha, it in (index.get("items") or {}).items() if it.get("base", "assets_root") == base}
 
 
+def episode_manifest(path: Path) -> dict:
+    """Manifesto de episódio em ``path`` normalizado (episode-assets/2); ausente/ilegível = {} vazio.
+    Leitura ÚNICA do manifesto pela porta de assets (RF6 do PRD broll-biblioteca) — consumidores
+    (preflight.broll_meta, broll_reuse) não leem mais o JSON cru por conta própria."""
+    try:
+        raw = read_json(Path(path))
+    except (OSError, ValueError):
+        raw = {}
+    return S.normalize_episode_manifest(raw)
+
+
+def episode_item_for_file(video: Path) -> dict | None:
+    """Item normalizado do manifesto de episódio dono de ``video`` (nome de arquivo casa com `file`),
+    ou None. Layouts: manifesto ao lado do vídeo (legado) e `<ep>/broll/<vídeo>` com manifesto em
+    `<ep>/_manifest/` (layout do download-asset) — a MESMA busca que vivia em preflight.broll_meta."""
+    video = Path(video)
+    man = settings().naming.clipes["manifesto"]
+    cands = [video.parent / man / "manifesto.json"]
+    if video.parent.name == "broll":
+        cands.insert(0, video.parent.parent / man / "manifesto.json")
+    for mf in cands:
+        if not mf.is_file():
+            continue
+        for it in episode_manifest(mf).get("items", {}).values():
+            if str(it.get("file") or "") == video.name:
+                return it
+    return None
+
+
+def projection(sources: dict | None = None) -> list[dict]:
+    """Projeção em memória dos VÍDEOS do catálogo para consumo externo (RF1/RF2 do PRD broll-biblioteca;
+    Q1 = só em memória, sem tocar o schema persistido).
+
+    Fonte preferida: os `asset/1` em disco (`_le_catalogo`), que já persistem `duration_s`/`visual`
+    — o `index.json` NÃO tem `duration_s` (P5), então a projeção enriquece em memória a partir deles,
+    sem mudar o índice gravado. Sem catálogo em disco, coleta das fontes em memória (`_coletar`).
+    Item: `{sha1, nome, caminho(Path), path, duration_s, license, ai_generated, visual, tags, domains,
+    not_for, notes, base, origem}` com `origem="biblioteca"` para base `assets_root` (global) e
+    `"catalogo"` para as demais. Só entra vídeo com arquivo EXISTENTE e não-missing.
+    """
+    f = _fontes_padrao() | (sources or {})
+    assets_root, saida, catalogo = Path(f["assets_root"]), Path(f["saida"]), Path(f["catalogo"])
+    base_por_sha: dict[str, str] = {}
+    idx_path = catalogo / INDEX
+    if idx_path.is_file():
+        try:
+            bruto = read_json(idx_path)
+            base_por_sha = {str(k): str((v or {}).get("base") or "")
+                            for k, v in (bruto.get("items") or {}).items()}
+        except (OSError, ValueError):
+            base_por_sha = {}
+
+    def _monta(sha: str, a: dict, caminho: Path | None, base: str | None) -> dict | None:
+        ext = Path(str(a.get("path") or (caminho.name if caminho else ""))).suffix.lower()
+        if a.get("type") != "video" and ext not in VIDEO_EXTS:
+            return None
+        if a.get("missing") or caminho is None or not caminho.is_file():
+            return None
+        b = base or base_por_sha.get(str(sha)) or "assets_root"
+        return {"sha1": str(sha), "nome": str(a.get("name") or caminho.name), "caminho": caminho,
+                "path": str(a.get("path") or ""), "duration_s": a.get("duration_s"),
+                "license": a.get("license"), "ai_generated": a.get("ai_generated"),
+                "visual": S.normalize_visual(a.get("visual")) if a.get("visual") else {},
+                "tags": list(a.get("tags") or []), "domains": list(a.get("domains") or []),
+                "not_for": list(a.get("not_for") or []), "notes": str(a.get("notes") or ""),
+                "base": b, "origem": "biblioteca" if b == "assets_root" else "catalogo"}
+
+    entradas = _le_catalogo(catalogo) if catalogo.is_dir() else {}
+    if entradas:
+        out = []
+        for sha in sorted(entradas):
+            a = entradas[sha]
+            it = _monta(sha, a, resolve_path(a, assets_root, saida), None)
+            if it:
+                out.append(it)
+        return out
+    out = []
+    for sha, e in sorted(_coletar(f).items()):
+        it = _monta(sha, e["asset"], e.get("arquivo"), e.get("base"))
+        if it:
+            out.append(it)
+    return out
+
+
+def refresh_projection(sources: dict | None = None) -> dict:
+    """Atualiza a projeção persistida (rebuild do catálogo via `build`) — porta que o download
+    chama ao concluir (RF5 do PRD broll-biblioteca). Nenhum arquivo de mídia é movido."""
+    return build(sources)
+
+
 def _novo_manifesto(mfile: Path, entradas: dict, saida: Path, episode: str = "") -> dict:
     """Conteúdo novo (episode-assets/2) do manifesto em ``mfile``, gerado do catálogo: ``used_in``
     sincronizado (prefixo do escopo removido) + metadados do asset (duração/dimensões)."""

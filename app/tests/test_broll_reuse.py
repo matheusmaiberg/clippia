@@ -297,5 +297,78 @@ class QueryScore(unittest.TestCase):
             self.assertGreater(r[0]["score"], r[1]["score"])
 
 
+class CatalogoVisivel(unittest.TestCase):
+    """F2 (RF1/RF2/P1+P5): asset só no catálogo/biblioteca entra em `build_index` (projeção com
+    `duration_s` em memória), ranqueável, com filtro de duração e origem `biblioteca`."""
+
+    def _fixture(self, tmp: Path):
+        from core.hashing import sha1_file
+        from factories.assets import catalog
+        from tests.test_assets_catalog import settings_root, write_settings
+
+        saida = tmp / "Cortes"
+        camp = saida / "podcast" / "show" / "camp"
+        (camp / "assets" / "ep1" / "broll").mkdir(parents=True)
+        (camp / "assets" / "ep1" / "_manifest").mkdir(parents=True)
+        # base global = a própria biblioteca tmp: é a base que as fontes DEFAULT resolvem
+        # (biblioteca_root()/path), igual ao layout real (manifesto global + _catalogo sob a biblioteca)
+        assets_root = tmp / "biblioteca"
+        vid = assets_root / "videos" / "ali-tyson-1990.mp4"
+        vid.parent.mkdir(parents=True)
+        vid.write_bytes(b"video-ali-1990")
+        sha = sha1_file(vid)
+        (assets_root / "manifesto.json").write_text(json.dumps({
+            "schema": "assets/2", "updated": "2026-12-15T00:00:00",
+            "items": {sha: {"id": sha, "type": "video", "path": "videos/ali-tyson-1990.mp4",
+                            "name": vid.name, "ext": ".mp4", "license": "free", "ai_generated": False,
+                            "duration_s": 8.0, "tags": ["boxing"], "missing": False,
+                            "visual": {"description": "Ali Tyson 1990 fight", "tags": ["boxing", "fight"],
+                                       "read_by": "tester 2026-12-15", "sensitive": ""}}}}), encoding="utf-8")
+        sources = {"assets_root": assets_root, "saida": saida, "catalogo": tmp / "biblioteca" / "_catalogo"}
+        catalog.build(sources)   # índice persistido NÃO tem duration_s (projeção enriquece em memória)
+        settings_dir = tmp / "settings"
+        write_settings(settings_dir, saida, biblioteca=(tmp / "biblioteca").as_posix())
+        return camp, sources, settings_root(settings_dir), sha
+
+    def test_projecao_traz_duration_s_fora_do_indice(self):
+        from factories.assets import api
+        with tempfile.TemporaryDirectory() as tmp:
+            _, sources, _, sha = self._fixture(Path(tmp))
+            proj = api.projection(sources)
+            it = {p["sha1"]: p for p in proj}[str(sha)]
+            self.assertEqual(it["duration_s"], 8.0)
+            self.assertEqual(it["nome"], "ali-tyson-1990.mp4")
+
+    def test_asset_do_catalogo_aparece_no_indice_e_rankeia(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            camp, _, ctx, sha = self._fixture(Path(tmp))
+            with ctx:
+                idx = RU.build_index(camp)
+                nomes = [i["nome"] for i in idx]
+                self.assertIn("ali-tyson-1990.mp4", nomes)
+                item = idx[nomes.index("ali-tyson-1990.mp4")]
+                self.assertEqual(item["arquivo"], f"asset:{str(sha)[:12]}")
+                self.assertEqual(item["origem"], "biblioteca")
+                self.assertEqual(item["dur_s"], 8.0)
+                r = RU.rank(_pt("Ali", busca="Ali Tyson 1990 boxing"), idx)
+                self.assertEqual(r[0]["nome"], "ali-tyson-1990.mp4")
+                self.assertEqual(RU.rank(_pt("Ali", busca="Ali Tyson 1990 boxing", a=0.0, b=9.0), idx), [])  # 8 s < 9 s
+
+    def test_sidecar_legado_de_cortes_continua_no_indice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mdir = root / "cortes" / "C01" / "assets" / "_manifest"
+            mdir.mkdir(parents=True)
+            (root / "cortes" / "C01" / "assets" / "legado.mp4").write_bytes(b"x")
+            sha = _sha("legado.mp4")
+            (mdir / "legado.mp4.meta.json").write_text(json.dumps({
+                "schema": "video-meta/2", "technical": {"duration_s": 5.0, "sha1": sha},
+                "defaults": {"license": "free", "ai_generated": False},
+                "visual": {"description": "legacy crowd", "tags": ["crowd"], "read_by": "tester 2026-12-15"}}), encoding="utf-8")
+            idx = RU.build_index(root)
+            self.assertEqual([i["nome"] for i in idx], ["legado.mp4"])
+            self.assertEqual(idx[0]["origem"], "cortes/C01")
+
+
 if __name__ == "__main__":
     unittest.main()

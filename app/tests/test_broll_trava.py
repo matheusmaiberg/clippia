@@ -141,6 +141,26 @@ class BrollFonte(unittest.TestCase):
         self.assertEqual([(x["nivel"], x["codigo"]) for x in got], [("ERRO", "broll_ausente")])
         self.assertIn("não encontrado", got[0]["msg"])
 
+    def test_broll_meta_delega_a_porta_de_assets(self):
+        """F2/RF6 (PRD broll-biblioteca): `broll_meta` lê pela porta única de `assets` e devolve
+        o MESMO item normalizado nos dois layouts (legado ao lado / broll/<ep>/_manifest)."""
+        self._meta(visual={"read_by": "ia 2026-01-01"}, defaults={"ai_generated": False})
+        it = preflight.broll_meta(self.f)
+        self.assertIsNotNone(it)
+        self.assertEqual(it["file"], "x.mp4")
+        self.assertEqual(it["defaults"]["ai_generated"], False)
+        ep = self.d / "ep1"
+        (ep / "broll").mkdir(parents=True); (ep / "_manifest").mkdir()
+        (ep / "broll" / "x.mp4").write_bytes(b"v")
+        self.d, self.man = ep, ep / "_manifest"
+        (self.man / "manifesto.json").write_text(json.dumps(
+            {"schema": "episode-assets/2", "episode": "ep1", "items": {}}), encoding="utf-8")
+        self._meta(visual={"read_by": "ia 2026-01-01"}, defaults={"ai_generated": False})
+        it2 = preflight.broll_meta(ep / "broll" / "x.mp4")
+        self.assertIsNotNone(it2)
+        self.assertEqual(it2["file"], "x.mp4")
+        self.assertIsNone(preflight.broll_meta(ep / "broll" / "nada.mp4"))
+
     def test_nao_revisado_e_aviso(self):
         self._meta(visual={"read_by": ""}, defaults={"ai_generated": None})
         self.assertEqual(self.codes(), [("AVISO", "broll_nao_revisado")])
