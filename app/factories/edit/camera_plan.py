@@ -230,7 +230,7 @@ class CameraPlan:
         amount = zm.get("amount", 0)
         duration = zm.get("duration", 1.5)
         tl = self.tl
-        if amount == 0:
+        if amount == 0 or tl is None:   # sem timeline (wrapper) não há domínio p/ o intro-settle: fator neutro
             return "1"
         modifier_effect = reg.get("video.zoom.intro-settle@1")
         if not modifier_effect:
@@ -329,6 +329,8 @@ class CameraPlan:
         if self.zoom_decl is None or not self.cuts:
             return cx_expr
         ks = keys if keys is not None else [list(k) for k in (((self.track_doc or {}).get("chaves")) or [])]
+        if not ks:   # sem chaves efetivas não há valor p/ congelar (nunca zerar o centro do crop)
+            return cx_expr
         expr = cx_expr
         for c in self.cuts:
             v = _cx_at(ks, c)

@@ -595,6 +595,40 @@ class CameraPlanTests(unittest.TestCase):
         self.assertTrue(expr.startswith(f"({intro})*("))
         self.assertIn("0.1200", expr)
 
+    def test_intro_expr_sem_timeline_eh_neutro_e_freeze_sem_chaves_eh_noop(self):
+        from factories.edit.camera_plan import CameraPlan
+        rec = self._recipe(decl=False, zoom={"amount": 0.3, "duration": 2.5})
+        plan_sem_tl = CameraPlan.build(rec, None, self._doc([[0.0, 900.0]]))
+        self.assertEqual(plan_sem_tl.intro_expr(), "1")    # amount!=0 mas sem tl: neutro, sem crash
+        self.assertEqual(plan_sem_tl.zoom_expr(), "1")
+        tl = Timeline([(0, 10)], 1.0)
+        doc = self._doc([[0.0, 900.0]], blocos=({"de": 0}, {"de": 5.0}))
+        plan = CameraPlan.build(self._recipe(decl=True), tl, doc)
+        self.assertEqual(plan.freeze_cx_expr("CX", keys=[]), "CX")                    # chaves vazias: no-op
+        self.assertIn("clip((t-5.250)/0.3,0,1)", plan.freeze_cx_expr("CX", keys=None))  # doc tem chave: congela nela
+        vazio = CameraPlan.build(self._recipe(decl=True), tl, self._doc([], blocos=({"de": 0}, {"de": 5.0})))
+        self.assertEqual(vazio.freeze_cx_expr("CX"), "CX")                           # doc sem chaves: no-op
+
+    def test_graph_build_com_declaracao_e_track_doc_aplica_zoom_e_freeze(self):
+        r = R.load("podcasts/standard")
+        tl = Timeline([(10, 20)], r["speed"])
+        doc = {"chaves": [[0.0, 900.0], [4.0, 900.0], [4.0, 1200.0], [10.0, 1200.0]],
+               "janela_px": 500.0, "fonte_w": 1920, "trechos": [[10, 20]],
+               "blocos": [{"de": 10.0}, {"de": 14.0}]}   # corte do doc em t=4.0 (concat)
+        keys = [[0.0, 900.0], [4.0, 900.0], [4.0, 1200.0], [10.0, 1200.0]]
+        kw = dict(src_w=1920, src_h=1080, track=keys, track_doc=doc)
+        f_decl = graph.build({**r, "effects": [{"use": "video.zoom.cut-alternate@1",
+                                                "params": {"amount": 0.12, "push_s": 0, "start_zoomed": True}}]},
+                             {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [], **kw).filter
+        self.assertIn("(1+0.3*pow(1-min(t/2.875,1),2))", f_decl)   # intro-settle legado presente
+        self.assertIn("0.1200", f_decl)                            # fator do cut-alternate multiplicado
+        self.assertIn("if(lt(t,4.250),900,", f_decl)               # freeze no corte do doc, sobre as chaves do grafo
+        self.assertIn("clip((t-4.250)/0.3,0,1)", f_decl)
+        f_sem = graph.build(r, {}, tl, Path("s.mp4"), "x.ass", Path("wm.png"), [], [], [], **kw).filter
+        self.assertIn("(1+0.3*pow(1-min(t/2.875,1),2))", f_sem)   # sem declaração: só o intro, sem zoom/freeze novos
+        self.assertNotIn("0.1200", f_sem)
+        self.assertNotIn("clip((t-4.250)", f_sem)
+
     def test_legenda_quebra_grupo_no_corte_de_camera(self):
         cap = {"enabled": True, "case": "asis", "font": "Arial", "max_chars": 99, "words_per_group": 10,
                "hold_after_s": 0.35, "min_event_s": 0.08, "highlight": False, "kinetic": {"enabled": False}}
