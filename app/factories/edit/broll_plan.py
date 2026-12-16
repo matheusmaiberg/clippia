@@ -317,8 +317,9 @@ def montar_plano_broll(c, textos_fn, spec: dict, recipe: dict, words: list[dict]
         rows = antigas
         res["sem_ia"] = "sem_ia" in antigo_header
     else:
-        textos, modelo, erro = textos_fn(pl["pontos"]) if pl["pontos"] else ({}, "", None)
-        res["requisicoes_llm"] = 1 if pl["pontos"] else 0
+        _r = textos_fn(pl["pontos"]) if pl["pontos"] else ({}, "", None, 0)
+        textos, modelo, erro = _r[:3]
+        res["requisicoes_llm"] = int(_r[3]) if len(_r) > 3 else (1 if pl["pontos"] else 0)   # F3: lotes executados; fakes de 3-tupla = 1 chamada
         res["sem_ia"] = erro is not None or len(textos) < len(pl["pontos"])
         res["modelo"], res["erro_llm"] = modelo, erro
         rows = mesclar(linhas(pl["pontos"], textos, sem_ia=res["sem_ia"], sufixo=sufixo), antigas, indice=indice, avisos=avisos_mescla)

@@ -160,10 +160,13 @@ class MakeIds(Base):
 
     def test_make_uma_chamada_por_clipe(self):
         out, ctx = self.rodar()
-        self.assertEqual(ctx.calls, ["broll_plan"])                                         # 1 chamada; nenhuma do creator
-        self.assertEqual(out[0]["passos"]["broll_plan"]["requisicoes_llm"], 1)
-        user = ctx.users[0]
-        self.assertNotRegex(user, r"\d+\.\d+\s*s\b")                                       # a IA nunca vê segundos
+        _, rows = BP.parse_doc(Path(out[0]["broll_md"]).read_text(encoding="utf-8"))
+        lotes = -(-len(rows) // 8)                                                # F3 (PRD-2): teto de 8 pontos/lote
+        self.assertEqual(set(ctx.calls), {"broll_plan"})                          # só broll_plan; nenhuma do creator
+        self.assertEqual(len(ctx.calls), lotes)
+        self.assertEqual(out[0]["passos"]["broll_plan"]["requisicoes_llm"], lotes)
+        for user in ctx.users:
+            self.assertNotRegex(user, r"\d+\.\d+\s*s\b")                                       # a IA nunca vê segundos
 
     def test_make_nao_renderiza_com_broll_pendente(self):
         out, _ = self.rodar(render=True)
@@ -203,7 +206,8 @@ class MakeIds(Base):
         idx = [{"arquivo": "canelo.mp4", "nome": "canelo.mp4", "dur_s": 20.0, "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep",
                 "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
         out2, ctx2 = self.rodar(indice=idx)
-        self.assertEqual(ctx2.calls, ["broll_plan"])
+        self.assertEqual(set(ctx2.calls), {"broll_plan"})
+        self.assertEqual(len(ctx2.calls), out2[0]["passos"]["broll_plan"]["requisicoes_llm"])   # F3: nº de lotes executados
         _, rows2 = BP.parse_doc(md.read_text(encoding="utf-8"))
         self.assertEqual((rows2[0]["status"], rows2[0]["arquivo"]), ("ok", "canelo.mp4"))   # linha ok do usuário sobreviveu
 
