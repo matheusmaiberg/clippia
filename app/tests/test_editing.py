@@ -478,6 +478,13 @@ class CameraPlanTests(unittest.TestCase):
         plan = CameraPlan.build(self._recipe(), tl, doc)
         self.assertEqual(plan.cuts, [10.0, 14.0])   # emenda em 10 (duração do 1º trecho) + bloco de=24 origem -> 10+4
 
+    def test_doc_malformado_falha_cedo_no_init(self):
+        # Ruling: parse eager é contrato (fail-fast), não regressão de laziness da base.
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 10)], 1.0)
+        with self.assertRaisesRegex(ValueError, r"chaves\[0\]\[0\]"):
+            CameraPlan(self._recipe(), tl, {"chaves": [["abc", 900]]})
+
     def test_cortes_fallback_por_chaves_e_cameras(self):
         from factories.edit.camera_plan import CameraPlan
         tl = Timeline([(0, 4), (10, 20)], 1.0)
