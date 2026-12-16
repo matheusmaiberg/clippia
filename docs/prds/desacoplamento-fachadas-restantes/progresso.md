@@ -8,7 +8,7 @@ Branch `feat/desacoplamento-ciclo2` (worktree isolada `feat-desacoplamento-ciclo
 - [x] PRD escrito: `docs/prds/desacoplamento-fachadas-restantes/plano.md`.
 - [x] PRD julgado pelo controller (2026-12-16): **APROVADO** com D1–D6 aceitas (registro abaixo). Revisão por subagente revisor fica substituída pela revisão do controller nesta etapa; a revisão por subagente é obrigatória em cada fase (implementador → revisor → controller).
 - [x] Fase 1 — `vision/api.py` + `core/dictmerge.py` + quebrar `vision → edit` + guardas (commit `74061f9`, merge do controller após revisão aprovada).
-- [ ] Fase 2 — `moments/api.py` + rotear o swarm + guardas.
+- [x] Fase 2 — `moments/api.py` + rotear o swarm + guardas (commit `da7ee0e`, merge do controller após revisão aprovada).
 - [ ] Fase 3 — `motion/api.py` (`elements`) + rotear edit/swarm + guarda com exceção `interludes`.
 - [ ] Fase 4 — `campaign/api.py`, `transcribe/api.py` + guarda genérica de fachadas.
 - [ ] Verificação final (suítes, AST independente, smokes, `graphify update .`, relatório).
@@ -48,7 +48,7 @@ Veredito: **APROVADO** (escopo seguro, fases independentes, evidência AST + gra
 Completa (commit `74061f9`). Implementador: DONE; revisor (subagente): spec ✅ + qualidade APROVADO, **0 achados** (Crítico/Importante/Menor). Guardas novas: `test_vision_api_sem_logica`, `test_vision_api_reexporta`, `test_factories_exceto_vision_so_importam_de_vision_pela_api`, `test_vision_nao_importa_edit_fora_do_cli`. Testes reportados: `test_arquitetura.py` 25 passed; `test_track.py test_vision.py test_graph_track.py test_editing.py test_render_snapshots.py` 104 passed + 21 subtests; smoke de import ok; AST 0 violações (8/8 imports edit→vision via api; `vision` fora do cli sem `factories.edit`). Controller reconferiu fresco: arquitetura 25 passed e smoke ok. Riscos aceitos: `deep_merge.__module__` = `core.dictmerge`; `vision.api` carrega numpy (já via `edit.api`). Nada novo para débito.
 
 ### Fase 2 — Fronteira `moments`
-Pendente.
+Completa (commit `da7ee0e`). Implementador: DONE; revisor: spec ✅ + qualidade APROVADO, 0 achados. Guardas novas: `test_moments_api_sem_logica`, `test_moments_api_reexporta`, `test_factories_exceto_moments_so_importam_de_moments_pela_api` (exceções vazias). Testes reportados: arquitetura 28 passed; suítes alvo 88 passed + 28 subtests; smoke evidence/pool ok; AST 0 violações fora de `moments/` (6 imports). Controller reconferiu fresco: arquitetura 28 passed e smoke ok. D2 confirmado em runtime: `moments.api` carrega numpy via `signals` (aceito), `swarm.cli` segue sem numpy/moments. Nada novo para débito.
 
 ### Fase 3 — Fronteira `motion`
 Pendente.
