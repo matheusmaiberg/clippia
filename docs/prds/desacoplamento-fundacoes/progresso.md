@@ -17,8 +17,12 @@ Veredito do revisor: APROVAR COM AJUSTES. Julguei e **aceitei todos os pontos**:
 Implementador DONE, revisor: spec ✅ + qualidade aprovada, 0 crítico/importante. Testes reportados: arquitetura 19 OK (2 guardas novas), suíte relevante 132 OK, grep `effects.core` no edit = 0, identidade `is` confirmada.
 Menores registrados (não bloqueantes, sem loop de correção): guarda de lógica da fachada é espelho fiel do padrão existente (só pega def/class/lambda) e imports em 3 linhas no `graph.py` — cosmético herdado da spec M1.
 
+## Parte 2 — completa (commit `b20307d`, merge meu após revisão aprovada)
+Implementador DONE_WITH_CONCERNS; revisor: spec ✅, corpos idênticos por AST, identidade `is` confirmada, patches de `camera.scene_cuts` seguem alcançando `camera.plan` (vision agora usa `core.frame.*` — alvo correto de mock futuro). Testes reportados: arquitetura+vision 26 OK, plano_consolidado+parts 55 OK.
+Follow-ups registrados (não bloqueantes): teste commitado para os corpos de `core.frame` (mock de `subprocess.run`, caso imagem-estática sem `-ss`, parse `pts_time`) e para `track.scene_cuts_for`/`face.detect_center` via patch em `core.frame.*`; docstrings de `vision/face.py` ainda citam `edit/camera.py` como texto.
+
 ## Estado
 - [x] Parte 1 — `effects/api.py` + troca dos 10 imports do edit + guardas
-- [ ] Parte 2 — `core/frame.py` (`frame_rgb` + `scene_cuts`) + troca em vision + guarda
+- [x] Parte 2 — `core/frame.py` (`frame_rgb` + `scene_cuts`) + troca em vision + guarda
 - [ ] Parte 3 — completar `edit/api.py` (`review`) + fechar bypasses + guarda generalizada
 - [ ] Verificação final (suítes, grep dos alvos, relatório)
