@@ -40,3 +40,11 @@ Menores registrados (não bloqueantes): guarda nova subsume a do swarm (duplica�
 - Branch `feat/desacoplamento-fundacoes`: 7 commits sobre `cb2b86b` (PRD + 3 partes + 3 registros), 18 arquivos, +197/−49. Worktree limpa.
 - **Pulado:** `graphify update .` — o worktree não tem `graphify-out/graph.json` (artefato ignorado, não viaja com o worktree); rodar no checkout principal após o merge, onde o grafo existe.
 - **Pendente de decisão do usuário:** push da branch e abertura do PR no remoto; merge na branch de trabalho dele (`fix/cr-cdp-attach` tem `edit/graph.py` modificado não commitado — possível conflito na linha de import da Parte 1).
+
+## Integração com origin/main (2026-12-16, após o outro agente mergear tracking/broll)
+O `origin/main` estava +47 commits (PRs #41–#47: broll-biblioteca/integração/planejador, camera-plan, tracking-desacoplado/TrackDocument). Integrei `origin/main` na branch (merge `c957e36`) dentro do worktree isolado — o checkout principal (`fix/cr-cdp-attach`) não foi tocado.
+- **Conflitos (2, só de união):**
+  - `edit/api.py`: mantida a adição `review` (Parte 3) + módulos `broll_planner/broll_resolve/broll_slots/broll_texts` do main; `__all__` unificado.
+  - `edit/render.py`: mantido `from factories.effects.api import mesclar_achados` (Parte 1) + `broll_resolve` (re-export legado) do main.
+- **Ajuste extra:** o arquivo novo `edit/camera_plan.py` (do main) importava `factories.effects.core.{contract,registry}` em 2 métodos → convertido para `factories.effects.api` (completando a Parte 1 sobre o código novo; senão a guarda da Parte 1 falharia).
+- **Verificação pós-merge:** grep `factories.effects.core` em produção fora de `effects/` = 0; `factories.edit.*` não-api fora do edit = 0; arquitetura+vision+effects_registry 41 passed; broll/effects/editing/render 195 passed; suíte completa em execução.
