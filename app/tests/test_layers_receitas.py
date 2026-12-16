@@ -44,6 +44,28 @@ class LayersDeclaradas(unittest.TestCase):
         ids = [c["id"] for c in r["layers"]]
         self.assertLess(ids.index("broll"), ids.index("grade"))
 
+    def test_janelas_encode_crf18_medium(self):
+        # Decisão 2026-12-15: veryfast/crf alto derrubava o bitrate (~1,4 Mbps medido em
+        # dark-motivation-k) e lavava a imagem; padrão de encode das janelas é crf18/medium.
+        for nome in ("podcasts/janela-escura", "podcasts/janela-elegante"):
+            with self.subTest(receita=nome):
+                r = R.load(nome)
+                self.assertEqual(r["encode"]["crf"], 18, nome)
+                self.assertEqual(r["encode"]["preset"], "medium", nome)
+
+    def test_janela_escura_defaults_corrigidos(self):
+        # Regressão (2026-12-15): defaults expunham legenda no centro do rosto (align 5),
+        # encode pesado (crf 20), banda de duração de clipe longo (25-60) e B-roll desligado
+        # quando o spec não trazia os overrides de campanha do swarm make.
+        r = R.load("podcasts/janela-escura")
+        self.assertEqual(r["captions"]["align"], 2)
+        self.assertEqual(r["captions"]["margin_v"], 700)
+        self.assertEqual(r["encode"]["crf"], 18)
+        self.assertEqual(r["encode"]["preset"], "medium")
+        self.assertEqual(r["cut_rules"]["min_total_s"], 15)
+        self.assertEqual(r["cut_rules"]["max_total_s"], 25)
+        self.assertTrue(r["broll"]["enabled"])
+
     def test_receita_sem_layers_continua_carregando(self):
         base = R.load("podcasts/cheio")
         base.pop("layers", None)

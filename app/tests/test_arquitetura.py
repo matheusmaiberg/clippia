@@ -153,9 +153,22 @@ class TestDependencias(unittest.TestCase):
                  if m.startswith("factories.agents.swarm")]
         self.assertEqual(ruins, [])
 
+    def test_edit_nao_importa_effects_core(self):
+        """edit importa de `factories.effects` só pela fachada `api` (nada de `effects.core.*`)."""
+        ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "edit") for m in imports_of(p, APP)
+                 if m == "factories.effects.core" or m.startswith("factories.effects.core.")]
+        self.assertEqual(ruins, [])
+
     def test_edit_api_sem_logica(self):
         """G4.2: `edit/api.py` só tem import/`__all__`: 0 def/class, <= 40 linhas."""
         p = APP / "factories" / "edit" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_effects_api_sem_logica(self):
+        """`effects/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_edit_api_sem_logica`)."""
+        p = APP / "factories" / "effects" / "api.py"
         self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
         ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
         self.assertEqual(ruins, [])

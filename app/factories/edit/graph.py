@@ -8,9 +8,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from factories.effects.core.registry import Registry, get_registry, reset_registry  # noqa: F401  (reset_registry: para testes)
-from factories.effects.core.contract import EffectContext, Fmt, AssetView, FxOut
-from factories.effects.core.conflicts import mesclar_achados
+from factories.effects.api import Registry, get_registry, reset_registry  # noqa: F401  (reset_registry: para testes)
+from factories.effects.api import EffectContext, Fmt, AssetView, FxOut
+from factories.effects.api import mesclar_achados
 from .timeline import Timeline
 from factories.vision.trackdoc import TrackDocument
 

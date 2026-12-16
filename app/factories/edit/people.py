@@ -58,7 +58,7 @@ def load_registry(path: Path = REGISTRY) -> dict[str, dict]:
 def registro_efetivo(c) -> tuple[dict[str, dict], list[dict] | None]:
     """FONTE ÚNICA das pessoas de uma campanha, usada pelo pré-voo e pelo render: (registro filtrado pelos gatilhos, pessoas dos gatilhos).
     Sem `documentos/gatilhos.yaml` (ou sem pessoas) o registro vem completo e `pessoas_campanha` fica None/vazio (sem filtro)."""
-    from factories.effects.core.triggers import carregar_gatilhos
+    from factories.effects.api import carregar_gatilhos
     gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
     pessoas_campanha = gatilhos.pessoas if gatilhos else None
     base = load_registry()
