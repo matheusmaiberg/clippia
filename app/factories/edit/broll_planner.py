@@ -1,6 +1,7 @@
 """Planejador único de B-roll (PRD-2, RF1/RF2): UMA semântica para o plano `broll.md` e para a
 sugestão do pré-voo. Puro sobre os primitivos de `broll_slots` (`params/fit/zones/candidates/
-played_words`): sem `Timeline`/`people` — quem chama converte (adapter em `edit`).
+played_words`): não importa `Timeline` nem `people` — recebe a linha do tempo já montada de quem
+chama (`people.tok` chega só transitivamente, via `broll_slots`).
 
 Matriz §7.2 (decisão por eixo):
 - algoritmo = o antigo A (`pontos`): gancho sequencial na cadência da receita (`cada_s`);
