@@ -776,7 +776,13 @@ def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, work: Pa
     doc = T.track_for_clip(c, spec, recipe, src, tl, target)
     from factories.vision.trackdoc import TrackDocument
     # `chaves` ausente segue erro (nomeado, era KeyError); lista vazia degrada como hoje.
-    _td = TrackDocument.from_dict(doc) if doc.get("chaves") or "chaves" not in doc else TrackDocument._from_dict_allow_empty(doc)
+    try:
+        _td = TrackDocument.from_dict(doc)
+    except ValueError as e:
+        if str(e) == "trackdoc sem chaves" and "chaves" in doc:
+            _td = TrackDocument._from_dict_allow_empty(doc)
+        else:
+            raise
     m = _td.metricas
     logevt.step("face tracking", blocos=m.get("blocos"), chaves=len(_td.chaves), deteccao=m.get("deteccao"), terco_central=m.get("terco_central"), ec=m.get("ec"))
     return _td.graph_keys(), [f"[{a.split(':')[0]}] {a.split(':', 1)[1].strip()}" if ":" in a else a for a in _td.avisos], _td

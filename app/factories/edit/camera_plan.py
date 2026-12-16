@@ -96,8 +96,8 @@ def _normalize_track(track_doc: dict | TrackDocument | None) -> TrackDocument | 
         raise TypeError(f"track_doc inesperado: {type(track_doc).__name__} (esperado dict, TrackDocument ou None)")
     try:
         return TrackDocument.from_dict(track_doc)
-    except ValueError:
-        if track_doc.get("chaves"):
+    except ValueError as e:
+        if str(e) != "trackdoc sem chaves":
             raise
         return TrackDocument._from_dict_allow_empty(track_doc)
 
