@@ -122,11 +122,11 @@ class ParidadeFiltro(unittest.TestCase):
         self.assertNotEqual(fg, lines)
         self.assertIn("fps=30.000000", fg[0])
         self.assertIn("fps=20.000000", lines[0])
-        # blur/alpha sem in_s: efeito aplica (enable degenerado), inline ignora sem deslize.
-        fg, lines, _, _ = self._par({"in_s": 0.0, "blur_sigma": 28, "alpha_in_s": 0.06})
-        self.assertNotEqual(fg, lines)
-        self.assertIn("gblur=", fg[0])
-        self.assertNotIn("gblur=", lines[0])
+        # blur/alpha sem in_s: guarda do efeito alinhada ao inline (sem deslize não há blur/fade).
+        fg, lines, inputs, bi = self._par({"in_s": 0.0, "blur_sigma": 28, "alpha_in_s": 0.06})
+        self.assertEqual(fg, lines)
+        self.assertEqual(inputs, bi)
+        self.assertNotIn("gblur=", fg[0])
 
 
 if __name__ == "__main__":
