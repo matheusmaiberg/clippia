@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from core.hashing import sha1_file
-from core.paths import Campaign
+from core.paths import Campaign, roots
 from core.settings import load as settings
 from core.cliplayout import (
     parse_clip_ref, episode_assets_dir, episode_manifest_dir,
@@ -135,16 +135,21 @@ def _asset_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: 
 def _atualiza_projecao(c: Campaign) -> bool:
     """RF5 (PRD broll-biblioteca): download concluído dispara o refresh da projeção do catálogo
     pela porta de assets (`api.refresh_projection` = `catalog.build`); nenhum arquivo de mídia
-    é movido. Só quando a campanha está sob `roots.saida` (universo configurado — o mesmo critério
-    do adapter de `broll_reuse`): fora dele (fixture tmp sem settings isolado) o download NÃO toca
-    a biblioteca real. Falha do refresh (ex.: biblioteca em fallback somente-leitura) vira aviso
+    é movido. Só quando a campanha está sob uma das raízes de campanha (`roots()`: saida + legado,
+    o mesmo universo de `Campaign.find` — mesmo critério do adapter de `broll_reuse`): fora delas
+    (fixture tmp sem settings isolado) o download NÃO toca a biblioteca real e degrada COM AVISO
+    nomeado. Falha do refresh (ex.: biblioteca em fallback somente-leitura) também vira aviso
     impresso e segue — o download já gravou o manifesto do episódio."""
     try:
-        saida = Path(settings().paths.raiz_saida).resolve()
-        dentro = Path(c.root).resolve().is_relative_to(saida)
-    except (OSError, RuntimeError, ValueError, AttributeError):
+        alvo = Path(c.root).resolve()
+        dentro = any(alvo.is_relative_to(Path(r).resolve()) for r in roots())
+    except (OSError, RuntimeError, ValueError, AttributeError) as e:
+        print(f"aviso: projeção do catálogo não atualizada — não deu para conferir roots() ({e}); "
+              "download segue só com o manifesto do episódio")
         return False
     if not dentro:
+        print(f"aviso: projeção do catálogo não atualizada — campanha fora de roots.saida/roots.legado "
+              f"({c.root}); download segue só com o manifesto do episódio")
         return False
     try:
         api.refresh_projection()

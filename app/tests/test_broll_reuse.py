@@ -1,10 +1,13 @@
 """Reaproveitamento da biblioteca de B-roll: índice só leitura, ranking por palavra-chave, janelas por src_start (F6 do PRD swarm-simplificacao)."""
+import contextlib
 import hashlib
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -368,6 +371,100 @@ class CatalogoVisivel(unittest.TestCase):
             idx = RU.build_index(root)
             self.assertEqual([i["nome"] for i in idx], ["legado.mp4"])
             self.assertEqual(idx[0]["origem"], "cortes/C01")
+
+
+def _reaponta_legado(settings_dir: Path, legado: Path) -> None:
+    """`write_settings` fixa legado='content'; este teste precisa da raiz legada tmp."""
+    import yaml
+    p = settings_dir / "paths.yaml"
+    d = yaml.safe_load(p.read_text(encoding="utf-8"))
+    d["roots"]["legado"] = legado.as_posix()
+    p.write_text(yaml.safe_dump(d), encoding="utf-8")
+
+
+class GuardaRootsEAvisos(unittest.TestCase):
+    """Fix round 1 (revisão I1/I2 + minors M3/M4): guarda sobre roots() (saida+legado), degradação
+    da projeção sempre com aviso nomeado (nunca silêncio), flag dur_desconhecida, dedup por caminho."""
+
+    def test_campanha_sob_raiz_legada_entra_na_projecao(self):
+        fx = CatalogoVisivel(methodName="test_sidecar_legado_de_cortes_continua_no_indice")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            _, _, ctx, sha = fx._fixture(tmp)
+            legado = tmp / "legado"
+            camp_leg = legado / "podcast" / "show" / "camp"
+            (camp_leg / "assets" / "ep1" / "broll").mkdir(parents=True)
+            (camp_leg / "assets" / "ep1" / "_manifest").mkdir(parents=True)
+            _reaponta_legado(tmp / "settings", legado)
+            with ctx:
+                idx = RU.build_index(camp_leg)
+            self.assertIn("ali-tyson-1990.mp4", [i["nome"] for i in idx])
+
+    def test_fora_das_raizes_projecao_degrada_com_aviso(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _lib_um(Path(tmp))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                idx = RU.build_index(Path(tmp))   # tmp fora de roots.saida/roots.legado configurados
+            self.assertIn("projeção do catálogo", buf.getvalue())
+            self.assertEqual([i["nome"] for i in idx], ["canelo.mp4"])   # varredura segue funcionando
+
+    def test_falha_da_projecao_default_avisa_e_segue(self):
+        fx = CatalogoVisivel(methodName="test_sidecar_legado_de_cortes_continua_no_indice")
+        with tempfile.TemporaryDirectory() as tmp:
+            camp, _, ctx, _ = fx._fixture(Path(tmp))
+            with ctx, mock.patch.object(RU.api, "projection", side_effect=OSError("boom disco")):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    idx = RU.build_index(camp)
+            self.assertEqual(idx, [])
+            self.assertIn("projeção do catálogo falhou", buf.getvalue())
+            self.assertIn("boom disco", buf.getvalue())
+
+    def test_falha_da_projecao_explicita_levanta_nomeado(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(RU.api, "projection", side_effect=OSError("boom disco")):
+                with self.assertRaisesRegex(SystemExit, "projeção do catálogo"):
+                    RU.build_index(Path(tmp), catalog_sources={})
+
+    def test_dur_desconhecida_quando_sem_duracao(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _lib_um(Path(tmp), dur=None)
+            idx = RU.build_index(Path(tmp))
+            self.assertIsNone(idx[0]["dur_s"])
+            self.assertTrue(idx[0]["flags"]["dur_desconhecida"])
+            r = RU.rank(_pt("Canelo", busca="Canelo ring"), idx)   # sem duração: aceita, como hoje (R1)
+            self.assertTrue(r[0]["flags"]["dur_desconhecida"])
+        with tempfile.TemporaryDirectory() as tmp:
+            _lib_um(Path(tmp), dur=6.0)
+            idx = RU.build_index(Path(tmp))
+            self.assertNotIn("dur_desconhecida", idx[0]["flags"])
+
+    def test_dedup_mesmo_arquivo_ref_path_e_asset(self):
+        from core.hashing import sha1_file
+        from factories.assets import catalog
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mdir = root / "cortes" / "C01" / "assets" / "_manifest"
+            mdir.mkdir(parents=True)
+            arq = root / "cortes" / "C01" / "assets" / "legado.mp4"
+            arq.write_bytes(b"x")
+            (mdir / "legado.mp4.meta.json").write_text(json.dumps({
+                "schema": "video-meta/2", "technical": {"duration_s": 5.0},   # SEM sha1: ref = caminho
+                "defaults": {"license": "free", "ai_generated": False},
+                "visual": {"description": "legacy crowd", "tags": ["crowd"], "read_by": "tester 2026-12-15"}}), encoding="utf-8")
+            sha = sha1_file(arq)
+            (root / "manifesto.json").write_text(json.dumps({
+                "schema": "assets/2", "updated": "2026-12-15T00:00:00",
+                "items": {sha: {"id": sha, "type": "video", "path": "cortes/C01/assets/legado.mp4",
+                                "name": "legado.mp4", "ext": ".mp4", "license": "free", "ai_generated": False,
+                                "duration_s": 5.0, "missing": False,
+                                "visual": {"description": "legacy crowd", "tags": ["crowd"],
+                                           "read_by": "tester 2026-12-15", "sensitive": ""}}}}), encoding="utf-8")
+            sources = {"assets_root": root, "saida": root, "catalogo": root / "bibcat" / "_catalogo"}
+            catalog.build(sources)
+            idx = RU.build_index(root, catalog_sources=sources)
+            self.assertEqual([i["nome"] for i in idx], ["legado.mp4"])   # 1 item, não 2 (path-ref + asset:)
 
 
 if __name__ == "__main__":
