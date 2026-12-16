@@ -29,7 +29,7 @@ def spec_explicito(a) -> Path | None:
 
 
 def cmd_faces(a) -> None:
-    from factories.edit import recipe as R, render as RD
+    from factories.edit.api import recipe as R, render as RD
     from . import face
 
     c = Campaign.find(a.campaign)
@@ -111,8 +111,8 @@ def cmd_faces(a) -> None:
 
 def cmd_track(a) -> None:
     """Trajetória do rosto (track/1) + gráfico e contact sheet. Não renderiza: o render recalcula/reaproveita o mesmo track.json."""
-    from factories.edit import recipe as R, render as RD
-    from factories.edit.timeline import Timeline
+    from factories.edit.api import recipe as R, render as RD
+    from factories.edit.api import Timeline
     from core.naming import output_stem
     from . import track as T
     from core.cliplayout import clip_dir, parse_clip_ref

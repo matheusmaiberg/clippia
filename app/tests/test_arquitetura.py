@@ -147,6 +147,19 @@ class TestDependencias(unittest.TestCase):
                     ruins.append(f"{p.relative_to(APP)} -> {m}")
         self.assertEqual([r for r in ruins if r not in EXCECOES], [])
 
+    def test_factories_exceto_edit_so_importam_do_edit_pela_api(self):
+        """Generalização de `test_swarm_so_importa_do_edit_pela_api`: toda factory exceto `edit`
+        importa de `factories.edit` apenas via `api` (terceiro segmento != "api" é violação; exceções: lista vazia)."""
+        EXCECOES: list[str] = []
+        ruins = []
+        for d in sorted(p for p in fc.FACTORIES_DIR.iterdir() if p.is_dir() and p.name != "edit"):
+            for p in py_files(d):
+                for m in imports_of(p, APP):
+                    t = m.split(".")
+                    if t[:2] == ["factories", "edit"] and len(t) >= 3 and t[2] != "api":
+                        ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual([r for r in ruins if r not in EXCECOES], [])
+
     def test_edit_nao_importa_swarm(self):
         """G4.3: dependência de mão única (swarm -> edit)."""
         ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "edit") for m in imports_of(p, APP)

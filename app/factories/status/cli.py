@@ -52,7 +52,7 @@ def cmd_status(a) -> None:
     if clips:
         # Estados das saídas via clip-review (derivado: aprovado/rejeitado/desatualizado/postado/rascunho)
         try:
-            from factories.edit import review as RV
+            from factories.edit.api import review as RV
             revisoes = {e["saida"]: e for e in RV.gerar_revisoes(c)}
         except Exception:
             revisoes = {}
