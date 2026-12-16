@@ -24,5 +24,12 @@ Follow-ups registrados (não bloqueantes): teste commitado para os corpos de `co
 ## Estado
 - [x] Parte 1 — `effects/api.py` + troca dos 10 imports do edit + guardas
 - [x] Parte 2 — `core/frame.py` (`frame_rgb` + `scene_cuts`) + troca em vision + guarda
-- [ ] Parte 3 — completar `edit/api.py` (`review`) + fechar bypasses + guarda generalizada
+## Parte 3 — completa (commit `d63aac2`, merge meu após revisão aprovada)
+Implementador DONE; revisor: spec ✅ + qualidade aprovada em A e B, varredura AST própria com 66 imports fora do edit e 0 violações. Testes reportados: arquitetura 21 OK (guarda generalizada verde), audit/vision/track/campaign-postsend 117 OK.
+Menores registrados (não bloqueantes): guarda nova subsume a do swarm (duplicação benigna mantida por literalidade da spec); `status/cli.py` sem suíte dedicada — ramo lazy de `cmd_status` continua sem execução em teste (padrão pré-existente) e o `try/except` em `status/cli.py:54-58` engoliria regressão; critério "terceiro segmento ≠ api" não flagra `import factories.edit` puro (0 ocorrências hoje).
+
+## Estado
+- [x] Parte 1 — `effects/api.py` + troca dos 10 imports do edit + guardas
+- [x] Parte 2 — `core/frame.py` (`frame_rgb` + `scene_cuts`) + troca em vision + guarda
+- [x] Parte 3 — completar `edit/api.py` (`review`) + fechar bypasses + guarda generalizada
 - [ ] Verificação final (suítes, grep dos alvos, relatório)
