@@ -242,6 +242,76 @@ class IdentidadeEMescla(unittest.TestCase):
             self.assertNotIn("asset:0123456789ab", md.read_text(encoding="utf-8"))   # ...nunca no `.md`
 
 
+class LotesIA(unittest.TestCase):
+    """RF5/G3 (F3): lotes de 8 pontos; falha degrada só o lote; custo = lotes executados."""
+
+    def _pts(self, n=20):
+        return [{"palavra": f"w{i}", "contexto": "ctx", "busca_codigo": ""} for i in range(n)]
+
+    def _ask(self, falhas):
+        from types import SimpleNamespace
+        chamadas = {"n": 0}
+
+        def ask(capability, prompt_id, user, validate, **kw):
+            chamadas["n"] += 1
+            if chamadas["n"] in falhas:
+                raise falhas[chamadas["n"]]
+            ids = [ln.split(":")[0].lstrip("- ") for ln in user.splitlines() if ln.startswith("- p")]
+            data = {"pontos": [{"id": i, "mostrar": "cena", "busca": "busca"} for i in ids]}
+            self.assertIsNone(validate(data))
+            return SimpleNamespace(data=data, model="modelo-lote")
+
+        return ask, chamadas
+
+    def test_budget_exceeded_degrada_so_o_lote_e_para(self):
+        from core.llm_budget import BudgetExceeded
+        from factories.edit import broll_texts as BT
+        ask, chamadas = self._ask({2: BudgetExceeded("teto")})
+        textos, modelo, erro, lotes = BT.textos_do_plano(ask, self._pts(20))
+        self.assertEqual(sorted(textos), list(range(8)))             # só o 1º lote veio
+        self.assertEqual(modelo, "modelo-lote")
+        self.assertIn("BudgetExceeded", erro)
+        self.assertEqual((lotes, chamadas["n"]), (2, 2))             # executados = tentados; o 3º lote nem chama
+
+    def test_erro_de_um_lote_nao_derruba_os_outros(self):
+        from factories.edit import broll_texts as BT
+        ask, chamadas = self._ask({2: RuntimeError("modelo caiu")})
+        textos, modelo, erro, lotes = BT.textos_do_plano(ask, self._pts(20))
+        self.assertEqual(sorted(textos), list(range(8)) + list(range(16, 20)))
+        self.assertIn("RuntimeError", erro)
+        self.assertEqual((lotes, chamadas["n"]), (3, 3))
+
+    def test_montar_com_budget_exceeded_gera_sem_ia_sem_falhar_e_conta_lotes(self):
+        from core.llm_budget import BudgetExceeded
+        from types import SimpleNamespace
+        from factories.edit import broll_texts as BT
+
+        def ask(capability, prompt_id, user, validate, **kw):
+            raise BudgetExceeded("sem orçamento")
+
+        class C:
+            name = "fake"
+
+            def documento(self, nome):
+                raise AssertionError("gatilhos injetados")  # noqa: B904
+
+        words = [{"w": " belt", "s": float(i), "e": float(i) + 0.4, "p": 1.0} for i in range(80)]
+        recipe = {"speed": 1.0, "broll": {"enabled": True, "cada_s": 5.0, "max_s": 2.0, "spacing_s": 3.0}}
+        gat = SimpleNamespace(busca_sufixo="", pessoas=[], broll_eventos=[], stoplist=set())
+        with tempfile.TemporaryDirectory() as d:
+            md = Path(d) / "broll.md"
+            res = BP.montar_plano_broll(C(), lambda pts: BT.textos_do_plano(ask, pts),
+                                        {"segments": [[0.0, 80.0]]}, recipe, words, md,
+                                        cid="C99", mid="m001", titulo="T", versao="a", numero=99,
+                                        indice=[], gatilhos=gat, registro={})
+            self.assertEqual(res["requisicoes_llm"], 1)               # 1 lote tentado, degradou, não chamou os outros
+            self.assertTrue(res["sem_ia"])
+            self.assertIn("BudgetExceeded", res["erro_llm"])
+            _, rows = BP.parse_doc(md.read_text(encoding="utf-8"))
+            self.assertGreater(len(rows), 8)
+            self.assertTrue(all("[sem_ia]" in r["mostrar"] for r in rows))   # clipe não falhou: plano saiu degradado
+
+
 class InjecaoDependencias(unittest.TestCase):
     """RF7/G1: `montar_plano_broll` roda sem Campaign real quando índice/gatilhos/textos vêm injetados."""
 
