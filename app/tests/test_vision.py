@@ -130,9 +130,12 @@ class TrackDocumentTests(unittest.TestCase):
         self.assertIsNone(td.to_concat(1.0))
 
     def test_sem_chaves_erro_nomeado(self):
-        from factories.vision.trackdoc import TrackDocument
+        from factories.vision.trackdoc import TrackDocument, TrackSemChavesError
+        self.assertTrue(issubclass(TrackSemChavesError, ValueError))
         for doc in ({}, {"trechos": [[0, 10]]}, {"chaves": []}, {"chaves": None}):
             with self.assertRaisesRegex(ValueError, "trackdoc sem chaves"):
+                TrackDocument.from_dict(doc)
+            with self.assertRaises(TrackSemChavesError):
                 TrackDocument.from_dict(doc)
 
     def test_cuts_concat_trechos_mais_blocos(self):
