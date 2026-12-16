@@ -28,10 +28,12 @@ def _fx_conflitos(spec: dict, recipe: dict, registry=None) -> list[dict]:
 
 
 def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md: Path | None) -> tuple[dict, list[dict]]:
-    """Spec efetivo (com o `broll[]` do `_fontes/<v>/broll.md`, só em memória) + achados do plano. O `broll` do clip.json manual manda (AVISO)."""
+    """Spec efetivo (com o `broll[]` do `_fontes/<v>/broll.md`, só em memória) + achados do plano.
+    Precedência e resolução na função única `broll_resolve` (PRD-3 RF2/RF4, modo pré-voo = achados,
+    nunca SystemExit): o `broll` do clip.json manual manda (AVISO `broll_plano_ignorado`)."""
     if broll_md is None or not recipe.get("broll", {}).get("enabled"):
         return spec, []
-    from . import broll_plan
+    from . import broll_plan, broll_resolve
     from .render import output_root, resolve_broll_file
     raiz, ep = output_root(out_dir), spec.get("episode", "")
 
@@ -44,10 +46,11 @@ def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md:
     plano = broll_plan.carregar(broll_md, existe)
     if not plano["existe"]:
         return spec, []
-    if spec.get("broll"):
-        return spec, [{"nivel": "AVISO", "codigo": "broll_plano_ignorado", "t": 0.0,
-                       "msg": f"o clip.json tem `broll` próprio: o {broll_plan.NOME} ({broll_md}) foi ignorado"}]
-    return {**spec, "broll": plano["items"]}, plano["achados"]
+    spec_b, achados = broll_resolve.spec_efetivo(spec, plano["items"], plano_detalhe=f" ({broll_md})")
+    if spec_b is spec:
+        return spec_b, achados                                   # manual venceu (spec_efetivo devolve o próprio spec): achados do plano não contam
+    itens, achados = broll_resolve.resolver(spec_b.get("broll"), achados=plano["achados"])
+    return {**spec_b, "broll": itens}, achados
 
 
 def _ids_referentes(refs: list[str], registro: dict[str, dict], policy=None) -> list[str] | None:

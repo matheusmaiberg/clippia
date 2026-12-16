@@ -54,6 +54,35 @@ class BrollTrava(unittest.TestCase):
         for c in ("broll_ia", "broll_ausente"):
             self.assertNotIn(c, preflight.BROLL_TRAVA)             # regras da campanha: nunca caem com --ignore-broll
 
+    def test_max_s_da_receita_ponta_a_ponta(self):
+        """PRD-3 F0b: receita fixture com max_s=3 planeja (params/fit), o pré-voo aprova e o render
+        resolve com o MESMO teto — sem literal 2,0 no render. Item de 2,8 s: longo no default, ok no fixture."""
+        from factories.edit import broll_slots
+        from factories.edit import render
+        from factories.edit.timeline import Timeline
+
+        rec3 = {"name": "fixture-max3", "canvas": {"fps": 30}, "broll": {"enabled": True, "max_s": 3.0}}
+        p3 = broll_slots.params(rec3)
+        self.assertEqual(p3["max_s"], 3.0)
+        janela = broll_slots.fit(10.0, [], 40.0, p3)
+        self.assertIsNotNone(janela)
+        self.assertAlmostEqual(janela[1] - janela[0], 3.0, places=4)      # planner usa o teto da receita
+
+        item = [{"start": 5.0, "end": 7.8}]                                # 2,8 s
+        self.assertIn("broll_longo", [x["codigo"] for x in preflight.broll_findings({"broll": item}, ON, 20)])
+        self.assertEqual(preflight.broll_findings({"broll": item}, rec3, 20), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "assets").mkdir()
+            (d / "assets" / "b.mp4").write_bytes(b"v")
+            tl = Timeline([(0, 40)])
+            ok, _, _ = render.resolve_extras({"broll": [{"file": "b.mp4", "start": 4.4, "end": 7.2, "src_start": 0}]}, rec3, tl, None, d)
+            self.assertEqual(len(ok), 1)
+            with self.assertRaises(SystemExit) as cm:
+                render.resolve_extras({"broll": [{"file": "b.mp4", "start": 4.0, "end": 7.4, "src_start": 0}]}, rec3, tl, None, d)
+            self.assertIn("teto é 3 s", str(cm.exception))
+
     def test_receita_sem_broll_nao_checa(self):
         self.assertEqual(preflight.broll_findings({}, {"broll": {"enabled": False}}, 50.0), [])
         self.assertEqual(preflight.broll_findings({}, {}, 50.0), [])

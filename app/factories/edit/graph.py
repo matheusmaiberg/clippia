@@ -12,6 +12,7 @@ from factories.effects.core.registry import Registry, get_registry, reset_regist
 from factories.effects.core.contract import EffectContext, Fmt, AssetView, FxOut
 from factories.effects.core.conflicts import mesclar_achados
 from .timeline import Timeline
+from .broll_resolve import erro_contrato_graph
 
 FPS_OUT = 30
 
@@ -328,7 +329,11 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
                  assets: AssetView = AssetView()) -> tuple[list[str], list[list[str]], str]:
     """B-roll: trechos de vídeo externo em TELA CHEIA por cima do podcast (o áudio do podcast segue; o áudio do B-roll é descartado).
     Tempos `start`/`end` são do vídeo FINAL; `src_start` é o ponto de entrada no arquivo. Fica abaixo de marca d'água, legenda e hook.
-    Usa o efeito video.broll.fullscreen via Registry; fallback para a cadeia inline se o efeito não for descoberto.
+    Usa o efeito video.broll.fullscreen via Registry; a cadeia inline só roda se o efeito NÃO for
+    descoberto (registry indisponível). Efeito presente devolvendo <2 filtros = ERRO nomeado (PRD-3
+    RF6/F3) — nunca fallback silencioso. A remoção do inline aguarda paridade efeito×inline em
+    speed≠1 (setpts/fps) e blur/alpha sem in_s: divergência medida em filtros+frames (issue F3 do
+    report do PRD-3), por isso o inline NÃO foi removido.
     """
     cv, speed = recipe["canvas"], tl.speed
     W, H = cv["w"], cv["h"]
@@ -372,6 +377,9 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
     broll_inputs: list[list[str]] = []
     br = recipe.get("broll", {})
     for k, b in enumerate(broll):
+        erro_contrato = erro_contrato_graph(b.get("file", ""))     # RF5: ao graph só chega file absoluto resolvido
+        if erro_contrato:
+            raise SystemExit(f"ERRO: {erro_contrato}")
         input_index = b0 + k
         if broll_effect is not None:
             b_speed = float(b.get("speed", speed))
@@ -412,15 +420,11 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
                 for f in fx_out.findings:
                     if f.get("nivel") == "ERRO":
                         raise SystemExit(f"broll.fullscreen effect build failed: {f.get('msg')}")
-            if len(fx_out.filters) >= 2:
-                fg.append(f"[{input_index}:v]{fx_out.filters[0]}[br{k}]")
-                fg.append(f"[{last}][br{k}]{fx_out.filters[1]}[bo{k}]")
-            else:
-                lines, bi = _broll_inline(recipe, tl, b, input_index, W, H, speed, FPS_OUT, br, last, k, box, bx0, by0)
-                fg.extend(lines)
-                broll_inputs += bi
-                last = f"bo{k}"
-                continue
+            if len(fx_out.filters) < 2:
+                raise SystemExit(f"ERRO: efeito video.broll.fullscreen devolveu {len(fx_out.filters)} filtro(s) (<2) "
+                                 f"para o B-roll {k} ({b.get('file')}): build inválido do efeito, sem fallback silencioso (PRD-3 RF6)")
+            fg.append(f"[{input_index}:v]{fx_out.filters[0]}[br{k}]")
+            fg.append(f"[{last}][br{k}]{fx_out.filters[1]}[bo{k}]")
             last = f"bo{k}"
             broll_inputs += fx_out.inputs
         else:

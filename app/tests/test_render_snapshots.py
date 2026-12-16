@@ -36,7 +36,7 @@ def fixture_plan(name: str) -> graph.Plan:
     if (r.get("tracking") or {}).get("enabled"):
         kw["track"] = [[0.0, 900.0], [4.0, 950.0], [4.0, 1100.0], [10.0, 1050.0]]
     if (r.get("broll") or {}).get("enabled"):
-        kw["broll"] = [{"file": "b.mp4", "src_start": 5.0, "start": 2.0, "end": 4.0}]
+        kw["broll"] = [{"file": "C:/b.mp4", "src_start": 5.0, "start": 2.0, "end": 4.0}]
     if (r.get("music") or {}).get("enabled"):
         kw["music"] = {"file": "m.mp3", "start_s": 3.0, "volume": 0.18, "fade_s": 1.5}
     wm = Path("wm.png") if r["watermark"].get("file") else None
@@ -81,7 +81,7 @@ class StressFixtures(unittest.TestCase):
 
     def test_speed115_broll_music_sfx(self):
         plan = stress_plan("podcasts/cheio/limpa", speed=1.15,
-                           broll=[{"file": "b.mp4", "src_start": 5.0, "start": 2.0, "end": 4.0}],
+                           broll=[{"file": "C:/b.mp4", "src_start": 5.0, "start": 2.0, "end": 4.0}],
                            music={"file": "m.mp3", "start_s": 3.0, "volume": 0.18, "fade_s": 1.5},
                            sfx=[{"at_s": 0.4, "file": "sfx.mp3", "skip_s": 1.0, "volume": 0.6, "role": "riser"}])
         assert_golden(self, "_stress__speed115_broll_music_sfx", plan)
