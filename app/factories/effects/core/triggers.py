@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from core.texttokens import tok as _tok  # noqa: F401  (mesma regra de people.tok, via core)
+
 # Código de achado emitido pelo pré-voo quando a campanha não tem gatilhos.yaml.
 COD_SEM_GATILHOS = "fx_sem_gatilhos"
 
@@ -40,16 +42,6 @@ UNIDADES_COMUM = {"kg", "lbs", "lb", "cm", "m", "s", "rounds", "round", "anos", 
 def detectores_disponiveis() -> list[str]:
     """Tipos de detector determinísticos (vocabulário fechado de triggers.py)."""
     return list(DETECTORES)
-
-
-def _tok(s: str) -> list[str]:
-    """Tokens minúsculos sem pontuação (mesma regra de people.tok, sem importar edit)."""
-    out: list[str] = []
-    for p in str(s).split():
-        t = re.sub(r"'s$", "", re.sub(r"[^\w']", "", p.lower()))
-        if t:
-            out.append(t)
-    return out
 
 
 @dataclass(frozen=True)

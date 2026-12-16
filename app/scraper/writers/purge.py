@@ -28,11 +28,12 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
+
+from core.ids import new_run_id
 
 from ..models import Campaign
 from ..shelf import pasta_da_campanha
@@ -201,7 +202,7 @@ def purge_decided(shelf_root: Path | str, *, dry_run: bool = False,
     raiz = Path(shelf_root).resolve()
     agora = _agora(clock)
     ts = agora.isoformat(timespec="seconds")
-    run_id = f"{agora:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}"
+    run_id = new_run_id(agora)
     recusadas: list[str] = []
     alvos: list[_Alvo] = []
 

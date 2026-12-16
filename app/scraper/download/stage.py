@@ -26,11 +26,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Mapping, Sequence
+
+from core.ids import new_run_id
 
 from ..models import Episode, canonical_json
 from ..parse.episodes import sanitize_url
@@ -298,9 +299,7 @@ def apply_downloads(
             "plan_sha1; plano adulterado entre o dry-run e o apply"
         )
     raiz = Path(root)
-    run_id = _safe_id(run_id) if run_id else (
-        f"{datetime.now().astimezone():%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}"
-    )
+    run_id = _safe_id(run_id) if run_id else new_run_id()
     journal = raiz / ".clippia" / "scraper" / "runs" / run_id
     try:
         journal.mkdir(parents=True, exist_ok=False)

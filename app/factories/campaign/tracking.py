@@ -11,6 +11,7 @@ from markdown_it import presets
 from core import atomicio
 from core import paths as core_paths
 from core.cliplayout import is_valid_clip_ref
+from core.timeparse import parse_iso
 from .models import GlobalConfig, PlatformPost, ClipEntry, TrackingData
 
 
@@ -383,11 +384,9 @@ class TrackingFile:
                     errors.append(f"Clipe {clip.clip_id} {pub.plataforma}: URL obrigatória para {pub.status}")
                 if pub.status in ("posted", "scheduled") and not pub.datetime_post:
                     errors.append(f"Clipe {clip.clip_id} {pub.plataforma}: datetime_post obrigatório para {pub.status}")
-                # Validar ISO 8601 com offset
+                # Validar ISO 8601 com offset (naive tolerado, como antes: só o formato importa)
                 if pub.datetime_post:
-                    try:
-                        datetime.fromisoformat(pub.datetime_post.replace("Z", "+00:00"))
-                    except ValueError:
+                    if parse_iso(pub.datetime_post, naive="utc") is None:
                         errors.append(f"Clipe {clip.clip_id} {pub.plataforma}: datetime_post formato inválido (esperado ISO 8601 com offset)")
                 if pub.views < 0:
                     errors.append(f"Clipe {clip.clip_id} {pub.plataforma}: views não pode ser negativo")

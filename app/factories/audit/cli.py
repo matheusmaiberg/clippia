@@ -46,24 +46,18 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint
     recipe_path, rn = None, ""
     recipe_dirs = [spec_hint.parent] if spec_hint and spec_hint.parent != fonts else []
     if spec_escolhido is None:
-        cand = []
-        for base in recipe_dirs + [fonts]:
-            for rp in sorted(base.glob("*.recipe.json")):
-                rn = rp.name[:-len(".recipe.json")]
-                sp = spec_path(base) if base != fonts else base / f"{rn}.clip.json"
-                if sp.exists():
-                    cand.append((sp, rp, rn))
-            # snapshot novo: recipe.yaml + clip.yaml na mesma _fontes/<v>/
-            rp_novo = base / "recipe.yaml"
-            if rp_novo.is_file():
-                sp_novo = spec_path(base)
-                if sp_novo.is_file():
-                    from core.naming import short_name as _sn
-                    cand.append((sp_novo, rp_novo, _sn(spec.get("recipe", "")) if spec.get("recipe") else ""))
+        from core.cliplayout import spec_recipe_pairs
+        cand = list(spec_recipe_pairs(fonts.parent))
+        if spec_hint:
+            # Prioridade histórica: o diretório do spec promovido (hint) primeiro.
+            cand.sort(key=lambda x: 0 if Path(x[0]).parent == spec_hint.parent else 1)
         if a.recipe:
             cand = [x for x in cand if canonical(read_spec(x[1]).get("name", "")) == canonical(a.recipe)] or cand
         use = next((x for x in cand if canonical(read_spec(x[0]).get("recipe", "")) == canonical(spec.get("recipe", ""))), None)
         spec_escolhido, recipe_path, rn = use or (cand[0] if cand else (None, None, ""))
+        if recipe_path is not None and Path(recipe_path).name == "recipe.yaml":
+            from core.naming import short_name as _sn
+            rn = _sn(spec.get("recipe", "")) if spec.get("recipe") else ""
         if spec_escolhido is None:
             from core.cliplayout import clip_dir, parse_clip_ref
             try:

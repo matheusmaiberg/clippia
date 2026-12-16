@@ -18,6 +18,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from core.timeparse import is_stale, parse_iso
+
 from ..shelf import ShelfFolder
 from ..vault import _atomic_write
 
@@ -35,17 +37,10 @@ def _int_or_none(valor: Any) -> int | None:
     return None
 
 
+# Fonte ÚNICA do `_momento` do scraper (tick importa daqui): delega a
+# core.timeparse com naive="local"; não-texto/vazio = None, como antes.
 def _momento(valor: Any) -> datetime | None:
-    if not isinstance(valor, str) or not valor.strip():
-        return None
-    texto = valor.strip()
-    try:
-        momento = datetime.fromisoformat(texto[:-1] + "+00:00" if texto.endswith("Z") else texto)
-    except ValueError:
-        return None
-    if momento.tzinfo is None:
-        momento = momento.astimezone()
-    return momento
+    return parse_iso(valor, naive="local") if isinstance(valor, str) else None
 
 
 def _cpm_max(campanha: Mapping[str, Any]) -> int | None:
@@ -99,11 +94,7 @@ def entrada_indice(folder: ShelfFolder, *, stale_after_hours: float, now: dateti
     campanha = folder.campanha
     decisao = str(folder.decisao.get("status") or "candidata")
     ultimo = _momento(folder.last_ok_at)
-    if ultimo is None:
-        stale = True  # sem coleta OK conhecida = a mais stale possível
-    else:
-        referencia = now if now.tzinfo is not None else now.astimezone()
-        stale = (referencia - ultimo).total_seconds() > float(stale_after_hours) * 3600
+    stale = is_stale(ultimo, now, stale_after_hours)
     agency = campanha.get("agency")
     return {
         "external_id": folder.external_id,

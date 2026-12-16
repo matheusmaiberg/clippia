@@ -13,19 +13,18 @@ pelos campos dele, e o detalhe de criação confirma.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 from urllib.parse import parse_qs, parse_qsl, quote_plus, urlencode, urlparse, urlunparse
+
+from core.ids import UUID_RE as _UUID_RE
+from core.ids import external_id_from_url  # noqa: F401  (nome público do módulo, como antes)
 
 from ..parse.campaign import cpm_max_rate_cents, map_status
 from ..parse.embedded import extract_queries, normalize_queries
 from ..ports import BrowserProvider
 
 DEFAULT_BASE_URL = "https://contentrewards.com"
-_UUID_RE = re.compile(
-    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-)
 _LINK_PARAMS_TO_DROP = {"ouid"}
 
 
@@ -78,11 +77,6 @@ def sanitize_links(links) -> list[dict[str, str]]:
 
 def canonical_campaign_url(external_id: str, base_url: str = DEFAULT_BASE_URL) -> str:
     return f"{base_url.rstrip('/')}/c/campaigns/{external_id}"
-
-
-def external_id_from_url(url: str) -> str | None:
-    match = _UUID_RE.search(urlparse(url).path)
-    return match.group(0) if match else None
 
 
 def _id_do_payload(dados: Mapping[str, Any]) -> str | None:

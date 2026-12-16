@@ -154,17 +154,14 @@ def measure_loudness(recipe: dict, tl, src: Path, sfx: list[dict], music: dict |
 
 def verify_loudness(mp4: Path, ln: dict, tol_lufs: float = 0.3) -> dict:
     """Mede o MP4 entregue (ebur128 com pico). -> {lufs_i, tp, ok, aviso?}. Quando o linear não fecha (pico), o loudnorm volta ao modo dinâmico: aqui se vê."""
+    from core.media_probe import measure_ebur128
     try:
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(mp4), "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"],
-                           capture_output=True, text=True, timeout=120)
+        medido = measure_ebur128(mp4, timeout=120)
     except (subprocess.TimeoutExpired, OSError) as e:
         return {"ok": None, "aviso": f"verificação de volume falhou: {e}"}
-    tail = r.stderr[r.stderr.rfind("Summary:"):]
-    mi = re.search(r"I:\s+(-?[\d.]+) LUFS", tail)
-    mp = re.search(r"Peak:\s+(-?[\d.]+) dBFS", tail)
-    if not mi:
+    if medido["lufs_i"] is None:
         return {"ok": None, "aviso": "verificação de volume: saída do ebur128 não reconhecida"}
-    out = {"lufs_i": float(mi.group(1)), "tp": float(mp.group(1)) if mp else None}
+    out = {"lufs_i": medido["lufs_i"], "tp": medido["tp"]}
     out["ok"] = abs(out["lufs_i"] - float(ln["I"])) <= tol_lufs and (out["tp"] is None or out["tp"] <= TP_LIMIT)
     if not out["ok"]:
         out["aviso"] = f"[lufs_fora_do_alvo] {out['lufs_i']} LUFS / {out['tp']} dBTP (alvo {ln['I']} ±{tol_lufs}, TP ≤ {TP_LIMIT})"
@@ -305,18 +302,15 @@ def resolve_photos(spec: dict, recipe: dict, words: list[dict], tl: Timeline, c:
 
 
 def probe_video(path: Path) -> dict:
-    """Largura, altura e duração do vídeo externo (ffprobe)."""
-    import json
-    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", str(path)],
-                         capture_output=True, text=True, check=True).stdout
-    d = json.loads(out)
-    return {"w": int(d["streams"][0]["width"]), "h": int(d["streams"][0]["height"]), "dur": float(d["format"]["duration"])}
+    """Largura, altura e duração do vídeo externo (ffprobe) — core.media_probe."""
+    from core.media_probe import probe_video as _probe_video
+    return _probe_video(path)
 
 
 def probe_dur(path: Path) -> float:
-    """Duração (s) de qualquer mídia, vídeo ou só áudio (ffprobe)."""
-    return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-                                capture_output=True, text=True, check=True).stdout.strip())
+    """Duração (s) de qualquer mídia, vídeo ou só áudio (ffprobe) — core.media_probe."""
+    from core.media_probe import probe_duration
+    return probe_duration(path)
 
 
 def prepend_preroll(c: Campaign, spec: dict, recipe: dict, wm: Path | None, body: Path, out: Path, fonts: Path, rn: str,

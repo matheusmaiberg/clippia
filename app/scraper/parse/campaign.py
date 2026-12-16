@@ -16,15 +16,14 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 from urllib.parse import parse_qs, urlparse
 
+from core.ids import UUID_RE as _UUID_RE
+
 from ..models import Agency, Briefing, Budget, Campaign, Channels, Cover, Episode, Material
 from .embedded import normalize_queries
 from .episodes import extract_episode_refs, merge_episode_refs
 from .numbers import MoneyParseError, parse_money
 
 CR_HOST = "https://crusercontent.com"
-_UUID_RE = re.compile(
-    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-)
 _HASHTAG_RE = re.compile(r"#([A-Za-z0-9_\u00c0-\u024f]+)")
 _PAIR_RE = re.compile(
     r"(?:US\$|R\$|\$)\s*(\d[\d.,]*[KMkm]?)\s*(?:/|de|of)\s*(?:US\$|R\$|\$)\s*(\d[\d.,]*[KMkm]?)"

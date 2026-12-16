@@ -321,13 +321,9 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
 
 
 def achar_recipe(fonts: Path, rn: str) -> Path:
-    """Receita congelada: `recipe.yaml` da versão (novo), `<rn>.recipe.json` legado (`_fontes/` ou `_fontes/<v>/`)."""
-    ver = rn.rsplit("-", 1)[-1] if re.search(r"-[a-z]$", rn) else ""
-    cands = [fonts / f"{rn}.recipe.json", fonts / "recipe.yaml"]
-    if ver:
-        cands += [fonts / ver / "recipe.yaml", fonts / ver / f"{rn}.recipe.json"] + \
-                 ([fonts / ver / f"{rn[:-len(ver) - 1]}.recipe.json"] if rn.endswith(f"-{ver}-{ver}") else [])
-    return next((x for x in cands if x.exists()), cands[0])
+    """Receita congelada: delega a `core.cliplayout.recipe_snapshot_path` (mesma ordem de candidatos)."""
+    from core.cliplayout import recipe_snapshot_path
+    return recipe_snapshot_path(fonts, rn)
 
 
 def _ephem_json(c: Campaign, clip_dir: Path, ver: str, name: str, fonts: Path) -> Path:

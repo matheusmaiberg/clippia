@@ -60,10 +60,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import uuid
 from datetime import datetime
 from pathlib import Path
+
+from core.atomicio import write_bytes
+from core.ids import new_run_id
 
 _ALVOS_JOURNAL = (
     ".clippia/campanha.json",
@@ -119,17 +120,7 @@ def _carregar_snapshot(caminho: str) -> dict:
 
 
 def _escrever_bytes_atomico(path: Path, dados: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
-    try:
-        with tmp.open("xb") as fh:
-            fh.write(dados)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    write_bytes(path, dados, unique=True, fsync=True)
 
 
 def _runs_dir(root: Path) -> Path:
@@ -144,7 +135,7 @@ def _gravar_manifesto(journal: Path, manifesto: dict) -> None:
 
 def _criar_journal(root: Path) -> tuple[str, Path, dict]:
     """Backup dos alvos (bytes ou ausência) + manifesto, antes de qualquer escrita do run."""
-    run_id = f"{datetime.now().astimezone():%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}"
+    run_id = new_run_id()
     journal = _runs_dir(root) / run_id
     journal.mkdir(parents=True, exist_ok=False)
     arquivos: list[dict] = []

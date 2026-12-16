@@ -12,6 +12,7 @@ from pathlib import Path
 from core.atomicio import read_json
 from core.paths import ASSETS_ROOT
 from core.settings import domain_da_campanha
+from core.texttokens import tok  # noqa: F401  (nome público histórico people.tok)
 from factories.assets import api
 
 # Nomes patcháveis pelos testes legados: a importação continua pela PORTA (api), e os módulos saem dela.
@@ -47,16 +48,6 @@ def filtrar_itens_dominio(itens: dict[str, dict], root: Path = ASSETS_ROOT, doma
             rec = {**it, "visual": (m or {}).get("visual")}
         if AS.domain_ok(rec, domain):
             out[sha] = it
-    return out
-
-
-def tok(s: str) -> list[str]:
-    """Tokens minúsculos sem pontuação e sem possessivo ('s): "FOREMAN'S" casa com 'foreman'."""
-    out = []
-    for p in s.split():
-        t = re.sub(r"'s$", "", re.sub(r"[^\w']", "", p.lower()))
-        if t:
-            out.append(t)
     return out
 
 

@@ -23,6 +23,7 @@ from typing import Any
 
 from core.atomicio import read_json
 from core.cliplayout import iter_clip_folders, version_dir
+from core.contracts import norm as _normalizar_texto  # noqa: F401  (única; divergência do apóstrofo é correcção nomeada)
 from core.settings import load as settings
 
 from factories.effects.core.triggers import DETECTORES
@@ -379,14 +380,8 @@ def linha_base_prediz(candidatos: list[dict]) -> list[str]:
 # G10.6: sobreposição de texto (conjunto cego vs semantics.examples/prompt)
 # --------------------------------------------------------------------------- #
 
-def _normalizar_texto(texto: str) -> str:
-    """Normaliza para comparação de sobreposição: minúsculo, sem pontuação, colapsa espaços."""
-    t = texto.lower()
-    t = re.sub(r"[^\w\s]", " ", t)
-    t = re.sub(r"\s+", " ", t).strip()
-    return t
-
-
+# _normalizar_texto é core.contracts.norm (import acima). CORRECÇÃO nomeada:
+# o apóstrofo agora é PRESERVADO ("ali's" != "ali s"), como no resto do sistema.
 def _tokens_texto(texto: str) -> set[str]:
     return set(_normalizar_texto(texto).split())
 

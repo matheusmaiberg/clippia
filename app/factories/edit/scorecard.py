@@ -111,13 +111,13 @@ def gaps(events: list[dict], dur: float) -> tuple[float, float]:
 
 
 def measure_audio(mp4: Path) -> dict:
-    """LUFS integrado e true peak (dBTP) do MP4 final (ffmpeg ebur128)."""
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(mp4), "-af", "ebur128=peak=true", "-f", "null", "-"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    tail = r.stderr.split("Summary:")[-1]
-    i = re.search(r"I:\s+(-?[\d.]+) LUFS", tail)
-    p = re.search(r"Peak:\s+(-?[\d.]+) dBFS", tail)
-    return {"lufs_i": float(i.group(1)) if i else None, "true_peak_db": float(p.group(1)) if p else None}
+    """LUFS integrado e true peak (dBTP) do MP4 final (ffmpeg ebur128) — core.media_probe."""
+    from core.media_probe import measure_ebur128
+    try:
+        m = measure_ebur128(mp4)
+    except (OSError, subprocess.TimeoutExpired):
+        return {"lufs_i": None, "true_peak_db": None}
+    return {"lufs_i": m["lufs_i"], "true_peak_db": m["tp"]}
 
 
 def grade(m: dict, metas: dict) -> list[dict]:

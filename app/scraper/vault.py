@@ -5,9 +5,10 @@ import contextlib
 import os
 import re
 import time
-import uuid
 from pathlib import Path
 from typing import Any, Iterator, Mapping
+
+from core.atomicio import write_bytes
 
 from .models import Campaign, canonical_json
 from .ports import CampaignLocator
@@ -25,28 +26,12 @@ def _safe_id(value: str) -> str:
 
 
 def _atomic_write(path: Path, data: bytes, *, replace: bool) -> None:
-    """Grava ao lado e publica atomicamente, sem deixar JSON parcial no destino.
+    """Alias fino de ``core.atomicio.write_bytes`` (unique + fsync, como antes).
 
-    No Windows, ``rename`` falha se o destino imutável já existe. Em POSIX,
-    hard-link + unlink oferece a mesma garantia de criar sem sobrescrever.
+    O seam ``os.replace`` continua o mesmo módulo ``os`` compartilhado, então
+    patches em ``scraper.vault.os.replace`` seguem valendo.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
-    try:
-        with tmp.open("xb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if replace:
-            os.replace(tmp, path)
-        elif os.name == "nt":
-            os.rename(tmp, path)
-        else:
-            os.link(tmp, path)
-            tmp.unlink()
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    write_bytes(path, data, replace=replace, unique=True, fsync=True)
 
 
 def _bytes_json(document: Any) -> bytes:

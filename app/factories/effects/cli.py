@@ -10,7 +10,7 @@ from pathlib import Path
 
 from core import cliargs, log as logevt
 from core.atomicio import read_json, write_json, write_text
-from core.cliplayout import artifact, clip_dir, parse_clip_ref, scan_clips
+from core.cliplayout import artifact, clip_dir, parse_clip_ref, read_spec, recipe_snapshot_files, scan_clips
 from core.compliance import load_brands, text_findings
 from core.paths import Campaign
 from core.settings import load as settings
@@ -430,28 +430,13 @@ def scan_sons_em_clipes(cortes_root: Path) -> tuple[dict[str, list[dict]], int, 
 
     for cr in scan_clips(cortes_root):
         sons_clipe: list[dict] = []
-        recipe_paths: list[Path] = []
-        fontes = cr.folder / "_fontes"
-        if fontes.is_dir():
-            # Layout novo: _fontes/<v>/recipe.json
-            for vdir in sorted(fontes.iterdir()):
-                if vdir.is_dir():
-                    rp = vdir / "recipe.json"
-                    if rp.exists():
-                        recipe_paths.append(rp)
-            # Legado: _fontes/recipe.json e <rn>.recipe.json
-            rp = fontes / "recipe.json"
-            if rp.exists():
-                recipe_paths.append(rp)
-            for rp in fontes.glob("*.recipe.json"):
-                recipe_paths.append(rp)
-        seen: set[Path] = set()
-        recipe_paths = [p for p in recipe_paths if not (p in seen or seen.add(p))]
+        # cliplayout: todos os snapshots (recipe.yaml novo + recipe.json/<rn>.recipe.json legados)
+        recipe_paths = recipe_snapshot_files(cr.folder)
 
         tem_som = False
         for rp in recipe_paths:
             try:
-                recipe = read_json(rp)
+                recipe = read_spec(rp)
             except Exception:
                 continue
             for som in _recipe_sounds(recipe):

@@ -45,19 +45,15 @@ def s3_key(folder: str, sha1: str, ext: str) -> str:
 
 def probe(path: Path) -> dict[str, Any]:
     """Duração e dimensões via ffprobe; vazio se não houver ffprobe ou o arquivo não abrir."""
-    try:
-        r = subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
-                           capture_output=True, text=True, timeout=30, encoding="utf-8")
-        d = json.loads(r.stdout or "{}")
-    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+    from core.media_probe import probe_video
+    d = probe_video(path, timeout=30, tolerant=True)
+    if not d:
         return {}
     out: dict[str, Any] = {}
-    dur = d.get("format", {}).get("duration")
-    if dur and float(dur) > 0:
-        out["duration_s"] = round(float(dur), 3)
-    v = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"), None)
-    if v and v.get("width"):
-        out["width"], out["height"] = v["width"], v["height"]
+    if d.get("dur") and d["dur"] > 0:
+        out["duration_s"] = round(float(d["dur"]), 3)
+    if d.get("w"):
+        out["width"], out["height"] = d["w"], d["h"]
     return out
 
 

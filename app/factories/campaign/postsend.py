@@ -26,7 +26,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import time
 import urllib.error
@@ -35,6 +34,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from core.postiz import command_for_shim as _comando
+from core.postiz import extract_json, matching_groups, norm as _norm, resolve_group, run_postiz
+from core.timeparse import fmt_z, parse_iso
 from factories.campaign import contentrewards as _CRN
 
 RUN = subprocess.run
@@ -46,18 +48,8 @@ PLATAFORMAS = ("youtube", "tiktok", "instagram", "facebook", "x")   # contrato p
 COMENTARIO_FIXADO = ("youtube", "instagram")                        # plataformas que aceitam o 2º -c (comentário)
 
 
-def _comando(exe: str) -> list[str]:
-    """No Windows o `postiz` é um shim `.cmd` (pnpm) que o cmd.exe usa para quebrar aspas e espaços do `--settings` JSON: chama o `node` direto no `index.js` que o shim aponta."""
-    if exe.lower().endswith(".cmd") and Path(exe).is_file() and shutil.which("node"):
-        m = re.search(r'"%~dp0[\\/]([^"]+index\.js)"', Path(exe).read_text(encoding="utf-8", errors="replace"))
-        if m and (Path(exe).parent / m.group(1)).is_file():
-            return [shutil.which("node"), str(Path(exe).parent / m.group(1))]
-    return [exe]
-
-
 def _postiz(*args: str):
-    exe = shutil.which("postiz") or "postiz"
-    return RUN([*_comando(exe), *args], capture_output=True, text=True, encoding="utf-8", timeout=600)
+    return run_postiz(args, runner=RUN, timeout=600, comando=_comando)
 
 
 def _trecho(txt: str) -> str:
@@ -73,19 +65,16 @@ def _trecho(txt: str) -> str:
 
 
 def _json(txt: str):
-    """Saída do postiz: cabeçalho emoji + JSON. Pega do primeiro { ou [
+    """Saída do postiz: cabeçalho + JSON (raw_decode tolera texto depois do JSON).
 
     Sem JSON (502/503 HTML na queda do servidor), o SystemExit carrega o
     trecho sanitizado da saída — o erro real não fica escondido atrás de
     "não devolveu JSON" (rodada guillaume: custou tentativas manuais).
     """
-    i = min([k for k in (txt.find("{"), txt.find("[")) if k >= 0], default=-1)
-    if i < 0:
-        raise SystemExit(f"postiz não devolveu JSON: {_trecho(txt)}")
     try:
-        return json.loads(txt[i:])
+        return extract_json(txt)
     except ValueError as exc:
-        raise SystemExit(f"postiz devolveu JSON ilegível: {_trecho(txt)} ({exc})") from exc
+        raise SystemExit(f"postiz não devolveu JSON legível: {_trecho(txt)}") from exc
 
 
 def _api_creds():
@@ -187,8 +176,6 @@ def _postiz_json(*args: str, tentativas: int = 3):
     raise ultimo
 
 
-def _norm(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(s).lower())
 
 
 def _quando(raw: str) -> str:
@@ -196,9 +183,10 @@ def _quando(raw: str) -> str:
     if m:
         d = datetime.now(timezone.utc) + timedelta(**{"minutes" if m[2] == "m" else "hours": int(m[1])})
     else:
-        d = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        d = d if d.tzinfo else d.replace(tzinfo=timezone.utc)
-    return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        d = parse_iso(raw, naive="utc")
+        if d is None:
+            raise ValueError(f"data inválida: {raw!r}")
+    return fmt_z(d)[:-1] + ".000Z"
 
 
 def _upload_cli(mp4: Path) -> str:
@@ -419,22 +407,19 @@ def _customer_id(c) -> str:
     fonte = "campanha.json"
     if not g:
         g, fonte = _grupo_settings(c), "settings/campaigns.yaml (postiz_groups)"
-    if g:
-        matches = [x for x in grupos if x["id"] == g or _norm(x["name"]) == _norm(g)]
-        if not matches:
+    nome = str(getattr(c, "influenciador", "") or "").strip()
+    group_id, erro = resolve_group(grupos, g, nome)
+    if erro == "sem_fonte":
+        raise SystemExit("campanha não tem influenciador (c.influenciador vazio) e campanha.json não tem postiz.group; use --integration <id>")
+    if erro == "nao_encontrado":
+        if g:
             raise SystemExit(f"grupo {g!r} ({fonte}) não bate com nenhum grupo do Postiz; use --integration <id>")
-    else:
-        nome = str(getattr(c, "influenciador", "") or "").strip()
-        if not nome:
-            raise SystemExit("campanha não tem influenciador (c.influenciador vazio) e campanha.json não tem postiz.group; use --integration <id>")
-        marca = _norm(nome)
-        matches = [x for x in grupos if _norm(x["name"]) == marca]
-        if not matches:
-            raise SystemExit(f"nenhum grupo do Postiz bate com o influenciador '{nome}'; configure postiz.group em campanha.json, postiz_groups em settings/campaigns.yaml ou use --integration <id>")
-    if len(matches) > 1:
+        raise SystemExit(f"nenhum grupo do Postiz bate com o influenciador '{nome}'; configure postiz.group em campanha.json, postiz_groups em settings/campaigns.yaml ou use --integration <id>")
+    if erro == "ambiguo":
+        matches = matching_groups(grupos, g, nome)
         detalhes = ", ".join(f"'{x['name']}' (id={x['id']})" for x in matches)
         raise SystemExit(f"ambiguidade no grupo do Postiz: {len(matches)} grupos batem ({detalhes}); use --integration <id>")
-    return matches[0]["id"]
+    return group_id
 
 
 def _canais(a, c) -> dict:
