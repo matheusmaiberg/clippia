@@ -94,6 +94,45 @@ class TestBrollFullscreen(unittest.TestCase):
         self.assertEqual(len(out.inputs), 1)
         self.assertEqual(out.inputs[0], ["-ss", "5.000", "-t", "2.600", "-i", "b.mp4"])
 
+    def test_speed_fracionario_passa_pelo_registry_e_divide_setpts(self):
+        """speed≠1 declarado no schema: registry repassa, setpts divide, trim e -t não dobram o speed."""
+        out = self.effect.build(self._params(speed=1.15), self.ctx)
+        self.assertEqual(len(out.findings), 0, out.findings)
+        chain, ov = out.filters
+        self.assertIn("trim=duration=2.3000,", chain)
+        self.assertIn("setpts=(PTS-STARTPTS)/1.15+2.3000/TB", chain)
+        self.assertNotIn("setpts=PTS-STARTPTS+", chain)
+        self.assertEqual(out.inputs[0], ["-ss", "5.000", "-t", "2.600", "-i", "b.mp4"])
+        self.assertIn("enable='between(t,2.3000,4.6000)'", ov)
+
+    def test_speed_igual_a_1_nao_divide_setpts(self):
+        """speed=1.0: setpts sem divisor (paridade com o inline)."""
+        out = self.effect.build(self._params(speed=1.0), self.ctx)
+        self.assertEqual(len(out.findings), 0, out.findings)
+        self.assertIn("setpts=PTS-STARTPTS+2.3000/TB", out.filters[0])
+        self.assertNotIn("/1.0", out.filters[0])
+
+    def test_speed_ausente_usa_default_1(self):
+        """speed ausente nos params: schema declara default 1.0; build não divide setpts."""
+        self.assertEqual(self.effect.params["speed"].default, 1.0)
+        p = self._params()
+        p.pop("speed", None)
+        out = self.effect.build(p, self.ctx)
+        self.assertEqual(len(out.findings), 0, out.findings)
+        self.assertIn("setpts=PTS-STARTPTS+2.3000/TB", out.filters[0])
+        self.assertNotIn("setpts=(PTS-STARTPTS)/", out.filters[0])
+
+    def test_blur_alpha_sem_in_s_ignorados(self):
+        """Sem in_s não há deslize: blur/alpha não entram (paridade com o inline) e não força yuva420p."""
+        p = self._params(in_s=0, blur_sigma=28, alpha_in_s=0.06)
+        out = self.effect.build(p, self.ctx)
+        self.assertEqual(len(out.findings), 0, out.findings)
+        chain = out.filters[0]
+        self.assertNotIn("format=yuva420p", chain)
+        self.assertNotIn("gblur", chain)
+        self.assertNotIn("fade=t=in", chain)
+        self.assertIn("overlay=x='0':y=0", out.filters[1])
+
     def test_corte_seco_sem_parametros_de_transicao(self):
         """Sem in_s/blur/settle/alpha => corte seco (x='0')."""
         p = self._params(in_s=0, blur_sigma=0, settle_scale=1.0, alpha_in_s=0)
