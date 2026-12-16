@@ -295,7 +295,7 @@ def _versions_map(raw) -> dict:
 
 def _de_post1(d: dict, plats) -> dict:
     """Textos por plataforma a partir de um dict post/1 (efetivo; título base p/ tiktok/facebook)."""
-    from factories.edit import post as P
+    from factories.edit.api import post as P
     out = {}
     for pl in plats:
         e = P.efetivo(d, pl)
@@ -311,7 +311,7 @@ def _de_post1(d: dict, plats) -> dict:
 def _textos(c, folder: Path, plats, version_dir: Path | None = None) -> tuple[dict, str, list]:
     """-> (texto por plataforma, pergunta fixada, erros). post/1 (`post.json`) usa efetivo+validate; senão o pacote do swarm (`*.post.json`).
     Com `version_dir`, nunca busca texto em outra versão do clipe."""
-    from factories.edit import post as P
+    from factories.edit.api import post as P
     from core.policy import FilePolicy
     pol = FilePolicy().load(c)
     if version_dir is None:

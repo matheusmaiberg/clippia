@@ -236,8 +236,7 @@ class CameraPlan:
         `recipe.zoom.duration` está em domínio FINAL, mas o código antigo usava
         duration * speed na expressão PRE — replicado passando duration_s já multiplicado,
         com host_expr = "1" p/ obter só o fator (GG2)."""
-        from factories.effects.core.contract import AssetView, EffectContext, Fmt
-        from factories.effects.core.registry import get_registry
+        from factories.effects.api import AssetView, EffectContext, Fmt, get_registry
 
         reg = get_registry()
         cv = self.recipe["canvas"]
@@ -280,8 +279,7 @@ class CameraPlan:
         intro_expr = self.intro_expr()
         if self.zoom_decl is None:
             return intro_expr
-        from factories.effects.core.contract import AssetView, EffectContext, Fmt
-        from factories.effects.core.registry import get_registry
+        from factories.effects.api import AssetView, EffectContext, Fmt, get_registry
 
         eff = get_registry().get("video.zoom.cut-alternate@1")
         if not eff:

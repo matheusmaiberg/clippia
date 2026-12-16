@@ -147,15 +147,47 @@ class TestDependencias(unittest.TestCase):
                     ruins.append(f"{p.relative_to(APP)} -> {m}")
         self.assertEqual([r for r in ruins if r not in EXCECOES], [])
 
+    def test_factories_exceto_edit_so_importam_do_edit_pela_api(self):
+        """Generalização de `test_swarm_so_importa_do_edit_pela_api`: toda factory exceto `edit`
+        importa de `factories.edit` apenas via `api` (terceiro segmento != "api" é violação; exceções: lista vazia)."""
+        EXCECOES: list[str] = []
+        ruins = []
+        for d in sorted(p for p in fc.FACTORIES_DIR.iterdir() if p.is_dir() and p.name != "edit"):
+            for p in py_files(d):
+                for m in imports_of(p, APP):
+                    t = m.split(".")
+                    if t[:2] == ["factories", "edit"] and len(t) >= 3 and t[2] != "api":
+                        ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual([r for r in ruins if r not in EXCECOES], [])
+
     def test_edit_nao_importa_swarm(self):
         """G4.3: dependência de mão única (swarm -> edit)."""
         ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "edit") for m in imports_of(p, APP)
                  if m.startswith("factories.agents.swarm")]
         self.assertEqual(ruins, [])
 
+    def test_edit_nao_importa_effects_core(self):
+        """edit importa de `factories.effects` só pela fachada `api` (nada de `effects.core.*`)."""
+        ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "edit") for m in imports_of(p, APP)
+                 if m == "factories.effects.core" or m.startswith("factories.effects.core.")]
+        self.assertEqual(ruins, [])
+
+    def test_vision_nao_importa_edit_camera(self):
+        """`vision` não importa `factories.edit.camera` (frame_rgb/scene_cuts moram em `core.frame`)."""
+        ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "vision") for m in imports_of(p, APP)
+                 if m == "factories.edit.camera" or m.startswith("factories.edit.camera.")]
+        self.assertEqual(ruins, [])
+
     def test_edit_api_sem_logica(self):
         """G4.2: `edit/api.py` só tem import/`__all__`: 0 def/class, <= 40 linhas."""
         p = APP / "factories" / "edit" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_effects_api_sem_logica(self):
+        """`effects/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_edit_api_sem_logica`)."""
+        p = APP / "factories" / "effects" / "api.py"
         self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
         ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
         self.assertEqual(ruins, [])

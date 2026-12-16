@@ -29,7 +29,7 @@ from core.settings import load as settings
 from . import advanced, captions, cards as cards_mod, compliance, contact_sheet as contact_mod, graph, post, post_io, recipe as recipe_mod, resolve, scorecard, sfx_bus, title_overlay
 from .timeline import Timeline
 from .broll_resolve import resolve_broll_file, resolver as _resolver_broll, spec_efetivo as _spec_efetivo_broll  # noqa: F401  (migrado p/ broll_resolve no PRD-3; re-export p/ chamadores legados)
-from factories.effects.core.conflicts import mesclar_achados
+from factories.effects.api import mesclar_achados
 
 from core.cliplayout import (
     artifact, asset_digests, campaign_root_of, content_hash, find_identical_version, limpar_cache_render,
