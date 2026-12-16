@@ -30,8 +30,9 @@ def _lib(root: Path):
         if nome != "ausente.mp4":
             (br / nome).write_bytes(b"x")
         itens[sha] = {"arquivo": nome, "sha1": sha, "dur_s": dur, "note": acao}
-        meta = {"schema": "video-meta/1", "tecnico": {"sha1": sha, "dur_s": dur}, "defaults": {"ia_gerado": nome == "ia.mp4"},
-                "visual": {"acao": acao, "tags": tags}}
+        meta = {"schema": "video-meta/1", "tecnico": {"sha1": sha, "dur_s": dur},
+                "defaults": {"licenca": "third-party", "ia_gerado": nome == "ia.mp4"},
+                "visual": {"acao": acao, "tags": tags, "lido_por": "tester 2026-12-15"}}
         (mf / f"{nome}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
     (mf / "manifesto.json").write_text(json.dumps({"schema": "episode-assets/1", "episode": "ep1", "itens": itens}), encoding="utf-8")
 
@@ -122,8 +123,9 @@ def _lib_dominios(root: Path):
         sha = _sha(nome)
         (br / nome).write_bytes(b"x")
         itens[sha] = {"arquivo": nome, "sha1": sha, "dur_s": dur, "note": acao}
-        meta = {"schema": "video-meta/1", "tecnico": {"sha1": sha, "dur_s": dur}, "defaults": {"ia_gerado": False},
-                "visual": {"acao": acao, "tags": tags, "domains": domains, "not_for": not_for}}
+        meta = {"schema": "video-meta/1", "tecnico": {"sha1": sha, "dur_s": dur},
+                "defaults": {"licenca": "third-party", "ia_gerado": False},
+                "visual": {"acao": acao, "tags": tags, "domains": domains, "not_for": not_for, "lido_por": "tester 2026-12-15"}}
         (mf / f"{nome}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
     (mf / "manifesto.json").write_text(json.dumps({"schema": "episode-assets/1", "episode": "ep1", "itens": itens}), encoding="utf-8")
 
@@ -156,6 +158,143 @@ class ReusoFiltroDominio(unittest.TestCase):
         idx = RU.build_index(self.root, domain="business")
         self.assertEqual(RU.rank(_pt("Canelo", busca="Canelo ring"), idx), [])   # canelo fora do índice
         self.assertEqual(RU.rank(_pt("crowd", busca="event crowd"), idx)[0]["nome"], "geral.mp4")
+
+
+def _lib_um(root: Path, nome="canelo.mp4", dur=6.0, *, ai=False, licenca="third-party",
+            read_by="tester 2026-12-15", sensitive="", tags=("canelo", "ring"), acao="Canelo entering the ring"):
+    """1 asset de episódio (manifesto + sidecar v2) com proveniência parametrizável (gate RF3/F1)."""
+    br, mf = root / "assets" / "ep1" / "broll", root / "assets" / "ep1" / "_manifest"
+    br.mkdir(parents=True, exist_ok=True)
+    mf.mkdir(parents=True, exist_ok=True)
+    sha = _sha(nome)
+    (br / nome).write_bytes(b"x")
+    (mf / "manifesto.json").write_text(json.dumps({
+        "schema": "episode-assets/2", "episode": "ep1",
+        "items": {sha: {"file": nome, "sha1": sha, "duration_s": dur, "note": acao}}}), encoding="utf-8")
+    (mf / f"{nome}.meta.json").write_text(json.dumps({
+        "schema": "video-meta/2", "technical": {"duration_s": dur, "sha1": sha},
+        "defaults": {"license": licenca, "ai_generated": ai},
+        "visual": {"description": acao, "tags": list(tags), "read_by": read_by, "sensitive": sensitive}}), encoding="utf-8")
+    return sha
+
+
+def _linha(palavra="Canelo", busca="Canelo ring", a=3.0, b=5.0):
+    return {"n": 1, "inicio": a, "fim": b, "palavra": palavra, "mostrar": "", "busca": busca,
+            "arquivo": None, "src_start": None, "status": "pendente"}
+
+
+class GatePromocao(unittest.TestCase):
+    """PRD broll-biblioteca F1 (RF3/P3): `preencher` só promove `ok` com proveniência revisada
+    (usable() vazio + ai_generated False + read_by + sem sensitive); o resto vira sugestão na linha."""
+
+    def _caso(self, nome_teste, **kw):
+        with tempfile.TemporaryDirectory() as tmp:
+            _lib_um(Path(tmp), **kw)
+            idx = RU.build_index(Path(tmp))
+            self.assertEqual([i["nome"] for i in idx], [kw.get("nome", "canelo.mp4")])
+            row = _linha()
+            n = RU.preencher([row], idx)
+            return nome_teste, n, row, idx[0]
+
+    def test_ai_none_nunca_vira_ok(self):
+        _, n, row, item = self._caso("ai_none", ai=None)
+        self.assertEqual(n, 0)
+        self.assertEqual(row["status"], "pendente")
+        self.assertIsNone(row["arquivo"])
+        self.assertIn("sugestao", row)
+        self.assertEqual(row["sugestao"]["arquivo"], item["arquivo"])
+        self.assertEqual(row["sugestao"]["origem"], item["origem"])
+        self.assertGreaterEqual(row["sugestao"]["score"], RU.LIMIAR)
+        self.assertIsNone(row["sugestao"]["flags"]["ai_generated"])
+
+    def test_sem_read_by_nunca_vira_ok(self):
+        _, n, row, _ = self._caso("sem_read_by", read_by="")
+        self.assertEqual((n, row["status"]), (0, "pendente"))
+        self.assertIn("sugestao", row)
+        self.assertFalse(row["sugestao"]["flags"]["revisado"])
+
+    def test_sensitive_nunca_vira_ok(self):
+        _, n, row, _ = self._caso("sensitive", sensitive="logo de terceiro")
+        self.assertEqual((n, row["status"]), (0, "pendente"))
+        self.assertIn("sugestao", row)
+        self.assertTrue(row["sugestao"]["flags"]["sensitive"])
+
+    def test_licenca_desconhecida_nunca_vira_ok(self):
+        for lic in (None, "unknown"):
+            _, n, row, _ = self._caso("lic", licenca=lic)
+            self.assertEqual((n, row["status"]), (0, "pendente"), lic)
+            self.assertIn("sugestao", row)
+
+    def test_plenamente_revisado_promove_como_antes(self):
+        _, n, row, item = self._caso("ok")
+        self.assertEqual((n, row["status"]), (1, "ok"))
+        self.assertEqual(row["arquivo"], item["arquivo"])
+        self.assertEqual(row["src_start"], 0.0)
+        self.assertNotIn("sugestao", row)
+        topo = RU.rank(_linha(), [item])[0]
+        self.assertEqual(row["arquivo"], topo["arquivo"])
+        self.assertEqual(item["flags"], {"revisado": True, "sensitive": False,
+                                         "ai_generated": False, "licenca": "third-party"})
+
+    def test_candidato_revisado_prefere_sobre_o_primeiro_nao_revisado(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _lib_um(root, nome="semrevisao.mp4", ai=None, read_by="")
+            # segundo episódio com o mesmo termo, revisado: o gate escolhe ele, não o 1º por score
+            br, mf = root / "assets" / "ep2" / "broll", root / "assets" / "ep2" / "_manifest"
+            br.mkdir(parents=True); mf.mkdir(parents=True)
+            sha = _sha("revisado.mp4")
+            (br / "revisado.mp4").write_bytes(b"x")
+            (mf / "manifesto.json").write_text(json.dumps({
+                "schema": "episode-assets/2", "episode": "ep2",
+                "items": {sha: {"file": "revisado.mp4", "sha1": sha, "duration_s": 6.0, "note": ""}}}), encoding="utf-8")
+            (mf / "revisado.mp4.meta.json").write_text(json.dumps({
+                "schema": "video-meta/2", "technical": {"duration_s": 6.0, "sha1": sha},
+                "defaults": {"license": "free", "ai_generated": False},
+                "visual": {"description": "Canelo ring", "tags": ["canelo", "ring"], "read_by": "tester 2026-12-15"}}), encoding="utf-8")
+            idx = RU.build_index(root)
+            row = _linha()
+            self.assertEqual(RU.preencher([row], idx), 1)
+            self.assertEqual(row["status"], "ok")
+            self.assertTrue(row["arquivo"].endswith(_sha("revisado.mp4")[:12]))
+
+
+class QueryScore(unittest.TestCase):
+    """F1 (RF4/P4): `mostrar` (PT) fora do score; dígitos de ano deixam de ser descartados no `tokens`."""
+
+    def test_mostrar_nao_muda_o_candidato(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _lib_um(Path(tmp))
+            idx = RU.build_index(Path(tmp))
+            base = _pt("Canelo", mostrar="Canelo entrando no ringue", busca="Canelo ring")
+            outra = _pt("Canelo", mostrar="texto em português sem relação alguma", busca="Canelo ring")
+            self.assertEqual(RU.rank(base, idx), RU.rank(outra, idx))
+            # decisivo: termo SÓ no `mostrar` (PT) não entra no score — sem palavra/busca não há candidato
+            self.assertEqual(RU.rank(_pt("zzzz", mostrar="canelo ring", busca=""), idx), [])
+
+    def test_tokens_mantem_ano(self):
+        self.assertIn("2012", RU.tokens("Ali Tyson 2012 fight"))
+        self.assertNotIn("2012", RU.tokens("Ali Tyson 2024 fight"))
+        self.assertNotIn("123", RU.tokens("canal 123 fight"))   # número comum continua fora
+
+    def test_ano_distingue_ranking(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _lib_um(root, nome="fight-2012.mp4", acao="fight 2012", tags=("fight",))
+            br, mf = root / "assets" / "ep1" / "broll", root / "assets" / "ep1" / "_manifest"
+            sha24 = _sha("fight-2024.mp4")
+            (br / "fight-2024.mp4").write_bytes(b"x")
+            (mf / "fight-2024.mp4.meta.json").write_text(json.dumps({
+                "schema": "video-meta/2", "technical": {"duration_s": 6.0, "sha1": sha24},
+                "defaults": {"license": "free", "ai_generated": False},
+                "visual": {"description": "fight 2024", "tags": ["fight"], "read_by": "tester 2026-12-15"}}), encoding="utf-8")
+            man = json.loads((mf / "manifesto.json").read_text(encoding="utf-8"))
+            man["items"][sha24] = {"file": "fight-2024.mp4", "sha1": sha24, "duration_s": 6.0, "note": "fight 2024"}
+            (mf / "manifesto.json").write_text(json.dumps(man), encoding="utf-8")
+            idx = RU.build_index(root)
+            r = RU.rank(_pt("fight", busca="fight 2012"), idx)
+            self.assertEqual([c["nome"] for c in r], ["fight-2012.mp4", "fight-2024.mp4"])
+            self.assertGreater(r[0]["score"], r[1]["score"])
 
 
 if __name__ == "__main__":
