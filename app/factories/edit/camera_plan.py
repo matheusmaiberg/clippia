@@ -89,7 +89,9 @@ def _normalize_track(track_doc: dict | TrackDocument | None) -> TrackDocument | 
     """Fronteira única do plano: dict cru | TrackDocument | None -> TrackDocument | None
     (parse 1×; o resto do módulo só conhece views). Doc `{}`/sem chaves degrada p/ documento
     vazio — como hoje, onde o comportamento já era neutro (âncora/crop None, cortes só de
-    trechos/blocos se houver); erro de parse com chaves presentes NÃO é engolido, como hoje."""
+    trechos/blocos se houver). Erro de parse com chaves presentes NÃO é engolido: campo
+    numérico malformado levanta `ValueError` já aqui (fail-fast, caminho do campo na
+    mensagem), como o resto do pipeline."""
     if track_doc is None or isinstance(track_doc, TrackDocument):
         return track_doc
     if not isinstance(track_doc, dict):
@@ -179,6 +181,10 @@ class CameraPlan:
     assinaturas públicas não recebem timeline): aí os cortes vêm dos trechos do doc e `end_s`
     é a soma deles. `cameras`/`track_keys` são os insumos alternativos p/ os cortes quando
     não há track_doc (chamadas diretas ao grafo/testes).
+
+    `track_doc` é parseado EAGER no construtor (`_normalize_track`): doc com campo numérico
+    malformado levanta `ValueError` em `CameraPlan(...)`/`build`, não no primeiro uso. É o
+    contrato fail-fast do `TrackDocument`; não há degradação lazy.
     """
 
     def __init__(self, recipe: dict, tl=None, track_doc: dict | TrackDocument | None = None, *,
