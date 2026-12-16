@@ -293,6 +293,55 @@ class TestDependencias(unittest.TestCase):
         self.assertNotIn("interludes", api.__all__)
         self.assertNotIn("interludes", vars(api))
 
+    def test_campaign_api_sem_logica(self):
+        """`campaign/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_effects_api_sem_logica`)."""
+        p = APP / "factories" / "campaign" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_campaign_api_reexporta(self):
+        """`campaign/api.py` re-exporta `TrackingFile` (identidade, não cópia)."""
+        from factories.campaign import api, tracking
+        self.assertIs(api.TrackingFile, tracking.TrackingFile)
+
+    def test_transcribe_api_sem_logica(self):
+        """`transcribe/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_effects_api_sem_logica`)."""
+        p = APP / "factories" / "transcribe" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_transcribe_api_reexporta(self):
+        """`transcribe/api.py` re-exporta `transcribe_words` (identidade, não cópia)."""
+        from factories.transcribe import api, transcribe as mod
+        self.assertIs(api.transcribe_words, mod.transcribe_words)
+
+    def test_factories_com_api_so_sao_importadas_pela_api(self):
+        """Toda factory que tem `api.py` só é importada de fora pela `api` (exceção nomeada: edit/render.py -> factories.motion.interludes, lazy por carga pesada no import)."""
+        EXCECOES: set[tuple[str, str]] = {("factories/edit/render.py", "factories.motion.interludes")}
+        alvos = [(d, nome) for d, nome in fc.iter_dirs() if (d / "api.py").is_file()]
+        ruins = []
+        for d_fonte, nome_fonte in fc.iter_dirs():
+            for p in py_files(d_fonte):
+                rel = p.relative_to(APP).as_posix()
+                for m in imports_of(p, APP):
+                    t = m.split(".")
+                    if t[0] != "factories" or len(t) < 3:
+                        continue
+                    for _d_alvo, nome_alvo in alvos:
+                        partes = nome_alvo.split(".")
+                        if nome_fonte == nome_alvo or nome_fonte.startswith(nome_alvo + "."):
+                            continue
+                        if t[1:1 + len(partes)] != partes:
+                            continue
+                        if len(t) > 1 + len(partes) and t[1 + len(partes)] == "api":
+                            continue
+                        if (rel, m) in EXCECOES:
+                            continue
+                        ruins.append(f"{rel} -> {m}")
+        self.assertEqual(ruins, [])
+
     def test_sem_imports_de_caminhos_antigos(self):
         ruins = []
         for p in py_files(APP):

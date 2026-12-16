@@ -82,7 +82,7 @@ def loudness(video: Path) -> float | None:
 
 def transcribe(wav: Path, model: str = "small") -> dict:
     """Whisper com palavras: delega à factory `transcribe` (uma só implementação; carrega o wav em numpy, sem PyAV)."""
-    from ..transcribe.transcribe import transcribe_words
+    from ..transcribe.api import transcribe_words
     return transcribe_words(wav, model)
 
 
