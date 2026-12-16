@@ -124,5 +124,52 @@ class CodecWS(unittest.TestCase):
         self.assertEqual(cdp.sock.enviado[0] & 0x0F, 10)
 
 
+class _CDPFalso:
+    def __init__(self, ws):
+        self.ws = ws
+        self.chamadas = []
+        self.fechado = False
+
+    def chamar(self, metodo, params=None, timeout=60):
+        self.chamadas.append(metodo)
+        return {}
+
+    def fechar(self):
+        self.fechado = True
+
+
+class CdpAttach(unittest.TestCase):
+    def test_normalizar_cdp_url(self):
+        self.assertEqual(CR.normalizar_cdp_url(""), "")
+        self.assertEqual(CR.normalizar_cdp_url("9222"), "http://127.0.0.1:9222")
+        self.assertEqual(CR.normalizar_cdp_url("127.0.0.1:9223/"), "http://127.0.0.1:9223")
+        self.assertEqual(CR.normalizar_cdp_url("http://localhost:9222/"), "http://localhost:9222")
+
+    def test_sessao_attach_abre_aba_e_fecha_sem_lancar_processo(self):
+        import tempfile
+        chamadas_http = []
+
+        def http_fake(url, metodo="GET", timeout=10):
+            chamadas_http.append((metodo, url))
+            if url.endswith("/json/version"):
+                return {"Browser": "Edge"}
+            if "/json/new" in url:
+                return {"id": "aba-1", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/aba-1"}
+            return {}
+
+        lancou = []
+        salvos = (CR._http_json, CR._CDP, CR.LAUNCH)
+        CR._http_json, CR._CDP = http_fake, _CDPFalso
+        CR.LAUNCH = lambda *a, **k: lancou.append(a) or (_ for _ in ()).throw(AssertionError("attach nao lanca processo"))
+        try:
+            with CR._Sessao(Path(tempfile.mkdtemp()), cdp_url="9222") as s:
+                self.assertIsNotNone(s.cdp)
+        finally:
+            CR._http_json, CR._CDP, CR.LAUNCH = salvos
+        self.assertEqual(lancou, [])
+        self.assertIn(("PUT", "http://127.0.0.1:9222/json/new?about:blank"), chamadas_http)
+        self.assertIn(("GET", "http://127.0.0.1:9222/json/close/aba-1"), chamadas_http)
+
+
 if __name__ == "__main__":
     unittest.main()

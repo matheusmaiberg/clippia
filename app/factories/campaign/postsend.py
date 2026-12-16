@@ -762,6 +762,11 @@ def _cr_perfil(a) -> Path:
     return _CRN.perfil_padrao(str(getattr(a, "cr_profile", "") or ""))
 
 
+def _cr_cdp(a) -> str:
+    """CDP de navegador JÁ aberto p/ anexar (aba nova temporária): --cr-cdp-url ou env CLIPPIA_CR_CDP_URL."""
+    return str(getattr(a, "cr_cdp_url", "") or os.environ.get("CLIPPIA_CR_CDP_URL", "") or "").strip()
+
+
 def _cr_id_yaml(c) -> str:
     """`external_id` (id direto, preferido) ou UUID de `url` em documentos/campanha.yaml; ausente/ilegível/sem url = "" (segue p/ o próximo fallback)."""
     get = getattr(c, "documento", None)
@@ -892,7 +897,8 @@ def cmd_contentrewards(a, campanha=None) -> dict:
     if getattr(a, "login", False):
         cid_login = _cr_campaign_id(a, c)
         ok_login = bool(_CRN.login(cid_login, transporte=CR_LOGIN, perfil=_cr_perfil(a),
-                                   timeout_s=float(getattr(a, "login_timeout", 180) or 180)))
+                                   timeout_s=float(getattr(a, "login_timeout", 180) or 180),
+                                   **({"cdp_url": _cr_cdp(a)} if _cr_cdp(a) else {})))
         dados_login = {"schema": "contentrewards/1", "clip": str(a.clip).upper(), "login": ok_login,
                        "campaign_id": cid_login, "perfil": str(_cr_perfil(a))}
         if ok_login:
@@ -948,7 +954,8 @@ def cmd_contentrewards(a, campanha=None) -> dict:
             dados["modo_submissao"] = "submit"
             try:
                 saida = _CRN.submeter(cid, itens, transporte=CR_SUBMIT, perfil=_cr_perfil(a),
-                                      headless=bool(getattr(a, "headless", False)), ledger_norm=ledger_norm)
+                                      headless=bool(getattr(a, "headless", False)), ledger_norm=ledger_norm,
+                                      **({"cdp_url": _cr_cdp(a)} if _cr_cdp(a) else {}))
             except Exception as exc:
                 eh_login = type(exc).__name__ == "LoginNecessario" or getattr(exc, "codigo", "") == "login_necessario"
                 dados["submissoes"] = []
@@ -1061,4 +1068,5 @@ def add_parser(sub) -> None:
         r.add_argument("--login-timeout", type=int, default=180, help="segundos esperando o login manual (padrão 180)")
         r.add_argument("--headless", action="store_true", help="submissão sem janela visível (exige login já feito no perfil)")
         r.add_argument("--cr-profile", default="", help="perfil do navegador dedicado (padrão: .clippia/edge-cr-profile do repo)")
+        r.add_argument("--cr-cdp-url", default="", help="anexa no navegador JÁ aberto com porta de depuração (ex.: 9222 ou http://127.0.0.1:9222): abre aba nova, submete e fecha só a aba, sem lançar Edge nem tocar no perfil dedicado; env CLIPPIA_CR_CDP_URL vale como padrão")
         r.set_defaults(fn=cmd_contentrewards)
