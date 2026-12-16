@@ -167,6 +167,81 @@ class Cadencia(unittest.TestCase):
         self.assertEqual([f for f in validar.validate_recipe(rec) if f["nivel"] == "ERRO"], [])
 
 
+class IdentidadeEMescla(unittest.TestCase):
+    """RF3/RF4/RF8 (F2): identidade receita-aware, `mesclar` validado com aviso, sugestões no retorno."""
+
+    def _montar(self, d, recipe, textos_fn, indice=None):
+        from types import SimpleNamespace
+        class C:
+            name = "fake"
+            root = Path(d)
+
+            def documento(self, nome):
+                raise AssertionError("gatilhos injetados: documento() não pode ser chamado")
+        words = [{"w": w, "s": round(i * 0.4, 2), "e": round(i * 0.4 + 0.35, 2)} for i, w in enumerate(
+            "Canelo fought Bivol at the arena in Las Vegas and the money was huge for everybody there. "
+            "Then the champion walked into the ring with the belt and the crowd went crazy before the bell. "
+            "After that he trained at the gym every morning for the rematch with the old coach and his brother.".split())]
+        gat = SimpleNamespace(busca_sufixo="", pessoas=[], broll_eventos=[], stoplist=set())
+        md = Path(d) / "broll.md"
+        res = BP.montar_plano_broll(C(), textos_fn, {"segments": [[0.0, words[-1]["e"]]]}, recipe, words, md,
+                                    cid="C99", mid="m001", titulo="T", versao="a", numero=99,
+                                    indice=[] if indice is None else indice, gatilhos=gat, registro={})
+        return res, md
+
+    def test_rf3_trocar_cada_invalida_o_plano_anterior(self):
+        chamadas = []
+
+        def textos(pts):
+            chamadas.append(len(pts))
+            return {k: {"mostrar": "cena", "busca": "busca"} for k in range(len(pts))}, "m", None
+
+        base = {"speed": 1.0, "broll": {"enabled": True, "cada_s": 5.0, "max_s": 2.0, "spacing_s": 3.0}}
+        outro = {**base, "broll": {**base["broll"], "cada_s": 17.0}}
+        with tempfile.TemporaryDirectory() as d:
+            r1, md = self._montar(d, base, textos)
+            h1 = md.read_text(encoding="utf-8")
+            r_same, _ = self._montar(d, base, textos)               # mesma receita: reaproveita sem IA
+            r2, _ = self._montar(d, outro, textos)                  # mesma linha do tempo, outra receita
+            h2 = md.read_text(encoding="utf-8")
+        self.assertTrue(r1["regerado"])                             # 1ª geração
+        self.assertFalse(r_same["regerado"])                        # identidade bate: plano antigo vale
+        self.assertTrue(r2["regerado"])                             # identidade divergiu: não reaproveita como `igual`
+        self.assertNotEqual(h1.splitlines()[2], h2.splitlines()[2])
+        self.assertEqual(len(chamadas), 2)                          # IA só na 1ª e na montagem com outra receita
+
+    def test_rf4_mesclar_so_preserva_fim_conferido_e_arquivo_valido(self):
+        nova = [{"n": 1, "inicio": 3.8, "fim": 5.8, "palavra": "belt", "mostrar": "x", "busca": "y", "arquivo": None, "src_start": None, "status": "pendente"}]
+        indice_ok = [{"arquivo": "belt.mp4", "nome": "belt.mp4", "dur_s": 8.0, "termos": {},
+                      "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
+        velha_ok = {"n": 1, "inicio": 3.8, "fim": 5.8, "palavra": "belt", "mostrar": "velho", "busca": "y",
+                    "arquivo": "belt.mp4", "src_start": 1.0, "status": "ok"}
+        avisos = []
+        out = BP.mesclar(nova, [velha_ok], indice=indice_ok, avisos=avisos)
+        self.assertEqual((out[0]["status"], out[0]["arquivo"]), ("ok", "belt.mp4"))
+        self.assertEqual(avisos, [])
+        avisos = []                                                 # fim divergiu: volta a pendente com aviso nomeado
+        out = BP.mesclar(nova, [{**velha_ok, "fim": 6.5}], indice=indice_ok, avisos=avisos)
+        self.assertEqual(out[0]["status"], "pendente")
+        self.assertTrue(any("não preservada" in a and "fim" in a for a in avisos))
+        avisos = []                                                 # arquivo fora da porta do PRD-1: idem
+        out = BP.mesclar(nova, [velha_ok], indice=[], avisos=avisos)
+        self.assertEqual(out[0]["status"], "pendente")
+        self.assertTrue(any("biblioteca" in a for a in avisos))
+
+    def test_rf8_candidatos_vao_para_o_retorno_nao_para_o_md(self):
+        def textos(pts):
+            return {k: {"mostrar": "cena belt", "busca": "belt"} for k in range(len(pts))}, "m", None
+
+        indice = [{"arquivo": "asset:0123456789ab", "nome": "belt.mp4", "dur_s": 8.0, "termos": {"belt": 4.0},
+                   "origem": "assets/ep", "flags": {"revisado": False, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
+        recipe = {"speed": 1.0, "broll": {"enabled": True, "cada_s": 5.0, "max_s": 2.0, "spacing_s": 3.0}}
+        with tempfile.TemporaryDirectory() as d:
+            res, md = self._montar(d, recipe, textos, indice=indice)
+            self.assertTrue(res["sugestoes"])                       # candidato não promovível aparece no retorno...
+            self.assertNotIn("asset:0123456789ab", md.read_text(encoding="utf-8"))   # ...nunca no `.md`
+
+
 class InjecaoDependencias(unittest.TestCase):
     """RF7/G1: `montar_plano_broll` roda sem Campaign real quando índice/gatilhos/textos vêm injetados."""
 

@@ -199,7 +199,10 @@ class MakeIds(Base):
         spec = _rs_sp3(spec_p)
         spec["segments"][0][1] -= 0.01                                                    # fim do corte mexeu: outra linha do tempo, mesmos pontos
         spec_p.write_text(json.dumps(spec), encoding="utf-8")
-        out2, ctx2 = self.rodar()
+        # RF4 (PRD-2): a linha `ok` só sobrevive porque o arquivo valida no índice injetado (porta do PRD-1)
+        idx = [{"arquivo": "canelo.mp4", "nome": "canelo.mp4", "dur_s": 20.0, "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep",
+                "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
+        out2, ctx2 = self.rodar(indice=idx)
         self.assertEqual(ctx2.calls, ["broll_plan"])
         _, rows2 = BP.parse_doc(md.read_text(encoding="utf-8"))
         self.assertEqual((rows2[0]["status"], rows2[0]["arquivo"]), ("ok", "canelo.mp4"))   # linha ok do usuário sobreviveu

@@ -1,13 +1,11 @@
 """Momentos onde cabe B-roll: pessoas citadas e eventos/objetos filmáveis, em tempo FINAL. Determinístico, sem IA, sem rede.
 
-Função pura `plan(...)`: usada pelo pré-voo (a mensagem de bloqueio lista os slots) e pelo `swarm make` (via `broll_plan.py`, que grava o `broll.md`); não existe comando próprio.
-Regras (PRD `docs/prds/broll-momentos-prd.md` §3): o B-roll entra `lead_s` antes da palavra, dura até `max_s`, nunca cobre o gancho, a última
-1 s nem a zona de ±`seam_guard_s` de uma emenda; garante que nenhuma lacuna passe de `gap_max_s`; depois completa com pessoas registradas.
+Só primitivos (`params/hook_end/zones/fit/candidates/played_words`) + léxico. O planejamento
+(uma semântica só, PRD-2) mora em `broll_planner.planejar`: este módulo não decide mais onde o B-roll entra.
 """
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 
 from .people import tok
@@ -126,69 +124,3 @@ def candidates(pw: list[dict], registry: dict, zs, dur: float, p: dict, lex: dic
                         termo=name, consulta=query, score=tier * 10 + (5 if first else 0) + round(5 * pw[k].get("p", 1), 1), primeira=first))
         k += len(pt)
     return out
-
-
-def select(cands: list[dict], dur: float, p: dict, existing: list[tuple[float, float]] | None = None) -> list[dict]:
-    """Cobertura primeiro (nenhuma lacuna > gap_max_s), bônus depois. `existing`: janelas (start, end) de B-rolls já no spec, contam na cobertura."""
-    ok = [c for c in cands if c["janela"]]
-    cap = max(1, math.floor(dur / p["density_cap_s"]))
-    chosen: list[dict] = []
-    fixed = list(existing or [])
-
-    def spans():
-        return sorted(fixed + [tuple(c["janela"]) for c in chosen if c["janela"]])
-
-    def free(c):
-        return all(abs(c["janela"][0] - s0) >= p["max_s"] + p["spacing_s"] for s0, _ in spans())
-
-    while True:
-        sp = spans()
-        starts, ends = [0.0] + [s for s, _ in sp] + [dur], [0.0] + [e for _, e in sp]
-        gaps = [(ends[i], starts[i + 1]) for i in range(len(starts) - 1) if starts[i + 1] - ends[i] > p["gap_max_s"]]
-        if not gaps:
-            break
-        a, b = gaps[0]
-        lim = min(b, a + p["gap_max_s"])
-        pool = [c for c in ok if a <= c["janela"][0] <= lim and free(c) and c not in chosen]
-        if not pool:
-            chosen.append(dict(t=None, janela=None, tipo="lacuna", termo=f"sem candidato em {a:.1f}-{lim:.1f}s", consulta="", score=0))
-            break
-        used = {x.get("key") for x in chosen}
-        chosen.append(max(pool, key=lambda c: (c["score"] - (p["repeat_penalty"] if c["key"] in used else 0), -c["t"])))
-    for c in sorted(ok, key=lambda c: -c["score"]):
-        if len([x for x in chosen if x["janela"]]) + len(fixed) >= cap:
-            break
-        if c["tipo"] == "pessoa" and c["primeira"] and c not in chosen and free(c):
-            chosen.append(c)
-    return sorted(chosen, key=lambda c: c["t"] if c["t"] is not None else 1e9)
-
-
-def plan(words: list[dict], tl, registry: dict, recipe: dict | None = None, spec: dict | None = None,
-         lex: dict | None = None, gatilhos=None, sufixo: str = "", convidado: str = "") -> dict:
-    """-> {"slots": [...], "descartados": [...]} em tempo final. B-rolls já presentes no `spec` contam na cobertura.
-
-    `gatilhos` (quando fornecido) define o léxico (broll_eventos/stoplist/pessoas) da campanha;
-    `sufixo` e `convidado` vêm de `busca.*` da campanha (não fixos no código).
-    """
-    if gatilhos is not None:
-        lex = lex_do_gatilhos(gatilhos)
-    p, lex = params(recipe), lex or load_lexico()
-    dur = tl.final_dur
-    zs = zones(tl, dur, p, hook_end(recipe))
-    cs = candidates(played_words(words, tl), registry, zs, dur, p, lex, sufixo=sufixo, convidado=convidado)
-    existing = [(float(b["start"]), float(b["end"])) for b in (spec or {}).get("broll") or []]
-    slots = select(cs, dur, p, existing)
-    keep = {id(c) for c in slots}
-    return {"slots": slots, "descartados": [c for c in cs if id(c) not in keep and c["janela"] is None],
-            "zonas": [(round(a, 2), round(b, 2)) for a, b in zs]}
-
-
-def format_slots(res: dict, limit: int = 6) -> str:
-    """Texto curto dos slots para a mensagem do pré-voo / log da IA."""
-    linhas = []
-    for c in res["slots"][:limit]:
-        if c["janela"]:
-            linhas.append(f"{c['janela'][0]:.2f}-{c['janela'][1]:.2f}s «{c['termo']}» ({c['tipo']}) busca: \"{c['consulta']}\"")
-        else:
-            linhas.append(f"(sem candidato) {c['termo']}")
-    return "; ".join(linhas) or "nenhum slot achado: escolha uma palavra concreta e um silêncio >= 0,25 s fora do gancho e das emendas"
