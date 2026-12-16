@@ -399,5 +399,37 @@ class DescribeVisao(unittest.TestCase):
             self.assertEqual(item["visual"]["read_by"], f"{modelo} 2026-12-12")
 
 
+class DownloadAlimentaProjecao(unittest.TestCase):
+    """F3 (RF5/G3): download concluído atualiza a projeção do catálogo SOZINHO — o item aparece
+    no índice do catálogo e em `build_index` na mesma execução, sem rebuild manual."""
+
+    def test_download_aparece_na_projecao_e_no_reuso(self):
+        from factories.edit import broll_reuse as RU
+        from tests.test_assets_catalog import settings_root, write_settings
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            saida = root / "Cortes"
+            camp_root = saida / "podcast" / "show" / "camp"
+            settings_dir = root / "settings"
+            write_settings(settings_dir, saida, biblioteca=(root / "biblioteca").as_posix())
+            with settings_root(settings_dir):
+                camp_root.mkdir(parents=True)
+                c = campanha_com_clip(camp_root)
+                r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "Cejudo treinando ring",
+                                         dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                         describer=fake_describer([]))
+                # projeção atualizada pelo próprio download: index.json do catálogo tmp já tem o sha1
+                index_path = root / "biblioteca" / "_catalogo" / "index.json"
+                self.assertTrue(index_path.is_file(), "download não atualizou o catálogo")
+                indice_cat = json.loads(index_path.read_text(encoding="utf-8"))
+                self.assertIn(r["sha1"], indice_cat["items"])
+                # e o reuso enxerga o item na mesma execução, sem rebuild manual
+                idx = RU.build_index(camp_root)
+                self.assertIn(r["arquivo"].name, [i["nome"] for i in idx])
+                # nenhum arquivo de mídia foi movido: segue em assets/ep1/broll/
+                self.assertTrue(r["arquivo"].is_file())
+
+
 if __name__ == "__main__":
     unittest.main()
