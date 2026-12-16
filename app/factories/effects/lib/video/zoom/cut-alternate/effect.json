@@ -30,10 +30,10 @@
     "llm_summary": "zoom alternado por corte de câmera (começa zoomado)",
     "use_when": ["podcast multicam com cortes de reação", "plano longo parado que precisa de variação visual"],
     "avoid_when": ["fonte vertical já apertada no rosto", "tela com B-roll cobrindo o rosto"],
-    "triggers": {"detectors": ["camera_cut"]},
+    "triggers": {"detectors": ["visual_event"]},
     "typical_dur_s": [2.0, 20.0],
     "density": {"min_gap_s": 0.0},
-    "examples": [{"fala": "conta uma história longa em close único", "ancora": "cortes de reação do podcast", "decisao": "usar", "porque": "multicam simulado renova o plano"}],
+    "examples": [{"fala": "conta uma história longa em close único", "ancora": "cortes de reação do podcast", "decisao": "usar", "porque": "multicam simulado renova o plano"}, {"fala": "trecho curto de uma única resposta curta", "ancora": "fala contínua sem cortes de reação", "decisao": "usar", "porque": "com um corte só, a alternância ainda varia o plano sem trocar a fonte"}],
     "counter_examples": [{"fala": "entrevista estática de um plano só, sem cortes", "ancora": "n/a", "decisao": "não usar", "porque": "sem corte não há alternância"}],
     "risks": ["rosto perto da borda pode sair do enquadramento no zoom", "legenda ancorada precisa escalar junto com o zoom"]
   }

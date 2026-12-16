@@ -13,4 +13,5 @@ motion.stat-counter@1 | slot=V30 | domain=final | kind=layer | ai=True | Número
 motion.timeline-ruler@1 | slot=V30 | domain=final | kind=layer | ai=True | Régua/linha do tempo parametrizada com marcador que desliza.
 motion.title-slam@1 | slot=V30 | domain=final | kind=layer | ai=True | Nome grande com franja prisma, etiqueta de cargo e carimbo q
 video.broll.fullscreen@1 | slot=V20 | domain=pre | kind=layer | ai=True | Overlay de vídeo em tela cheia por 1,2 a 2 s, com entrada de
+video.zoom.cut-alternate@1 | slot=V10 | domain=pre | kind=modifier | ai=True | Alterna zoom-in e plano normal a cada corte de câmera (começ
 video.zoom.punch-in@1 | slot=V10 | domain=pre | kind=modifier | ai=True | Aproximação rápida da câmera (zoom) na palavra de maior impa
