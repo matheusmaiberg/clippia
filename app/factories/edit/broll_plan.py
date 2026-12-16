@@ -323,7 +323,7 @@ def montar_plano_broll(c, textos_fn, spec: dict, recipe: dict, words: list[dict]
     from core.atomicio import write_text
     from . import broll_reuse as RU, broll_slots as BS, people
     from .timeline import Timeline
-    from factories.effects.core.triggers import carregar_gatilhos
+    from factories.effects.api import carregar_gatilhos
     tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
     sha_tl = sha_linha_do_tempo(spec, recipe["speed"])
     antigo_header, antigas = "", []

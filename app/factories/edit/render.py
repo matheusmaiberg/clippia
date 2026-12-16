@@ -28,7 +28,7 @@ from core.settings import load as settings
 
 from . import advanced, captions, cards as cards_mod, compliance, contact_sheet as contact_mod, graph, post, post_io, recipe as recipe_mod, resolve, scorecard, sfx_bus, title_overlay
 from .timeline import Timeline
-from factories.effects.core.conflicts import mesclar_achados
+from factories.effects.api import mesclar_achados
 
 from core.cliplayout import (
     artifact, asset_digests, campaign_root_of, content_hash, find_identical_version, limpar_cache_render,

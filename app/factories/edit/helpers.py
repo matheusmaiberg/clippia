@@ -19,12 +19,11 @@ def _slugify(s: str) -> str:
 def _fx_conflitos(spec: dict, recipe: dict, registry=None) -> list[dict]:
     """Etapa 6 da validação de efeitos (PRD §8.5, G7.3/G7.5): conflitos entre os efeitos ATIVOS do clip + D13/D14.
     Fonte única do `fx_overlay_duplo` no pré-voo. Devolve achados no formato do pré-voo (com `t`), mesclados (o mais severo vence)."""
-    from factories.effects.core import conflicts as CF
-    from factories.effects.core.registry import get_registry
+    from factories.effects.api import ativos_do_clip, get_registry, mesclar_achados, validar_conflitos
 
     registry = registry or get_registry()
-    novos = CF.validar_conflitos(CF.ativos_do_clip(spec, registry, recipe), recipe, spec)
-    return [{**f, "t": float(f.get("t", 0.0) or 0.0)} for f in CF.mesclar_achados([], novos)]
+    novos = validar_conflitos(ativos_do_clip(spec, registry, recipe), recipe, spec)
+    return [{**f, "t": float(f.get("t", 0.0) or 0.0)} for f in mesclar_achados([], novos)]
 
 
 def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md: Path | None) -> tuple[dict, list[dict]]:
@@ -173,7 +172,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     early = list(spec.get("hook", [])) + [x for c_ in (cs or []) if c_["start"] < 3.0 for x in (c_.get("eyebrow", ""), c_.get("title", "")) if x]     # o que está na tela nos 3 s iniciais
 
     # Gatilhos da campanha (F9): pessoas, busca.sufixo e broll_eventos vêm de documentos/gatilhos.yaml.
-    from factories.effects.core.triggers import carregar_gatilhos
+    from factories.effects.api import carregar_gatilhos
     gatilhos = carregar_gatilhos(c.documento("gatilhos.yaml"))
     pessoas_campanha = gatilhos.pessoas if gatilhos else None
     sufixo = gatilhos.busca_sufixo if gatilhos else ""
@@ -201,7 +200,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
            for f in validar.validate_clip(spec) + validar.validate_recipe(recipe)]            # contrato (schema) primeiro: erro de digitação aparece antes de qualquer render
 
     # --- etapa 6 (PRD §8.5): conflitos entre efeitos ativos + D14 (overlay duplo = ERRO, sem junção) ---
-    from factories.effects.core.conflicts import mesclar_achados
+    from factories.effects.api import mesclar_achados
     fx_novos = _fx_conflitos(spec_b, recipe)
     fx_cod = {f["codigo"] for f in fx_novos}
     fs = [f for f in fs if f["codigo"] not in fx_cod] + mesclar_achados([f for f in fs if f["codigo"] in fx_cod], fx_novos)
