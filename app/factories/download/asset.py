@@ -8,7 +8,8 @@ a visão (modelo NVIDIA, `factories.assets.describe`) lê a FOLHA e preenche `vi
 vazio. `ai_generated` nasce FALSE (download é sempre footage real, nunca gerado por IA); o humano revisa
 `visual.sensitive`/`read_by`. Não existe detector automático de logo. Só vídeo (sem áudio): o render descarta o áudio do B-roll.
 Ordem de escrita: baixa em tmp -> ffprobe + sha1 -> vídeo -> folha de quadros -> descrição por visão da folha (não bloqueante)
--> grava o manifesto do episódio com os metadados no item.
+-> grava o manifesto do episódio com os metadados no item -> atualiza a projeção do catálogo pela porta de
+assets (RF5 do PRD broll-biblioteca; sem mover arquivo de mídia).
 """
 from __future__ import annotations
 
@@ -129,6 +130,28 @@ def _asset_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: 
         return {"sha1": str(sha), "arquivo": final, "item": it,
                 "sheet": man_dir / str(it.get("frames") or f"{arquivo}.frames.jpg"),
                 "dur_s": it.get("duration_s")}
+
+
+def _atualiza_projecao(c: Campaign) -> bool:
+    """RF5 (PRD broll-biblioteca): download concluído dispara o refresh da projeção do catálogo
+    pela porta de assets (`api.refresh_projection` = `catalog.build`); nenhum arquivo de mídia
+    é movido. Só quando a campanha está sob `roots.saida` (universo configurado — o mesmo critério
+    do adapter de `broll_reuse`): fora dele (fixture tmp sem settings isolado) o download NÃO toca
+    a biblioteca real. Falha do refresh (ex.: biblioteca em fallback somente-leitura) vira aviso
+    impresso e segue — o download já gravou o manifesto do episódio."""
+    try:
+        saida = Path(settings().paths.raiz_saida).resolve()
+        dentro = Path(c.root).resolve().is_relative_to(saida)
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        return False
+    if not dentro:
+        return False
+    try:
+        api.refresh_projection()
+        return True
+    except (Exception, SystemExit) as e:
+        print(f"aviso: download ok, mas a projeção do catálogo não foi atualizada: {e}")
+        return False
 
 
 def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, note: str = "", dl: Downloader | None = None,
@@ -287,7 +310,11 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     # Se --clip foi passado, registrar uso no manifesto
     # (o clip_ref já é o parâmetro clip)
     register_asset_use(c.root, episode, sha1, cr.folder.name)
-    
+
+    # RF5: o item já está no manifesto do episódio — alimenta a projeção do catálogo na mesma
+    # execução (sem rebuild manual e sem mover arquivo algum).
+    catalogo_atualizado = _atualiza_projecao(c)
+
     return {
         "arquivo": final,
         "dur_s": real.get("duration_s"),
@@ -299,6 +326,7 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
         "descrito": bool(visual),
         "reutilizado": False,
         "aviso": aviso,
+        "catalogo_atualizado": catalogo_atualizado,
     }
 
 
