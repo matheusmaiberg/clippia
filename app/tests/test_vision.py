@@ -105,5 +105,69 @@ class CameraReferenceDiagnostics(unittest.TestCase):
                     camera.load_refs(cam_dir)
 
 
+class TrackDocumentTests(unittest.TestCase):
+    def _full(self):
+        return {"schema": "track/1", "clip": "C01", "receita": "podcasts/standard", "fonte": "ep.mp4",
+                "fonte_w": 1920, "fonte_h": 1080, "fps_fonte": 25.0, "janela_px": 607.5,
+                "detector": "mediapipe-blaze-full", "modelo": "blaze_face_full_range.tflite",
+                "params": {"enabled": True, "vmax_px_s": 96.0}, "chave": "abc123",
+                "trechos": [[0, 10], [20, 35]], "chaves": [[0.0, 900.0, 0.1, 0.0], [5.0, 950.0, -0.2, 0.05]],
+                "blocos": [{"de": 0.0, "ate": 22.5, "origem": "rosto"}, {"de": 22.5, "ate": 35.0, "origem": "rosto"}],
+                "avisos": ["tracking_sem_rosto: bloco 1.00-2.00s fica em cx=960 (padrão)"],
+                "metricas": {"blocos": 2, "deteccao": 0.9, "ec": 0.95}, "extra_futuro": {"x": [1, 2]}}
+
+    def test_legado_minimo_parseia_e_defaults_vazios(self):
+        from factories.vision.trackdoc import TrackDocument
+        td = TrackDocument.from_dict({"chaves": [[0.0, 900.0, 0.0, 0.0]]})
+        self.assertEqual(td.chaves, ((0.0, 900.0, 0.0, 0.0),))
+        self.assertEqual(td.trechos, ())
+        self.assertEqual(td.blocos, ())
+        self.assertEqual(td.janela_px, 0.0)
+        self.assertEqual(td.avisos, ())
+        self.assertEqual(td.metricas, {})
+        self.assertEqual(td.spans_duration_s, 0.0)
+        self.assertEqual(td.cuts_concat(), [])
+        self.assertIsNone(td.to_concat(1.0))
+
+    def test_sem_chaves_erro_nomeado(self):
+        from factories.vision.trackdoc import TrackDocument
+        for doc in ({}, {"trechos": [[0, 10]]}, {"chaves": []}, {"chaves": None}):
+            with self.assertRaisesRegex(ValueError, "trackdoc sem chaves"):
+                TrackDocument.from_dict(doc)
+
+    def test_cuts_concat_trechos_mais_blocos(self):
+        from factories.vision.trackdoc import TrackDocument
+        td = TrackDocument.from_dict(self._full())
+        # emenda do trecho 2 em 10.0 + bloco de=22.5 (origem) -> 10 + (22.5-20) = 12.5
+        self.assertEqual(td.cuts_concat(), [10.0, 12.5])
+        self.assertEqual(td.spans_duration_s, 25.0)
+        self.assertEqual(td.to_concat(22.5), 12.5)
+        self.assertEqual(td.to_concat(0.0), 0.0)
+        self.assertIsNone(td.to_concat(15.0))    # entre trechos
+        self.assertIsNone(td.to_concat(99.0))    # fora de tudo
+
+    def test_bloco_fora_dos_trechos_ignorado(self):
+        from factories.vision.trackdoc import TrackDocument
+        d = {"chaves": [[0.0, 1.0]], "trechos": [[0, 10]], "blocos": [{"de": 50.0}, {"de": 5.0}]}
+        self.assertEqual(TrackDocument.from_dict(d).cuts_concat(), [5.0])
+
+    def test_round_trip_preserva_campos_do_cache_e_extras(self):
+        from factories.vision.trackdoc import TrackDocument
+        d = self._full()
+        self.assertEqual(TrackDocument.from_dict(d).to_dict(), d)
+        minimo = {"chaves": [[0, 900, 0, 0]]}
+        self.assertEqual(TrackDocument.from_dict(minimo).to_dict(), minimo)
+
+    def test_graph_keys_devolve_copia(self):
+        from factories.vision.trackdoc import TrackDocument
+        td = TrackDocument.from_dict(self._full())
+        ks = td.graph_keys()
+        ks[0][1] = -1.0
+        ks.append([9.9, 9.9])
+        self.assertEqual(td.chaves[0][1], 900.0)
+        self.assertEqual(len(td.chaves), 2)
+        self.assertEqual(td.graph_keys()[0], [0.0, 900.0, 0.1, 0.0])
+
+
 if __name__ == "__main__":
     unittest.main()
