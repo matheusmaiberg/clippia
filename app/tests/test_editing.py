@@ -504,6 +504,34 @@ class CameraPlanTests(unittest.TestCase):
         self.assertAlmostEqual(plan_push.zoom_factor_at(1.0), 1.06, places=6)  # push teto 2s: metade em 1s
         self.assertAlmostEqual(plan_push.zoom_factor_at(3.0), 1.12, places=6)  # e segura no topo
 
+    def test_zoom_factor_at_fora_do_intervalo_bate_com_a_expressao(self):
+        # Fora dos intervalos a expressão ffmpeg zera cada termo -> fator 1.0 (fonte única = build do efeito)
+        import importlib
+        zfa = importlib.import_module("factories.effects.lib.video.zoom.cut-alternate.build").zoom_factor_at
+        for t in (-1.0, 10.0, 11.0):   # t<0, t==end_s, t>end_s (cuts=[5], end=10, start zoomed)
+            self.assertAlmostEqual(zfa([5.0], 0.12, True, 0, 10.0, t), 1.0, places=6)
+        self.assertAlmostEqual(zfa([5.0], 0.12, True, 0, 10.0, 5.0), 1.0, places=6)  # início do plano normal
+        self.assertAlmostEqual(zfa([], 0.12, True, 0, 0.0, 0.0), 1.0, places=6)      # end_s=0 sem cortes
+        self.assertAlmostEqual(zfa([5.0], 0.12, True, 0, 0.0, 7.0), 1.0, places=6)   # end_s=0 além do corte
+        self.assertAlmostEqual(zfa([5.0], 0.0, True, 0, 10.0, 2.5), 1.0, places=6)   # amount=0 declarado: sempre 1
+
+    def test_start_zoomed_string_e_faceplace_wrapper_com_declaracao(self):
+        from factories.edit import faceplace
+        from factories.edit.camera_plan import CameraPlan
+        tl = Timeline([(0, 10)], 1.0)
+        doc = self._doc([[2.5, 1000.0], [7.5, 1000.0]], blocos=({"de": 0}, {"de": 5.0}))
+        for valor in ("false", "0"):
+            rec = {**self._recipe(), "effects": [{"use": "video.zoom.cut-alternate@1",
+                                                  "params": {"amount": 0.12, "push_s": 0, "start_zoomed": valor}}]}
+            plan = CameraPlan.build(rec, tl, doc)
+            self.assertFalse(plan.z_start_zoomed)
+            self.assertAlmostEqual(plan.zoom_factor_at(2.5), 1.0, places=6)
+            self.assertAlmostEqual(plan.zoom_factor_at(7.5), 1.06, places=6)
+        # wrapper (tl=None) com declaração: pontos de 4 elementos com half escalado pelo plano
+        pts = faceplace.face_centers(doc, self._recipe(decl=True))
+        self.assertTrue(all(len(p) == 4 for p in pts))
+        self.assertAlmostEqual(pts[0][3], 190 * 1.06, places=1)
+
     def test_half_escalado_pelo_zoom_quando_declarado(self):
         from factories.edit.camera_plan import CameraPlan
         tl = Timeline([(0, 10)], 1.0)
