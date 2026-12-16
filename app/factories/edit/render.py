@@ -766,7 +766,7 @@ def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, work: Pa
     Desligar num clipe: `"overrides": {"tracking": {"enabled": false}}` no clip.json."""
     if not recipe.get("tracking", {}).get("enabled"):
         return None, [], None
-    from factories.vision import track as T
+    from factories.vision.api import track as T
     target = work / f"{rn}.track.json"
     if not target.exists() and legacy_dir is not None:
         legacy = legacy_dir / f"{rn}.track.json"
@@ -776,7 +776,7 @@ def resolve_track(c: Campaign, spec: dict, recipe: dict, tl, src: Path, work: Pa
             except OSError:
                 target = legacy
     doc = T.track_for_clip(c, spec, recipe, src, tl, target)
-    from factories.vision.trackdoc import TrackDocument, TrackSemChavesError
+    from factories.vision.api import TrackDocument, TrackSemChavesError
     # `chaves` ausente segue erro (nomeado, era KeyError); lista vazia degrada como hoje.
     try:
         _td = TrackDocument.from_dict(doc)

@@ -1,24 +1,17 @@
 """Carrega receitas, aplica overrides do clip e resolve placeholders de caminho."""
 from __future__ import annotations
 
-import copy
 from pathlib import Path
 from typing import Any
 
 from core import yamlstrict as YS
 from core.atomicio import read_json
+from core.dictmerge import deep_merge
 from core.paths import ASSETS_ROOT, Campaign
 
 RECIPES_ROOT = Path(__file__).parent / "recipes"
 PRESETS_ROOT = Path(__file__).parent / "presets"
 PRESET_KINDS = ("captions", "tracking")          # blocos da receita que aceitam `"preset": "<nome>"` (dados em presets/<bloco>.json)
-
-
-def deep_merge(base: dict, over: dict) -> dict:
-    out = copy.deepcopy(base)
-    for k, v in over.items():
-        out[k] = deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else copy.deepcopy(v)
-    return out
 
 
 def apply_presets(recipe: dict) -> dict:

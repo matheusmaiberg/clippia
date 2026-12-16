@@ -160,6 +160,19 @@ class TestDependencias(unittest.TestCase):
                         ruins.append(f"{p.relative_to(APP)} -> {m}")
         self.assertEqual([r for r in ruins if r not in EXCECOES], [])
 
+    def test_factories_exceto_vision_so_importam_de_vision_pela_api(self):
+        """Toda factory exceto `vision` importa de `factories.vision` apenas via `api`
+        (terceiro segmento != "api" é violação; exceções: lista vazia)."""
+        EXCECOES: list[str] = []
+        ruins = []
+        for d in sorted(p for p in fc.FACTORIES_DIR.iterdir() if p.is_dir() and p.name != "vision"):
+            for p in py_files(d):
+                for m in imports_of(p, APP):
+                    t = m.split(".")
+                    if t[:2] == ["factories", "vision"] and len(t) >= 3 and t[2] != "api":
+                        ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual([r for r in ruins if r not in EXCECOES], [])
+
     def test_edit_nao_importa_swarm(self):
         """G4.3: dependência de mão única (swarm -> edit)."""
         ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "edit") for m in imports_of(p, APP)
@@ -178,6 +191,19 @@ class TestDependencias(unittest.TestCase):
                  if m == "factories.edit.camera" or m.startswith("factories.edit.camera.")]
         self.assertEqual(ruins, [])
 
+    def test_vision_nao_importa_edit_fora_do_cli(self):
+        """Fora do `cli.py`, `vision` não importa `factories.edit` (a dependência reversa foi quebrada por `core.dictmerge`)."""
+        EXCECOES: list[str] = []
+        cli = (APP / "factories" / "vision" / "cli.py").resolve()
+        ruins = []
+        for p in py_files(APP / "factories" / "vision"):
+            if p.resolve() == cli:
+                continue
+            for m in imports_of(p, APP):
+                if m == "factories.edit" or m.startswith("factories.edit."):
+                    ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual([r for r in ruins if r not in EXCECOES], [])
+
     def test_edit_api_sem_logica(self):
         """G4.2: `edit/api.py` só tem import/`__all__`: 0 def/class, <= 40 linhas."""
         p = APP / "factories" / "edit" / "api.py"
@@ -191,6 +217,23 @@ class TestDependencias(unittest.TestCase):
         self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
         ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
         self.assertEqual(ruins, [])
+
+    def test_vision_api_sem_logica(self):
+        """`vision/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_effects_api_sem_logica`)."""
+        p = APP / "factories" / "vision" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_vision_api_reexporta(self):
+        """`vision/api.py` re-exporta os mesmos objetos dos módulos (identidade, não cópia)."""
+        from factories.vision import api, autocam, face, track, trackdoc
+        self.assertIs(api.track, track)
+        self.assertIs(api.trackdoc, trackdoc)
+        self.assertIs(api.TrackDocument, trackdoc.TrackDocument)
+        self.assertIs(api.TrackSemChavesError, trackdoc.TrackSemChavesError)
+        self.assertIs(api.face, face)
+        self.assertIs(api.autocam, autocam)
 
     def test_sem_imports_de_caminhos_antigos(self):
         ruins = []

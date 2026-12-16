@@ -160,7 +160,7 @@ def montar_spec(c, a, momento: dict | None = None):
         fr = recipe.get("framing", {})
         detect = None
         if fr.get("face_detect") == "mediapipe":
-            from factories.vision import face as VF
+            from factories.vision.api import face as VF
             detect = VF.detect_center
         cams, warns, segs = camera.plan(RD.find_source(c, {"source": str(src)}), segs, c.cameras, recipe["framing"]["default_cx"], words,
                                         roi=fr.get("webcam_roi"), source_w=recipe.get("canvas", {}).get("source_w"),
@@ -192,7 +192,7 @@ def montar_spec(c, a, momento: dict | None = None):
         # spec sem janelas roda a MESMA detecção do `faces --write` sobre os
         # trechos finais (pós-snap/dead_air) — zero leitura manual de frames.
         # Falha vira SystemExit nomeado com o comando manual exato (autocam).
-        from factories.vision import autocam
+        from factories.vision.api import autocam
         cams, _warns_auto = autocam.detectar_janelas(
             src, [tuple(s) for s in segs], recipe,
             comando_manual=autocam.comando_manual_faces(c.name, clip=(a.id or "?")))
