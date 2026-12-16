@@ -12,6 +12,7 @@ from factories.effects.core.registry import Registry, get_registry, reset_regist
 from factories.effects.core.contract import EffectContext, Fmt, AssetView, FxOut
 from factories.effects.core.conflicts import mesclar_achados
 from .timeline import Timeline
+from .broll_resolve import erro_contrato_graph
 
 FPS_OUT = 30
 
@@ -372,6 +373,9 @@ def _broll_layer(recipe: dict, tl: Timeline, broll: list[dict], b0: int, last: s
     broll_inputs: list[list[str]] = []
     br = recipe.get("broll", {})
     for k, b in enumerate(broll):
+        erro_contrato = erro_contrato_graph(b.get("file", ""))     # RF5: ao graph só chega file absoluto resolvido
+        if erro_contrato:
+            raise SystemExit(f"ERRO: {erro_contrato}")
         input_index = b0 + k
         if broll_effect is not None:
             b_speed = float(b.get("speed", speed))
