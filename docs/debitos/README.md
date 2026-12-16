@@ -75,6 +75,16 @@ Gatilho: o evento concreto que torna o item obrigatório.
 | DT-027 | C | Worktrees/branches antigas não removidas: `campaign-context` (com 14 mudanças de WIP — **não** apagar sem o dono), `exp-renderkey-sdd`, `exp-renderkey-user`, `feat-desacoplamento-fundacoes`; branches locais mergeadas ainda penduradas; worktrees em `%TEMP%` prunable. | `git worktree list`; `git branch --merged origin/main` | Faxina periódica (as com WIP só com o dono) |
 | DT-028 | C | `docs/prds/prds.resumo.md` marca `broll-biblioteca`/`broll-planejador`/`broll-integracao` como "proposto, aguardando OK", mas os três estão **implementados e mergeados** (PRs #40/#41/#43; PRD-3 com issue #42 fechada). Status desatualizado. | `docs/prds/prds.resumo.md` (linhas 15-17); PRs #40/#41/#43/#46 | Ao reabrir a família broll-desacoplado |
 
+## G — Desacoplamento fachadas restantes (ciclo 2, PRD `docs/prds/desacoplamento-fachadas-restantes/`)
+
+| ID | Sev | Item | Evidência | Gatilho para pagar |
+|---|---|---|---|---|
+| DT-029 | B | `transcribe/repair.py` importa `factories.stages.units` (`DEFAULTS`, `build_units`): estágio importando estágio (contraria o princípio 1 de `06-principios-e-portas.md`). Fora do ciclo 2 por exigir mover código para `core` e mexer no registro do estágio. | `app/factories/transcribe/repair.py:100` | Próxima mudança em `build_units`/unidades ou ao criar estágio novo que reaproveite a função; pagar movendo `DEFAULTS`/`build_units` para `core` |
+| DT-030 | C | `motion.interludes` fica fora de `motion/api.py`: importá-lo dispara `ai_templates.load_all()`/montagem do catálogo no import (`interludes.py:36-42`); `edit/render.py` o carrega lazy (exceção nomeada nas guardas de arquitetura). | `app/factories/motion/interludes.py:36-42`; `app/factories/edit/render.py:541,573` | Se outro módulo precisar de `interludes` ou a carga no import virar custo perceptível; pagar tornando a carga do catálogo lazy (cuidado: comportamento de import) |
+| DT-031 | C | `factories/sources` (biblioteca sem `factory.json`/`cli`) é importada profunda (`llc`) por `eval/cli.py` e `moments/cli.py`. | `app/factories/eval/cli.py:11`; `app/factories/moments/cli.py:20` | Se a regra "toda factory tem api" for estendida a bibliotecas; hoje `sources` é explicitamente biblioteca |
+| DT-032 | C | Usos privados cross-factory: `moments.llm._clean_overlay` no swarm e `TrackDocument._from_dict_allow_empty` no render. | `app/factories/agents/swarm/agentes/pool.py:410`; `app/factories/edit/render.py:784` | Ao mexer nessas funções/contrato de `trackdoc`/`llm`; pagar expondo versão pública ou documentando contrato |
+| DT-033 | C | Guardas de fachada aceitam `from factories import <alvo>` puro (sem terceiro segmento) e `edit/api.py:1` mantém docstring desatualizada ("hoje: o swarm e o cli de assets"). 0 ocorrências do import puro hoje. | `app/tests/test_arquitetura.py`; `app/factories/edit/api.py:1` | Primeira ocorrência real de `from factories import <alvo>` (trocar por análise por instrução AST) ou próxima edição de `edit/api.py` |
+
 ---
 
 ## Pagos
