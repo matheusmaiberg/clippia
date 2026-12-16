@@ -64,6 +64,17 @@ class Formato(unittest.TestCase):
         self.assertEqual((it[0]["file"], it[0]["start"], it[0]["end"], it[0]["src_start"]), ("canelo-walk.mp4", 3.1, 5.1, 12.0))
         self.assertEqual(BP.to_items(ROWS, existe=lambda n: False), [])
 
+    def test_rf6_to_items_emite_t_palavra_tipo_consulta_quando_a_linha_tem(self):
+        from factories.edit import broll_texts as BT
+        self.assertIs(BP.textos_do_plano, BT.textos_do_plano)                # shim do split preservado
+        linhas = BP.linhas([{"inicio": 3.8, "fim": 5.8, "palavra": "belt", "t": 4.0, "contexto": "ctx", "busca_codigo": "championship belt", "tipo": "evento"}])
+        self.assertEqual((linhas[0]["t_palavra"], linhas[0]["tipo"], linhas[0]["consulta"]), (4.0, "evento", "championship belt"))
+        ok = [{**linhas[0], "arquivo": "belt.mp4", "src_start": 1.0, "status": "ok"}]
+        it = BP.to_items(ok)
+        self.assertEqual((it[0]["t_palavra"], it[0]["tipo"], it[0]["consulta"]), (4.0, "evento", "championship belt"))
+        antigo = BP.to_items(ROWS)                                           # linha do `.md` (sem os campos): saída de antes, sem chave nova
+        self.assertEqual(set(antigo[0]), {"file", "start", "end", "src_start", "termo"})
+
     def test_caminho_na_pasta_da_versao(self):
         with tempfile.TemporaryDirectory() as d:
             p = BP.path(Path(d) / "007 Teste", "a")
@@ -154,6 +165,34 @@ class Cadencia(unittest.TestCase):
         p = broll_slots.params(rec)
         self.assertEqual((p["gap_max_s"], p["spacing_s"], p["density_cap_s"], p["max_s"]), (5.0, 3.0, 5.0, 2.0))
         self.assertEqual([f for f in validar.validate_recipe(rec) if f["nivel"] == "ERRO"], [])
+
+
+class InjecaoDependencias(unittest.TestCase):
+    """RF7/G1: `montar_plano_broll` roda sem Campaign real quando índice/gatilhos/textos vêm injetados."""
+
+    def test_montar_sem_campanha_real(self):
+        from types import SimpleNamespace
+        class CProibido:
+            name = "fake"
+            root = Path(tempfile.gettempdir())
+
+            def documento(self, nome):
+                raise AssertionError("documento() não pode ser chamado com gatilhos injetados")
+
+        words = [{"w": " belt", "s": float(i), "e": float(i) + 0.4, "p": 1.0} for i in range(30)]
+        recipe = {"speed": 1.0, "broll": {"enabled": True, "cada_s": 5.0, "max_s": 2.0, "spacing_s": 3.0}}
+        gat = SimpleNamespace(busca_sufixo="", pessoas=[], broll_eventos=[], stoplist=set())
+        textos = lambda pts: ({k: {"mostrar": "cena", "busca": "belt"} for k in range(len(pts))}, "modelo-x", None)  # noqa: E731
+        with tempfile.TemporaryDirectory() as d:
+            md = Path(d) / "broll.md"
+            res = BP.montar_plano_broll(CProibido(), textos, {"segments": [[0.0, 30.0]]}, recipe, words, md,
+                                        cid="C99", mid="m001", titulo="T", versao="a", numero=99,
+                                        indice=[], gatilhos=gat, registro={})
+            self.assertTrue(md.is_file())
+            self.assertGreater(res["pontos"], 0)
+            self.assertEqual(res["requisicoes_llm"], 1)
+            _, rows = BP.parse_doc(md.read_text(encoding="utf-8"))
+            self.assertEqual(len(rows), res["pontos"])
 
 
 if __name__ == "__main__":
