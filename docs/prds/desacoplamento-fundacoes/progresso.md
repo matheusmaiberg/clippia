@@ -13,8 +13,12 @@ Veredito do revisor: APROVAR COM AJUSTES. Julguei e **aceitei todos os pontos**:
 - M2: aceite da Parte 3 por guarda AST, não por grep textual.
 - M3: `vision/cli.py:32,114,115` listados nominalmente.
 
+## Parte 1 — completa (commit `d184545`, merge meu após revisão aprovada)
+Implementador DONE, revisor: spec ✅ + qualidade aprovada, 0 crítico/importante. Testes reportados: arquitetura 19 OK (2 guardas novas), suíte relevante 132 OK, grep `effects.core` no edit = 0, identidade `is` confirmada.
+Menores registrados (não bloqueantes, sem loop de correção): guarda de lógica da fachada é espelho fiel do padrão existente (só pega def/class/lambda) e imports em 3 linhas no `graph.py` — cosmético herdado da spec M1.
+
 ## Estado
-- [ ] Parte 1 — `effects/api.py` + troca dos 10 imports do edit + guardas
+- [x] Parte 1 — `effects/api.py` + troca dos 10 imports do edit + guardas
 - [ ] Parte 2 — `core/frame.py` (`frame_rgb` + `scene_cuts`) + troca em vision + guarda
 - [ ] Parte 3 — completar `edit/api.py` (`review`) + fechar bypasses + guarda generalizada
 - [ ] Verificação final (suítes, grep dos alvos, relatório)
