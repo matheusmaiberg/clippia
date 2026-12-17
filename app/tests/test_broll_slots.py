@@ -50,6 +50,14 @@ class Slots(unittest.TestCase):
             self.assertGreaterEqual(p["inicio"], 3.0 - 1e-6)
             self.assertFalse(p["inicio"] < 20.35 and p["fim"] > 19.65)   # nunca cruza a zona da emenda
 
+    def test_hook_persistente_nao_vira_zona_de_gancho(self):
+        # duration_s 9999 = headline persistente: n?o deve empurrar B-roll para depois de 15.7s
+        ws = fala(40, {8: "belt", 20: "fight"})
+        r = _planejar(ws, Timeline([(0, 40)]), REG, {"hook": {"enabled": True, "start_s": 0.1, "duration_s": 9999, "fade_out_ms": 0}})
+        self.assertEqual(r["gancho_s"], 0.0)
+        # h? candidato antes de 10s (a palavra belt em 8s deve ser eleg?vel)
+        self.assertTrue(any(p["inicio"] < 10.0 for p in r["pontos"]), r["pontos"])
+
     def test_cobertura_nenhuma_lacuna_acima_de_15s(self):
         ws = fala(50, {5: "belt", 18: "fight", 30: "knockout", 44: "gym"})
         r = _planejar(ws, Timeline([(0, 50)]), REG)

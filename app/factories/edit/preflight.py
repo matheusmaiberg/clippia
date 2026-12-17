@@ -685,7 +685,7 @@ def _instrucao_ia(c_hint: str, slots: str, max_s: float = BROLL_MAX_S) -> str:
 
 def broll_findings(spec: dict, recipe: dict, final_dur: float, slots_text: str = "", seams: list[float] | None = None, hook_end: float = 0.0) -> list[dict]:
     """Trava de B-roll (só receita com `broll.enabled`): ERRO `broll_obrigatorio` (0) e `broll_lacuna` (> 15 s sem B-roll), ambos com instrução à IA e os
-    slots sugeridos; ERRO `broll_longo` (> 2 s) e `broll_no_gancho`; AVISO `broll_na_emenda`."""
+    slots sugeridos; ERRO `broll_longo` (> 2 s) e `broll_no_gancho` (só hook de abertura; headline persistente não bloqueia); AVISO `broll_na_emenda`."""
     items = spec.get("broll") or []
     if not recipe.get("broll", {}).get("enabled"):
         if items:                                         # B-roll numa receita que não o desenha: sumiria calado no render

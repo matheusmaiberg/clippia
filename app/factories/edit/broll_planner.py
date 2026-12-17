@@ -57,7 +57,7 @@ def planejar(words: list[dict], tl, recipe: dict | None, spec: dict | None = Non
     p, lex = BS.params(recipe), lex or BS.load_lexico()
     cada, folga = float(p["gap_max_s"]), 0.05
     dur = tl.final_dur
-    gancho = BS.hook_end(recipe)
+    gancho = BS.hook_guard_end(recipe)  # guarda só hook de abertura; headline persistente (9999/persist) => 0
     for ph in (spec or {}).get("phases") or []:                      # o gancho do momento (cold open) também é zona proibida
         if ph.get("role") == "hook":
             gancho = max(gancho, float(ph.get("end", 0.0)))
@@ -132,7 +132,7 @@ def planejar(words: list[dict], tl, recipe: dict | None, spec: dict | None = Non
         out.append({"inicio": round(c["janela"][0], 2), "fim": round(c["janela"][1], 2), "palavra": _txt(pw[i]), "t": round(c["t"], 2),
                     "t_palavra": round(c["t"], 2), "contexto": ctx_words,
                     "busca_codigo": consulta, "consulta": consulta, "tipo": (c["reg"] or {}).get("tipo", "palavra")})
-    return {"pontos": out, "avisos": avisos, "gancho_s": round(gancho, 2),
+    return {"pontos": out, "avisos": avisos, "gancho_s": round(gancho, 2),  # fim da guarda de abertura (não headline persistente)
             "zonas": [(round(a, 2), round(b, 2)) for a, b in zs], "existentes": fixed}
 
 

@@ -262,7 +262,7 @@ def sha_linha_do_tempo(spec: dict, speed: float, recipe: dict | None = None, gat
     if recipe is not None:
         from . import broll_slots as BS
         payload["params"] = BS.params(recipe)
-        hook = max(hook, BS.hook_end(recipe))
+        hook = max(hook, BS.hook_guard_end(recipe))  # guarda de abertura; headline persistente não bloqueia B-roll
     payload["hook_s"] = round(hook, 3)
     payload["gatilhos"] = hashlib.sha1(_repr_gatilhos(gatilhos).encode()).hexdigest()[:12]
     return hashlib.sha1(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:12]
