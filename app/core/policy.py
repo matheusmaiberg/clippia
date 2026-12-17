@@ -10,8 +10,9 @@ Este módulo é `core`: NÃO importa `factories` nem `cli` (guarda em test_arqui
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import copy
 import re
-from typing import Protocol
+from typing import Any, Protocol
 
 from core import sources
 from core.atomicio import read_json
@@ -119,6 +120,31 @@ class ClipTemplate:
         return aplicados
 
 
+def _deep_merge(base: dict, over: dict) -> dict:
+    """Merge profundo (dict+dict recursivo; listas/escalares substituem). Cópia defensiva."""
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def merge_recipe_overrides(defaults: dict | None, spec_overrides: dict | None) -> dict:
+    """Precedência: recipe < campaign defaults < spec.overrides.
+
+    Retorna o dict de overrides a passar para `recipe.load()` (defaults já mesclados
+    com overrides explícitos do spec, onde o spec vence).
+    """
+    return _deep_merge(defaults or {}, spec_overrides or {})
+
+
+def campaign_defaults(c) -> dict:
+    """Defaults de receita da campanha (campanha.json `defaults`), {} quando ausente."""
+    return copy.deepcopy(FilePolicy().load(c).defaults)
+
+
 def clip_template_de(cfg: dict) -> ClipTemplate:
     """Bloco `"clip"` do campanha.json -> ClipTemplate (ausente/ilegível = vazio)."""
     bloco = (cfg or {}).get("clip")
@@ -174,6 +200,7 @@ class CampaignPolicy:
     fontes_sha1: tuple[str, ...] = field(default_factory=tuple)
     preroll_tts_max_s: float = 0.0       # 0 = proibido; exceção explícita no REGRAS.md, com teto absoluto de 5 s
     clip_template: ClipTemplate = field(default_factory=ClipTemplate)  # bloco "clip" do campanha.json; vazio = legado
+    defaults: dict[str, Any] = field(default_factory=dict)  # overrides default da campanha (mesma forma de spec.overrides); vazio = legado
 
     def fonte(self, episode: str) -> str:
         for ep, path in self.fontes:
@@ -235,6 +262,8 @@ class FilePolicy:
         fontes = tuple((k, v) for k, v in mapa_fontes.items())
         offsets = tuple((k, v) for k, v in mapa_offsets.items())
         hashes = tuple(sha1_file(p) for p in (cfg_p, regras_p, exc_p, fontes_p) if p.exists())
+        defaults = cfg.get("defaults")
+        defaults = copy.deepcopy(defaults) if isinstance(defaults, dict) else {}
         return CampaignPolicy(
             name=c.name,
             t_min=float(cfg.get("t_min", 0.0) or 0.0),
@@ -254,4 +283,5 @@ class FilePolicy:
             fontes_sha1=hashes,
             preroll_tts_max_s=preroll_tts_limit(regras),
             clip_template=clip_template_de(cfg),
+            defaults=defaults,
         )

@@ -553,7 +553,9 @@ def validate_interludes(c: Campaign | None, spec: dict, recipe: dict | None = No
     Sem `recipe`, carrega `recipe_name` (ou spec['recipe']) com os overrides do spec — a mesma resolução do render."""
     if recipe is None:
         from . import recipe as recipe_mod
-        recipe = recipe_mod.load(recipe_name or spec["recipe"], spec.get("overrides"))
+        from core.policy import campaign_defaults, merge_recipe_overrides
+        defaults = campaign_defaults(c) if c is not None else {}
+        recipe = recipe_mod.load(recipe_name or spec["recipe"], merge_recipe_overrides(defaults, spec.get("overrides")))
     if words is None:
         words = resolve.load_words(c, spec.get("episode", "episodio"))
     if tl is None:
@@ -928,7 +930,9 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
                     f"(TTL {settings().paths.cache_render_dias}d em .clippia/cache/render)")
 
     rname_full = recipe_name or spec["recipe"]
-    recipe = recipe_mod.load(rname_full, spec.get("overrides"))
+    from core.policy import merge_recipe_overrides
+    policy = FilePolicy().load(c)
+    recipe = recipe_mod.load(rname_full, merge_recipe_overrides(policy.defaults, spec.get("overrides")))
     if contact_sheet:                                                     # prova visual: nem análise nem filtro de loudnorm
         recipe = {**recipe, "audio": {**recipe["audio"], "loudnorm": None}}
     from . import validar
@@ -979,7 +983,6 @@ def render(c: Campaign, spec: dict, out_dir: Path, recipe_name: str | None = Non
     warns = [validar.fmt(f) for f in schema_avisos]
     if not (cr["min_total_s"] <= tl.final_dur <= cr["max_total_s"]):
         warns.append(f"duração final {tl.final_dur:.1f}s fora de [{cr['min_total_s']}, {cr['max_total_s']}]")
-    policy = FilePolicy().load(c)
     wm_path = recipe_mod.resolve_path(recipe["watermark"]["file"], c) if recipe["watermark"].get("file") else None
     if policy.marca_dagua == "nenhuma":
         wm = None  # campanha sem logo: não exige marca d'água

@@ -155,7 +155,8 @@ def cmd_render(a) -> None:
     except ValueError:
         raise SystemExit(f"saída {out_dir} fora de {c.cortes}: --spec deve estar em cortes/<id>/{metadados}/")
     from factories.edit import recipe as R
-    rec = R.load(a.recipe or spec["recipe"], spec.get("overrides"))
+    from core.policy import campaign_defaults, merge_recipe_overrides
+    rec = R.load(a.recipe or spec["recipe"], merge_recipe_overrides(campaign_defaults(c), spec.get("overrides")))
     from core.atomicio import read_json as _rj
     words = RS.load_words(c, spec.get("episode", ""))
     wav = c.audio(spec.get("episode", ""))

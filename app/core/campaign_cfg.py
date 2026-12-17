@@ -24,11 +24,17 @@
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from core.atomicio import read_json
+
+if TYPE_CHECKING:
+    from core.policy import CampaignPolicy
 
 DEFAULTS = {"hashtags_base": [], "marcas_bloqueadas": [], "injetar_regras": False, "perfil": "", "episodio_url": "", "seo_foco": [],
             "t_min": None, "imagem_negativa_criterio": "", "speaker_aliases": {}, "exige_apresentador": False, "apresentador": "", "apresentador_min_share": 0.2,
-            "peso_60s": None, "swarm": {}, "marca_dagua": "arquivo", "handles": [], "checklist": [], "falantes": [], "fontes": {}, "fontes_offset_s": {}, "sinais": {}}
+            "peso_60s": None, "swarm": {}, "marca_dagua": "arquivo", "handles": [], "checklist": [], "falantes": [], "fontes": {}, "fontes_offset_s": {}, "sinais": {},
+            "defaults": {}}
 
 
 def load(c) -> dict:
@@ -67,6 +73,7 @@ def _policy_as_dict(policy: CampaignPolicy) -> dict:
         "fontes": dict(policy.fontes),
         "fontes_offset_s": dict(policy.fontes_offset_s),
         "fontes_sha1": list(policy.fontes_sha1),
+        "defaults": dict(policy.defaults),
     }
 
 
