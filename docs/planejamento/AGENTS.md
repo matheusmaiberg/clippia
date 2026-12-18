@@ -1,9 +1,9 @@
 # AGENTS.md — Roteamento ICM docs/planejamento/
-> **Como usar:** Agente frio lê este arquivo → sabe em ≤2 reads onde ir para qualquer tarefa. Máx 60 linhas. Sem conteúdo, só ponteiros. **Regra de tokens:** leia o `.resumo.md`/índice ANTES do original; abra o original só com `Read offset/limit` na seção indicada.
+> **Como usar:** Agente frio lê este arquivo → sabe em ≤2 reads onde ir para qualquer tarefa. Máx 60 linhas. Sem conteúdo, só ponteiros. **Regra de tokens:** leia o `.resumo.md`/índice ANTES do original; abra o original só com `Read offset/limit` na seção indicada. **Atualização ICM:** mudou comportamento/contrato/fluxo/comando? atualize o doc NN dono (`arquitetura/README.md` = índice e regra).
 ## Digests (arquivos > 40 KB — nunca ler inteiros)
 | Original | Leia antes |
 |---|---|
-| `docs/planejamento/_legacy/ARCHITECTURE.md` (9,5 KB, **legado** — só ponteiros, movido na F7) | `arquitetura/README.md` (seção → doc NN) + `00_contexto/mapa-arquitetura.md` (seção → lar novo) + `00_contexto/architecture.indice.md` (seção → linhas do ponteiro) |
+| `docs/planejamento/_legacy/ARCHITECTURE.md` (10,0 KB, 110 linhas, **legado** — só ponteiros) | `arquitetura/README.md` (seção → doc NN) + `00_contexto/mapa-arquitetura.md` (seção → lar novo) + `00_contexto/architecture.indice.md` (seção → linhas do ponteiro) |
 | `06_swarm/plano-openrouter-multifase.md` (94,1 KB) + `07_avancado/plano-avancado-clipe.md` (69,8 KB) | `06_swarm/plano-openrouter-multifase.resumo.md` + `07_avancado/plano-avancado-clipe.resumo.md` |
 | `04_edicao/processo-replicavel-A.md` / `-B.md` (46,2/40,9 KB) | `04_edicao/processo-replicavel-A.resumo.md` / `-B.resumo.md` |
 | `docs/prds/*.md` (~170 KB); `_archive/` (`nome-prd.md`, superado), `_inventory/` (`ICM-1A-inventory.md`, `ICM-1B-proposal.md`) | `docs/prds/prds.resumo.md`; **Histórico, fora do caminho de leitura**: não ler para tarefa corrente; caminhos citados lá podem estar velhos |

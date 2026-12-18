@@ -590,61 +590,14 @@ def cmd_post_check(a) -> None:
     `conteudo_sha1` divergente ⇒ AVISO `post_json_editado`. Qualquer ERRO ⇒ `SystemExit` com o resumo.
     """
     from core.policy import FilePolicy
-    from core.cliplayout import read_spec as _rs_check
-    from . import post as post_contract, post_io
+    from . import post_io
 
     c = Campaign.find(a.campaign)
     policy = FilePolicy().load(c)
     resultados = []
     for d in _post_targets(c, a):
         nome = d.name
-        achados: list[dict] = []
-        ppath = post_io.post_path(d)
-        if not ppath.is_file():
-            achados.append(_post_achado("ERRO", "post_ausente", "$",
-                                        f"{ppath}: post.yaml ausente; gere com post-build"))
-        else:
-            try:
-                existente = post_io.load_post(d)
-            except SystemExit as e:
-                achados.append(_post_achado("ERRO", "post_invalido", "$", str(e)))
-                existente = None
-            if existente is not None:
-                try:
-                    achados += list(post_contract.validate(existente, policy))
-                except Exception as e:
-                    achados.append(_post_achado("ERRO", "post_invalido", "$",
-                                                f"post_invalido: {type(e).__name__}: {e}"))
-                vig = post_io.vigente(d)
-                if vig is None:
-                    achados.append(_post_achado("ERRO", "sem_versao_vigente", "$",
-                                                "sem versao vigente (nenhum clip.yaml/clip.json promovido ou único em _fontes/)"))
-                else:
-                    spec = _rs_check(vig[1])
-                    try:
-                        achados += list(post_contract.stale(existente, spec))
-                    except Exception as e:
-                        achados.append(_post_achado("ERRO", "post_invalido", "$.base",
-                                                    f"post_invalido: {type(e).__name__}: {e}"))
-                try:
-                    esperado = post_contract.render_md(existente).encode("utf-8")
-                except Exception as e:
-                    achados.append(_post_achado("ERRO", "post_invalido", "$",
-                                                f"post_invalido: {type(e).__name__}: {e}"))
-                else:
-                    md_path = d / "post.md"
-                    atual = md_path.read_bytes() if md_path.is_file() else None
-                    if atual != esperado:
-                        if (existente.get("origem") or {}).get("gerado_por", "") == "ia":
-                            msg_md = ("post.md divergente de _fontes/post.yaml; para `post.yaml` de origem ia, "
-                                      "rode `swarm post` (sem `--regen` re-deriva so o `.md`)")
-                        else:
-                            msg_md = "post.md divergente de _fontes/post.yaml; regenere com post-build"
-                        achados.append(_post_achado("ERRO", "post_md_divergente", "$", msg_md))
-                origem = existente.get("origem") or {}
-                if post_contract.conteudo_sha1(existente) != origem.get("conteudo_sha1"):
-                    achados.append(_post_achado("AVISO", "post_json_editado", "$.origem.conteudo_sha1",
-                                                "conteudo_sha1 divergente do registrado (edicao manual do post)"))
+        achados = post_io.check_post(d, policy)
         for f in achados:
             print(f"  {f.get('nivel', ''):5} {nome}: [{f.get('codigo', 'post')}] {f.get('msg', '')}")
         resultados.append({"clip": nome,
@@ -657,8 +610,6 @@ def cmd_post_check(a) -> None:
                              for r in resultados for f in r["achados"] if f.get("nivel") == "ERRO")
         raise SystemExit(f"post-check: {total_erros} ERRO(s):\n{linhas}")
     return {"clipes": resultados, "total": len(resultados)}
-
-
 def cmd_post_seo(a) -> None:
     """DEPRECADO: alias de `post-build` (não gera mais `seo.md`)."""
     print("DEPRECADO: use post-build")

@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from core import yamlstrict
-from core.cliplayout import promoted_clip, sole_version_spec
+from core.cliplayout import promoted_clip, read_spec, sole_version_spec
 from core.hashing import sha1_file
 from core.settings import load as _settings
 
@@ -158,3 +158,59 @@ def write_md(clip_folder: Path, post: dict, *, force: bool = False) -> dict:
                 return {"escrito": False, "motivo": "post_md_manual"}
     write_text(md_path, renderizado)
     return {"escrito": True, "motivo": "ok"}
+
+def check_post(clip_folder: Path, policy) -> list[dict]:
+    """Confere post.yaml + post.md derivado contra politica/spec vigente. So leitura.
+    Retorna lista de achados (dicts com nivel/codigo/caminho/msg), no mesmo formato de post.validate/stale."""
+    clip_folder = Path(clip_folder)
+    achados = []
+    ppath = post_path(clip_folder)
+    if not ppath.is_file():
+        achados.append({"nivel": "ERRO", "codigo": "post_ausente", "caminho": "$",
+                        "msg": f"{ppath}: post.yaml ausente; gere com post-build"})
+        return achados
+    try:
+        existente = load_post(clip_folder)
+    except SystemExit as e:
+        achados.append({"nivel": "ERRO", "codigo": "post_invalido", "caminho": "$", "msg": str(e)})
+        return achados
+    if existente is None:
+        achados.append({"nivel": "ERRO", "codigo": "post_ausente", "caminho": "$",
+                        "msg": f"{ppath}: post.yaml ausente; gere com post-build"})
+        return achados
+    try:
+        achados += list(post_contract.validate(existente, policy))
+    except Exception as e:
+        achados.append({"nivel": "ERRO", "codigo": "post_invalido", "caminho": "$",
+                        "msg": f"post_invalido: {type(e).__name__}: {e}"})
+    vig = vigente(clip_folder)
+    if vig is None:
+        achados.append({"nivel": "ERRO", "codigo": "sem_versao_vigente", "caminho": "$",
+                        "msg": "sem versao vigente (nenhum clip.yaml/clip.json promovido ou unico em _fontes/)"})
+    else:
+        spec = read_spec(vig[1])
+        try:
+            achados += list(post_contract.stale(existente, spec))
+        except Exception as e:
+            achados.append({"nivel": "ERRO", "codigo": "post_invalido", "caminho": "$.base",
+                            "msg": f"post_invalido: {type(e).__name__}: {e}"})
+    try:
+        esperado = post_contract.render_md(existente).encode("utf-8")
+    except Exception as e:
+        achados.append({"nivel": "ERRO", "codigo": "post_invalido", "caminho": "$",
+                        "msg": f"post_invalido: {type(e).__name__}: {e}"})
+    else:
+        md_path = clip_folder / "post.md"
+        atual = md_path.read_bytes() if md_path.is_file() else None
+        if atual != esperado:
+            if (existente.get("origem") or {}).get("gerado_por", "") == "ia":
+                msg_md = ("post.md divergente de _fontes/post.yaml; para `post.yaml` de origem ia, "
+                          "rode `swarm post` (sem `--regen` re-deriva so o `.md`)")
+            else:
+                msg_md = "post.md divergente de _fontes/post.yaml; regenere com post-build"
+            achados.append({"nivel": "ERRO", "codigo": "post_md_divergente", "caminho": "$", "msg": msg_md})
+    origem = existente.get("origem") or {}
+    if post_contract.conteudo_sha1(existente) != origem.get("conteudo_sha1"):
+        achados.append({"nivel": "AVISO", "codigo": "post_json_editado", "caminho": "$.origem.conteudo_sha1",
+                        "msg": "conteudo_sha1 divergente do registrado (edicao manual do post)"})
+    return achados

@@ -308,12 +308,54 @@ def _de_post1(d: dict, plats) -> dict:
     return out
 
 
+def _post_spec_vigente(folder: Path, version_dir: Path | None):
+    """Spec vigente para validação/stale do post.yaml (respeita version_dir quando informado)."""
+    from core.cliplayout import promoted_clip as _promoted_clip, read_spec as _read_spec_cp, spec_files as _spec_files_cp
+    if version_dir is not None:
+        cand = version_dir / "clip.yaml" if (version_dir / "clip.yaml").is_file() else version_dir / "clip.json"
+        if cand.is_file():
+            return cand, _read_spec_cp(cand)
+    prom = _promoted_clip(folder)
+    if prom is not None:
+        return prom[0], prom[1]
+    fx = version_dir if version_dir is not None else folder / "_fontes"
+    if fx.is_dir():
+        achados = _spec_files_cp(fx)
+        if achados:
+            return achados[0], _read_spec_cp(achados[0])
+    return None, None
+
+
 def _textos(c, folder: Path, plats, version_dir: Path | None = None) -> tuple[dict, str, list]:
-    """-> (texto por plataforma, pergunta fixada, erros). post/1 (`post.json`) usa efetivo+validate; senão o pacote do swarm (`*.post.json`).
-    Com `version_dir`, nunca busca texto em outra versão do clipe."""
-    from factories.edit.api import post as P
+    """-> (texto por plataforma, pergunta fixada, erros).
+    Fonte can?nica: `_fontes/post.yaml` (post/1, via post_io.load_post) ? lido primeiro.
+    Legado (fallback): `post.json` / `*.post.json` e, por fim, seed determin?stico do spec.
+    Com `version_dir`, o fallback legado/seed respeita a vers?o pedida; o post.yaml ? de n?vel do clipe."""
+    from factories.edit import post as P, post_io
     from core.policy import FilePolicy
     pol = FilePolicy().load(c)
+
+    # 1) Fonte canônica: post.yaml (nível _fontes/ do clipe).
+    p_yaml = post_io.post_path(folder)
+    if p_yaml.is_file():
+        d = post_io.load_post(folder)
+        if not isinstance(d, dict):
+            return {}, "", [f"{p_yaml}: post.yaml inválido (não é objeto)"]
+        erros = [f["msg"] for f in P.validate(d, pol) if f["nivel"] == "ERRO"]
+        # stale: texto mudou no spec vigente => ERRO nomeado (post-check também acusa)
+        _, spec_vig = _post_spec_vigente(folder, version_dir)
+        if spec_vig is not None:
+            try:
+                stale_achados = P.stale(d, spec_vig)
+            except Exception as e:
+                stale_achados = [{"nivel": "ERRO", "codigo": "post_invalido", "msg": f"post.yaml não comparável ao spec vigente: {type(e).__name__}: {e}"}]
+            for f in stale_achados:
+                if f.get("nivel") == "ERRO":
+                    campos = f.get("msg", "post stale")
+                    erros.append(f"post_stale: {campos} (rode `clippia post-build --campaign <c> --clip <C##>` ou ajuste o post.yaml)")
+        return _de_post1(d, plats), (d.get("cta") or {}).get("pergunta", ""), erros
+
+    # 2) Legado: post.json / *.post.json (compatibilidade com clipes antigos)
     if version_dir is None:
         # Derivação pós-render lê SEMPRE a cópia da versão PROMOVIDA em _fontes/<v>/
         # (spec/post.json daquela versão), nunca o primeiro spec/post.json sob _fontes/
@@ -346,7 +388,7 @@ def _textos(c, folder: Path, plats, version_dir: Path | None = None) -> tuple[di
             _achados = _spec_files_cp(fx)
             spec_path = _achados[0] if _achados else None
         if spec_path is None or not spec_path.is_file():
-            raise SystemExit(f"sem post.json, *.post.json nem clip.yaml/clip.json p/ derivar em {fx} (rode `clippia swarm post` ou `post-seo`)")
+            raise SystemExit(f"sem post.yaml, post.json, *.post.json nem clip.yaml/clip.json p/ derivar em {fx} (rode `clippia post-build` ou `swarm post`)")
         spec = _read_spec_cp(spec_path)
         cfg = _campanha_cfg(c)
         from core.cliplayout import read_recipe_snapshot as _read_snap_cp
@@ -399,9 +441,8 @@ def _lista_integracoes(grupo: str | None = None):
     return _postiz_json(*args)
 
 
-def _customer_id(c) -> str:
-    """Id do grupo do Postiz: `postiz.group` de campanha.json (id ou nome); sem ele, `postiz_groups:` de
-    settings/campaigns.yaml; sem nenhum dos dois, o nome do influenciador."""
+def _grupo_resolvido(c) -> tuple[str, str, str]:
+    """(group_id, group_name, fonte) do grupo do Postiz resolvido para a campanha."""
     grupos = _grupos()
     g = str(_cfg_postiz(c).get("group") or "").strip()
     fonte = "campanha.json"
@@ -419,22 +460,33 @@ def _customer_id(c) -> str:
         matches = matching_groups(grupos, g, nome)
         detalhes = ", ".join(f"'{x['name']}' (id={x['id']})" for x in matches)
         raise SystemExit(f"ambiguidade no grupo do Postiz: {len(matches)} grupos batem ({detalhes}); use --integration <id>")
-    return group_id
+    gname = next((str(x.get("name", "")) for x in grupos if str(x.get("id", "")) == group_id), "")
+    return group_id, gname, fonte
 
 
-def _canais(a, c) -> dict:
-    """-> {integration_id: plataforma} a postar."""
+def _customer_id(c) -> str:
+    """Id do grupo do Postiz: `postiz.group` de campanha.json (id ou nome); sem ele, `postiz_groups:` de
+    settings/campaigns.yaml; sem nenhum dos dois, o nome do influenciador."""
+    return _grupo_resolvido(c)[0]
+def _canais_detalhados(a, c, *, emitir_avisos=True) -> dict:
+    """Resolve canais do Postiz para envio. Somente leitura.
+    Retorna dict: canais {integration_id: plataforma}, detalhes [dict], grupo {id,name}, avisos [str]."""
+    avisos = []
     ids = [i for i in (a.integration or "").split(",") if i]
     if ids:
         lista = _lista_integracoes()
         sel = [i for i in lista if i["id"] in ids]
         if len(sel) != len(ids):
             raise SystemExit("--integration: id não encontrado em integrations:list")
-        return {i["id"]: i["identifier"] for i in sel}
-    customer_id = _customer_id(c)
-    lista = _lista_integracoes(customer_id)
+        canais = {i["id"]: i["identifier"] for i in sel}
+        detalhes = [{"id": str(i.get("id", "")), "plataforma": str(i.get("identifier", "")),
+                     "nome": str(i.get("name", "")), "perfil": str(i.get("profile", "")),
+                     "username": str(i.get("username", ""))} for i in sel]
+        return {"canais": canais, "detalhes": detalhes, "grupo": {"id": "", "name": "(integrações explícitas)"}, "avisos": avisos}
+    group_id, group_name, _fonte = _grupo_resolvido(c)
+    lista = _lista_integracoes(group_id)
     if not lista:
-        raise SystemExit(f"nenhuma integração no grupo da campanha '{c.influenciador}' (customer_id={customer_id}); use --integration <id>")
+        raise SystemExit(f"nenhuma integração no grupo da campanha '{c.influenciador}' (customer_id={group_id}); use --integration <id>")
     explicita = bool(str(getattr(a, "platforms", "") or "").strip())
     cfg_plats = [str(p) for p in (_cfg_postiz(c).get("platforms") or [])] if not explicita else []
     raw = str(a.platforms or "").strip() or ",".join(cfg_plats)
@@ -447,6 +499,7 @@ def _canais(a, c) -> dict:
     if not plats:
         raise SystemExit(f"nenhuma plataforma suportada conectada no grupo da campanha '{c.influenciador}'; use --platforms ou --integration")
     out = {}
+    detalhes = []
     for pl in plats:
         cand = [i for i in lista if not i.get("disabled") and i["identifier"] == pl]
         if len(cand) == 0 and da_campanha:
@@ -454,17 +507,28 @@ def _canais(a, c) -> dict:
             # no grupo (ex.: instagram fora do grupo business) era o "0 canais" que
             # bloqueava o clipe inteiro sem --platforms (guillaume C006). Pular nomeando;
             # --platforms explícito segue barrando (o usuário pediu aquela plataforma).
-            print(f"[postiz] AVISO: plataforma {pl} de postiz.platforms sem canal no grupo "
-                  f"{customer_id}; pulando (use --platforms/--integration p/ forçar)")
+            msg = (f"plataforma {pl} de postiz.platforms sem canal no grupo {group_id}; "
+                   f"pulando (use --platforms/--integration p/ forçar)")
+            avisos.append(msg)
+            if emitir_avisos:
+                print(f"[postiz] AVISO: {msg}")
             continue
         if len(cand) != 1:
             raise SystemExit(f"{pl}: {len(cand)} canais no grupo da campanha '{c.influenciador}'; use --integration <id>")
         out[cand[0]["id"]] = pl
+        i = cand[0]
+        detalhes.append({"id": str(i.get("id", "")), "plataforma": pl,
+                         "nome": str(i.get("name", "")), "perfil": str(i.get("profile", "")),
+                         "username": str(i.get("username", ""))})
     if not out:
         raise SystemExit(f"nenhuma plataforma de postiz.platforms tem canal no grupo da campanha "
-                         f"'{c.influenciador}' (customer_id={customer_id}); use --platforms ou --integration <id>")
-    return out
+                         f"'{c.influenciador}' (customer_id={group_id}); use --platforms ou --integration <id>")
+    return {"canais": out, "detalhes": detalhes, "grupo": {"id": group_id, "name": group_name}, "avisos": avisos}
 
+
+def _canais(a, c) -> dict:
+    """-> {integration_id: plataforma} a postar."""
+    return _canais_detalhados(a, c)["canais"]
 
 def _settings(pl: str, t: dict, vis: str) -> dict:
     """Settings completos por plataforma; o pacote pode sobrescrever/acrescentar campos aceitos pelo Postiz."""
@@ -601,9 +665,15 @@ def _grava_tracking(c, clip_ref, clip_arg: str, plataforma: str, resp, draft: bo
     return postiz_id
 
 
-def cmd_post_send(a, campanha=None) -> None:
+def _registro_path(c, clip_arg: str) -> Path:
+    return c.interno / "postiz" / f"{str(clip_arg).upper()}.json"
+
+
+def resolver_plano(a, campanha=None, *, emitir_avisos=True) -> dict:
+    """Resolve o plano de envio (somente leitura, sem upload/criação).
+    Levanta SystemExit em erro bloqueante (mesmos checks de cmd_post_send).
+    Retorna dict estruturado com tudo que seria enviado."""
     global VIA
-    from core import atomicio
     from core.cliplayout import parse_clip_ref, promoted_clip
     VIA = str(getattr(a, "via", "auto") or "auto")
     if campanha is None:
@@ -621,19 +691,19 @@ def cmd_post_send(a, campanha=None) -> None:
     if pf is None:
         pf = next(iter(sorted(folder.rglob("preflight.md"), key=lambda f: f.stat().st_mtime, reverse=True)), None)
     pf_erros = re.findall(r"^- \*\*ERRO\*\* (.+)$", pf.read_text(encoding="utf-8"), re.M) if pf else []
-    if pf_erros and not a.ignore_preflight:
+    if pf_erros and not getattr(a, "ignore_preflight", False):
         raise SystemExit(f"pré-voo com ERRO em {pf}: corrija antes de postar")
-    for e in pf_erros:
-        print(f"[pré-voo ignorado por decisão do usuário] {e[:160]}")
-    canais = _canais(a, c)
+    canais_info = _canais_detalhados(a, c, emitir_avisos=emitir_avisos)
+    canais = canais_info["canais"]
     plats = [p for p in PLATAFORMAS if p in canais.values()]
     mapa = _versions_map(getattr(a, "versions", ""))
     # Agrupa plataformas pela versão pedida (None = promovida/legado, comportamento atual).
     # Plataforma NO mapa com versão sem clip+saida/MP4 = erro claro; FORA do mapa = promovida (documentado).
-    grupos_v: dict = {}
+    grupos_v = {}
     for pl in plats:
         grupos_v.setdefault(mapa.get(pl), []).append(pl)
     textos, perguntas, mp4_por_pl, erros = {}, {}, {}, []
+    versao_por_pl = {}
     for letra, pls in grupos_v.items():
         if letra:
             from core.cliplayout import version_clip
@@ -644,31 +714,94 @@ def cmd_post_send(a, campanha=None) -> None:
             if rec[2] is None:
                 raise SystemExit(f"--versions: {', '.join(pls)} versão {letra!r} sem MP4 em {folder} (saida.json recipe={rec[1].get('recipe')!r})")
             vdir, mp4d = rec[0].parent, rec[2]
+            vlabel = letra
         else:
             vdir = promoted_dir
             if promoted:
                 if promoted[2] is None:
                     raise SystemExit(f"MP4 promovido não encontrado para a versão {promoted_dir.name} em {folder}")
                 mp4d = promoted[2]
+                vlabel = promoted_dir.name
             else:
                 mp4d = mp4s[-1]                         # legado sem saida.json
+                vlabel = "(legado/sem saida.json)"
         t, perg, e = _textos(c, folder, pls, version_dir=vdir)
         textos.update(t)
         erros += e
         for pl in pls:
             perguntas[pl] = perg
             mp4_por_pl[pl] = mp4d
+            versao_por_pl[pl] = vlabel
     if erros:
         raise SystemExit("texto reprovado: " + "; ".join(erros[:5]))
     data = _quando(a.when)
-    reg_p = c.interno / "postiz" / f"{a.clip.upper()}.json"
+    reg_p = _registro_path(c, a.clip)
     reg = json.loads(reg_p.read_text(encoding="utf-8")) if reg_p.exists() else {"clip": a.clip.upper(), "posts": []}
     ja = {p["integracao"] for p in reg["posts"]}
-    if ja & set(canais) and not a.again:
+    if ja & set(canais) and not getattr(a, "again", False):
         raise SystemExit(f"já postado em {sorted(ja & set(canais))}; use --again para repostar")
-    vis = "private" if a.private else "public"      # decisão do usuário 2026-12-10: tudo público; `--private` só por pedido
+    vis = "private" if getattr(a, "private", False) else "public"      # decisão do usuário 2026-12-10: tudo público; `--private` só por pedido
     draft = bool(getattr(a, "draft", False))        # --draft: posts:create -t draft (rascunho); ortogonal a --private
     tipo_post = "draft" if draft else "schedule"
+    avisos = list(canais_info.get("avisos") or [])
+    if pf_erros and getattr(a, "ignore_preflight", False):
+        for e in pf_erros:
+            msg = f"preflight ERRO ignorado por decisão do usuário: {e[:160]}"
+            avisos.append(msg)
+            if emitir_avisos:
+                print(f"[pré-voo ignorado por decisão do usuário] {e[:160]}")
+    # detalhes por plataforma (na ordem de PLATAFORMAS, só as resolvidas)
+    detalhes = []
+    for iid, pl in canais.items():
+        det = next((d for d in canais_info["detalhes"] if d["id"] == iid and d["plataforma"] == pl), {"id": iid, "plataforma": pl, "nome": "", "perfil": "", "username": ""})
+        detalhes.append({**det, "integration_id": iid, "versao": versao_por_pl.get(pl, ""), "mp4": mp4_por_pl[pl], "texto": textos[pl], "pergunta": perguntas.get(pl, "")})
+    return {
+        "campanha": c,
+        "clip_ref": clip_ref,
+        "folder": folder,
+        "grupo": canais_info["grupo"],
+        "canais": canais,
+        "plats": plats,
+        "detalhes": detalhes,
+        "textos": textos,
+        "perguntas": perguntas,
+        "mp4_por_pl": mp4_por_pl,
+        "versao_por_pl": versao_por_pl,
+        "data": data,
+        "when_raw": str(getattr(a, "when", "+12m") or "+12m"),
+        "vis": vis,
+        "draft": draft,
+        "tipo_post": tipo_post,
+        "preflight_path": pf,
+        "preflight_erros": pf_erros,
+        "avisos": avisos,
+        "registro_path": reg_p,
+        "registro": reg,
+        "ja_postado": sorted(ja & set(canais)),
+        "promoted": promoted,
+        "promoted_dir": promoted_dir,
+    }
+
+
+def cmd_post_send(a, campanha=None) -> None:
+    global VIA
+    from core import atomicio
+    plano = resolver_plano(a, campanha)
+    c = plano["campanha"]
+    clip_ref = plano["clip_ref"]
+    folder = plano["folder"]
+    canais = plano["canais"]
+    plats = plano["plats"]
+    textos = plano["textos"]
+    perguntas = plano["perguntas"]
+    mp4_por_pl = plano["mp4_por_pl"]
+    data = plano["data"]
+    vis = plano["vis"]
+    draft = plano["draft"]
+    tipo_post = plano["tipo_post"]
+    pf_erros = plano["preflight_erros"]
+    reg_p = plano["registro_path"]
+    reg = plano["registro"]
     for iid, pl in canais.items():
         t = textos[pl]
         extra = f" título={t['titulo'][:100]!r} visibilidade={vis}" if pl == "youtube" else ""
@@ -738,7 +871,6 @@ def cmd_post_send(a, campanha=None) -> None:
         except Exception as e:  # noqa: BLE001 - tracking é espelho; nunca derruba o envio
             print(f"AVISO: tracking não atualizado para {pl} ({e}); registro interno preservado em {reg_p}")
 
-
 # Núcleo CR em factories/campaign/contentrewards.py; daqui só o adapter CLI
 # (Postiz via _postiz/RUN, argv/flags, prints) e os seams/aliases _cr_* abaixo.
 CR_PRAZO_MIN = _CRN.CR_PRAZO_MIN
@@ -763,7 +895,8 @@ def _cr_perfil(a) -> Path:
 
 
 def _cr_cdp(a) -> str:
-    """CDP de navegador JÁ aberto p/ anexar (aba nova temporária): --cr-cdp-url ou env CLIPPIA_CR_CDP_URL."""
+    """CDP de navegador JÁ aberto p/ anexar (aba nova temporária): --cr-cdp-url ou env CLIPPIA_CR_CDP_URL.
+    Aceita também "auto"/"browser"/"own" (porta padrão 9222) para usar o navegador real do usuário."""
     return str(getattr(a, "cr_cdp_url", "") or os.environ.get("CLIPPIA_CR_CDP_URL", "") or "").strip()
 
 
@@ -896,16 +1029,21 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         raise SystemExit(f"registro {reg_p} sem posts (nada para coletar)")
     if getattr(a, "login", False):
         cid_login = _cr_campaign_id(a, c)
+        cdp_url = _cr_cdp(a)
         ok_login = bool(_CRN.login(cid_login, transporte=CR_LOGIN, perfil=_cr_perfil(a),
                                    timeout_s=float(getattr(a, "login_timeout", 180) or 180),
-                                   **({"cdp_url": _cr_cdp(a)} if _cr_cdp(a) else {})))
+                                   **({"cdp_url": cdp_url} if cdp_url else {})))
         dados_login = {"schema": "contentrewards/1", "clip": str(a.clip).upper(), "login": ok_login,
-                       "campaign_id": cid_login, "perfil": str(_cr_perfil(a))}
+                       "campaign_id": cid_login, "perfil": str(_cr_perfil(a)), "cdp_url": cdp_url}
         if ok_login:
-            print(f"OK: sessão do Content Rewards logada no perfil {_cr_perfil(a)} (campanha {cid_login}); "
+            alvo = f"navegador anexado ({cdp_url})" if cdp_url else f"perfil {_cr_perfil(a)}"
+            print(f"OK: sessão do Content Rewards logada no {alvo} (campanha {cid_login}); "
                   "a submissão automática (--submit) está liberada")
             return dados_login
-        print("ERRO: login não concluído dentro do prazo; refaça --login e entre com e-mail/código ou Google no navegador que abriu")
+        if cdp_url:
+            print("ERRO: login não concluído dentro do prazo; confirme que está logado no Content Rewards no navegador anexado e rode --login/--submit de novo")
+        else:
+            print("ERRO: login não concluído dentro do prazo; refaça --login e entre com e-mail/código ou Google no navegador que abriu")
         e = SystemExit(1)
         e.dados = dados_login
         raise e
@@ -1009,6 +1147,176 @@ def _linha_integracao(i: dict) -> str:
     return f"    [{estado}] {str(i.get('identifier', '?')):10} {i.get('name', '')} <{i.get('profile', '')}> id={i.get('id')}"
 
 
+def _resumo_plataforma(det: dict) -> str:
+    t = det.get("texto") or {}
+    titulo = str(t.get("titulo") or "").strip()
+    texto = str(t.get("texto") or "").strip()
+    comentario = str(det.get("pergunta") or "").strip()
+    mp4 = det.get("mp4")
+    mp4_nome = Path(mp4).name if mp4 else "(sem mp4)"
+    conta = det.get("nome") or det.get("perfil") or det.get("username") or det.get("integration_id") or "?"
+    perfil = det.get("perfil") or det.get("username") or ""
+    conta_fmt = f"{conta}" + (f" <{perfil}>" if perfil and perfil != conta else "")
+    linhas = [
+        f"  - {det.get('plataforma')}: conta={conta_fmt} (id={det.get('integration_id')})",
+        f"      versao: {det.get('versao') or '?'}",
+        f"      arquivo: {mp4} ({mp4_nome})",
+        f"      titulo: {titulo}",
+        f"      texto: {texto}",
+        f"      comentario_fixado: {comentario or '(nenhum)'}",
+    ]
+    return "\n".join(linhas)
+
+
+def cmd_post_upload(a, campanha=None) -> dict:
+    """Fase 1 (cola guiada): post-check + dry-run completo e PARA. Nada enviado."""
+    from core.cliplayout import parse_clip_ref
+    from core.policy import FilePolicy
+    from factories.edit import post_io
+
+    if campanha is None:
+        from core.paths import Campaign
+        campanha = Campaign.find(a.campaign)
+    c = campanha
+    clip_ref = parse_clip_ref(c.root, a.clip)
+    folder = clip_ref.folder
+    clip_label = f"C{clip_ref.number:03d}"
+
+    print("=== post-upload (cola de postagem) ===")
+    print(f"clip: {clip_label} ({folder.name})")
+    print(f"campanha: {getattr(c, 'name', a.campaign)}")
+
+    # 1) Check bloqueante (post.yaml + post.md x politica/spec vigente)
+    policy = FilePolicy().load(c)
+    achados = post_io.check_post(folder, policy)
+    erros = [f for f in achados if f.get("nivel") == "ERRO"]
+    avisos_check = [f for f in achados if f.get("nivel") == "AVISO"]
+    print("")
+    print("[check] post-check (post.yaml + post.md x politica/spec vigente)")
+    if not achados:
+        print("  OK: sem achados")
+    else:
+        for f in achados:
+            print(f"  {f.get('nivel', '')}: [{f.get('codigo', 'post')}] {f.get('msg', '')}")
+        if not erros:
+            print("  OK: sem ERRO (h? avisos)")
+    if erros:
+        codigos = {f.get("codigo") for f in erros}
+        ep = str(getattr(a, "episode", "") or "").strip()
+        ep_flag = f" --episode {ep}" if ep else ""
+        if codigos & {"post_ausente", "post_stale", "post_md_divergente", "sem_versao_vigente"}:
+            prox = f"clippia post-build --campaign {a.campaign}{ep_flag} --clip {clip_label}"
+        else:
+            prox = f"corrigir {post_io.post_path(folder)} e rodar novamente"
+        print("")
+        print(f"ERRO check: {len(erros)} ERRO(s) no post-check; nada enviado")
+        print(f"proximo passo: {prox}")
+        raise SystemExit(f"post-upload: post-check com ERRO ({', '.join(sorted(codigos - {None}))}); nada enviado")
+
+    def _confirm_cmd(*, force_again: bool = False) -> str:
+        parts = ["clippia", "post-send", "--campaign", str(a.campaign), "--clip", clip_label]
+        for k in ("episode", "platforms", "versions", "integration"):
+            v = str(getattr(a, k, "") or "").strip()
+            if v:
+                parts += [f"--{k}", v]
+        when = str(getattr(a, "when", "+12m") or "+12m").strip()
+        if when and when != "+12m":
+            parts += ["--when", when]
+        via = str(getattr(a, "via", "auto") or "auto").strip()
+        if via and via != "auto":
+            parts += ["--via", via]
+        for k in ("private", "draft", "again", "ignore_preflight"):
+            if getattr(a, k, False) or (k == "again" and force_again):
+                parts += [f"--{k.replace('_', '-')}"]
+        parts.append("--confirm")
+        return " ".join(parts)
+
+    # 2) Dry-run completo (resolve conta/arquivo/texto/when; nada enviado)
+    try:
+        plano = resolver_plano(a, campanha=c, emitir_avisos=False)
+    except SystemExit as e:
+        print("")
+        print(f"ERRO dry-run: {e}")
+        msg = str(e)
+        ep = str(getattr(a, "episode", "") or "").strip()
+        ep_flag = f" --episode {ep}" if ep else ""
+        if "post_stale" in msg or "post.yaml" in msg:
+            prox = f"clippia post-build --campaign {a.campaign}{ep_flag} --clip {clip_label}"
+        elif "sem mp4" in msg:
+            prox = f"renderizar o clipe {clip_label} (sem mp4); use clippia render --campaign {a.campaign} --spec <_fontes/<v>/clip.yaml> --recipe <receita>"
+        elif "pré-voo com ERRO" in msg or "pre-voo com ERRO" in msg:
+            prox = f"corrigir o preflight do clipe e rodar novamente"
+        elif "já postado" in msg:
+            prox = _confirm_cmd(force_again=True) + "  (somente com decisao explicita de repostar)"
+        else:
+            prox = "corrigir o erro acima e rodar novamente"
+        print(f"proximo passo: {prox}")
+        raise
+
+    grupo = plano.get("grupo") or {}
+    print(f"grupo: {grupo.get('name') or '?'} ({grupo.get('id') or 'sem-id'})")
+    print("")
+    print("[plano] dry-run completo (nada enviado)")
+    print(f"  when: {plano['data']} (entrada: {plano.get('when_raw') or '+12m'})")
+    print(f"  visibilidade: {plano['vis']}" + ("  tipo=draft" if plano.get('draft') else ""))
+    print(f"  registro: {plano['registro_path']}")
+    if plano.get("preflight_path"):
+        print(f"  preflight: {plano['preflight_path']}" + (" (com ERROs ignorados)" if plano.get('preflight_erros') else " (sem ERRO)"))
+    else:
+        print("  preflight: (nenhum preflight.md encontrado)")
+    print("  plataformas:")
+    for det in plano.get("detalhes") or []:
+        print(_resumo_plataforma(det))
+
+    avisos = list(avisos_check) + [{"codigo": "aviso", "msg": m} for m in (plano.get("avisos") or [])]
+    # avisos de stale/preflight já entram via check/plano; listar restantes explicitamente
+    print("")
+    print("[avisos]")
+    if avisos:
+        for av in avisos:
+            if isinstance(av, dict):
+                cod = av.get("codigo", "aviso")
+                msg = av.get("msg", "")
+                print(f"  - [{cod}] {msg}")
+            else:
+                print(f"  - {av}")
+    else:
+        print("  - (nenhum)")
+
+    print("")
+    print("PENDENTE confirmacao humana")
+    print("motivo: check OK e dry-run completo; nada enviado")
+    print(f"artefato: {plano['registro_path']}")
+    confirm_cmd = _confirm_cmd()
+    print(f"proximo passo: {confirm_cmd}")
+    return {
+        "status": "PENDENTE",
+        "motivo": "check OK e dry-run completo; nada enviado",
+        "clip": clip_label,
+        "campanha": getattr(c, "name", a.campaign),
+        "grupo": grupo,
+        "when": plano["data"],
+        "visibilidade": plano["vis"],
+        "draft": bool(plano.get("draft")),
+        "preflight": str(plano.get("preflight_path") or ""),
+        "registro": str(plano["registro_path"]),
+        "plataformas": [
+            {
+                "plataforma": d.get("plataforma"),
+                "integration_id": d.get("integration_id"),
+                "conta": d.get("nome") or d.get("perfil") or d.get("username") or "",
+                "versao": d.get("versao"),
+                "arquivo": str(d.get("mp4") or ""),
+                "titulo": (d.get("texto") or {}).get("titulo", ""),
+                "comentario_fixado": d.get("pergunta") or "",
+            }
+            for d in (plano.get("detalhes") or [])
+        ],
+        "avisos": [av.get("msg") if isinstance(av, dict) else str(av) for av in avisos],
+        "proximo_passo": confirm_cmd,
+    }
+
+
 def cmd_postiz_accounts(a, campanha=None) -> None:
     """Inventário SOMENTE LEITURA: grupos do Postiz e, com --campaign, as contas do grupo resolvido da campanha."""
     global VIA
@@ -1035,6 +1343,21 @@ def cmd_postiz_accounts(a, campanha=None) -> None:
 
 
 def add_parser(sub) -> None:
+    u = sub.add_parser("post-upload", help="cola de postagem (Fase 1): post-check + dry-run completo e PARA pedindo confirmacao; nada enviado")
+    u.add_argument("--campaign", required=True)
+    u.add_argument("--clip", required=True, help="ex.: C005, 005 ou 5")
+    u.add_argument("--episode", default="")
+    u.add_argument("--platforms", default="", help="override: plataformas (vazio = campanha/todas conectadas)")
+    u.add_argument("--versions", default="", help="override: mapa plataforma=versão (vazio = promovida)")
+    u.add_argument("--integration", default="", help="override: ids de integração (pula grupo)")
+    u.add_argument("--when", default="+12m", help="+Nm/+Nh ou ISO 8601 (default: +12m)")
+    u.add_argument("--private", action="store_true", help="YouTube privado")
+    u.add_argument("--draft", action="store_true", help="rascunho no Postiz (dry-run mostra tipo=draft)")
+    u.add_argument("--again", action="store_true", help="permite replanejar clipe já postado (não reenvia)")
+    u.add_argument("--ignore-preflight", action="store_true", help="ignora ERRO de preflight só com decisão explícita do usuário")
+    u.add_argument("--via", choices=("auto", "api", "cli"), default="auto", help="resolução de canais: auto/api/cli")
+    u.set_defaults(fn=cmd_post_upload)
+
     p = sub.add_parser("post-send", help="agenda o clipe no Postiz (DRY-RUN sem --confirm)")
     p.add_argument("--campaign", required=True)
     p.add_argument("--clip", required=True)
@@ -1067,6 +1390,7 @@ def add_parser(sub) -> None:
         r.add_argument("--login", action="store_true", help="login ÚNICO manual: abre o perfil Edge dedicado na campanha e espera você entrar (e-mail/Google) até --login-timeout")
         r.add_argument("--login-timeout", type=int, default=180, help="segundos esperando o login manual (padrão 180)")
         r.add_argument("--headless", action="store_true", help="submissão sem janela visível (exige login já feito no perfil)")
-        r.add_argument("--cr-profile", default="", help="perfil do navegador dedicado (padrão: .clippia/edge-cr-profile do repo)")
-        r.add_argument("--cr-cdp-url", default="", help="anexa no navegador JÁ aberto com porta de depuração (ex.: 9222 ou http://127.0.0.1:9222): abre aba nova, submete e fecha só a aba, sem lançar Edge nem tocar no perfil dedicado; env CLIPPIA_CR_CDP_URL vale como padrão")
+        r.add_argument("--cr-profile", default="", help="(modo legado) perfil dedicado do navegador. Padrão: .clippia/edge-cr-profile do repo; exige login separado. Prefira --cr-cdp-url para usar seu navegador real.")
+        r.add_argument("--cr-cdp-url", nargs="?", const="auto", default="",
+                       help="usar SEU navegador já logado (recomendado): anexa via CDP e abre UMA ABA NOVA para automatizar, sem mexer nas suas abas e sem perfil/login separado. Passe a porta (ex.: 9222) ou use sem valor/'auto'. Exige o browser iniciado com --remote-debugging-port=9222. Env: CLIPPIA_CR_CDP_URL.")
         r.set_defaults(fn=cmd_contentrewards)
