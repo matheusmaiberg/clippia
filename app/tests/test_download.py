@@ -313,6 +313,27 @@ class DescribeVisao(unittest.TestCase):
         self.assertIn("sem JSON", r2["aviso"])
         self.assertIn("visão não descreveu:", buf.getvalue())   # aviso também impresso
 
+    def test_retry_apos_falha_de_visao_redescreve_em_vez_de_ja_existe(self):
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        chamadas = []
+        r1 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
+                                  dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                  describer=fake_describer(chamadas, exc=RuntimeError("rede caiu")))
+        self.assertFalse(r1["descrito"])
+        r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
+                                  dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                  describer=fake_describer(chamadas))
+        self.assertTrue(r2["descrito"]); self.assertTrue(r2.get("redescrito")); self.assertEqual(r1["sha1"], r2["sha1"])
+        manifesto = json.loads(r2["manifest"].read_text(encoding="utf-8"))
+        item = manifesto["items"][r2["sha1"]]
+        self.assertEqual(item["visual"]["read_by"], "fake-vision 2026-12-12")
+        # já descrito: reuso sem redescrever (atalho atual mantido)
+        n = len(chamadas)
+        r3 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
+                                  dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                  describer=fake_describer(chamadas))
+        self.assertTrue(r3["reutilizado"]); self.assertEqual(len(chamadas), n)
+
     def test_describe_false_nao_chama_describer(self):
         """--no-describe: a folha existe mas o describer nem é chamado; sidecar fica com visual vazio."""
         c = campanha_com_clip(Path(tempfile.mkdtemp()))

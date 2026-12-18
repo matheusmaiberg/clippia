@@ -96,11 +96,11 @@ def _video_id_da_url(url: str) -> str:
     return m.group(1) if m else ""
 
 
-def _asset_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: float) -> dict | None:
-    """Item já baixado neste episódio com a mesma fonte+trecho (±0,2 s) e `visual.read_by` preenchido, ou None.
+def _asset_existente(c: Campaign, episode: str, url: str, start: float, dur: float, *, exigir_read_by: bool) -> dict | None:
+    """Item já baixado neste episódio com a mesma fonte+trecho (±0,2 s) e arquivo presente, ou None.
 
-    Evita novo `yt-dlp` + nova descrição por visão para o mesmo trecho (o C003 baixou 1,8 s e 2,0 s do mesmo final).
-    Sem `read_by` não reutiliza: a descrição vazia pioraria o ranking de `broll_reuse`."""
+    Com ``exigir_read_by=True`` só volta item descrito (reuso sem rede); com False, só o item cuja
+    visão falhou (`visual.read_by` vazio) — base do retry que redescreve em vez de "já existe"."""
     vid = _video_id_da_url(url)
     try:
         itens = load_episode_manifest(c.root, episode).get("items") or {}
@@ -121,7 +121,8 @@ def _asset_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: 
         if abs(float(s0) - float(start)) > 0.05 or abs(float(d0) - float(dur)) > 0.2:
             continue
         visual = it.get("visual") or {}
-        if not str(visual.get("read_by") or "").strip():
+        tem_read_by = bool(str(visual.get("read_by") or "").strip())
+        if tem_read_by != exigir_read_by:
             continue
         arquivo = it.get("file") or ""
         final = broll_dir / arquivo
@@ -130,6 +131,11 @@ def _asset_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: 
         return {"sha1": str(sha), "arquivo": final, "item": it,
                 "sheet": man_dir / str(it.get("frames") or f"{arquivo}.frames.jpg"),
                 "dur_s": it.get("duration_s")}
+
+
+def _asset_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: float) -> dict | None:
+    """Item já descrito com a mesma fonte+trecho (reuso sem baixar nem redescrever); ver `_asset_existente`."""
+    return _asset_existente(c, episode, url, start, dur, exigir_read_by=True)
 
 
 def _atualiza_projecao(c: Campaign) -> bool:
@@ -229,8 +235,56 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
             "asset_id": f"asset:{achado['sha1'][:12]}",
             "descrito": True,
             "reutilizado": True,
+            "redescrito": False,
             "aviso": "",
         }
+
+    # Retry (Task 1): mesmo fonte+trecho já baixado mas a visão falhou (sem read_by) ->
+    # redescreve a partir da folha existente (ou regerada) em vez de morrer em "já existe".
+    # Sem folha redescrivível, cai no fluxo atual e o guarda "já existe" continua valendo.
+    if describe:
+        pend = _asset_existente(c, episode, url, start, dur, exigir_read_by=False)
+        if pend:
+            final_p = pend["arquivo"]; sheet_p = pend["sheet"]
+            if not sheet_p.is_file():
+                try:
+                    dur_real = api.manifest.probe(final_p).get("duration_s")
+                except Exception:
+                    dur_real = pend.get("dur_s")
+                sheet(final_p, sheet_p, runner, dur_real)
+            if sheet_p.is_file():
+                visual_p = None; aviso_p = ""
+                try:
+                    bloco, err = (describer or default_describer)(sheet_p)
+                    if err or not bloco:
+                        raise RuntimeError(err or "describer não devolveu bloco visual")
+                    visual_p = bloco
+                except (Exception, SystemExit) as e:
+                    from core.llm_client import mask
+                    aviso_p = f"visão não descreveu: {mask(str(e))[:200]}; item fica com visual vazio"
+                    print(aviso_p)
+                register_asset_use(c.root, episode, pend["sha1"], cr.folder.name)
+                if visual_p:
+                    man = load_episode_manifest(c.root, episode)
+                    if pend["sha1"] in man.get("items", {}):
+                        man["items"][pend["sha1"]]["visual"] = api.schema.normalize_video_meta(
+                            {"visual": visual_p})["visual"]
+                        save_episode_manifest(c.root, episode, man)
+                    return {
+                        "arquivo": final_p, "dur_s": pend["dur_s"], "sheet": sheet_p,
+                        "manifest": episode_manifest_dir(c.root, episode) / "manifesto.json",
+                        "sha1": pend["sha1"], "episode": episode,
+                        "asset_id": f"asset:{pend['sha1'][:12]}",
+                        "descrito": True, "reutilizado": True, "redescrito": True, "aviso": "",
+                        "catalogo_atualizado": _atualiza_projecao(c),
+                    }
+                return {
+                    "arquivo": final_p, "dur_s": pend["dur_s"], "sheet": sheet_p,
+                    "manifest": episode_manifest_dir(c.root, episode) / "manifesto.json",
+                    "sha1": pend["sha1"], "episode": episode,
+                    "asset_id": f"asset:{pend['sha1'][:12]}",
+                    "descrito": False, "reutilizado": True, "redescrito": False, "aviso": aviso_p,
+                }
 
     # Destino: assets/<ep>/broll/
     broll_dir = episode_assets_dir(c.root, episode)
