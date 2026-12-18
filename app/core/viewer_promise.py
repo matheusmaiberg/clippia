@@ -87,6 +87,25 @@ _OVERLAY_GENERIC = frozenset({
     "reaction", "responds", "response", "exposed", "destroyed", "ended", "wins", "loses",
 })
 
+CONTEXT_RISK_CODES = frozenset({
+    "pronome_sem_referente", "referente_ambiguo", "contexto_faltando", "pronome_sem_dono",
+})
+
+_CATEGORY_EFFECT = {
+    "historia": "curiosidade",
+    "frase": "admiracao",
+    "humor": "alivio",
+    "reacao": "surpresa",
+    "conflito": "tensao",
+    "tensao": "tensao",
+    "indignacao": "indignacao",
+    "empatia": "empatia",
+    "admiracao": "admiracao",
+    "surpresa": "surpresa",
+    "curiosidade": "curiosidade",
+    "alivio": "alivio",
+}
+
 
 def _content_tokens(text: str) -> set[str]:
     out: set[str] = set()
@@ -139,13 +158,125 @@ def normalize_context_ok(value: Any) -> dict[str, Any]:
     """Normaliza context_ok para {"ok": bool|None, "note": str}."""
     if isinstance(value, dict):
         ok = value.get("ok")
+        if isinstance(ok, str):
+            low = ok.strip().lower()
+            if low in ("true", "sim", "yes", "1"):
+                ok = True
+            elif low in ("false", "nao", "não", "no", "0"):
+                ok = False
+            else:
+                ok = None
         if not isinstance(ok, bool):
             ok = None
         note = value.get("note")
         return {"ok": ok, "note": "" if note is None else str(note)}
     if isinstance(value, bool):
         return {"ok": value, "note": ""}
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("true", "sim", "yes", "1"):
+            return {"ok": True, "note": ""}
+        if low in ("false", "nao", "não", "no", "0"):
+            return {"ok": False, "note": ""}
+        return {"ok": None, "note": str(value)}
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value == 1:
+            return {"ok": True, "note": ""}
+        if value == 0:
+            return {"ok": False, "note": ""}
     return {"ok": None, "note": "" if value is None else str(value)}
+
+
+def infer_viewer_effect(category: str = "", hook_text: str = "") -> str:
+    """Mapeia categoria do momento para viewer_effect (fallback deterministico)."""
+    c = str(category or "").strip().lower()
+    if c in _CATEGORY_EFFECT:
+        return _CATEGORY_EFFECT[c]
+    return "curiosidade"
+
+
+def _short_proof(text: str, limit: int = 180) -> str:
+    t = " ".join(str(text or "").split()).strip()
+    if not t:
+        return ""
+    return t[:limit] + ("..." if len(t) > limit else "")
+
+
+def extract_contract_fields(raw: dict[str, Any]) -> dict[str, Any]:
+    """Extrai campos do contrato de um momento bruto do LLM (tolerante)."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok", "context_note"):
+        if k not in raw:
+            continue
+        v = raw[k]
+        if k == "context_ok":
+            out[k] = normalize_context_ok(v)
+        elif k == "viewer_effect":
+            if isinstance(v, str) and v.strip().lower() in VIEWER_EFFECTS:
+                out[k] = v.strip().lower()
+        elif isinstance(v, str):
+            v = v.strip()
+            if v:
+                out[k] = v
+        elif v is not None:
+            s = str(v).strip()
+            if s:
+                out[k] = s
+    ctx = out.get("context_ok")
+    if isinstance(ctx, dict) and not out.get("context_note") and ctx.get("note"):
+        out["context_note"] = str(ctx["note"])
+    return out
+
+
+def fallback_contract(moment: dict[str, Any], *, opening_text: str = "", payoff_text: str = "",
+                      overlay_text: str = "", code_risks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Preenche campos faltantes do contrato sem sobrescrever valores validos do LLM.
+
+    Fallback deterministico (backward compat): permite avaliar gate quando o LLM
+    nao devolveu o contrato. Nao recompõe segments/parts; so le texto/risco.
+    """
+    m = moment if isinstance(moment, dict) else {}
+    out = dict(m)
+
+    effect = out.get("viewer_effect")
+    if effect not in VIEWER_EFFECTS:
+        out["viewer_effect"] = infer_viewer_effect(str(out.get("category") or ""), opening_text)
+
+    promise = out.get("promise_1s")
+    if not isinstance(promise, str) or not promise.strip():
+        opening = str(opening_text or out.get("hook") or "").strip()
+        if not opening and overlay_text:
+            opening = str(overlay_text).strip()
+        out["promise_1s"] = opening
+
+    payoff = out.get("payoff_proof")
+    if not isinstance(payoff, str) or not payoff.strip():
+        out["payoff_proof"] = _short_proof(payoff_text) or _short_proof(str(out.get("hook") or ""))
+
+    if "context_ok" not in out or normalize_context_ok(out.get("context_ok"))["ok"] is None:
+        risks = code_risks or []
+        ctx_codes = {str(r.get("code") or "") for r in risks if isinstance(r, dict)}
+        has_ctx_risk = bool(ctx_codes & CONTEXT_RISK_CODES)
+        if has_ctx_risk:
+            hit = next((c for c in ("contexto_faltando", "referente_ambiguo", "pronome_sem_referente", "pronome_sem_dono") if c in ctx_codes), "contexto_faltando")
+            out["context_ok"] = {"ok": False, "note": f"fallback: risco {hit}"}
+        else:
+            out["context_ok"] = {"ok": True, "note": "fallback: nao avaliado por LLM"}
+    else:
+        ctx = normalize_context_ok(out.get("context_ok"))
+        if ctx["ok"] is False and not ctx["note"].strip():
+            ctx["note"] = "context_ok=false (sem nota do LLM)"
+        out["context_ok"] = ctx
+
+    note = out.get("context_note")
+    if not isinstance(note, str):
+        note = str(note or "")
+    if not note and isinstance(out.get("context_ok"), dict):
+        note = str(out["context_ok"].get("note") or "")
+    out["context_note"] = note
+    return out
 
 
 def validate_contract(data: dict[str, Any]) -> list[str]:

@@ -82,13 +82,18 @@ class PoolViewerPromiseTests(unittest.TestCase):
             self.assertIsInstance(gate["reason_codes"], list)
             self.assertIsInstance(gate["reasons"], list)
 
-    def test_pool_sem_contrato_vira_reserva_mas_nao_remove(self):
-        # momentos legados (sem campos de contrato) n?o somem: ficam como reserva
+    def test_pool_sem_contrato_llm_preenche_por_fallback_e_nao_remove(self):
+        # momentos sem contrato LLM (legado) recebem fallback deterministico: nao somem
+        # e nao ficam mais presos em contrato_invalido.
         self.assertEqual(self.doc["metrics"]["removidos"], 0)
         for c in self.doc["candidates"]:
             vp = c["viewer_promise"]
-            self.assertEqual(vp["gate"]["status"], "reserva")
-            self.assertIn("contrato_invalido", vp["gate"]["reason_codes"])
+            self.assertIn(vp["gate"]["status"], ("pass", "reserva"))
+            self.assertNotIn("contrato_invalido", vp["gate"]["reason_codes"])
+            self.assertIn(vp.get("viewer_effect"), ("curiosidade", "tensao", "surpresa", "admiracao", "indignacao", "empatia", "alivio"))
+            self.assertTrue(str(vp.get("promise_1s") or "").strip())
+            self.assertTrue(str(vp.get("payoff_proof") or "").strip())
+            self.assertIn(vp.get("context_ok"), (True, False))
 
     def test_pool_hook_vago_fica_em_reserva(self):
         # gancho de host/sauda??o ? flagrado pela heur?stica determin?stica
@@ -291,6 +296,141 @@ class MomentsMdViewerPromiseTests(unittest.TestCase):
         self.assertEqual(alvo["payoff_proof"], "00:45 admits bet")
         self.assertEqual(alvo["context_ok"], True)
         self.assertEqual(alvo["context_note"], "ok")
+
+
+class PoolFallbackContractTests(unittest.TestCase):
+    def test_pool_preenche_contrato_por_fallback(self):
+        doc, _idx = _rodar_pool(UM_CAPITULO)
+        self.assertGreater(len(doc["candidates"]), 0)
+        for c in doc["candidates"]:
+            vp = c["viewer_promise"]
+            # fallback preencheu o contrato: nao deve mais sobrar contrato_invalido
+            self.assertNotIn("contrato_invalido", vp["gate"]["reason_codes"])
+            self.assertIn(vp["viewer_effect"], ("curiosidade", "tensao", "surpresa", "admiracao", "indignacao", "empatia", "alivio"))
+            self.assertTrue(str(vp["promise_1s"] or "").strip())
+            self.assertTrue(str(vp["payoff_proof"] or "").strip())
+            self.assertIn(vp["context_ok"], (True, False))
+
+    def test_pool_preserva_contrato_llm_quando_presente(self):
+        idx = _idx()
+        m = {"hook": "Mike Tyson reveals the $10,000 bet he lost", "start": 10.0, "end": 40.0,
+             "u_start": idx.units[0].uid, "u_end": idx.units[min(10, len(idx.units)-1)].uid,
+             "overlay": ["MIKE TYSON"], "category": "historia",
+             "viewer_effect": "tensao",
+             "promise_1s": "Tyson confessa aposta de 10 mil",
+             "payoff_proof": "u010 admite a perda",
+             "context_ok": {"ok": True, "note": "contexto completo"}}
+        vp = pool.viewer_promise(idx, m)
+        self.assertEqual(vp["viewer_effect"], "tensao")
+        self.assertEqual(vp["promise_1s"], "Tyson confessa aposta de 10 mil")
+        self.assertEqual(vp["payoff_proof"], "u010 admite a perda")
+        self.assertIs(vp["context_ok"], True)
+
+    def test_pool_fallback_contexto_faltando_por_risco(self):
+        idx = _idx()
+        m = {"hook": "Mike Tyson reveals the $10,000 bet he lost", "start": 10.0, "end": 40.0,
+             "u_start": idx.units[0].uid, "u_end": idx.units[min(10, len(idx.units)-1)].uid,
+             "overlay": ["MIKE TYSON"], "category": "historia"}
+        vp = pool.viewer_promise(idx, m, code_risks=[{"code": "contexto_faltando", "detail": "sem contexto"}])
+        self.assertEqual(vp["gate"]["status"], "reserva")
+        self.assertIs(vp["context_ok"], False)
+        self.assertNotIn("contrato_invalido", vp["gate"]["reason_codes"])
+
+
+class NotaMergeContractTests(unittest.TestCase):
+    def test_nota_mescla_contrato_llm_no_momento_e_recalcula_gate(self):
+        pool_doc = _pool_doc()
+        # candidato sem contrato no momento (fallback do pool ja preenche viewer_promise)
+        alvo = pool_doc["candidates"][0]
+        for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok", "context_note"):
+            alvo["moment"].pop(k, None)
+        # hook concreto para o gate avaliar opening_text + promise_1s de forma deterministica
+        alvo["moment"]["hook"] = "Mike Tyson reveals the $10,000 bet he lost"
+        alvo["moment"]["overlay"] = ["MIKE TYSON"]
+        alvo["code_risks"] = []
+
+        class TransporteComContrato(TransporteNota):
+            def complete_chain(self, models, **kw):
+                self.n += 1
+                import re
+                ids = re.findall(r"^## (\S+) \|", kw["user"], re.M)
+                self.batches.append(ids)
+                revs = []
+                for i in ids:
+                    rev = {"id": i, "nota_viral": 8.0, "motivo": "ok", "riscos": []}
+                    if i == alvo["id"]:
+                        rev.update({
+                            "viewer_effect": "tensao",
+                            "promise_1s": "Mike Tyson reveals the $10,000 bet he lost",
+                            "payoff_proof": "Tyson admits he lost the bet",
+                            "context_ok": True,
+                            "context_note": "",
+                        })
+                    revs.append(rev)
+                from core.llm_client import LLMResult
+                return LLMResult("{}", {"reviews": revs}, models[0], "fake"), []
+
+        doc = _rodar_nota(pool_doc, TransporteComContrato())
+        got = next(c for c in doc["candidates"] if c["id"] == alvo["id"])
+        self.assertEqual(got["viewer_promise"]["viewer_effect"], "tensao")
+        self.assertEqual(got["viewer_promise"]["promise_1s"], "Mike Tyson reveals the $10,000 bet he lost")
+        self.assertEqual(got["viewer_promise"]["gate"]["status"], "pass")
+        # momento tambem recebeu os campos (propaga para moments_md)
+        self.assertEqual(got["moment"]["viewer_effect"], "tensao")
+
+    def test_nota_sem_contrato_llm_mantem_fallback(self):
+        pool_doc = _pool_doc()
+        doc = _rodar_nota(pool_doc, TransporteNota())
+        for c in doc["candidates"]:
+            vp = c.get("viewer_promise")
+            self.assertIsInstance(vp, dict)
+            # sem contrato do LLM, fallback do pool permanece (sem quebrar)
+            self.assertNotIn("contrato_invalido", vp["gate"]["reason_codes"])
+
+
+class IngestContractParseTests(unittest.TestCase):
+    def _janela(self, idx):
+        from factories.moments import features
+        for start in range(0, len(idx.units) - 10):
+            ks = list(range(start, start + 10))
+            if any(features.RE_SPONSOR.search(idx.units[k].text) for k in ks):
+                continue
+            return idx.units[start].uid, idx.units[start + 10].uid, idx.units[start].text[:60]
+        self.fail("fixture sem janela limpa")
+
+    def test_ingest_preserva_campos_de_contrato(self):
+        from factories.moments import llm as mllm
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        us, ue, hook = self._janela(idx)
+        raw = [{
+            "u_start": us, "u_end": ue,
+            "hook": hook, "reason": "r", "category": "historia",
+            "viewer_effect": "tensao",
+            "promise_1s": "Tyson reveals a secret bet",
+            "payoff_proof": f"{ue} admite a aposta",
+            "context_ok": True,
+            "context_note": "",
+        }]
+        kept, stats = mllm.ingest(idx, raw, t_min=0.0, min_dur=0.0, max_dur=99999.0, top=5)
+        self.assertTrue(kept, stats)
+        m = kept[0]
+        self.assertEqual(m["viewer_effect"], "tensao")
+        self.assertEqual(m["promise_1s"], "Tyson reveals a secret bet")
+        self.assertEqual(m["payoff_proof"], f"{ue} admite a aposta")
+        self.assertEqual(m["context_ok"], {"ok": True, "note": ""})
+
+    def test_ingest_sem_contrato_continua_funcionando(self):
+        from factories.moments import llm as mllm
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        us, ue, hook = self._janela(idx)
+        raw = [{"u_start": us, "u_end": ue, "hook": hook, "reason": "r", "category": "historia"}]
+        kept, stats = mllm.ingest(idx, raw, t_min=0.0, min_dur=0.0, max_dur=99999.0, top=5)
+        self.assertTrue(kept, stats)
+        m = kept[0]
+        # sem campos LLM: chaves de contrato nao aparecem (fallback fica a cargo do pool)
+        self.assertNotIn("viewer_effect", m)
 
 
 if __name__ == "__main__":

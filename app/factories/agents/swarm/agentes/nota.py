@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from core import compliance
+from core.viewer_promise import extract_contract_fields
 
 from .. import dimensionamento
 from . import episode_map, evidence, medidas
@@ -188,7 +189,17 @@ def run(ctx: Ctx) -> dict:
         have = {r["code"] for r in risks}
         risks += [dict(r, source="modelo") for r in _risks((rv or {}).get("riscos")) if r["code"] not in have]
         nota = round(float(rv["nota_viral"]), 2) if rv else None
+        llm_contract = extract_contract_fields(rv) if isinstance(rv, dict) else {}
+        moment = dict(c["moment"])
+        vp = c.get("viewer_promise")
+        if llm_contract:
+            moment.update(llm_contract)
+            from . import pool as _pool
+            vp = _pool.viewer_promise(ctx.idx, moment, code_risks=cr_code[c["id"]])
         item = {k: c[k] for k in ("id", "origem", "ch_id", "ch_title", "moment", "dur", "retention", "heat", "pregate", "variantes", "votes", "voters", "in_map", "heuristic", "sinais", "viewer_promise") if k in c}
+        item["moment"] = moment
+        if vp is not None:
+            item["viewer_promise"] = vp
         item.update(nota=nota, motivo=str((rv or {}).get("motivo", ""))[:140], risks=risks, code_risks=[r["code"] for r in cr_code[c["id"]]],
                     sem_nota_ia=rv is None)
         out.append(item)

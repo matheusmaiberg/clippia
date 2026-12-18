@@ -16,7 +16,7 @@ from datetime import datetime
 from core import atomicio
 from core import log as clog
 from core.contracts import DUR_ALVO_PADRAO, DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, make_moment, norm, part_indices, parts_duration, validate_moment
-from core.viewer_promise import gate as _vp_gate, normalize_context_ok as _vp_normalize_context_ok
+from core.viewer_promise import fallback_contract as _vp_fallback_contract, gate as _vp_gate, normalize_context_ok as _vp_normalize_context_ok
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -386,14 +386,19 @@ def _payoff_text(idx, m: dict) -> str:
         return ""
 
 
-def viewer_promise(idx, m: dict) -> dict:
-    """Contrato de promessa do viewer (determinístico; reusa core.viewer_promise)."""
-    data = {k: m.get(k) for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok")}
-    ctx = _vp_normalize_context_ok(m.get("context_ok"))
+def viewer_promise(idx, m: dict, code_risks: list[dict] | None = None) -> dict:
+    """Contrato de promessa do viewer (deterministico; reusa core.viewer_promise).
+
+    Preenche campos faltantes por fallback (compat com LLM antigo/sem contrato) e
+    avalia o gate sobre o contrato efetivo.
+    """
     opening = str(m.get("hook") or "").strip()
     overlay = m.get("overlay") or []
     overlay_text = " / ".join(str(x) for x in overlay) if isinstance(overlay, list) else str(overlay)
-    res = _vp_gate(data, opening_text=opening, payoff_text=_payoff_text(idx, m), overlay_text=overlay_text)
+    payoff = _payoff_text(idx, m)
+    data = _vp_fallback_contract(m, opening_text=opening, payoff_text=payoff, overlay_text=overlay_text, code_risks=code_risks)
+    ctx = _vp_normalize_context_ok(data.get("context_ok"))
+    res = _vp_gate(data, opening_text=opening, payoff_text=payoff, overlay_text=overlay_text)
     reason_codes: list[str] = []
     for f in res.get("findings") or []:
         if f.get("nivel") == "ERRO":
@@ -698,9 +703,14 @@ def _montar_gap(idx, r: dict, stats: dict) -> dict | None:
         if not hook_txt or aviso or norm(hook_txt) not in norm(texto):
             hook_txt = (idx.units[part_indices(idx, parts[0])[0]] if parts else idx.units[i]).text.strip()
         title = str(r.get("title", ""))
-        return make_moment(idx, "m000", 0, u_s, u_e, 0.0, hook_txt, str(r.get("reason", "")), str(r.get("category", "outro")),
-                           flags={"gancho": {"aviso": aviso}} if aviso else None, parts=parts, overlay=mllm._clean_overlay(r.get("overlay"), stats),
-                           title="" if mllm.CJK.search(title) else title[:90], sense_check=str(r.get("sense_check", "")))
+        m = make_moment(idx, "m000", 0, u_s, u_e, 0.0, hook_txt, str(r.get("reason", "")), str(r.get("category", "outro")),
+                        flags={"gancho": {"aviso": aviso}} if aviso else None, parts=parts, overlay=mllm._clean_overlay(r.get("overlay"), stats),
+                        title="" if mllm.CJK.search(title) else title[:90], sense_check=str(r.get("sense_check", "")))
+        from core.viewer_promise import extract_contract_fields
+        contract = extract_contract_fields(r)
+        if contract:
+            m.update(contract)
+        return m
     except (KeyError, ValueError, TypeError, IndexError, AttributeError):
         return None
 
@@ -896,7 +906,7 @@ def run(ctx: Ctx) -> dict:
                 "dur": it["dur"], "retention": it["retention"], "heat": it["heat"], "pregate": it["pregate"],
                 "code_risks": it["code_risks"], "variantes": it["variantes"], "score": m["score"],
                 "votes": 1, "voters": ["pool"], "in_map": in_map, "heuristic": None}
-        cand["viewer_promise"] = viewer_promise(idx, m)
+        cand["viewer_promise"] = viewer_promise(idx, m, code_risks=it["code_risks"])
         sm = _moment_signal(idx, m, sig_marks)
         if sm is not None:
             ctx_ok = _hook_context_ok(it)

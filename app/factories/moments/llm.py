@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 
 from core.contracts import DUR_MAX, DUR_MIN, HOOK_MAX_S, UnitIndex, make_moment, part_indices, validate_moment
+from core.viewer_promise import extract_contract_fields
 from . import features
 
 VERSION = "2"
@@ -112,9 +113,13 @@ def ingest(idx: UnitIndex, raw_moments: list[dict], *, t_min: float, min_dur: fl
     out = []
     for rank, (r, _, _) in enumerate(kept[:top], start=1):
         stats["montados"] += bool(r.get("parts"))
-        out.append(make_moment(idx, f"m{rank:03d}", rank, r["u_start"], r["u_end"], 1 - (rank - 1) / max(len(kept), 1),
-                               r["hook"], r.get("reason", ""), r.get("category", "outro"), flags=r.get("_flags") or None, parts=r.get("parts"),
-                               overlay=_clean_overlay(r.get("overlay"), stats),
-                               title="" if CJK.search(r.get("title", "")) else str(r.get("title", ""))[:90],
-                               sense_check=r.get("sense_check", "")))
+        m = make_moment(idx, f"m{rank:03d}", rank, r["u_start"], r["u_end"], 1 - (rank - 1) / max(len(kept), 1),
+                        r["hook"], r.get("reason", ""), r.get("category", "outro"), flags=r.get("_flags") or None, parts=r.get("parts"),
+                        overlay=_clean_overlay(r.get("overlay"), stats),
+                        title="" if CJK.search(r.get("title", "")) else str(r.get("title", ""))[:90],
+                        sense_check=r.get("sense_check", ""))
+        contract = extract_contract_fields(r)
+        if contract:
+            m.update(contract)
+        out.append(m)
     return out, stats
