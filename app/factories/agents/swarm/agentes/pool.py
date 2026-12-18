@@ -16,6 +16,7 @@ from datetime import datetime
 from core import atomicio
 from core import log as clog
 from core.contracts import DUR_ALVO_PADRAO, DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, make_moment, norm, part_indices, parts_duration, validate_moment
+from core.viewer_promise import gate as _vp_gate, normalize_context_ok as _vp_normalize_context_ok
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -365,6 +366,57 @@ def objective_risks(ctx: Ctx, m: dict, health: dict | None = None, words: list[d
         out.append({"code": "nao_renderizavel", "detail": f"toca região bloqueada ({why})", "source": "codigo"})
     out += transcricao.riscos(m, ctx.idx, health=health, words=words)
     return out
+
+
+def _payoff_text(idx, m: dict) -> str:
+    """Texto do payoff (proxy para checagem de alinhamento da promessa)."""
+    parts = m.get("parts") or []
+    payoff = [p for p in parts if p.get("role") == "payoff"]
+    if payoff:
+        try:
+            ks = [k for p in payoff for k in part_indices(idx, p)]
+            return " ".join(idx.units[k].text for k in ks).strip()
+        except (KeyError, ValueError, TypeError, IndexError):
+            return ""
+    try:
+        i, j = idx.span(m["u_start"], m["u_end"])
+        tail = max(i, j - max(1, (j - i + 1) // 3) + 1)
+        return " ".join(idx.units[k].text for k in range(tail, j + 1)).strip()
+    except (KeyError, ValueError, TypeError):
+        return ""
+
+
+def viewer_promise(idx, m: dict) -> dict:
+    """Contrato de promessa do viewer (determin?stico; reusa core.viewer_promise)."""
+    data = {k: m.get(k) for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok")}
+    ctx = _vp_normalize_context_ok(m.get("context_ok"))
+    opening = str(m.get("hook") or "").strip()
+    overlay = m.get("overlay") or []
+    overlay_text = " / ".join(str(x) for x in overlay) if isinstance(overlay, list) else str(overlay)
+    res = _vp_gate(data, opening_text=opening, payoff_text=_payoff_text(idx, m), overlay_text=overlay_text)
+    reason_codes: list[str] = []
+    for f in res.get("findings") or []:
+        if f.get("nivel") == "ERRO":
+            code = str(f.get("codigo") or "")
+            if code and code not in reason_codes:
+                reason_codes.append(code)
+    if res.get("contract_errors") and "contrato_invalido" not in reason_codes:
+        reason_codes.append("contrato_invalido")
+    if ctx["ok"] is not True and not reason_codes:
+        reason_codes.append("contexto_faltando")
+    return {
+        "viewer_effect": data.get("viewer_effect"),
+        "promise_1s": data.get("promise_1s"),
+        "payoff_proof": data.get("payoff_proof"),
+        "context_ok": ctx["ok"],
+        "context_note": ctx["note"],
+        "gate": {
+            "pass": res["status"] == "pass",
+            "status": res["status"],
+            "reason_codes": reason_codes,
+            "reasons": res.get("reasons") or [],
+        },
+    }
 
 
 # ------------------------------------------------------------------------------------------------ fusão e IDs
@@ -844,6 +896,7 @@ def run(ctx: Ctx) -> dict:
                 "dur": it["dur"], "retention": it["retention"], "heat": it["heat"], "pregate": it["pregate"],
                 "code_risks": it["code_risks"], "variantes": it["variantes"], "score": m["score"],
                 "votes": 1, "voters": ["pool"], "in_map": in_map, "heuristic": None}
+        cand["viewer_promise"] = viewer_promise(idx, m)
         sm = _moment_signal(idx, m, sig_marks)
         if sm is not None:
             ctx_ok = _hook_context_ok(it)

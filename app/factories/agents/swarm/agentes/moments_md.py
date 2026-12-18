@@ -15,7 +15,9 @@ from .common import Ctx
 VERSION = "1"
 PROMPTS: list[str] = []
 SEM = "—"
-COLUNAS = ("#", "id", "nota", "episódio", "início", "fim", "dur", "título/gancho", "motivo", "riscos (anotação)", "origem")
+BASE_COLUNAS = ("#", "id", "nota", "episódio", "início", "fim", "dur", "título/gancho", "motivo", "riscos (anotação)", "origem")
+PROMESSA_COLUNAS = ("efeito", "promessa_1s", "prova_payoff", "contexto", "gate")
+COLUNAS = BASE_COLUNAS + PROMESSA_COLUNAS
 
 
 def caminho(c) -> Path:
@@ -35,10 +37,42 @@ def _cel(v) -> str:
     return t or SEM
 
 
+def _contexto_label(vp: dict | None) -> str:
+    if not isinstance(vp, dict):
+        return SEM
+    ok = vp.get("context_ok")
+    note = str(vp.get("context_note") or "").strip()
+    if ok is True:
+        return "ok"
+    if ok is False:
+        return f"falta: {note}" if note else "falta"
+    return SEM
+
+
+def _gate_label(vp: dict | None) -> str:
+    gate = ((vp or {}).get("gate") or {}) if isinstance(vp, dict) else {}
+    status = gate.get("status")
+    if status == "pass":
+        return "lote"
+    if status == "reserva":
+        codes = gate.get("reason_codes") or []
+        sufixo = ",".join(str(c) for c in codes[:2])
+        return f"reserva: {sufixo}" if sufixo else "reserva"
+    return SEM
+
+
+def _gate_reserva(m: dict) -> bool:
+    """Reserva quando o gate de promessa do viewer reprova; sem gate = não separa (compat)."""
+    gate = (((m.get("flags") or {}).get("viewer_promise") or {}).get("gate") or {})
+    if not gate:
+        return True
+    return gate.get("status") != "pass"
+
+
 def _chave(m: dict):
     nota = m["flags"].get("nota")
     ret = m["flags"].get("retencao")
-    return (nota is None, -(nota if nota is not None else 0.0), -(ret if ret is not None else 0.0))
+    return (_gate_reserva(m), nota is None, -(nota if nota is not None else 0.0), -(ret if ret is not None else 0.0))
 
 
 def _linha_g11(ep: str, g11: dict) -> str:
@@ -91,28 +125,39 @@ def _linha_sinais(ep: str, pool: dict | None) -> str:
 
 def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: dict[str, str] | None = None,
            banda=None) -> str:
-    """docs: episódio -> {moments: moments/1, pool: dict|None, nota_metrics: dict, model, health, idx}.
+    """docs: episodio -> {moments: moments/1, pool: dict|None, nota_metrics: dict, model, health, idx}.
     `banda` = (min, max) da campanha para o check (d) do G11; sem ela, o contrato global."""
     ms = []
     for ep, d in docs.items():
         ms += [{**m, "_ep": ep, "_idx": d.get("idx"), "flags": m.get("flags") or {}}
                for m in d["moments"].get("moments") or []]
-    ms.sort(key=_chave)                                          # sort estável
+    ms.sort(key=_chave)                                          # sort estavel (lote antes de reserva)
     med = [n for n in medidas.REGISTRO if any((m["flags"].get("medidas") or {}).get(n) for m in ms)]   # uma coluna por medida presente; sem medidas = colunas de sempre
-    colunas = COLUNAS[:-1] + tuple(med) + COLUNAS[-1:]
+    colunas = BASE_COLUNAS[:-1] + tuple(med) + BASE_COLUNAS[-1:] + PROMESSA_COLUNAS
     sem_nota = sum(1 for m in ms if m["flags"].get("nota") is None)
     removidos = sum(int((d.get("nota_metrics") or {}).get("removidos") or 0) for d in docs.values())
     lacunas = [(ep, x) for ep, d in docs.items() for x in ((d.get("pool") or {}).get("lacunas_sem_ia") or [])]
     modelos = sorted({str(d.get("model")) for d in docs.values() if d.get("model")})
+    avaliados_gate = [m for m in ms if (((m.get("flags") or {}).get("viewer_promise") or {}).get("gate") or {})]
     agora = datetime.now().strftime("%Y-%m-%d %H:%M")
     eps = ", ".join(f"{ep} (run {runs.get(ep, SEM)})" for ep in docs) or SEM
-    L = [f"# Momentos — {campanha}",
-         f"Gerado: {agora} · swarm v4 · episódios: {eps}",
-         f"Nota = nota_viral da IA (0-10; {', '.join(modelos) or 'modelo não registrado'}) · desempate: retenção do código, calor do YouTube. Risco não altera a nota.",
-         "Início–fim = janela da história; dur = duração tocada pelo clipe.",
-         f"Total: {len(ms)} momentos · {removidos} removidos · {sem_nota} sem nota da IA · {len(lacunas)} lacuna sem IA"]
+    L = [f"# Momentos \u2014 {campanha}",
+         f"Gerado: {agora} \u00b7 swarm v4 \u00b7 epis\u00f3dios: {eps}",
+         f"Nota = nota_viral da IA (0-10; {', '.join(modelos) or 'modelo n\u00e3o registrado'}) \u00b7 desempate: reten\u00e7\u00e3o do c\u00f3digo, calor do YouTube. Risco n\u00e3o altera a nota.",
+         "In\u00edcio\u2013fim = janela da hist\u00f3ria; dur = dura\u00e7\u00e3o tocada pelo clipe.",
+         f"Total: {len(ms)} momentos \u00b7 {removidos} removidos \u00b7 {sem_nota} sem nota da IA \u00b7 {len(lacunas)} lacuna sem IA"]
+    if avaliados_gate:
+        lote_n = sum(1 for m in ms if not _gate_reserva(m))
+        reserva_n = len(ms) - lote_n
+        sem_gate = len(ms) - len(avaliados_gate)
+        detalhe = f"Gate promessa viewer: {lote_n} lote (passou) | {reserva_n} reserva."
+        if sem_gate:
+            detalhe += f" ({sem_gate} sem avalia??o.)"
+        else:
+            detalhe += " Sem contrato = reserva."
+        L.append(detalhe)
     for ep, msg in (falhas or {}).items():
-        L.append(f"ERRO episódio {ep}: {msg}")
+        L.append(f"ERRO epis\u00f3dio {ep}: {msg}")
     for ep, d in docs.items():
         idx = d.get("idx")
         if idx is None:
@@ -129,21 +174,42 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
     for ep, d in docs.items():
         h = d.get("health") or {}
         if h.get("fala_perdida_s"):
-            L.append(f"AVISO transcrição {ep}: {float(h['fala_perdida_s']):.1f} s de fala perdida. "
+            L.append(f"AVISO transcri\u00e7\u00e3o {ep}: {float(h['fala_perdida_s']):.1f} s de fala perdida. "
                      f"Corrigir: `clippia transcribe --campaign {campanha} --episode {ep} --repair-gaps`")
     ids = ",".join(dict.fromkeys(m["id"] for m in ms[:2])) or "mXXX"
     L.append(f"Renderizar: `clippia swarm make --campaign {campanha} --ids {ids} --render` (receita simple-plus; o plano de B-roll sai em _fontes/<v>/broll.md)")
     if med:
-        L.append(f"Medidas do código ({', '.join(med)}): só informação, não alteram a nota nem a ordem; limites são hipóteses (ver dimensionamento).")
-    L += ["", "| " + " | ".join(colunas) + " |", "|" + "---|" * len(colunas)]
-    for i, m in enumerate(ms, 1):
+        L.append(f"Medidas do c\u00f3digo ({', '.join(med)}): s\u00f3 informa\u00e7\u00e3o, n\u00e3o alteram a nota nem a ordem; limites s\u00e3o hip\u00f3teses (ver dimensionamento).")
+    def _row(i: int, m: dict) -> str:
         f = m["flags"]
         nota = f.get("nota")
         dur = topo.duracao_tocada(m, m.get("_idx"))
-        L.append("| " + " | ".join([str(i), _cel(m["id"]), SEM if nota is None else f"{nota:g}", _cel(m["_ep"]), mmss(m["start"]), mmss(m["end"]),
-                                      f"{float(dur):.0f} s", _cel(m.get("title") or m.get("hook")), _cel(f.get("motivo")),
-                                      _cel("; ".join(f.get("riscos") or []))]
-                                     + [_cel(medidas.resumos(f.get("medidas")).get(n)) for n in med] + [_cel(f.get("origem"))]) + " |")
+        vp = f.get("viewer_promise") or {}
+        return "| " + " | ".join([str(i), _cel(m["id"]), SEM if nota is None else f"{nota:g}", _cel(m["_ep"]), mmss(m["start"]), mmss(m["end"]),
+                                  f"{float(dur):.0f} s", _cel(m.get("title") or m.get("hook")), _cel(f.get("motivo")),
+                                  _cel("; ".join(f.get("riscos") or []))]
+                                 + [_cel(medidas.resumos(f.get("medidas")).get(n)) for n in med]
+                                 + [_cel(f.get("origem")),
+                                    _cel(vp.get("viewer_effect")), _cel(vp.get("promise_1s")),
+                                    _cel(vp.get("payoff_proof")), _cel(_contexto_label(vp)),
+                                    _cel(_gate_label(vp))]) + " |"
+
+    header = ["| " + " | ".join(colunas) + " |", "|" + "---|" * len(colunas)]
+    if avaliados_gate:
+        lote_ms = [m for m in ms if not _gate_reserva(m)]
+        reserva_ms = [m for m in ms if _gate_reserva(m)]
+        L += ["", f"## Lote (passou gate) \u2014 {len(lote_ms)}"]
+        L += header
+        for i, m in enumerate(lote_ms, 1):
+            L.append(_row(i, m))
+        L += ["", f"## Reserva (n\u00e3o passou gate) \u2014 {len(reserva_ms)}"]
+        L += header
+        for i, m in enumerate(reserva_ms, 1):
+            L.append(_row(i, m))
+    else:
+        L += ["", *header]
+        for i, m in enumerate(ms, 1):
+            L.append(_row(i, m))
     if lacunas:
         L += ["", "## Lacunas"]
         for ep, x in lacunas:
@@ -261,6 +327,13 @@ def run(ctx: Ctx) -> dict:
             m["flags"]["medidas"] = por_medida[cd["id"]]
         if cd.get("sinais") is not None:
             m["flags"]["sinais"] = cd["sinais"]
+        if cd.get("viewer_promise") is not None:
+            m["flags"]["viewer_promise"] = cd["viewer_promise"]
+            for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok"):
+                if k not in m and cd["viewer_promise"].get(k) is not None:
+                    m[k] = cd["viewer_promise"][k]
+            if "context_note" not in m and cd["viewer_promise"].get("context_note"):
+                m["context_note"] = cd["viewer_promise"]["context_note"]
         moments.append(m)
     method = {"name": "swarm", "version": "4", "executor": "swarm", "prompt_sha1": None,
               "params": {"t_min": ctx.params["t_min"], "nota_model": nota.get("model")}}

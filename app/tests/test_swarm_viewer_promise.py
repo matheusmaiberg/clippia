@@ -1,0 +1,235 @@
+"""Integra??o swarm (pool/nota/moments_md): campos da promessa do viewer e gate lote/reserva."""
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(APP))
+
+from core.contracts import UnitIndex  # noqa: E402
+from core.atomicio import write_json  # noqa: E402
+from core.paths import Campaign  # noqa: E402
+from factories.agents.models import router  # noqa: E402
+from factories.agents.swarm import replay, runner  # noqa: E402
+from factories.agents.swarm.agentes import moments_md, nota, pool  # noqa: E402
+from factories.agents.swarm.agentes.common import Ctx  # noqa: E402
+from tests.test_swarm_nota import TransporteNota, _pool_doc, _rodar_nota  # noqa: E402
+from tests.test_swarm_pool import MODELO, _SemRede  # noqa: E402
+
+UM_CAPITULO = {"_chapters": [{"title": "tudo", "start": 0.0, "end": 1484.0}]}
+
+
+def _rodar_pool(params=None):
+    fx = replay.load()
+    with tempfile.TemporaryDirectory(prefix="vp-pool-") as td:
+        c = replay._campaign(Path(td), fx)
+        idx = UnitIndex.from_doc(fx["units"])
+        graph = runner.load_graph()
+        p = {**replay._params(graph, "pool", c), **(params or {})}
+        client = _SemRede()
+        catalog = replay._catalog({"llm": {("x", MODELO): 1}})
+        ctx = Ctx(c, idx, "replay", replay.EPISODE, client, catalog, router.load_routing(), p,
+                  inputs={"episode_map": fx["episode_map"]})
+        return pool.run(ctx), idx
+
+
+def _idx():
+    fx = replay.load()
+    return UnitIndex.from_doc(fx["units"])
+
+
+def _m(i, nota_val, ini, fim, ret=0.5, **kw):
+    flags = {"nota": nota_val, "motivo": kw.get("motivo", "porque"), "riscos": kw.get("riscos", []),
+             "origem": "ficha", "retencao": ret}
+    if "viewer_promise" in kw:
+        flags["viewer_promise"] = kw["viewer_promise"]
+    m = {"id": f"m{i:03d}", "rank": i, "start": ini, "end": fim,
+         "title": kw.get("title", f"t{i}"), "hook": kw.get("hook", "h"), "flags": flags}
+    for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok", "context_note"):
+        if k in kw:
+            m[k] = kw[k]
+    return m
+
+
+def _run(c, name, ep, moms, health=None):
+    d = c.runs / name
+    d.mkdir(parents=True, exist_ok=True)
+    write_json(d / "moments.json", {"schema": "moments/1", "episode": ep, "moments": moms})
+    write_json(d / "run.json", {"run": name, "episode": ep, "health": health})
+    write_json(d / "nota.json", {"data": {"model": "nvidia/x", "metrics": {"removidos": 0}}, "phase": "nota"})
+    return d
+
+
+class PoolViewerPromiseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.doc, cls.idx = _rodar_pool(UM_CAPITULO)
+
+    def test_pool_expoe_viewer_promise_com_shape(self):
+        cands = self.doc["candidates"]
+        self.assertGreater(len(cands), 0)
+        for c in cands:
+            vp = c.get("viewer_promise")
+            self.assertIsInstance(vp, dict)
+            for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok", "context_note", "gate"):
+                self.assertIn(k, vp)
+            gate = vp["gate"]
+            self.assertIn(gate["status"], ("pass", "reserva"))
+            self.assertIs(gate["pass"], gate["status"] == "pass")
+            self.assertIsInstance(gate["reason_codes"], list)
+            self.assertIsInstance(gate["reasons"], list)
+
+    def test_pool_sem_contrato_vira_reserva_mas_nao_remove(self):
+        # momentos legados (sem campos de contrato) n?o somem: ficam como reserva
+        self.assertEqual(self.doc["metrics"]["removidos"], 0)
+        for c in self.doc["candidates"]:
+            vp = c["viewer_promise"]
+            self.assertEqual(vp["gate"]["status"], "reserva")
+            self.assertIn("contrato_invalido", vp["gate"]["reason_codes"])
+
+    def test_pool_hook_vago_fica_em_reserva(self):
+        # gancho de host/sauda??o ? flagrado pela heur?stica determin?stica
+        idx = self.idx
+        m = {"hook": "Welcome back to the show guys", "start": 10.0, "end": 40.0,
+             "u_start": idx.units[0].uid, "u_end": idx.units[10].uid, "overlay": [],
+             "viewer_effect": "curiosidade", "promise_1s": "Welcome back to the show guys",
+             "payoff_proof": "payout", "context_ok": True}
+        vp = pool.viewer_promise(idx, m)
+        self.assertEqual(vp["gate"]["status"], "reserva")
+        self.assertIn("promessa_abertura_host", vp["gate"]["reason_codes"])
+
+    def test_pool_hook_concreto_com_contrato_passa(self):
+        idx = self.idx
+        m = {"hook": "Mike Tyson reveals the $10,000 bet he lost", "start": 10.0, "end": 40.0,
+             "u_start": idx.units[0].uid, "u_end": idx.units[min(10, len(idx.units)-1)].uid,
+             "overlay": ["MIKE TYSON"],
+             "viewer_effect": "curiosidade",
+             "promise_1s": "Mike Tyson reveals the $10,000 bet he lost",
+             "payoff_proof": "Tyson admits the bet at 00:45",
+             "context_ok": True}
+        vp = pool.viewer_promise(idx, m)
+        self.assertEqual(vp["gate"]["status"], "pass")
+        self.assertEqual(vp["gate"]["reason_codes"], [])
+        self.assertTrue(vp["gate"]["pass"])
+
+
+class NotaViewerPromiseTests(unittest.TestCase):
+    def test_nota_preserva_viewer_promise(self):
+        pool_doc = _pool_doc()
+        # injeta viewer_promise em um candidato para garantir passagem
+        pool_doc["candidates"][0]["viewer_promise"] = {
+            "viewer_effect": "curiosidade", "promise_1s": "x", "payoff_proof": "y",
+            "context_ok": True, "context_note": "",
+            "gate": {"pass": True, "status": "pass", "reason_codes": [], "reasons": []},
+        }
+        doc = _rodar_nota(pool_doc, TransporteNota())
+        got = next(c for c in doc["candidates"] if c["id"] == pool_doc["candidates"][0]["id"])
+        self.assertEqual(got["viewer_promise"]["gate"]["status"], "pass")
+
+    def test_ordenar_lote_antes_de_reserva(self):
+        def mk(i, n, st):
+            return {"id": i, "nota": n, "retention": {"score": 0.5}, "heat": 0.0,
+                    "viewer_promise": {"gate": {"status": st}}}
+        xs = [mk("a", 9.0, "reserva"), mk("b", 5.0, "pass"), mk("c", 8.0, "pass"), mk("d", 10.0, "reserva")]
+        self.assertEqual([c["id"] for c in nota.ordenar(xs)], ["c", "b", "d", "a"])
+
+    def test_ordenar_sem_gate_mantem_ordem_por_nota(self):
+        # compat: sem viewer_promise, ordena??o por nota como antes
+        xs = [{"id": "a", "nota": 7.0, "retention": {"score": 0.5}, "heat": 0.1},
+              {"id": "b", "nota": None, "retention": {"score": 0.9}, "heat": 0.9},
+              {"id": "c", "nota": 9.0, "retention": {"score": 0.2}, "heat": 0.0}]
+        self.assertEqual([c["id"] for c in nota.ordenar(xs)], ["c", "a", "b"])
+
+
+class MomentsMdViewerPromiseTests(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory(prefix="mdvp-")
+        self.addCleanup(self._td.cleanup)
+        self.root = Path(self._td.name)
+        # carrega settings/naming para criar estrutura
+        (self.root / "documentos").mkdir(parents=True)
+        self.c = Campaign(root=self.root)
+
+    def md(self):
+        return moments_md.caminho(self.c).read_text(encoding="utf-8")
+
+    def linhas(self):
+        import re
+        return [l for l in self.md().splitlines() if re.match(r"^\| \d+ \|", l)]
+
+    def cels(self, linha):
+        return [x.strip() for x in linha.strip().strip("|").split("|")]
+
+    def test_md_separa_lote_e_reserva_e_expoe_campos(self):
+        vp_pass = {"viewer_effect": "curiosidade", "promise_1s": "Mike Tyson reveals the bet",
+                   "payoff_proof": "00:45 admits bet", "context_ok": True, "context_note": "",
+                   "gate": {"pass": True, "status": "pass", "reason_codes": [], "reasons": []}}
+        vp_res = {"viewer_effect": "curiosidade", "promise_1s": "This is something",
+                  "payoff_proof": "", "context_ok": False, "context_note": "sem sujeito",
+                  "gate": {"pass": False, "status": "reserva", "reason_codes": ["contrato_invalido"], "reasons": ["contrato_invalido"]}}
+        _run(self.c, "20261201-000001_swarm", "ep1", [
+            _m(1, 9.0, 10, 40, viewer_promise=vp_pass, hook="Mike Tyson reveals the bet"),
+            _m(2, 8.0, 50, 90, viewer_promise=vp_res, hook="This is something"),
+        ])
+        moments_md.regerar(self.c)
+        md = self.md()
+        self.assertIn("## Lote (passou gate)", md)
+        self.assertIn("## Reserva", md)
+        self.assertIn("Gate promessa viewer: 1 lote (passou) | 1 reserva.", md)
+        # lote vem antes de reserva no arquivo
+        self.assertLess(md.index("## Lote (passou gate)"), md.index("## Reserva"))
+        linhas = self.linhas()
+        self.assertEqual(len(linhas), 2)
+        # primeira linha (lote) ? m001
+        self.assertEqual(self.cels(linhas[0])[1], "m001")
+        self.assertEqual(self.cels(linhas[0])[11], "curiosidade")
+        self.assertIn("lote", self.cels(linhas[0])[15])
+        # segunda (reserva) ? m002
+        self.assertEqual(self.cels(linhas[1])[1], "m002")
+        self.assertIn("reserva", self.cels(linhas[1])[15])
+
+    def test_md_sem_gate_mantem_tabela_unica_legado(self):
+        _run(self.c, "20261201-000001_swarm", "ep1", [_m(1, 5, 10, 40), _m(2, 8, 50, 90)])
+        moments_md.regerar(self.c)
+        md = self.md()
+        self.assertNotIn("## Lote (passou gate)", md)
+        self.assertNotIn("## Reserva (n?o passou gate)", md)
+        # ainda tem uma ?nica tabela com 2 linhas
+        self.assertEqual(len(self.linhas()), 2)
+        # ordem por nota desc preservada
+        self.assertEqual([self.cels(l)[1] for l in self.linhas()], ["m002", "m001"])
+
+    def test_run_persiste_viewer_promise_nos_flags(self):
+        # fluxo real: pool -> nota -> moments_md.run persiste viewer_promise no moments.json
+        pool_doc = _pool_doc()
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        nota_doc = _rodar_nota(pool_doc, TransporteNota())
+        run_dir = self.c.runs / "20261201-000001_swarm"
+        run_dir.mkdir(parents=True)
+        write_json(run_dir / "run.json", {"run": run_dir.name, "episode": replay.EPISODE})
+        c = replay._campaign(self.root, fx)
+        params = replay._params(runner.load_graph(), "moments", c)
+        ctx = Ctx(c, idx, "replay", replay.EPISODE, TransporteNota(), replay._catalog({"llm": {("x", MODELO): 1}}),
+                  router.load_routing(), params, inputs={"pool": pool_doc, "nota": nota_doc}, run_dir=run_dir)
+        out = moments_md.run(ctx)
+        doc = out["_files"]["moments.json"]
+        self.assertGreater(len(doc["moments"]), 0)
+        for m in doc["moments"]:
+            vp = (m.get("flags") or {}).get("viewer_promise")
+            self.assertIsInstance(vp, dict)
+            self.assertIn("gate", vp)
+            self.assertIn(vp["gate"]["status"], ("pass", "reserva"))
+        # n?o apagou campos existentes
+        for m in doc["moments"]:
+            self.assertIn("id", m)
+            self.assertIn("hook", m)
+            self.assertIn("flags", m)
+            self.assertIn("nota", m["flags"])
+
+
+if __name__ == "__main__":
+    unittest.main()

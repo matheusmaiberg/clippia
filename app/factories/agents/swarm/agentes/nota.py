@@ -106,8 +106,16 @@ def _chunks(xs: list, n: int) -> list[list]:
     return [xs[i:i + n] for i in range(0, len(xs), max(n, 1))]
 
 
+def _gate_reserva(c: dict) -> bool:
+    """Reserva quando o gate de promessa do viewer reprova; sem gate = não separa (compat)."""
+    gate = ((c.get("viewer_promise") or {}).get("gate") or {})
+    if not gate:
+        return True
+    return gate.get("status") != "pass"
+
+
 def ordenar(cands: list[dict], desempate: list[str] | None = None) -> list[dict]:
-    """nota desc, nulos no fim; empate pelas chaves de `desempate` (retention, heat), desc; depois pelo id (estável)."""
+    """lote (gate pass) antes de reserva, depois nota desc, nulos no fim; empate pelas chaves de `desempate` (retention, heat), desc; id estável."""
     desempate = desempate or ["retention", "heat"]
 
     def val(c: dict, k: str) -> float:
@@ -116,7 +124,7 @@ def ordenar(cands: list[dict], desempate: list[str] | None = None) -> list[dict]
         v = c.get(k)
         return float(v) if isinstance(v, (int, float)) else 0.0
 
-    return sorted(cands, key=lambda c: (c.get("nota") is None, -(c.get("nota") or 0.0), *[-val(c, k) for k in desempate], str(c["id"])))
+    return sorted(cands, key=lambda c: (_gate_reserva(c), c.get("nota") is None, -(c.get("nota") or 0.0), *[-val(c, k) for k in desempate], str(c["id"])))
 
 
 def _check_budget(ctx: Ctx, n: int) -> None:
@@ -180,7 +188,7 @@ def run(ctx: Ctx) -> dict:
         have = {r["code"] for r in risks}
         risks += [dict(r, source="modelo") for r in _risks((rv or {}).get("riscos")) if r["code"] not in have]
         nota = round(float(rv["nota_viral"]), 2) if rv else None
-        item = {k: c[k] for k in ("id", "origem", "ch_id", "ch_title", "moment", "dur", "retention", "heat", "pregate", "variantes", "votes", "voters", "in_map", "heuristic", "sinais") if k in c}
+        item = {k: c[k] for k in ("id", "origem", "ch_id", "ch_title", "moment", "dur", "retention", "heat", "pregate", "variantes", "votes", "voters", "in_map", "heuristic", "sinais", "viewer_promise") if k in c}
         item.update(nota=nota, motivo=str((rv or {}).get("motivo", ""))[:140], risks=risks, code_risks=[r["code"] for r in cr_code[c["id"]]],
                     sem_nota_ia=rv is None)
         out.append(item)

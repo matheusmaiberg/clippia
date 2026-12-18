@@ -18,9 +18,7 @@ continua sendo `moments/1`; momento sem `parts` (heurística, legado) segue vál
 ## Pré-voo do clipe (`factories/edit/preflight.py` + skill `/clip-preflight`)
 Antes de renderizar, o roteiro tocado é lido como um espectador FRIO. Nasceu do C22 (Foreman x Ali): o corte mantinha "I was always an Ali fan" e cortava
 "he was the bad guy / Ali was the good guy", então o "him" de "by the time I had fought him" lia-se como Ali, com a tela dizendo Foreman.
-- **Código (zero tokens), roda dentro de `clip`:** monta o roteiro (tempo final, quem fala, frase) e acusa `pronome_sem_referente`, `referente_ambiguo` (2 pessoas
-  nomeadas antes de um he/him/she/her), `comeca_no_meio`, `tela_cita_quem_ninguem_fala`, `palavrao`, `patrocinio`, `referencia_interna`. **ERRO bloqueia o render**
-  (`--ignore-preflight` assume o risco; `--preflight-only` só gera `_fontes/preflight.md`). Pessoas vêm de `content/assets/imagens/pessoas/_pessoas.json` (inclui Muhammad Ali).
+- **Código (zero tokens), roda dentro de `clip`:** monta o roteiro (tempo final, quem fala, frase) e acusa `pronome_sem_referente`, `referente_ambiguo` (2+ pessoas nomeadas antes de um he/him/she/her, ou referents do momento que deixam o pronome ambíguo), `comeca_no_meio`, `tela_cita_quem_ninguem_fala`, `palavrao`, `patrocinio`, `referencia_interna`. Referents vêm do `episode_map` do momento (`moment_referents`) e, quando a ficha traz `pronoun_referents` (pronome literal → `person_id`s), o pronome é resolvido por esse mapa mesmo sem ninguém nomeado antes (candidato único resolve; múltiplos = ERRO). **ERRO bloqueia o render** (`--ignore-preflight` assume o risco; `--preflight-only` só gera `_fontes/preflight.md`). Pessoas vêm de `content/assets/imagens/pessoas/_pessoas.json` (inclui Muhammad Ali).
 - **Skill `clip-preflight` (`.claude/skills/clip-preflight/SKILL.md`):** as 7 perguntas do espectador frio (sobre quem é, a quem cada pronome aponta, conhecimento
   prévio, gancho se cumpre, 3 s iniciais, imagem negativa, emendas), com Red Team + Pre-mortem do `elicitacao`, e a ordem de correção (cortar, trazer o contexto, nomear, reordenar).
 - O prompt do LLM do método manual (`moments_v2.md`) ganhou a mesma regra: nada de pronome sem dono nem de referência de fora nos primeiros 10 s.
@@ -28,7 +26,8 @@ Antes de renderizar, o roteiro tocado é lido como um espectador FRIO. Nasceu do
   VISÍVEL de cada tomada (standard = recorte 9:16 de altura cheia; split = janela 900x800 acima da cintura) com essas caixas: `logo_no_quadro` é ERRO. A camiseta do Zach reprova a
   standard e passa no split.
 - **Pré-voo do split:** audita as fotos da metade de baixo (`foto_split`, `foto_generica`, `foto_parada_demais`, `split_sem_foto`) e roda também no comando `render`.
-- **Uso obrigatório:** `AGENTS.md`/`CLAUDE.md` mandam rodar `/clip-preflight` antes de renderizar ou entregar qualquer clipe novo ou alterado.
+- **Uso obrigatório:** `AGENTS.md` manda rodar `/clip-preflight` antes de renderizar ou entregar qualquer clipe novo ou alterado.
+- **Gate determinístico de promessa (swarm):** `core.viewer_promise` avalia o contrato (`viewer_effect/promise_1s/payoff_proof/context_ok`) e a concretude da abertura (pronome/deíctico sem referente, saudação/CTA de host, sem âncora). O swarm expõe o resultado em `viewer_promise` (pool/nota/moments_md) e separa lote vs reserva; sem contrato = reserva (não promove, não descarta).
 
 ## Auditoria de erros e feedback da seleção (`factories/audit`, `moments/heuristic.py` v2)
 `clippia clip-audit --campaign C --clip C## [--recipe <esperada>] [--refresh-preflight]`: lê os artefatos já gravados
