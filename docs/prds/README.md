@@ -8,7 +8,7 @@ Fonte de prioriza??o dos PRDs. Base: `docs/referencias/lleo-500m-views/analise.m
 |---:|---|---|---|---|
 | 1 | `momentos-promessa-viewer/` | proposto | Acertar momentos: promessa/efeito no viewer no 1?s + prova/payoff + gate "poucos por?m bons" | ? |
 | 2 | `clip-variants/` | em andamento (Fase 1-3 em código; fase 3 falta validação operacional) | A/B de hook/1ºs, mesmo payoff; testar promessa | 1 (alinha `goal` -> promessa) |
-| 3 | `workflow-pendencias-pos-make/` | proposto (PRD criado 2026-12-18) | PENDENCIAS determin?stico p?s-make + 1 passada permitida; reduzir atrito/comandos | 1/2 |
+| 3 | `workflow-pendencias-pos-make/` | em andamento (Fase 1 implementada 2026-12-18; Fase 2 pendente) | PENDENCIAS determin?stico p?s-make + 1 passada permitida; reduzir atrito/comandos | 1/2 |
 | 4 | `postagem-cola-automacao/` | proposto (PRD criado 2026-12-18) | Cola post-check ? dry-run ? confirm ? send ? coleta link/CR | ? |
 | 5 | `broll-integracao-fluxo/` | proposto (PRD criado 2026-12-18) | Fechar fluxo asset?validado?slot?preflight broll limpo | 3 |
 | 6 | `avisos-regras-desacoplamento/` | em andamento (Fase 0-1 no-op) | Desacoplar regras/avisos/gates; reduzir falsos positivos | base para gates |

@@ -332,6 +332,61 @@ def _post_stale(post_contract, existente: dict, spec: dict, nome: str) -> list[d
                          f"{type(e).__name__}: {e}") from e
 
 
+def cmd_pendencias(a) -> None:
+    """Gera/regenera `_fontes/<v>/PENDENCIAS.md` (deterministico) para um clipe. Fonte: spec efetivo + broll.md + preflight.md + receita/campanha + post.yaml."""
+    from factories.edit.api import pendencias as PEND
+    from core.cliplayout import promoted_clip, sole_version_spec, spec_path as _spec_path, version_dir as _version_dir
+    c = Campaign.find(a.campaign)
+    targets = _post_targets(c, a)
+    out = []
+    for clip_folder in targets:
+        versao = getattr(a, "version", "") or ""
+        spec_path_in = None
+        # resolve versao/spec: explicita, promovida, versao unica, ou ultima com spec
+        if versao:
+            spec_path_in = _spec_path(_version_dir(clip_folder, versao))
+        else:
+            promovido = promoted_clip(clip_folder)
+            if promovido is not None:
+                spec_path_in = promovido[0]
+            else:
+                unica = sole_version_spec(clip_folder)
+                if unica is not None:
+                    spec_path_in = unica
+                else:
+                    # legado: spec direto em _fontes/
+                    fonts = clip_folder / settings().naming.clipes["metadados"]
+                    for nome in ("clip.yaml", "clip.json"):
+                        legado = fonts / nome
+                        if legado.is_file():
+                            spec_path_in = legado
+                            break
+                    if spec_path_in is None:
+                        # pega a ultima versao com spec
+                        versoes = sorted([p.name for p in fonts.iterdir() if p.is_dir() and ((p / "clip.yaml").is_file() or (p / "clip.json").is_file())]) if fonts.is_dir() else []
+                        if not versoes:
+                            raise SystemExit(f"{clip_folder.name}: sem spec em _fontes/ para gerar PENDENCIAS.md")
+                        versao = versoes[-1]
+                        spec_path_in = _spec_path(_version_dir(clip_folder, versao))
+        # version label: se spec está no flat _fontes/ (legado), não inventar "a"
+        fonts = clip_folder / settings().naming.clipes["metadados"]
+        if spec_path_in is not None and Path(spec_path_in).parent == fonts:
+            versao = ""
+        elif spec_path_in is not None and not versao:
+            versao = Path(spec_path_in).parent.name
+        estado = PEND.gerar_e_gravar(c=c, clip_folder=clip_folder, version=versao, spec_path_in=spec_path_in)
+        pmd = estado.get("pendencias_md")
+        gate = estado.get("gate", {})
+        print(f"{clip_folder.name} v{estado.get('version')}: {estado.get('status')} | pronto_para_revisao_humana={'sim' if gate.get('pronto_para_revisao_humana') else 'nao'} | proxima_acao={estado.get('proxima_acao')} -> {pmd}")
+        for ch in gate.get("checks", []):
+            if not ch.get("ok"):
+                print(f"  - {ch['id']}: {ch.get('motivo')} (fonte: {ch.get('fonte')})")
+        out.append({"clip": clip_folder.name, "version": estado.get("version"), "status": estado.get("status"),
+                    "pronto_para_revisao_humana": bool(gate.get("pronto_para_revisao_humana")), "proxima_acao": estado.get("proxima_acao"),
+                    "pendencias_md": pmd, "gate": gate})
+    return {"clipes": out}
+
+
 def _post_ai_context(c, episode: str, provider: str, session_limit: int):
     """(client, catalog, run_dir) para geração IA; levanta se IA indisponível (catálogo/chave ausentes)."""
     from datetime import datetime as _dt
@@ -1181,6 +1236,9 @@ def register(sub) -> None:
     sp.add_argument("--clip", required=True, help="id do clipe, ex.: C01"); sp.add_argument("--version", default="", help="versão da variante A/B (padrão: próxima letra livre; use v1, a, b...)")
     sp = sub.add_parser("clip-score"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_score)
     sp.add_argument("--clip", default=""); sp.add_argument("--recipe", default="", help="nome do arquivo sem .mp4 (ex.: split-video-a)"); sp.add_argument("--all", action="store_true")
+    sp = sub.add_parser("clip-pendencias", help="gera/regenera _fontes/<v>/PENDENCIAS.md (derivado, deterministico) para um clipe")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_pendencias)
+    sp.add_argument("--clip", default=""); sp.add_argument("--version", default="", help="versao do spec (padrão: promovida/única/última)"); sp.add_argument("--all", action="store_true")
     sp = sub.add_parser("clip-variants", help="gera spec+preflight por variante A/B (slots de teste; render/promoção explícitos)")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_variants)
     sp.add_argument("--clip", required=True, help="id do clipe (ex.: C009, 9, '009 Título')")
