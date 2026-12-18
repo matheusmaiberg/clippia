@@ -1,6 +1,6 @@
 # PRD — Desacoplamento do sistema de avisos e regras
 
-- Status: em andamento (Fase 0 + Fase 1 mínima no-op aplicadas; sem mudança de comportamento)
+- Status: em andamento (Fase 0 + Fase 1 + Fase 2 mínima no-op aplicadas; sem mudança de comportamento)
 - Data: 2026-06-13
 - Autor: subagente (leitura/auditoria)
 - Escopo: mapear o sistema atual de “avisos e regras” (validação, preflight, compliance, gates do swarm, bloqueios de render/post) e propor desacoplamento seguro, sem mudança de comportamento.
@@ -10,6 +10,7 @@
 
 - 2026-06-18 (subagente): Fase 0 — testes de caracterização mínimos para pregate.process (descarta só objetivo / anota não-objetivo / limpo) e âncora de códigos principais de post.validate/stale (`app/tests/test_avisos_desacoplamento_f0.py`).
 - 2026-06-18 (subagente): Fase 1 — contrato leve `Finding` + adapters (preflight/post/swarm) + registry de metadados só-mapeamento (`app/core/findings.py`); integração no-op na borda preflight->swarm e compliance->swarm em `app/factories/agents/swarm/agentes/nota.py`; testes de round-trip (`app/tests/test_avisos_desacoplamento_f1.py`). Sem mover lógica de domínio.
+- 2026-06-18 (subagente): Fase 2 — `decide()` + `DecisionReport` central em `app/core/findings.py` (policy de bloqueio no-op; `BROLL_TRAVA` reexportada por `preflight.py`); `helpers._preflight` usa `decide()` e grava espelho estruturado `preflight.json` ao lado do `preflight.md`; `postsend` lê `preflight.json` (fallback regex legado no md); `post-build`/`post-check` resumem ERRO/AVISO via `DecisionReport` mantendo códigos/mensagens. Sem mover regras de domínio.
 
 ## 1. Contexto e problema
 

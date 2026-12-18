@@ -690,8 +690,33 @@ def resolver_plano(a, campanha=None, *, emitir_avisos=True) -> dict:
     pf = promoted_dir / "preflight.md" if promoted_dir and (promoted_dir / "preflight.md").is_file() else None
     if pf is None:
         pf = next(iter(sorted(folder.rglob("preflight.md"), key=lambda f: f.stat().st_mtime, reverse=True)), None)
-    pf_erros = re.findall(r"^- \*\*ERRO\*\* (.+)$", pf.read_text(encoding="utf-8"), re.M) if pf else []
-    if pf_erros and not getattr(a, "ignore_preflight", False):
+    pf_erros: list[str] = []
+    _bloqueia_preflight = False
+    if pf:
+        _pj = pf.with_suffix(".json")
+        _data = None
+        if _pj.is_file():
+            try:
+                _data = json.loads(_pj.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                _data = None
+        _decidido = False
+        if isinstance(_data, dict) and isinstance(_data.get("findings"), list):
+            try:
+                from core.findings import decide as _decide_pf, preflight_line_text as _pf_line
+                _dec_pf = _decide_pf(_data["findings"], mode="post_send",
+                                     overrides={"ignore_preflight"} if getattr(a, "ignore_preflight", False) else set(),
+                                     domain="preflight")
+                pf_erros = [_pf_line({"codigo": f.code, "t": f.t, "msg": f.message, "categoria": f.categoria}) for f in _dec_pf.errors]
+                _bloqueia_preflight = bool(_dec_pf.blocking_findings)
+                _decidido = True
+            except (TypeError, ValueError, KeyError, AttributeError):
+                _decidido = False
+        if not _decidido:
+            from core.findings import preflight_errors_from_md as _pf_md
+            pf_erros = _pf_md(pf.read_text(encoding="utf-8"))
+            _bloqueia_preflight = bool(pf_erros) and not getattr(a, "ignore_preflight", False)
+    if _bloqueia_preflight:
         raise SystemExit(f"pré-voo com ERRO em {pf}: corrija antes de postar")
     canais_info = _canais_detalhados(a, c, emitir_avisos=emitir_avisos)
     canais = canais_info["canais"]
@@ -1030,17 +1055,52 @@ def cmd_contentrewards(a, campanha=None) -> dict:
     if getattr(a, "login", False):
         cid_login = _cr_campaign_id(a, c)
         cdp_url = _cr_cdp(a)
-        ok_login = bool(_CRN.login(cid_login, transporte=CR_LOGIN, perfil=_cr_perfil(a),
-                                   timeout_s=float(getattr(a, "login_timeout", 180) or 180),
-                                   **({"cdp_url": cdp_url} if cdp_url else {})))
+        browser_modo = str(getattr(a, "browser", "auto") or "auto").strip().lower()
+        sessao_factory = None
+        modo_resolvido = browser_modo
+        if CR_LOGIN is None:
+            from factories.campaign import crsubmit
+            sessao_factory, modo_resolvido = crsubmit.criar_sessao_factory(
+                browser=browser_modo, perfil=_cr_perfil(a), headless=False, cdp_url=cdp_url)
+        elif cdp_url:
+            modo_resolvido = "cdp"
+        elif browser_modo in ("extension", "browse"):
+            modo_resolvido = "extension"
+        elif browser_modo in ("cdp", "profile"):
+            modo_resolvido = browser_modo
+        else:
+            modo_resolvido = "profile"
+        if CR_LOGIN is None and modo_resolvido == "extension":
+            dados_login = {
+                "schema": "contentrewards/1", "clip": str(a.clip).upper(), "login": False,
+                "campaign_id": cid_login, "modo_browser": modo_resolvido,
+                "erro": "login_manual_no_browser_real",
+                "instrucao": "Faça login no Content Rewards no navegador real conectado à extensão browse e rode --submit de novo.",
+            }
+            print("ERRO: modo extension (browser real via browse): não há perfil dedicado para abrir. "
+                  "Faça login no Content Rewards no navegador real conectado à extensão browse e rode --submit de novo.")
+            e = SystemExit(1)
+            e.dados = dados_login
+            raise e
+        login_kw = dict(transporte=CR_LOGIN, perfil=_cr_perfil(a),
+                        timeout_s=float(getattr(a, "login_timeout", 180) or 180))
+        if sessao_factory is not None:
+            login_kw["sessao_factory"] = sessao_factory
+        elif cdp_url:
+            login_kw["cdp_url"] = cdp_url
+        ok_login = bool(_CRN.login(cid_login, **login_kw))
         dados_login = {"schema": "contentrewards/1", "clip": str(a.clip).upper(), "login": ok_login,
-                       "campaign_id": cid_login, "perfil": str(_cr_perfil(a)), "cdp_url": cdp_url}
+                       "campaign_id": cid_login, "perfil": str(_cr_perfil(a)), "cdp_url": cdp_url,
+                       "modo_browser": modo_resolvido}
         if ok_login:
-            alvo = f"navegador anexado ({cdp_url})" if cdp_url else f"perfil {_cr_perfil(a)}"
+            if modo_resolvido == "cdp":
+                alvo = f"navegador anexado via CDP ({cdp_url or 'porta padrão 9222'})"
+            else:
+                alvo = f"perfil dedicado {_cr_perfil(a)}"
             print(f"OK: sessão do Content Rewards logada no {alvo} (campanha {cid_login}); "
                   "a submissão automática (--submit) está liberada")
             return dados_login
-        if cdp_url:
+        if modo_resolvido == "cdp":
             print("ERRO: login não concluído dentro do prazo; confirme que está logado no Content Rewards no navegador anexado e rode --login/--submit de novo")
         else:
             print("ERRO: login não concluído dentro do prazo; refaça --login e entre com e-mail/código ou Google no navegador que abriu")
@@ -1078,6 +1138,23 @@ def cmd_contentrewards(a, campanha=None) -> dict:
                        if isinstance(x, dict) and x.get("ok") and x.get("url")}
         itens = _CRN.montar_plano(coletado, cid)
         itens_tuplas = [(i["platform"], i["url"]) for i in itens]   # crsubmit.planejar fala tuplas, como sempre
+        browser_modo = str(getattr(a, "browser", "auto") or "auto").strip().lower()
+        sessao_factory = None
+        modo_resolvido = browser_modo
+        cdp_url = _cr_cdp(a)
+        if CR_SUBMIT is None and not getattr(a, "dry_run", False):
+            sessao_factory, modo_resolvido = crsubmit.criar_sessao_factory(
+                browser=browser_modo, perfil=_cr_perfil(a),
+                headless=bool(getattr(a, "headless", False)), cdp_url=cdp_url)
+        elif cdp_url:
+            modo_resolvido = "cdp"
+        elif browser_modo in ("extension", "browse"):
+            modo_resolvido = "extension"
+        elif browser_modo in ("cdp", "profile"):
+            modo_resolvido = browser_modo
+        else:
+            modo_resolvido = browser_modo  # auto não resolvido (dry-run/seam)
+        dados["modo_browser"] = modo_resolvido
         if getattr(a, "dry_run", False):
             plano = crsubmit.planejar(itens_tuplas, cid, ledger_norm=ledger_norm)
             dados["modo_submissao"] = "dry-run"
@@ -1091,14 +1168,24 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         else:
             dados["modo_submissao"] = "submit"
             try:
-                saida = _CRN.submeter(cid, itens, transporte=CR_SUBMIT, perfil=_cr_perfil(a),
-                                      headless=bool(getattr(a, "headless", False)), ledger_norm=ledger_norm,
-                                      **({"cdp_url": _cr_cdp(a)} if _cr_cdp(a) else {}))
+                submit_kw = dict(transporte=CR_SUBMIT, perfil=_cr_perfil(a),
+                                 headless=bool(getattr(a, "headless", False)), ledger_norm=ledger_norm)
+                if sessao_factory is not None:
+                    submit_kw["sessao_factory"] = sessao_factory
+                elif cdp_url:
+                    submit_kw["cdp_url"] = cdp_url
+                saida = _CRN.submeter(cid, itens, **submit_kw)
             except Exception as exc:
                 eh_login = type(exc).__name__ == "LoginNecessario" or getattr(exc, "codigo", "") == "login_necessario"
                 dados["submissoes"] = []
                 dados["erro_submissao"] = "login_necessario" if eh_login else str(exc)[:300]
-                print(f"ERRO submissão: {exc}" + (" Rode `clippia contentrewards-links --campaign <c> --clip <C##> --login` uma vez e tente de novo." if eh_login else ""))
+                if eh_login and modo_resolvido == "extension":
+                    dica = " Faça login no Content Rewards no navegador real conectado à extensão browse e rode --submit de novo."
+                elif eh_login:
+                    dica = " Rode `clippia contentrewards-links --campaign <c> --clip <C##> --login` uma vez e tente de novo."
+                else:
+                    dica = ""
+                print(f"ERRO submissão: {exc}" + dica)
                 e = SystemExit(1)
                 e.dados = dados
                 raise e
@@ -1384,13 +1471,15 @@ def add_parser(sub) -> None:
         r.add_argument("--wait", type=int, default=CR_ESPERA_PADRAO_S, help=f"segundos de polling até publicar (padrão {CR_ESPERA_PADRAO_S}; 0 = uma consulta)")
         r.add_argument("--interval", type=int, default=CR_INTERVALO_PADRAO_S, help=f"intervalo do polling em segundos (padrão {CR_INTERVALO_PADRAO_S})")
         r.add_argument("--tiktok-url", default="", help="link manual do TikTok publicado fora do Postiz (TikTok Studio) — resolve a pendência tiktok")
-        r.add_argument("--submit", action="store_true", help="após coletar, submete cada link publicado no Content Rewards pela API dentro da página logada (perfil Edge dedicado; sem IA no loop)")
+        r.add_argument("--browser", choices=("auto", "extension", "cdp", "profile"), default="auto",
+                       help="sessão do browser: auto (padrão, prefere extensão browse conectada; se --cr-cdp-url/env, usa CDP; senão profile) | extension (navegador real via browse, sem login dedicado) | cdp (anexa via CDP) | profile (Edge dedicado)")
+        r.add_argument("--submit", action="store_true", help="após coletar, submete cada link publicado no Content Rewards pela API dentro da página logada (sessão do browser; sem IA no loop)")
         r.add_argument("--dry-run", action="store_true", help="com --submit (ou sozinho): só monta e imprime os POSTs que seriam enviados, sem submeter")
         r.add_argument("--campaign-id", default="", help="UUID da campanha no Content Rewards (ou documentos/campanha.yaml: external_id/url, ou contentrewards.campaign_id/.url em campanha.json)")
-        r.add_argument("--login", action="store_true", help="login ÚNICO manual: abre o perfil Edge dedicado na campanha e espera você entrar (e-mail/Google) até --login-timeout")
-        r.add_argument("--login-timeout", type=int, default=180, help="segundos esperando o login manual (padrão 180)")
-        r.add_argument("--headless", action="store_true", help="submissão sem janela visível (exige login já feito no perfil)")
-        r.add_argument("--cr-profile", default="", help="(modo legado) perfil dedicado do navegador. Padrão: .clippia/edge-cr-profile do repo; exige login separado. Prefira --cr-cdp-url para usar seu navegador real.")
+        r.add_argument("--login", action="store_true", help="login ÚNICO manual (modo profile/cdp: abre o navegador e espera você entrar; modo extension: mostra instrução para logar no navegador real — sem perfil dedicado)")
+        r.add_argument("--login-timeout", type=int, default=180, help="segundos esperando o login manual (padrão 180; profile/cdp)")
+        r.add_argument("--headless", action="store_true", help="submissão sem janela visível (exige login já feito no perfil; só profile/cdp)")
+        r.add_argument("--cr-profile", default="", help="(modo profile/cdp legado) perfil dedicado do navegador. Padrão: .clippia/edge-cr-profile do repo; exige login separado. Prefira --browser extension (navegador real).")
         r.add_argument("--cr-cdp-url", nargs="?", const="auto", default="",
-                       help="usar SEU navegador já logado (recomendado): anexa via CDP e abre UMA ABA NOVA para automatizar, sem mexer nas suas abas e sem perfil/login separado. Passe a porta (ex.: 9222) ou use sem valor/'auto'. Exige o browser iniciado com --remote-debugging-port=9222. Env: CLIPPIA_CR_CDP_URL.")
+                       help="usar navegador já logado via CDP (attach): anexa e abre UMA ABA NOVA temporária. Passe a porta (ex.: 9222) ou use sem valor/'auto'. Exige browser iniciado com --remote-debugging-port=9222. Env: CLIPPIA_CR_CDP_URL. Em --browser auto, cdp_url explícito seleciona modo cdp.")
         r.set_defaults(fn=cmd_contentrewards)

@@ -267,3 +267,133 @@ def from_swarm_risk(d: dict[str, Any], *, domain: str = "swarm") -> Finding:
 
 def to_swarm_risk(f: Finding) -> dict[str, Any]:
     return {"code": f.code, "detail": f.message, "source": f.source or "codigo"}
+
+# ---------------------------------------------------------------------------
+# Fase 2: política de bloqueio central (no-op) + DecisionReport
+# ---------------------------------------------------------------------------
+
+BROLL_TRAVA = frozenset({
+    "broll_obrigatorio", "broll_lacuna", "broll_longo", "broll_no_gancho",
+    "broll_na_emenda", "broll_receita_sem_suporte", "broll_pendente",
+    "broll_plano_invalido",
+})  # só --ignore-broll libera; logo/IA/arquivo ausente seguem --ignore-preflight
+
+
+def preflight_line_text(d: dict[str, Any]) -> str:
+    """Texto equivalente ao capturado por postsend do markdown (após '**ERRO** ')."""
+    t = float(d.get("t") or 0.0)
+    cat = f" [{d['categoria']}]" if d.get("categoria") else ""
+    return f"`{d.get('codigo', '')}`{cat} ({t:.1f}s): {d.get('msg', '')}"
+
+
+@dataclass
+class DecisionReport:
+    findings: list[Finding]
+    errors: list[Finding]
+    warnings: list[Finding]
+    infos: list[Finding]
+    blocking_findings: list[Finding]
+    camera_bloqueada: bool = False
+    camera_refs_faltantes: list[str] = field(default_factory=list)
+    mode: str = ""
+    overrides: list[str] = field(default_factory=list)
+
+    @property
+    def blocked(self) -> bool:
+        if self.mode == "preflight_only":
+            return bool(self.blocking_findings)
+        # camera_bloqueada é gate de render (helpers._preflight); outros modos não bloqueiam por câmera.
+        return bool(self.blocking_findings) or (self.camera_bloqueada and self.mode in ("render", "clip", ""))
+
+    @property
+    def exit_code(self) -> int:
+        # preflight_only: 1 só quando strict+erros (blocking_findings já reflete isso)
+        return 1 if self.blocked else 0
+
+    def to_preflight_dict(self) -> dict[str, Any]:
+        """Dict máquina (preflight.json ao lado do preflight.md)."""
+        return {
+            "schema": "preflight_decision/1",
+            "mode": self.mode,
+            "overrides": list(self.overrides),
+            "camera_bloqueada": self.camera_bloqueada,
+            "camera_refs_faltantes": list(self.camera_refs_faltantes),
+            "erros": len(self.errors),
+            "avisos": len(self.warnings),
+            "bloqueantes": len(self.blocking_findings),
+            "blocked": self.blocked,
+            "blocking_codes": [f.code for f in self.blocking_findings],
+            "findings": [to_preflight_dict(f) for f in self.findings],
+        }
+
+
+def _as_finding(item: Finding | dict[str, Any], *, domain: str = "") -> Finding:
+    if isinstance(item, Finding):
+        return item
+    if domain == "post":
+        return from_post_dict(item, domain=domain)
+    if domain and domain != "post":
+        # domínio explícito (preflight/swarm/render/campaign/...) usa o shape preflight
+        return from_preflight_dict(item, domain=domain)
+    # sem domínio: infere pelo shape
+    if "caminho" in item and "nivel" in item and "codigo" in item:
+        return from_post_dict(item, domain="post")
+    return from_preflight_dict(item, domain="preflight")
+
+
+def _is_overridden(code: str, *, mode: str, overrides: set[str]) -> bool:
+    if mode == "post_send":
+        # postsend: --ignore-preflight ignora QUALQUER ERRO (comportamento legado preservado)
+        return "ignore_preflight" in overrides
+    # render/clip (default): BROLL_TRAVA s? cai com --ignore-broll; demais com --ignore-preflight
+    if code in BROLL_TRAVA:
+        return "ignore_broll" in overrides
+    return "ignore_preflight" in overrides
+
+
+def decide(
+    findings: list[Finding | dict[str, Any]],
+    *,
+    mode: str = "render",
+    overrides: set[str] | None = None,
+    camera_bloqueada: bool = False,
+    camera_refs_faltantes: list[str] | None = None,
+    strict: bool = False,
+    domain: str = "preflight",
+) -> DecisionReport:
+    """Política de bloqueio central (no-op). Não move regra de domínio; só decide."""
+    ov = set(overrides or [])
+    cams = list(camera_refs_faltantes or [])
+    normalized = [_as_finding(f, domain=domain) for f in findings]
+    errors = [f for f in normalized if f.severity == SEVERITY_ERRO]
+    warnings = [f for f in normalized if f.severity == SEVERITY_AVISO]
+    infos = [f for f in normalized if f.severity == SEVERITY_INFO]
+
+    if mode == "preflight_only":
+        # preflight-only sai antes do gate de câmera e ignora overrides (comportamento legado)
+        blocking = list(errors) if strict else []
+    elif mode in ("post_build", "post_check", "post_validate"):
+        blocking = list(errors)
+    elif mode == "post_send":
+        blocking = [f for f in errors if not _is_overridden(f.code, mode=mode, overrides=ov)]
+    else:
+        # render/clip default
+        blocking = [f for f in errors if not _is_overridden(f.code, mode=mode, overrides=ov)]
+
+    return DecisionReport(
+        findings=normalized,
+        errors=errors,
+        warnings=warnings,
+        infos=infos,
+        blocking_findings=blocking,
+        camera_bloqueada=bool(camera_bloqueada),
+        camera_refs_faltantes=cams,
+        mode=mode,
+        overrides=sorted(ov),
+    )
+
+
+def preflight_errors_from_md(text: str) -> list[str]:
+    """Fallback legado: extrai mensagens ERRO do preflight.md (regex)."""
+    import re
+    return re.findall(r"^- \*\*ERRO\*\* (.+)$", text, re.M)

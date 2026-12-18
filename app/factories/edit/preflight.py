@@ -18,6 +18,8 @@ import math
 import re
 from pathlib import Path
 
+from core.findings import BROLL_TRAVA  # fonte canônica (Fase 2); reexportado aqui
+
 from . import people
 from .timeline import Timeline, WORD_EDGE_EPS, clamp_src_to_segment, word_in_segment
 
@@ -756,8 +758,7 @@ BROLL_CADA_S = float(_bs_defaults.DEFAULTS["gap_max_s"])
 BROLL_MAX_S = float(_bs_defaults.DEFAULTS["max_s"])           # teto de cada B-roll na tela (compat: download referencia o nome)
 BROLL_TOL_S = 0.05
 BROLL_ESPACO_S = float(_bs_defaults.DEFAULTS["spacing_s"])    # folga mínima entre o fim de um B-roll e o início do próximo
-BROLL_TRAVA = frozenset({"broll_obrigatorio", "broll_lacuna", "broll_longo", "broll_no_gancho", "broll_na_emenda", "broll_receita_sem_suporte",
-                         "broll_pendente", "broll_plano_invalido"})   # só `--ignore-broll` libera; logo/IA/arquivo ausente seguem `--ignore-preflight`
+# BROLL_TRAVA: fonte canônica em core.findings (reexportado no import do topo).
 
 
 def broll_cadencia(recipe: dict | None) -> tuple[float, float, float]:

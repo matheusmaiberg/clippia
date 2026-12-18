@@ -384,18 +384,32 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     for f in fs:
         print(f"  pré-voo {f['nivel']} [{f['codigo']}] {f['t']:.1f}s: {f['msg']}")
     print(f"  roteiro e perguntas para a revisão: {pf_path}")
-    erros = [f for f in fs if f["nivel"] == "ERRO"]
+    # Política de bloqueio central (Fase 2, no-op): decide() é a fonte da decisão; mensagens/exit codes preservados.
+    from core.findings import decide as _decide
+    _overrides: set[str] = set()
+    if getattr(a, "ignore_preflight", False):
+        _overrides.add("ignore_preflight")
+    if getattr(a, "ignore_broll", False):
+        _overrides.add("ignore_broll")
+    _mode = "preflight_only" if getattr(a, "preflight_only", False) else "render"
+    _dec = _decide(fs, mode=_mode, overrides=_overrides, camera_bloqueada=camera_bloqueada,
+                   camera_refs_faltantes=falt_cam, strict=bool(getattr(a, "strict", False)), domain="preflight")
+    _pf_json = pf_path.with_suffix(".json")
+    try:
+        write_json(_pf_json, _dec.to_preflight_dict(), indent=1)
+    except Exception:
+        pass  # espelho estruturado é best-effort; preflight.md já foi gravado (não pode impedir a decisão)
     if getattr(a, "preflight_only", False):
-        if erros and getattr(a, "strict", False):
+        if _dec.blocked:
             raise SystemExit(1)
         raise SystemExit(0)
-    if camera_bloqueada:                            # AVISO estrutural não libera render: sem refs, só --no-camera no spec
+    if _dec.camera_bloqueada:                            # AVISO estrutural não libera render: sem refs, só --no-camera no spec
         raise SystemExit("render bloqueado: camera_refs_faltantes [" + ", ".join(falt_cam) + "] — forneça as referências de câmera "
                          f"em {c.cameras} ou remonte o spec com --no-camera (decisão gravada no spec); o pré-voo acima continua valendo")
     # `--ignore-preflight` NÃO libera a trava de B-roll (só `--ignore-broll`, decisão explícita do usuário); `--ignore-broll` só libera a trava
-    bloqueia = [f for f in erros if not (getattr(a, "ignore_broll", False) if f["codigo"] in preflight.BROLL_TRAVA else getattr(a, "ignore_preflight", False))]
+    bloqueia = _dec.blocking_findings
     if bloqueia:
-        trava = any(f["codigo"] in preflight.BROLL_TRAVA for f in bloqueia)
+        trava = any(f.code in preflight.BROLL_TRAVA for f in bloqueia)
         raise SystemExit("pré-voo reprovou (ERRO acima): corrija o corte ou rode com --ignore-preflight se aceitar o risco"
                          + ("; a trava de B-roll só cai com --ignore-broll (decisão do usuário)" if trava else ""))
 

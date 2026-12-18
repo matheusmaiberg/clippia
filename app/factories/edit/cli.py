@@ -306,8 +306,9 @@ def _post_achado(nivel: str, codigo: str, caminho: str, msg: str) -> dict:
 
 
 def _post_erros_str(achados: list[dict]) -> str:
-    return "\n".join(f"  {f.get('codigo', 'post')}: {f.get('msg', '')}"
-                     for f in achados if f.get("nivel") == "ERRO")
+    from core.findings import decide as _decide
+    dec = _decide(achados or [], mode="post_build", domain="post")
+    return "\n".join(f"  {f.code or 'post'}: {f.message}" for f in dec.errors)
 
 
 def _post_recipe(spec: dict) -> dict:
@@ -517,6 +518,7 @@ def cmd_post_build(a) -> None:
     from datetime import datetime as _dt
     from core.hashing import sha1_file
     from core.policy import FilePolicy
+    from core.findings import decide as _decide_post
     from core.cliplayout import read_spec as _rs_post
     from . import post as post_contract, post_io, resolve as RS
 
@@ -542,13 +544,13 @@ def cmd_post_build(a) -> None:
         ppath = post_io.post_path(d)
         if not ppath.is_file():
             post_, achados, via = _post_gerar_conteudo(c, d, nome, spec, spec_path, versao, words, None, episode, provider, session_limit)
-            erros = [f for f in (achados or []) if f.get("nivel") == "ERRO"]
-            if post_ is None or erros:
+            dec_post = _decide_post(achados or [], mode="post_build", domain="post")
+            if post_ is None or dec_post.errors:
                 detalhe = _post_erros_str(achados or []) or "  post_invalido: semente recusada pela validação"
                 raise SystemExit(f"{nome}: post invalido, nada gravado:\n{detalhe}")
             post_io.save_post(d, post_)
-            for f in achados or []:
-                print(f"  aviso: [{f.get('codigo', 'post')}] {f.get('caminho', '')}: {f.get('msg', '')}")
+            for f in dec_post.warnings:
+                print(f"  aviso: [{f.code or 'post'}] {f.path or ''}: {f.message}")
             r = post_io.write_md(d, post_)
             if not r.get("escrito") and r.get("motivo") == "post_md_manual":
                 print(f"  aviso: [post_md_manual] post.md manual (sem cabecalho valido) nao foi tocado: {d / 'post.md'}")
@@ -563,8 +565,8 @@ def cmd_post_build(a) -> None:
         if regen:
             # Regen explícito: permitido para qualquer origem (IA primeiro, fallback determinístico).
             post_, achados, via = _post_gerar_conteudo(c, d, nome, spec, spec_path, versao, words, existente, episode, provider, session_limit)
-            erros = [f for f in (achados or []) if f.get("nivel") == "ERRO"]
-            if post_ is None or erros:
+            dec_post = _decide_post(achados or [], mode="post_build", domain="post")
+            if post_ is None or dec_post.errors:
                 detalhe = _post_erros_str(achados or []) or "  post_invalido: semente recusada pela validação"
                 raise SystemExit(f"{nome}: post invalido, nada gravado:\n{detalhe}")
             post_io.save_post(d, post_)
@@ -596,8 +598,8 @@ def cmd_post_build(a) -> None:
                 continue
             # stale de origem render: re-gera conteúdo (IA primeiro, fallback determinístico)
             post_, achados, via = _post_gerar_conteudo(c, d, nome, spec, spec_path, versao, words, existente, episode, provider, session_limit)
-            erros = [f for f in (achados or []) if f.get("nivel") == "ERRO"]
-            if post_ is None or erros:
+            dec_post = _decide_post(achados or [], mode="post_build", domain="post")
+            if post_ is None or dec_post.errors:
                 detalhe = _post_erros_str(achados or []) or "  post_invalido: semente recusada pela validação"
                 raise SystemExit(f"{nome}: post invalido, nada gravado:\n{detalhe}")
             post_io.save_post(d, post_)
@@ -613,14 +615,17 @@ def cmd_post_build(a) -> None:
             ach_val = post_contract.validate(existente, policy)
         except Exception as e:
             raise SystemExit(f"{nome}: post invalido, nada gravado:\n  post_invalido: {type(e).__name__}: {e}") from e
-        if any(f.get("nivel") == "ERRO" for f in ach_val):
+        dec_val = _decide_post(ach_val, mode="post_build", domain="post")
+        if dec_val.errors:
             raise SystemExit(f"{nome}: post invalido, nada gravado:\n{_post_erros_str(ach_val)}")
         ach_stale = _post_stale(post_contract, existente, spec, nome)
-        stale_erros = [f for f in ach_stale if f.get("nivel") == "ERRO"]
+        dec_stale = _decide_post(ach_stale, mode="post_build", domain="post")
+        stale_erros = dec_stale.errors
         if divergente or (gerado == "usuario" and stale_erros):
             novo = post_io.refresh_base(existente, spec, versao, spec_path)
             ach_novo = post_contract.validate(novo, policy)
-            if any(f.get("nivel") == "ERRO" for f in ach_novo):
+            dec_novo = _decide_post(ach_novo, mode="post_build", domain="post")
+            if dec_novo.errors:
                 raise SystemExit(f"{nome}: post invalido, nada gravado:\n{_post_erros_str(ach_novo)}")
             post_io.save_post(d, novo)
             r = post_io.write_md(d, novo)
@@ -646,6 +651,7 @@ def cmd_post_check(a) -> None:
     `conteudo_sha1` divergente ⇒ AVISO `post_json_editado`. Qualquer ERRO ⇒ `SystemExit` com o resumo.
     """
     from core.policy import FilePolicy
+    from core.findings import decide as _decide
     from . import post_io
 
     c = Campaign.find(a.campaign)
@@ -654,12 +660,13 @@ def cmd_post_check(a) -> None:
     for d in _post_targets(c, a):
         nome = d.name
         achados = post_io.check_post(d, policy)
+        dec = _decide(achados, mode="post_check", domain="post")
         for f in achados:
             print(f"  {f.get('nivel', ''):5} {nome}: [{f.get('codigo', 'post')}] {f.get('msg', '')}")
         resultados.append({"clip": nome,
                            "achados": achados,
-                           "erros": sum(1 for f in achados if f.get("nivel") == "ERRO"),
-                           "avisos": sum(1 for f in achados if f.get("nivel") == "AVISO")})
+                           "erros": len(dec.errors),
+                           "avisos": len(dec.warnings)})
     total_erros = sum(r["erros"] for r in resultados)
     if total_erros:
         linhas = "\n".join(f"  {r['clip']}: {f.get('codigo', 'post')}: {f.get('msg', '')}"
