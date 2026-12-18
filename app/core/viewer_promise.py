@@ -61,6 +61,30 @@ _STOP = frozenset({
     "aquilo", "esse", "essa", "este", "esta", "algo", "alguem", "ninguém", "coisa",
 })
 
+# Sujeitos genericos/vagos: capitalizados no inicio de frase, mas nao sao ancora concreta.
+_GENERIC_SUBJECTS = frozenset({
+    "everything", "something", "nothing", "anything", "everyone", "everybody", "someone", "somebody",
+    "nobody", "anybody", "people", "person", "man", "woman", "men", "women", "kid", "kids", "child", "children",
+    "money", "life", "things", "stuff", "time", "world", "love", "hate", "fear", "truth", "lies",
+    "story", "video", "moment", "day", "night", "year", "years", "week", "month",
+    "way", "place", "idea", "reason", "problem", "question", "answer",
+    "work", "job", "home", "house", "school", "game", "show", "news",
+    "history", "future", "science", "nature", "power", "change", "changes",
+    "everywhere",
+})
+
+# Palavras de overlay/hype que nao nomeiam entidade concreta por si so.
+_OVERLAY_GENERIC = frozenset({
+    "crazy", "insane", "wild", "shocking", "unbelievable", "amazing", "incredible", "epic", "horrible", "terrible",
+    "moment", "moments", "story", "stories", "video", "clip", "scene", "part",
+    "fight", "knockout", "match", "game", "round", "title", "belt", "championship", "champion",
+    "big", "huge", "best", "worst", "most", "real", "true", "full", "new", "old",
+    "tonight", "today", "tomorrow", "yesterday", "finally", "never", "always",
+    "must", "watch", "look", "wait", "seen", "breaking", "exclusive", "secret", "revealed",
+    "top", "bottom", "first", "last", "only", "whole", "entire",
+    "coach", "king", "boss", "legend", "goat",
+})
+
 
 def _content_tokens(text: str) -> set[str]:
     out: set[str] = set()
@@ -88,21 +112,22 @@ def _has_concrete_anchor(text: str, overlay_text: str = "") -> bool:
     if MID_CAP.search(text):
         return True
     # Overlay muitas vezes traz o sujeito em CAIXA ALTA (ex.: "GEORGE FOREMAN").
+    # Aceita so quando ha evidencia de entidade real: 2+ tokens nome-like na mesma linha
+    # e ao menos 1 nao-generico/hype. Palavras soltas de hype ("CRAZY MOMENT") nao ancoram.
     for line in str(overlay_text).splitlines():
-        words = [w for w in re.findall(r"[A-Za-zÀ-ÿ']+", line) if len(w) >= 3]
-        caps = [w for w in words if w[0].isupper() and _name_like(w)]
-        if caps:
+        toks = [w for w in re.findall(r"[A-Za-zÀ-ÿ']+", line) if len(w) >= 3]
+        name_like = [w for w in toks if w[0].isupper() and _name_like(w)]
+        if len(name_like) >= 2 and any(w.lower() not in _OVERLAY_GENERIC for w in name_like):
             return True
     # Nome proprio no inicio do texto tambem conta (ex.: "Tyson said..." / "Mike Tyson...").
     words = re.findall(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'\-]*", text)
     if len(words) >= 2 and words[0][0].isupper() and words[1][0].isupper() and _name_like(words[0]) and _name_like(words[1]):
         return True
-    if words and words[0][0].isupper() and _name_like(words[0]):
-        # Primeira palavra capitalizada pode ser nome (menos comum) - so aceita se houver
-        # outro sinal de frase concreta (verbo/acao em minusculas depois).
+    if words and words[0][0].isupper() and _name_like(words[0]) and words[0].lower() not in _GENERIC_SUBJECTS:
+        # Primeira palavra capitalizada pode ser nome (ex.: "Tyson walked in...").
+        # So aceita quando nao e sujeito generico e ha sinal de frase concreta (acao em minusculas depois).
         rest = words[1:]
         if any(w[0].islower() for w in rest):
-            # "Tyson walked in..." -> capitalized subject + action
             return True
     return False
 
@@ -209,10 +234,13 @@ def gate(data: dict[str, Any], *, opening_text: str = "", payoff_text: str = "",
     """Decisao deterministica: passa gate ou vai para reserva.
 
     Regra do PRD: passa quando promise_1s e concreta E payoff_proof existe E context_ok ok.
-    Heuristicas deterministicas do texto de abertura entram como reasons/findings.
+    Heuristicas deterministicas avaliam `opening_text`; quando vazio, usa `promise_1s` do contrato.
     """
     contract_errors = validate_contract(data)
-    findings = evaluate_opening(opening_text, payoff_text=payoff_text, overlay_text=overlay_text)
+    opening = opening_text
+    if not str(opening or "").strip() and isinstance(data, dict):
+        opening = str(data.get("promise_1s") or "")
+    findings = evaluate_opening(opening, payoff_text=payoff_text, overlay_text=overlay_text)
 
     reasons: list[str] = list(contract_errors)
     for f in findings:

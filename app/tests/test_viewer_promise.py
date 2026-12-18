@@ -131,6 +131,30 @@ class OpeningEvaluation(unittest.TestCase):
             self.assertTrue(f["codigo"])
             self.assertTrue(f["msg"])
 
+    def test_sujeito_generico_nao_passa_como_ancora(self):
+        for text in ("Everything changed", "People are crazy", "Money changes everything", "Life is hard"):
+            codes = self._codes(text)
+            self.assertIn("promessa_sem_ancora_concreta", codes, text)
+
+    def test_nome_proprio_no_inicio_ainda_ancora(self):
+        out = evaluate_opening("Tyson walked in and shocked everyone")
+        self.assertNotIn("promessa_sem_ancora_concreta", [f["codigo"] for f in out])
+
+    def test_overlay_hype_generico_nao_ancora_deictico(self):
+        codes = self._codes("This is something they could do", overlay_text="CRAZY MOMENT")
+        self.assertIn("promessa_deictico_sem_referente", codes)
+        self.assertIn("promessa_pronome_orfao", codes)
+
+    def test_overlay_hype_generico_variantes(self):
+        for overlay in ("BIG FIGHT TONIGHT", "CHAMPIONSHIP BELT", "MUST WATCH MOMENT"):
+            codes = self._codes("This is something they could do", overlay_text=overlay)
+            self.assertIn("promessa_sem_ancora_concreta", codes, overlay)
+
+    def test_overlay_entidade_real_continua_ancorando(self):
+        codes = self._codes("His coach told him to stop", overlay_text="GEORGE FOREMAN / COACH ROONEY")
+        self.assertNotIn("promessa_pronome_orfao", codes)
+        self.assertNotIn("promessa_sem_ancora_concreta", codes)
+
 
 class Gate(unittest.TestCase):
     def test_gate_passes_for_complete_concrete_contract(self):
@@ -172,6 +196,24 @@ class Gate(unittest.TestCase):
         res = gate(_valid_contract(), opening_text="Mike Tyson reveals the $10,000 bet he lost")
         dumped = json.dumps(res, ensure_ascii=False)
         self.assertIn('"status"', dumped)
+
+    def test_gate_usa_promise_1s_quando_opening_text_omitido(self):
+        res = gate(_valid_contract(promise_1s="This is something they could do"))
+        self.assertEqual(res["status"], "reserva")
+        self.assertTrue(any("promessa_" in r for r in res["reasons"]))
+
+    def test_gate_promise_1s_concreta_passa_sem_opening_text(self):
+        res = gate(_valid_contract(promise_1s="Mike Tyson reveals the $10,000 bet he lost"))
+        self.assertEqual(res["status"], "pass")
+        self.assertEqual(res["reasons"], [])
+
+    def test_gate_opening_text_explicito_tem_prioridade(self):
+        # opening_text explicito vence promise_1s vaga (compatibilidade).
+        res = gate(
+            _valid_contract(promise_1s="This is something they could do"),
+            opening_text="Mike Tyson reveals the $10,000 bet he lost",
+        )
+        self.assertEqual(res["status"], "pass")
 
 
 if __name__ == "__main__":
