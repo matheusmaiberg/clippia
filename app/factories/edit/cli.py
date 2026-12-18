@@ -334,11 +334,14 @@ def _post_stale(post_contract, existente: dict, spec: dict, nome: str) -> list[d
 
 
 def cmd_pendencias(a) -> None:
-    """Gera/regenera `_fontes/<v>/PENDENCIAS.md` (deterministico) para um clipe. Fonte: spec efetivo + broll.md + preflight.md + receita/campanha + post.yaml."""
+    """Gera/regenera `_fontes/<v>/PENDENCIAS.md` (deterministico) para um clipe. Fonte: spec efetivo + broll.md + preflight.md + receita/campanha + post.yaml.
+    Com --dry-run/--apply: executa a 1 passada mecanica (Fase 2) com relatorio antes/depois (whitelist: broll/camera/hook_payoff)."""
     from factories.edit.api import pendencias as PEND
     from core.cliplayout import promoted_clip, sole_version_spec, spec_path as _spec_path, version_dir as _version_dir
     c = Campaign.find(a.campaign)
     targets = _post_targets(c, a)
+    dry_run = bool(getattr(a, "dry_run", False))
+    aplicar = bool(getattr(a, "apply", False))
     out = []
     for clip_folder in targets:
         versao = getattr(a, "version", "") or ""
@@ -369,12 +372,46 @@ def cmd_pendencias(a) -> None:
                             raise SystemExit(f"{clip_folder.name}: sem spec em _fontes/ para gerar PENDENCIAS.md")
                         versao = versoes[-1]
                         spec_path_in = _spec_path(_version_dir(clip_folder, versao))
-        # version label: se spec está no flat _fontes/ (legado), não inventar "a"
+        # version label: se spec esta no flat _fontes/ (legado), nao inventar "a"
         fonts = clip_folder / settings().naming.clipes["metadados"]
         if spec_path_in is not None and Path(spec_path_in).parent == fonts:
             versao = ""
         elif spec_path_in is not None and not versao:
             versao = Path(spec_path_in).parent.name
+
+        if dry_run or aplicar:
+            antes_estado = PEND.gerar(c=c, clip_folder=clip_folder, version=versao, spec_path_in=spec_path_in)
+            print(f"== {clip_folder.name} v{antes_estado.get('version')} ==")
+            print(f"antes: {antes_estado.get('status')} | pronto_para_revisao_humana={'sim' if (antes_estado.get('gate') or {}).get('pronto_para_revisao_humana') else 'nao'} | proxima_acao={antes_estado.get('proxima_acao')}")
+            res = PEND.aplicar_execucao(c=c, clip_folder=clip_folder, version=versao, spec_path_in=spec_path_in, dry_run=dry_run)
+            plano = res.get("plano") or {}
+            print(f"plano ({'dry-run' if dry_run else 'apply'}): aplicaveis={plano.get('resumo', {}).get('aplicaveis', 0)} pendentes={plano.get('resumo', {}).get('pendentes', 0)} ignoradas={plano.get('resumo', {}).get('ignoradas', 0)}")
+            for ac in (plano.get("acoes") or []):
+                ev = ac.get("evidencia") or {}
+                alvo = ev.get("n") if ac.get("tipo") == "broll" else ac.get("tipo")
+                print(f"  - [{ac.get('status')}] {ac.get('tipo')} {alvo}: {ac.get('motivo')}")
+                if ac.get("antes") is not None or ac.get("depois") is not None:
+                    print(f"      antes={ac.get('antes')} depois={ac.get('depois')}")
+            if dry_run:
+                print("execucao: dry-run (nenhuma escrita)")
+                estado = antes_estado
+            else:
+                estado = res.get("estado_depois") or antes_estado
+                aplicadas = [x for x in (res.get("aplicadas") or []) if x.get("execucao") == "aplicado"]
+                erros = res.get("erros") or []
+                print(f"depois: {estado.get('status')} | pronto_para_revisao_humana={'sim' if (estado.get('gate') or {}).get('pronto_para_revisao_humana') else 'nao'} | proxima_acao={estado.get('proxima_acao')}")
+                print(f"aplicadas={len(aplicadas)} erros={len(erros)} pendencias_md={res.get('pendencias_md')}")
+                for ap in aplicadas:
+                    print(f"  * aplicado {ap.get('tipo')}: {ap.get('motivo')} -> {ap.get('arquivo_alvo')}")
+                for er in erros:
+                    print(f"  ! erro {er.get('tipo')}: {er.get('erro')}")
+            out.append({"clip": clip_folder.name, "version": (estado or {}).get("version"), "status": (estado or {}).get("status"),
+                        "pronto_para_revisao_humana": bool(((estado or {}).get("gate") or {}).get("pronto_para_revisao_humana")),
+                        "proxima_acao": (estado or {}).get("proxima_acao"), "dry_run": dry_run, "apply": aplicar,
+                        "pendencias_md": (res.get("pendencias_md") if (dry_run or aplicar) else (estado or {}).get("pendencias_md")),
+                        "execucao": res.get("resumo") if (dry_run or aplicar) else None})
+            continue
+
         estado = PEND.gerar_e_gravar(c=c, clip_folder=clip_folder, version=versao, spec_path_in=spec_path_in)
         pmd = estado.get("pendencias_md")
         gate = estado.get("gate", {})
@@ -386,8 +423,6 @@ def cmd_pendencias(a) -> None:
                     "pronto_para_revisao_humana": bool(gate.get("pronto_para_revisao_humana")), "proxima_acao": estado.get("proxima_acao"),
                     "pendencias_md": pmd, "gate": gate})
     return {"clipes": out}
-
-
 
 def cmd_broll_status(a) -> None:
     """Diagnostico deterministico por slot (PRD broll-integracao-fluxo Fase 1): cruza broll.md x manifesto/arquivo x preflight."""
@@ -1253,6 +1288,9 @@ def register(sub) -> None:
     sp = sub.add_parser("clip-pendencias", help="gera/regenera _fontes/<v>/PENDENCIAS.md (derivado, deterministico) para um clipe")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_pendencias)
     sp.add_argument("--clip", default=""); sp.add_argument("--version", default="", help="versao do spec (padrão: promovida/única/última)"); sp.add_argument("--all", action="store_true")
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--dry-run", action="store_true", help="lista a 1 passada mecanica (Fase 2) sem escrever nada")
+    g.add_argument("--apply", action="store_true", help="aplica a 1 passada mecanica (Fase 2, whitelist) e regenera PENDENCIAS.md")
     sp = sub.add_parser("clip-broll-status", help="diagnostico deterministico por slot de B-roll (broll.md x manifesto/arquivo x preflight)")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_broll_status)
     sp.add_argument("--clip", default=""); sp.add_argument("--version", default="", help="versao do spec (padrao: promovida/unica/ultima)"); sp.add_argument("--all", action="store_true")

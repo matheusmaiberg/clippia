@@ -547,3 +547,376 @@ def gerar_e_gravar(*, c: Campaign, clip_folder: Path, version: str = "", spec_pa
     out = write_pendencias(estado, clip_folder, version, spec_path_in=Path(estado["spec"]))
     estado["pendencias_md"] = str(out)
     return estado
+
+
+def _parse_broll_rows(broll_md: Path | None) -> tuple[list[dict] | None, str | None]:
+    """(rows, erro). None rows = sem plano/ausente."""
+    if broll_md is None or not Path(broll_md).is_file():
+        return None, None
+    try:
+        raw = Path(broll_md).read_text(encoding="utf-8")
+        _, rows = broll_plan.parse_doc(raw)
+        return rows, None
+    except broll_plan.PlanoInvalido as e:
+        return None, str(e)
+    except OSError as e:
+        return None, f"ilegivel: {e}"
+
+
+def _write_broll_rows(broll_md: Path, rows: list[dict]) -> None:
+    """Reescreve a tabela do broll.md preservando o cabecalho livre. Atomico."""
+    raw = Path(broll_md).read_text(encoding="utf-8")
+    header, _ = broll_plan.parse_doc(raw)
+    Path(broll_md).parent.mkdir(parents=True, exist_ok=True)
+    write_text(Path(broll_md), broll_plan.render(rows, header))
+
+
+def _ler_hook_rewrite(vdir: Path) -> dict | None:
+    """Sidecar de autorizacao explicita para reescrita de hook (Fase 2).
+    Formato: hook_rewrite.yaml|yml|json com {authorized: true, hook: ["..."]}.
+    Retorna dict normalizado ou None (ausente). Nunca levanta."""
+    for nome in ("hook_rewrite.yaml", "hook_rewrite.yml", "hook_rewrite.json"):
+        p = vdir / nome
+        if not p.is_file():
+            continue
+        try:
+            if p.suffix == ".json":
+                import json as _json
+                data = _json.loads(p.read_text(encoding="utf-8"))
+            else:
+                from core import yamlstrict
+                data = yamlstrict.load_file(p)
+        except Exception as e:
+            return {"_erro": f"ilegivel: {p.name}: {type(e).__name__}", "_fonte": str(p)}
+        if not isinstance(data, dict):
+            return {"_erro": f"formato invalido (esperado mapa): {p.name}", "_fonte": str(p)}
+        return {**data, "_fonte": str(p)}
+    return None
+
+
+def _write_spec_file(sp: Path, spec: dict) -> None:
+    """Escreve spec preservando formato (yaml/json). Atomico via atomicio."""
+    if Path(sp).suffix == ".yaml":
+        from core.yamlstrict import write_canonical
+        write_canonical(Path(sp), spec)
+    else:
+        from core.atomicio import write_json
+        write_json(Path(sp), spec, indent=1)
+
+
+def _resumo_execucao(resultado: dict) -> dict:
+    acoes = (resultado.get("plano") or {}).get("acoes") or []
+    aplicadas = resultado.get("aplicadas") or []
+    puladas = resultado.get("puladas") or []
+    return {
+        "total_acoes": len(acoes),
+        "aplicaveis": sum(1 for a in acoes if a.get("status") == "aplicavel"),
+        "aplicadas": len([a for a in aplicadas if a.get("execucao") == "aplicado"]),
+        "dry_run_aplicaveis": len([a for a in aplicadas if a.get("execucao") == "dry_run"]),
+        "pendentes": sum(1 for a in acoes if a.get("status") == "pendente"),
+        "ignoradas": sum(1 for a in acoes if a.get("status") == "ignorado"),
+        "erros": len(resultado.get("erros") or []),
+    }
+
+
+def planejar_execucao(*, c: Campaign, clip_folder: Path, version: str = "", spec_path_in: Path | None = None,
+                      broll_md: Path | None = None, preflight_md: Path | None = None, recipe_obj: dict | None = None) -> dict:
+    """Planeja (dry-run) a 1 passada mecanica da Fase 2. Nao escreve nada.
+
+    Acoes permitidas (whitelist):
+      - broll: preencher linha pendente quando arquivo+src_start ja existem e o gate automatico do
+        broll_diag passa (arquivo existe/localizado, manifesto/read_by/ai/sensitive/src coerentes).
+        Nao baixa, nao escolhe fonte nova, nao inventa visual/read_by.
+      - camera: normalizar camera_decision="no_camera" (+ no_camera/refs coerentes) no spec SOMENTE
+        quando a decisao ja esta explicitamente tomada no proprio spec (no_camera==true ou
+        camera_decision=="no_camera"). Nunca decide sozinho.
+      - hook_payoff: aplicar reescrita textual do hook SOMENTE quando existe sidecar explicito
+        hook_rewrite.(yaml|yml|json) com authorized=true e hook=[...]; sem tocar
+        segments/parts/timing/receita/paths. Sem evidencia segura => pendente.
+    """
+    clip_folder = Path(clip_folder)
+    estado = gerar(c=c, clip_folder=clip_folder, version=version, spec_path_in=spec_path_in,
+                   broll_md=broll_md, preflight_md=preflight_md, recipe_obj=recipe_obj)
+    sp = Path(estado["spec"])
+    vdir = sp.parent
+    spec = read_spec(sp)
+    episode = str(spec.get("episode") or "")
+    if episode:
+        try:
+            episode = c.episode_id(episode)
+        except Exception:
+            pass
+
+    # --- B-roll
+    broll_md_res = Path(estado["fontes"]["broll_md"]) if estado["fontes"].get("broll_md") else (vdir / broll_plan.NOME)
+    broll_acoes: list[dict] = []
+    rows, broll_erro = _parse_broll_rows(broll_md_res)
+    if rows is None:
+        if broll_erro:
+            broll_acoes.append({"tipo": "broll", "status": "pendente", "motivo": f"broll.md ilegivel: {broll_erro}",
+                                "evidencia": {"fonte": str(broll_md_res)}})
+        # sem plano: nada a preencher (gate/pendencias ja acusa)
+    else:
+        for r in rows:
+            n = r.get("n")
+            if r.get("status") != "pendente":
+                continue
+            arquivo = r.get("arquivo")
+            src_start = r.get("src_start")
+            base_ev = {"n": n, "inicio": r.get("inicio"), "fim": r.get("fim"), "palavra": r.get("palavra"),
+                       "arquivo": arquivo, "src_start": src_start, "fonte": str(broll_md_res)}
+            if not arquivo or src_start is None:
+                broll_acoes.append({"tipo": "broll", "status": "pendente",
+                                    "motivo": "linha pendente sem arquivo/src_start preenchidos (sem evidencia de asset localizado)",
+                                    "evidencia": base_ev})
+                continue
+            hipot = {**r, "status": "ok"}
+            diag = broll_diag.diagnosticar_slot(hipot, c=c, clip_folder=clip_folder, episode=episode,
+                                                preflight_achados=(estado.get("preflight", {}).get("erros", []) + estado.get("preflight", {}).get("avisos", [])))
+            checks = diag.get("checks") or {}
+            gate_ok = diag.get("classificacao") in ("ok_limpo", "logo_nao_conferido")
+            ev = {**base_ev, "classificacao_simulada": diag.get("classificacao"), "motivo_diag": diag.get("motivo"),
+                  "checks": checks, "arquivo_resolvido": diag.get("arquivo_resolvido"),
+                  "manifesto": (diag.get("evidencia") or {}).get("manifesto"),
+                  "frames_jpg": (diag.get("evidencia") or {}).get("frames_jpg")}
+            if gate_ok:
+                broll_acoes.append({"tipo": "broll", "status": "aplicavel", "motivo": "asset localizado e gate automatico ok; preencher status=ok",
+                                    "evidencia": ev, "antes": {"status": "pendente", "arquivo": arquivo, "src_start": src_start},
+                                    "depois": {"status": "ok", "arquivo": arquivo, "src_start": float(src_start)}})
+            else:
+                broll_acoes.append({"tipo": "broll", "status": "pendente",
+                                    "motivo": f"gate nao passou: {diag.get('classificacao')} - {diag.get('motivo')}",
+                                    "evidencia": ev})
+
+    # --- Camera
+    cam_acoes: list[dict] = []
+    cam = estado.get("camera") or {}
+    decisoes_no_camera = bool(spec.get("no_camera")) or spec.get("camera_decision") == "no_camera"
+    if decisoes_no_camera:
+        alvo = {"camera_decision": "no_camera", "no_camera": True}
+        refs = list(spec.get("camera_refs_faltantes") or [])
+        if not refs:
+            try:
+                refs = camera.refs_faltantes(c.cameras)
+            except Exception:
+                refs = []
+        alvo["camera_refs_faltantes"] = refs
+        antes = {k: spec.get(k) for k in ("camera_decision", "no_camera", "camera_refs_faltantes")}
+        depois = alvo
+        if antes.get("camera_decision") != "no_camera" or antes.get("no_camera") is not True or "camera_refs_faltantes" not in spec:
+            cam_acoes.append({"tipo": "camera", "status": "aplicavel",
+                              "motivo": "decisao no_camera ja explicita no spec; normalizar campos coerentes",
+                              "evidencia": {"fonte": str(sp), "sinal_explicito": "spec.no_camera/spec.camera_decision", "motivo_gate": cam.get("motivo")},
+                              "antes": antes, "depois": depois})
+        else:
+            cam_acoes.append({"tipo": "camera", "status": "ignorado",
+                              "motivo": "camera_decision=no_camera ja coerente no spec",
+                              "evidencia": {"fonte": str(sp), "motivo_gate": cam.get("motivo")}, "antes": antes, "depois": depois})
+    else:
+        cam_acoes.append({"tipo": "camera", "status": "pendente",
+                          "motivo": "sem decisao explicita de no_camera no spec (nunca decidir sozinho)",
+                          "evidencia": {"fonte": str(sp), "camera_decision": spec.get("camera_decision"), "no_camera": bool(spec.get("no_camera")),
+                                        "refs_faltantes": cam.get("refs_faltantes", []), "motivo_gate": cam.get("motivo")}})
+
+    # --- Hook payoff
+    hook_acoes: list[dict] = []
+    hook = estado.get("hook_payoff") or {}
+    if hook.get("aviso_presente"):
+        sidecar = _ler_hook_rewrite(vdir)
+        antes_hook = spec.get("hook")
+        base_ev = {"fonte": str(sp), "aviso": "hook_sem_payoff", "hook_atual": antes_hook,
+                   "sidecar": (sidecar or {}).get("_fonte")}
+        if sidecar is None:
+            hook_acoes.append({"tipo": "hook_payoff", "status": "pendente",
+                               "motivo": "hook_sem_payoff presente, mas sem sidecar de autorizacao (hook_rewrite.yaml/json) - sem evidencia segura",
+                               "evidencia": base_ev})
+        elif sidecar.get("_erro"):
+            hook_acoes.append({"tipo": "hook_payoff", "status": "pendente",
+                               "motivo": f"sidecar de hook_rewrite invalido: {sidecar.get('_erro')}",
+                               "evidencia": base_ev})
+        elif sidecar.get("authorized") is not True:
+            hook_acoes.append({"tipo": "hook_payoff", "status": "pendente",
+                               "motivo": "hook_rewrite existe mas authorized!=true (autorizacao explicita ausente)",
+                               "evidencia": {**base_ev, "authorized": sidecar.get("authorized")}})
+        else:
+            novo_hook = sidecar.get("hook")
+            if not isinstance(novo_hook, list) or not novo_hook or not all(isinstance(x, str) and x.strip() for x in novo_hook):
+                hook_acoes.append({"tipo": "hook_payoff", "status": "pendente",
+                                   "motivo": "hook_rewrite.authorized=true, mas hook invalido (esperado lista de strings nao-vazias)",
+                                   "evidencia": {**base_ev, "hook_novo": novo_hook}})
+            elif novo_hook == antes_hook:
+                hook_acoes.append({"tipo": "hook_payoff", "status": "ignorado",
+                                   "motivo": "hook_rewrite autorizado, mas hook e identico ao atual (sem mudanca minima)",
+                                   "evidencia": {**base_ev, "hook_novo": novo_hook}, "antes": {"hook": antes_hook}, "depois": {"hook": novo_hook}})
+            else:
+                hook_acoes.append({"tipo": "hook_payoff", "status": "aplicavel",
+                                   "motivo": "reescrita textual de hook autorizada por sidecar explicito (fluxo); aplicar so spec.hook",
+                                   "evidencia": {**base_ev, "hook_novo": novo_hook, "authorized": True},
+                                   "antes": {"hook": antes_hook}, "depois": {"hook": list(novo_hook)}})
+    else:
+        hook_acoes.append({"tipo": "hook_payoff", "status": "ignorado",
+                          "motivo": "sem aviso hook_sem_payoff no preflight",
+                          "evidencia": {"fonte": str(sp)}})
+
+    acoes = broll_acoes + cam_acoes + hook_acoes
+    resumo = {
+        "aplicaveis": sum(1 for a in acoes if a.get("status") == "aplicavel"),
+        "pendentes": sum(1 for a in acoes if a.get("status") == "pendente"),
+        "ignoradas": sum(1 for a in acoes if a.get("status") == "ignorado"),
+    }
+    return {
+        "schema": "pendencias_execucao/1",
+        "clip": clip_folder.name,
+        "version": estado.get("version"),
+        "spec": str(sp),
+        "broll_md": str(broll_md_res) if Path(broll_md_res).is_file() else estado["fontes"].get("broll_md"),
+        "preflight_md": estado["fontes"].get("preflight_md"),
+        "estado_antes": estado,
+        "acoes": acoes,
+        "resumo": resumo,
+    }
+
+
+def aplicar_execucao(*, c: Campaign, clip_folder: Path, version: str = "", spec_path_in: Path | None = None,
+                     broll_md: Path | None = None, preflight_md: Path | None = None, recipe_obj: dict | None = None,
+                     dry_run: bool = True) -> dict:
+    """Executa a 1 passada mecanica (Fase 2). dry_run=True: so lista (sem escrita).
+    Quando dry_run=False, aplica apenas acoes whitelisted com evidencia segura e depois regenera PENDENCIAS.md.
+    Retorna relatorio antes/depois."""
+    plano = planejar_execucao(c=c, clip_folder=clip_folder, version=version, spec_path_in=spec_path_in,
+                              broll_md=broll_md, preflight_md=preflight_md, recipe_obj=recipe_obj)
+    acoes = plano.get("acoes") or []
+    aplicaveis = [a for a in acoes if a.get("status") == "aplicavel"]
+    resultado = {
+        "schema": "pendencias_execucao/1",
+        "dry_run": bool(dry_run),
+        "clip": plano.get("clip"),
+        "version": plano.get("version"),
+        "spec": plano.get("spec"),
+        "broll_md": plano.get("broll_md"),
+        "plano": plano,
+        "aplicadas": [],
+        "puladas": [],
+        "erros": [],
+    }
+
+    if dry_run:
+        for a in acoes:
+            (resultado["aplicadas"] if a.get("status") == "aplicavel" else resultado["puladas"]).append(
+                {**a, "execucao": "dry_run"})
+        resultado["estado_depois"] = None
+        resultado["pendencias_md"] = (plano.get("estado_antes") or {}).get("pendencias_md") or str(caminho(
+            Path(clip_folder), version, spec_path_in=Path(plano["spec"]) if plano.get("spec") else spec_path_in))
+        resultado["resumo"] = _resumo_execucao(resultado)
+        return resultado
+
+    # --- aplicar B-roll (escrita atomica via write_text do arquivo completo)
+    broll_aplicar = [a for a in aplicaveis if a.get("tipo") == "broll"]
+    if broll_aplicar:
+        broll_path = Path(plano["broll_md"]) if plano.get("broll_md") else (Path(plano["spec"]).parent / broll_plan.NOME)
+        rows, err = _parse_broll_rows(broll_path)
+        if err or rows is None:
+            for a in broll_aplicar:
+                resultado["erros"].append({**a, "execucao": "erro", "erro": err or "broll.md ausente"})
+        else:
+            def _num_eq(a, b) -> bool:
+                if a is None and b is None:
+                    return True
+                if a is None or b is None:
+                    return False
+                try:
+                    return abs(float(a) - float(b)) <= 1e-6
+                except Exception:
+                    return False
+
+            by_n = {a["evidencia"]["n"]: a for a in broll_aplicar if (a.get("evidencia") or {}).get("n") is not None}
+            handled: set[int] = set()
+            mudou = False
+            for r in rows:
+                a = by_n.get(r.get("n"))
+                if not a or id(a) in handled:
+                    continue
+                handled.add(id(a))
+                if r.get("status") != "pendente":
+                    resultado["puladas"].append({**a, "execucao": "pulado", "motivo": "linha nao esta mais pendente"})
+                    continue
+                ev = a.get("evidencia") or {}
+                same_src = _num_eq(r.get("src_start"), ev.get("src_start"))
+                same_slot = _num_eq(r.get("inicio"), ev.get("inicio")) and _num_eq(r.get("fim"), ev.get("fim"))
+                if r.get("arquivo") != ev.get("arquivo") or not same_src or not same_slot:
+                    resultado["puladas"].append({**a, "execucao": "pulado", "motivo": "linha mudou desde o planejamento (arquivo/src_start/inicio/fim diferentes)"})
+                    continue
+                r["status"] = "ok"
+                mudou = True
+                resultado["aplicadas"].append({**a, "execucao": "aplicado", "arquivo_alvo": str(broll_path)})
+            for a in broll_aplicar:
+                if id(a) not in handled:
+                    ev = a.get("evidencia") or {}
+                    resultado["erros"].append({**a, "execucao": "erro", "erro": f"linha n={ev.get('n')!r} nao encontrada/confundida no broll.md no momento da aplicacao"})
+            if mudou:
+                _write_broll_rows(broll_path, rows)
+
+    # --- aplicar camera (somente se decisao explicita no spec; normalizacao coerente)
+    cam_aplicar = [a for a in aplicaveis if a.get("tipo") == "camera"]
+    if cam_aplicar:
+        sp = Path(plano["spec"])
+        spec = read_spec(sp)
+        spec_antes = {k: spec.get(k) for k in ("camera_decision", "no_camera", "camera_refs_faltantes")}
+        decisoes_no_camera = bool(spec.get("no_camera")) or spec.get("camera_decision") == "no_camera"
+        for a in cam_aplicar:
+            if not decisoes_no_camera:
+                resultado["puladas"].append({**a, "execucao": "pulado", "motivo": "decisao no_camera nao esta explicita no spec no momento da aplicacao"})
+                continue
+            refs = list(spec.get("camera_refs_faltantes") or [])
+            if not refs:
+                try:
+                    refs = camera.refs_faltantes(c.cameras)
+                except Exception:
+                    refs = []
+            spec["camera_decision"] = "no_camera"
+            spec["no_camera"] = True
+            spec["camera_refs_faltantes"] = refs
+            resultado["aplicadas"].append({**a, "execucao": "aplicado", "arquivo_alvo": str(sp),
+                                           "antes_real": spec_antes,
+                                           "depois_real": {k: spec.get(k) for k in ("camera_decision", "no_camera", "camera_refs_faltantes")}})
+        spec_depois = {k: spec.get(k) for k in ("camera_decision", "no_camera", "camera_refs_faltantes")}
+        if spec_depois != spec_antes:
+            _write_spec_file(sp, spec)
+
+    # --- aplicar hook payoff (somente sidecar autorizado)
+    hook_aplicar = [a for a in aplicaveis if a.get("tipo") == "hook_payoff"]
+    if hook_aplicar:
+        sp = Path(plano["spec"])
+        spec = read_spec(sp)
+        for a in hook_aplicar:
+            sidecar = _ler_hook_rewrite(Path(sp).parent)
+            if sidecar is None or sidecar.get("authorized") is not True:
+                resultado["puladas"].append({**a, "execucao": "pulado", "motivo": "autorizacao explicita ausente no momento da aplicacao"})
+                continue
+            novo_hook = sidecar.get("hook")
+            if not isinstance(novo_hook, list) or not novo_hook or not all(isinstance(x, str) and x.strip() for x in novo_hook):
+                resultado["puladas"].append({**a, "execucao": "pulado", "motivo": "hook_rewrite invalido no momento da aplicacao"})
+                continue
+            antes_hook = spec.get("hook")
+            if novo_hook == antes_hook:
+                resultado["puladas"].append({**a, "execucao": "pulado", "motivo": "hook ja igual ao autorizado"})
+                continue
+            spec["hook"] = list(novo_hook)
+            _write_spec_file(sp, spec)
+            resultado["aplicadas"].append({**a, "execucao": "aplicado", "arquivo_alvo": str(sp),
+                                           "antes_real": {"hook": antes_hook}, "depois_real": {"hook": list(novo_hook)},
+                                           "observacao": "somente spec.hook alterado; confirmar no preflight que hook_sem_payoff foi resolvido"})
+
+    # acoes nao aplicaveis: registrar
+    for a in acoes:
+        if a.get("status") != "aplicavel":
+            resultado["puladas"].append({**a, "execucao": "nao_aplicado"})
+
+    # regenera PENDENCIAS apos escrita
+    estado_depois = gerar_e_gravar(c=c, clip_folder=Path(clip_folder), version=version,
+                                   spec_path_in=Path(plano["spec"]) if plano.get("spec") else spec_path_in,
+                                   broll_md=broll_md, preflight_md=preflight_md, recipe_obj=recipe_obj)
+    resultado["estado_depois"] = estado_depois
+    resultado["pendencias_md"] = estado_depois.get("pendencias_md")
+    resultado["resumo"] = _resumo_execucao(resultado)
+    return resultado
