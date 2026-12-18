@@ -1,4 +1,4 @@
-﻿"""Agente pool: lista de momentos por CÓDIGO, a 0 requisição (substitui o `candidate_pool` por janelas de LLM).
+"""Agente pool: lista de momentos por CÓDIGO, a 0 requisição (substitui o `candidate_pool` por janelas de LLM).
 Fontes: (a) fichas `stories[]` do episode_map -> momento montado (gancho `hook.fit_hook`, payoff `payoff_uid`, `fit` ajusta a duração, `pregate.Gate` conserta); (b) heurístico `find_moments(top=K)`.
 Fusão por sobreposição >= 50 %: fica a de maior retenção, as outras vão para `variantes[]`. NUNCA remove: falha objetiva vira risco (`duracao_fora`, `nao_renderizavel`) e o momento segue na lista
 (`listados + fundidos == gerados`; `removidos == 0`). IDs `m###` estáveis (sha1 das unidades), persistidos em `runs/<run>/moment_ids.json`.
