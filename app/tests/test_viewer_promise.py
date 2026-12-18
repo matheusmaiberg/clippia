@@ -428,6 +428,23 @@ class ContextoEReferenciaCalibracao(unittest.TestCase):
         )
         self.assertEqual(res["status"], "pass")
 
+    def test_contexto_sem_nota_nao_suaviza_com_duas_contracoes(self):
+        # Regressao (review round 1): par de apostrofos de contracoes ASCII
+        # ("don't" + "he'd") NAO e ancora forte — o regex QUOTED antigo casava
+        # "'t know what he'" e salvava hook confessional vago no placeholder.
+        res = gate(
+            _valid_contract(
+                viewer_effect="curiosidade",
+                promise_1s="Tyson revela o plano de luta para o combate",
+                payoff_proof="Tyson reveals the fight plan",
+                context_ok={"ok": False, "note": "context_ok=false (sem nota do LLM)"},
+            ),
+            opening_text="I don't know what he'd say now.",
+            payoff_text="Tyson reveals the fight plan",
+        )
+        self.assertEqual(res["status"], "reserva")
+        self.assertFalse(res["reasons"])  # sem ERRO: cai no placeholder, nao em clareza
+
     def test_contexto_sem_nota_suaviza_com_numero_no_hook(self):
         # m253-like: numero no hook e ancora concreta suficiente.
         res = gate(

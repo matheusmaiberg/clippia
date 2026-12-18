@@ -175,14 +175,16 @@ def _has_strong_anchor(text: str, overlay_text: str = "") -> bool:
     """Ancora forte/especifica no texto percebido (abertura ou overlay de tela).
 
     Mais estrita que `_has_concrete_anchor`: so satisfaz com numero (digito ou
-    por extenso), acronimo, aspas ou entidade nomeada no overlay (2+ tokens
+    por extenso), acronimo ou entidade nomeada no overlay (2+ tokens
     nao-genericos). Nome capitalizado isolado/"Team Tyson" nao basta aqui —
     defesa da calibracao fina (§12) contra softening de context_ok placeholder.
+    Aspas NAO contam: o regex QUOTED casa pares de apostrofos de contracoes
+    ("don't ... he'd") e salvaria hook confessional vago.
     """
     blob = f"{text} {overlay_text}".strip()
     if not blob:
         return False
-    if NUMBER.search(blob) or QUOTED.search(blob):
+    if NUMBER.search(blob):
         return True
     if re.search(r"\b[A-Z]{2,6}\b", text) or re.search(r"\b(?:hundred|thousand|million|billion)\b", text, re.I):
         return True
