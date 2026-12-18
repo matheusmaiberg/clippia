@@ -126,7 +126,7 @@ def register(sub) -> None:
             "run": (cmd_run, "executa as fases não prontas e não manuais; para na manual ou falha"),
             "phase": (cmd_phase, "roda uma fase (manual: só imprime o comando)"),
             "make": (cmd_make, "swarm make --ids (clip.json + B-roll + pré-voo); render só com --render"),
-            "upload": (cmd_upload, "cola de postagem (Fase 1): post-check + dry-run completo; para pedindo confirmacao; nada enviado")}
+            "upload": (cmd_upload, "cola de postagem (Fase 1/2): post-check + dry-run; sem --confirm para; com --confirm envia e coleta releaseURL (wait limitado)")}
     sps = {}
     for nome, (fn, ajuda) in cmds.items():
         sp = sps[nome] = ws.add_parser(nome, help=ajuda)

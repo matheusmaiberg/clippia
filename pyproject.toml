@@ -43,6 +43,7 @@ cutout = ["rembg", "Pillow"]
 llm = ["requests"]
 ics = ["icalendar>=5.0"]
 tts = ["kokoro>=0.9", "soundfile>=0.12"]
+handoff = ["OpenTimelineIO==0.18.1", "otio-fcpx-xml-adapter==1.0.0"]
 
 [project.scripts]
 clippia = "clippia:main"

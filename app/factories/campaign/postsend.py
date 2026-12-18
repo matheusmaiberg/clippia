@@ -808,13 +808,11 @@ def resolver_plano(a, campanha=None, *, emitir_avisos=True) -> dict:
     }
 
 
-def cmd_post_send(a, campanha=None) -> None:
-    global VIA
+def _executar_envio(plano: dict, a) -> None:
+    """Executa envio real a partir de um plano ja resolvido. Assume confirmacao explicita."""
     from core import atomicio
-    plano = resolver_plano(a, campanha)
     c = plano["campanha"]
     clip_ref = plano["clip_ref"]
-    folder = plano["folder"]
     canais = plano["canais"]
     plats = plano["plats"]
     textos = plano["textos"]
@@ -827,17 +825,6 @@ def cmd_post_send(a, campanha=None) -> None:
     pf_erros = plano["preflight_erros"]
     reg_p = plano["registro_path"]
     reg = plano["registro"]
-    for iid, pl in canais.items():
-        t = textos[pl]
-        extra = f" título={t['titulo'][:100]!r} visibilidade={vis}" if pl == "youtube" else ""
-        if draft:
-            extra += " tipo=draft"
-        print(f"[{'POSTAR' if a.confirm else 'DRY-RUN'}] {pl} id={iid} data={data}{extra}\n  arquivo: {mp4_por_pl[pl]}\n  texto: {t['texto']}\n  comentário fixado: {perguntas[pl]}")
-    if not a.confirm:
-        if VIA != "cli" and _api_creds()[1]:
-            print(f"payload API: POST /public/v1/posts tipo={tipo_post} data={data} integrações={len(canais)} (1 chamada agrupada; mídia sobe só com --confirm)")
-        print("DRY-RUN: nada enviado. Use --confirm para postar.")
-        return
     midias: dict = {}
     for pl in plats:                              # um upload por arquivo distinto (--versions pode variar por plataforma)
         if str(mp4_por_pl[pl]) not in midias:
@@ -895,6 +882,32 @@ def cmd_post_send(a, campanha=None) -> None:
             print(f"tracking {pl} vinculado (postiz_id={pid})")
         except Exception as e:  # noqa: BLE001 - tracking é espelho; nunca derruba o envio
             print(f"AVISO: tracking não atualizado para {pl} ({e}); registro interno preservado em {reg_p}")
+
+
+def cmd_post_send(a, campanha=None) -> None:
+    global VIA
+    plano = resolver_plano(a, campanha)
+    canais = plano["canais"]
+    plats = plano["plats"]
+    textos = plano["textos"]
+    perguntas = plano["perguntas"]
+    mp4_por_pl = plano["mp4_por_pl"]
+    data = plano["data"]
+    vis = plano["vis"]
+    draft = plano["draft"]
+    tipo_post = plano["tipo_post"]
+    for iid, pl in canais.items():
+        t = textos[pl]
+        extra = f" título={t['titulo'][:100]!r} visibilidade={vis}" if pl == "youtube" else ""
+        if draft:
+            extra += " tipo=draft"
+        print(f"[{'POSTAR' if a.confirm else 'DRY-RUN'}] {pl} id={iid} data={data}{extra}\n  arquivo: {mp4_por_pl[pl]}\n  texto: {t['texto']}\n  comentário fixado: {perguntas[pl]}")
+    if not a.confirm:
+        if VIA != "cli" and _api_creds()[1]:
+            print(f"payload API: POST /public/v1/posts tipo={tipo_post} data={data} integrações={len(canais)} (1 chamada agrupada; mídia sobe só com --confirm)")
+        print("DRY-RUN: nada enviado. Use --confirm para postar.")
+        return
+    _executar_envio(plano, a)
 
 # Núcleo CR em factories/campaign/contentrewards.py; daqui só o adapter CLI
 # (Postiz via _postiz/RUN, argv/flags, prints) e os seams/aliases _cr_* abaixo.
@@ -1256,7 +1269,8 @@ def _resumo_plataforma(det: dict) -> str:
 
 
 def cmd_post_upload(a, campanha=None) -> dict:
-    """Fase 1 (cola guiada): post-check + dry-run completo e PARA. Nada enviado."""
+    """Fase 1 (cola guiada): post-check + dry-run completo e PARA. Nada enviado.
+    Fase 2 (--confirm): encadeia send real -> coleta releaseURL com wait limitado."""
     from core.cliplayout import parse_clip_ref
     from core.policy import FilePolicy
     from factories.edit import post_io
@@ -1268,6 +1282,10 @@ def cmd_post_upload(a, campanha=None) -> dict:
     clip_ref = parse_clip_ref(c.root, a.clip)
     folder = clip_ref.folder
     clip_label = f"C{clip_ref.number:03d}"
+    wait_s = int(getattr(a, "wait", CR_ESPERA_PADRAO_S) or 0)
+    intervalo_s = int(getattr(a, "interval", CR_INTERVALO_PADRAO_S) or 1)
+    if wait_s < 0 or intervalo_s < 1:
+        raise SystemExit("--wait/--interval: use --wait >=0 e --interval >=1 (segundos)")
 
     print("=== post-upload (cola de postagem) ===")
     print(f"clip: {clip_label} ({folder.name})")
@@ -1286,7 +1304,7 @@ def cmd_post_upload(a, campanha=None) -> dict:
         for f in achados:
             print(f"  {f.get('nivel', '')}: [{f.get('codigo', 'post')}] {f.get('msg', '')}")
         if not erros:
-            print("  OK: sem ERRO (h? avisos)")
+            print("  OK: sem ERRO (há avisos)")
     if erros:
         codigos = {f.get("codigo") for f in erros}
         ep = str(getattr(a, "episode", "") or "").strip()
@@ -1301,7 +1319,7 @@ def cmd_post_upload(a, campanha=None) -> dict:
         raise SystemExit(f"post-upload: post-check com ERRO ({', '.join(sorted(codigos - {None}))}); nada enviado")
 
     def _confirm_cmd(*, force_again: bool = False) -> str:
-        parts = ["clippia", "post-send", "--campaign", str(a.campaign), "--clip", clip_label]
+        parts = ["clippia", "post-upload", "--campaign", str(a.campaign), "--clip", clip_label]
         for k in ("episode", "platforms", "versions", "integration"):
             v = str(getattr(a, k, "") or "").strip()
             if v:
@@ -1312,6 +1330,15 @@ def cmd_post_upload(a, campanha=None) -> dict:
         via = str(getattr(a, "via", "auto") or "auto").strip()
         if via and via != "auto":
             parts += ["--via", via]
+        wait_s = int(getattr(a, "wait", CR_ESPERA_PADRAO_S) or 0)
+        intervalo_s = int(getattr(a, "interval", CR_INTERVALO_PADRAO_S) or 1)
+        if wait_s != CR_ESPERA_PADRAO_S:
+            parts += ["--wait", str(wait_s)]
+        if intervalo_s != CR_INTERVALO_PADRAO_S:
+            parts += ["--interval", str(intervalo_s)]
+        tiktok_url = str(getattr(a, "tiktok_url", "") or "").strip()
+        if tiktok_url:
+            parts += ["--tiktok-url", tiktok_url]
         for k in ("private", "draft", "again", "ignore_preflight"):
             if getattr(a, k, False) or (k == "again" and force_again):
                 parts += [f"--{k.replace('_', '-')}"]
@@ -1371,37 +1398,171 @@ def cmd_post_upload(a, campanha=None) -> dict:
         print("  - (nenhum)")
 
     print("")
-    print("PENDENTE confirmacao humana")
-    print("motivo: check OK e dry-run completo; nada enviado")
-    print(f"artefato: {plano['registro_path']}")
-    confirm_cmd = _confirm_cmd()
-    print(f"proximo passo: {confirm_cmd}")
-    return {
-        "status": "PENDENTE",
-        "motivo": "check OK e dry-run completo; nada enviado",
+    confirm = bool(getattr(a, "confirm", False))
+    if not confirm:
+        print("PENDENTE confirmacao humana")
+        print("motivo: check OK e dry-run completo; nada enviado")
+        print(f"artefato: {plano['registro_path']}")
+        confirm_cmd = _confirm_cmd()
+        print(f"proximo passo: {confirm_cmd}")
+        return {
+            "status": "PENDENTE",
+            "motivo": "check OK e dry-run completo; nada enviado",
+            "clip": clip_label,
+            "campanha": getattr(c, "name", a.campaign),
+            "grupo": grupo,
+            "when": plano["data"],
+            "visibilidade": plano["vis"],
+            "draft": bool(plano.get("draft")),
+            "preflight": str(plano.get("preflight_path") or ""),
+            "registro": str(plano["registro_path"]),
+            "plataformas": [
+                {
+                    "plataforma": d.get("plataforma"),
+                    "integration_id": d.get("integration_id"),
+                    "conta": d.get("nome") or d.get("perfil") or d.get("username") or "",
+                    "versao": d.get("versao"),
+                    "arquivo": str(d.get("mp4") or ""),
+                    "titulo": (d.get("texto") or {}).get("titulo", ""),
+                    "comentario_fixado": d.get("pergunta") or "",
+                }
+                for d in (plano.get("detalhes") or [])
+            ],
+            "avisos": [av.get("msg") if isinstance(av, dict) else str(av) for av in avisos],
+            "proximo_passo": confirm_cmd,
+        }
+
+    # 3) Send real (confirmado explicitamente)
+    print("[confirmado] envio explicito (--confirm); executando post-send real")
+
+    def _report_envio_falho(reg_p: Path, err: BaseException) -> None:
+        reg_atual = {}
+        try:
+            reg_atual = json.loads(reg_p.read_text(encoding="utf-8")) if reg_p.exists() else {}
+        except (OSError, ValueError):
+            reg_atual = {}
+        enviados = [p for p in (reg_atual.get("posts") or []) if isinstance(p, dict)]
+        print("")
+        print(f"ERRO envio: {err}")
+        if enviados:
+            pls = ", ".join(str(p.get("plataforma", "?")) for p in enviados)
+            print(f"estado parcial: {len(enviados)} plataforma(s) ja registradas no envio ({pls})")
+            print(f"artefato: {reg_p}")
+            print("proximo passo: confira o registro e o estado no Postiz; NAO reenvie cego (reenvio so com decisao explicita e --again/--platforms conforme o caso)")
+        else:
+            print(f"estado parcial: nenhuma plataforma registrada como enviada; registro: {reg_p}")
+            print("proximo passo: corrija o erro acima e rode novamente o post-upload --confirm")
+
+    try:
+        _executar_envio(plano, a)
+    except SystemExit as e:
+        _report_envio_falho(Path(plano["registro_path"]), e)
+        raise
+    except Exception as e:
+        _report_envio_falho(Path(plano["registro_path"]), e)
+        raise SystemExit(str(e)) from e
+
+    # 4) Coleta releaseURL com wait limitado (somente leitura)
+    reg_p = Path(plano["registro_path"])
+    print("")
+    print("[coleta] releaseURL pos-envio (somente leitura, wait limitado)")
+    tiktok_url = str(getattr(a, "tiktok_url", "") or "")
+    try:
+        reg_atual = json.loads(reg_p.read_text(encoding="utf-8")) if reg_p.exists() else {}
+    except (OSError, ValueError) as e:
+        print(f"ERRO coleta: registro pos-envio ilegivel em {reg_p}: {e}")
+        prox = f"clippia contentrewards-links --campaign {a.campaign} --clip {clip_label}"
+        print(f"proximo passo: {prox} (coleta read-only; envio ja registrado; NAO reenviar)")
+        raise SystemExit(f"post-upload: envio feito mas coleta falhou ao ler registro ({e}); registro={reg_p}")
+    enviados_ids = set(plano["canais"].keys())
+    por_int = {}
+    for p in (reg_atual.get("posts") or []):
+        if isinstance(p, dict) and p.get("plataforma") and p.get("integracao") in enviados_ids:
+            por_int[p["integracao"]] = p  # ultimo vence (again)
+    reg_posts = list(por_int.values())
+    if not reg_posts:
+        prox = f"clippia contentrewards-links --campaign {a.campaign} --clip {clip_label}"
+        print(f"ERRO coleta: registro sem posts para coletar em {reg_p}")
+        print(f"proximo passo: {prox} (NAO reenviar)")
+        raise SystemExit(f"post-upload: envio feito mas registro sem posts para coletar ({reg_p})")
+
+    try:
+        datas = [d for d in (_CRN.parse_dt(p.get("data")) for p in reg_posts) if d is not None]
+        prazo = _CRN.prazo_de(min(datas).isoformat() if datas else "")
+    except Exception:
+        prazo = {}
+
+    try:
+        coletado = _CRN.coletar(reg_posts, consultar=_cr_listar, wait_s=wait_s, intervalo_s=intervalo_s,
+                                 tiktok_url=tiktok_url, dormir=SLEEP, missing_url=_cr_missing_url)
+    except Exception as e:
+        prox = f"clippia contentrewards-links --campaign {a.campaign} --clip {clip_label}"
+        print("")
+        print(f"ERRO coleta pos-envio: {e}")
+        print(f"estado: envio confirmado e registro gravado; coleta releaseURL falhou")
+        print(f"artefato: {reg_p}")
+        if prazo.get("deadline_local"):
+            print(f"deadline CR (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
+        print(f"proximo passo: {prox} (coleta read-only; NAO reenviar)")
+        raise SystemExit(f"post-upload: envio feito mas coleta falhou ({e}); registro={reg_p}")
+    plataformas, pendentes, links = coletado["plataformas"], coletado["pendentes"], coletado["links"]
+    prazo = {k: coletado[k] for k in ("envio_utc", "envio_local", "deadline_utc", "deadline_local") if k in coletado}
+    print("")
+    print(f"[CR] deadline (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
+    for pl in sorted(plataformas):
+        st = plataformas[pl]
+        if st.get("url"):
+            print(f"  {pl}: {st['url']}")
+        else:
+            print(f"  {pl}: PENDENTE {pendentes.get(pl, '')}")
+    if links:
+        print("links para colar no Content Rewards:")
+        for pl in sorted(links):
+            print(f"  {pl} {links[pl]}")
+
+    dados = {
+        "status": "OK" if not pendentes else "PENDENTE",
         "clip": clip_label,
         "campanha": getattr(c, "name", a.campaign),
-        "grupo": grupo,
-        "when": plano["data"],
-        "visibilidade": plano["vis"],
-        "draft": bool(plano.get("draft")),
-        "preflight": str(plano.get("preflight_path") or ""),
-        "registro": str(plano["registro_path"]),
-        "plataformas": [
-            {
-                "plataforma": d.get("plataforma"),
-                "integration_id": d.get("integration_id"),
-                "conta": d.get("nome") or d.get("perfil") or d.get("username") or "",
-                "versao": d.get("versao"),
-                "arquivo": str(d.get("mp4") or ""),
-                "titulo": (d.get("texto") or {}).get("titulo", ""),
-                "comentario_fixado": d.get("pergunta") or "",
-            }
-            for d in (plano.get("detalhes") or [])
-        ],
-        "avisos": [av.get("msg") if isinstance(av, dict) else str(av) for av in avisos],
-        "proximo_passo": confirm_cmd,
+        "registro": str(reg_p),
+        "envio": {
+            "confirmado": True,
+            "when": plano["data"],
+            "visibilidade": plano["vis"],
+            "draft": bool(plano.get("draft")),
+            "plataformas": [str(p.get("plataforma") or "") for p in reg_posts],
+        },
+        "coleta": {
+            "links": links,
+            "pendentes": pendentes,
+            "deadline_utc": prazo.get("deadline_utc", ""),
+            "deadline_local": prazo.get("deadline_local", ""),
+            "wait_s": wait_s,
+            "interval_s": intervalo_s,
+        },
     }
+
+    if pendentes:
+        prox = f"clippia contentrewards-links --campaign {a.campaign} --clip {clip_label}"
+        motivo = f"envio confirmado e registro gravado; releaseURL/link pendente ({', '.join(sorted(pendentes))}); wait limitado {wait_s}s"
+        print("")
+        print(f"PENDENTE coleta: {', '.join(sorted(pendentes))}")
+        print(f"motivo: {motivo}")
+        print(f"artefato: {reg_p}")
+        print(f"deadline CR (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
+        print(f"proximo passo: {prox} (coleta read-only; NAO reenviar)")
+        dados["motivo"] = motivo
+        dados["proximo_passo"] = prox
+        return dados
+
+    motivo = f"envio confirmado, links coletados; cadastre no CR ate {prazo.get('deadline_local', '?')}"
+    print("")
+    print(f"OK: {motivo}")
+    print(f"artefato: {reg_p}")
+    print(f"proximo passo: cadastrar no Content Rewards ate {prazo.get('deadline_local', '?')} (submissao CR so com confirmacao explicita; Fase 3)")
+    dados["motivo"] = motivo
+    dados["proximo_passo"] = f"cadastrar no Content Rewards ate {prazo.get('deadline_local', '?')}"
+    return dados
 
 
 def cmd_postiz_accounts(a, campanha=None) -> None:
@@ -1430,7 +1591,7 @@ def cmd_postiz_accounts(a, campanha=None) -> None:
 
 
 def add_parser(sub) -> None:
-    u = sub.add_parser("post-upload", help="cola de postagem (Fase 1): post-check + dry-run completo e PARA pedindo confirmacao; nada enviado")
+    u = sub.add_parser("post-upload", help="cola de postagem (Fase 1/2): check+dry-run; sem --confirm para e nada envia; com --confirm envia e coleta releaseURL (wait limitado)")
     u.add_argument("--campaign", required=True)
     u.add_argument("--clip", required=True, help="ex.: C005, 005 ou 5")
     u.add_argument("--episode", default="")
@@ -1443,6 +1604,10 @@ def add_parser(sub) -> None:
     u.add_argument("--again", action="store_true", help="permite replanejar clipe já postado (não reenvia)")
     u.add_argument("--ignore-preflight", action="store_true", help="ignora ERRO de preflight só com decisão explícita do usuário")
     u.add_argument("--via", choices=("auto", "api", "cli"), default="auto", help="resolução de canais: auto/api/cli")
+    u.add_argument("--confirm", action="store_true", help="confirmação explícita: executa envio real e depois coleta releaseURL (wait limitado)")
+    u.add_argument("--wait", type=int, default=CR_ESPERA_PADRAO_S, help=f"segundos de polling da coleta pós-envio (padrão {CR_ESPERA_PADRAO_S}; 0 = uma consulta)")
+    u.add_argument("--interval", type=int, default=CR_INTERVALO_PADRAO_S, help=f"intervalo do polling em segundos (padrão {CR_INTERVALO_PADRAO_S})")
+    u.add_argument("--tiktok-url", default="", help="link manual do TikTok publicado fora do Postiz (resolve pendência tiktok na coleta)")
     u.set_defaults(fn=cmd_post_upload)
 
     p = sub.add_parser("post-send", help="agenda o clipe no Postiz (DRY-RUN sem --confirm)")

@@ -26,3 +26,7 @@ antigos que tocam a janela saem e os novos entram em ordem (ids renumerados como
   atômica. O estágio `units` se regenera pelo sha1; as fases do swarm refazem pelo `units_sha1`.
 - **Benavidez (2026-12-07):** 10 lacunas → 5 janelas (292 s de CPU, medium.en int8); 190,5 s recuperados
   (100 %, mínimo 3,0 palavras/s), gate `erro → ok`, repetições `2 → 0`, fala perdida residual 23,8 s (1,6 %).
+
+## Contexto pós-transcrição (hook best-effort)
+- `transcribe` (`app/factories/transcribe/cli.py`) dispara `_hook_contexto_pos_transcribe` após a transcrição normal (`reason=pos-transcricao`) e após `--repair-gaps --apply` (`reason=pos-repair-gaps`).
+- O hook chama `factories.context.context.run_best_effort(...)` para gerar `contexto-<ep>.md` da campanha/episódio. É **best-effort**: exceção vira aviso no log (`[context] aviso ...`) e nunca derruba a transcrição nem o reparo.
