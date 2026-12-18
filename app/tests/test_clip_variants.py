@@ -707,7 +707,7 @@ class BootstrapFromSpec(unittest.TestCase):
 
 @unittest.skipUnless(__import__("shutil").which("ffmpeg") and __import__("shutil").which("ffprobe"),
                    "ffmpeg/ffprobe ausentes: validação operacional usa mídia sintética lavfi")
-class OperacionalE2E(unittest.TestCase):
+class _OperacionalBase:
     """Validação operacional do fluxo clip-variants sobre fixture SINTÉTICA em tempdir:
     --init -> editar A/B (contrato viewer/promessa) -> expandir (specs+preflight reais,
     gate do pré-voo) -> --render explícito da variante no slot de teste -> --promote do
@@ -812,6 +812,8 @@ class OperacionalE2E(unittest.TestCase):
     def _por_id(self, trace):
         return {r["id"]: r for r in trace["resultados"]}
 
+
+class OperacionalE2E(_OperacionalBase, unittest.TestCase):
     def test_fluxo_operacional_init_expand_render_promote(self):
         from core.hashing import sha1_file
         from core.yamlstrict import load_file as _load_yaml, write_canonical as _wc
@@ -901,6 +903,42 @@ class OperacionalE2E(unittest.TestCase):
         self.assertEqual(by["a"]["promocao"]["version_canonica"], "c")
         self.assertEqual(by["a"]["test_render"]["mp4_sha1"], sha1_file(slot_mp4))
         self.assertNotIn("promocao", by["b"])
+
+
+class PromoverRollbackPreflight(_OperacionalBase, unittest.TestCase):
+    """Regressão (review Task 8, Important): se o pré-voo da promoção reprova (ERRO),
+    `promover_vencedor` NÃO pode deixar diretório de versão canônica órfão — rollback
+    remove só o dir fresco criado por aquela promoção; slot/trace/versões pré-existentes
+    ficam intactos e `vigente()` segue inequívoco."""
+
+    def test_promote_com_preflight_reprovado_nao_deixa_orfao(self):
+        from core.yamlstrict import load_file as _load_yaml, write_canonical as _wc
+        from factories.edit.post_io import vigente
+
+        self.assertEqual(vigente(self.clip), ("a", self.baseline_spec))
+        self._cli("--init")
+        res = self._cli()  # expansão com pré-voo ok (template do --init já é válido)
+        self.assertEqual([v["status"] for v in res["variantes"]], ["ok", "ok"])
+
+        # Operador edita o spec do slot para um corte que o pré-voo reprova
+        # (último trecho termina no meio da frase seguinte -> ERRO final_incompleto).
+        slot_a = self.clip / self.meta / "_tests" / "a"
+        spec = _load_yaml(slot_a / "clip.yaml")
+        spec["segments"][-1][1] = round(self.payoff_end + 0.8, 3)
+        _wc(slot_a / "clip.yaml", spec)
+
+        with self.assertRaises(SystemExit):
+            self._cli("--promote", "a")
+
+        # Rollback: nenhum dir de versão canônica órfão, vigente inalterado.
+        self.assertFalse((self.clip / self.meta / "c").exists())
+        self.assertEqual(vigente(self.clip), ("a", self.baseline_spec))
+        self.assertEqual(list(self.clip.glob("*.mp4")), [])
+        # Slot e trace intocados pelo rollback (promoção não registrada).
+        self.assertTrue((slot_a / "clip.yaml").is_file())
+        trace = self._trace()
+        self.assertNotIn("winner", trace)
+        self.assertNotIn("promocao", self._por_id(trace)["a"])
 
 
 if __name__ == "__main__":

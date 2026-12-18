@@ -987,8 +987,23 @@ def promover_vencedor(c: Campaign, doc: dict, variants_path: Path, *, clip_folde
     a = SimpleNamespace(preflight_only=False, strict=False,
                         ignore_preflight=bool(ignore_preflight), ignore_broll=bool(ignore_broll))
     broll_md = spec_path_canon.parent / "broll.md"
-    _preflight(c, spec, recipe, words, clip_folder, a, policy=policy,
-               broll_md=broll_md if broll_md.is_file() else None, spec_dir=spec_path_canon.parent)
+    try:
+        _preflight(c, spec, recipe, words, clip_folder, a, policy=policy,
+                   broll_md=broll_md if broll_md.is_file() else None, spec_dir=spec_path_canon.parent)
+    except BaseException:
+        # Rollback: o pré-voo reprovou DEPOIS de _persistir_spec gravar o spec canônico.
+        # Remove SÓ o dir fresco desta promoção (criado pelo _persistir_spec acima; a
+        # guarda de entregue dele nunca escreve em dir/version pré-existente) — nunca o
+        # slot da variante, nunca outras versões, nunca o trace. Sem isto, sobra versão
+        # canônica órfã e vigente() fica ambíguo entre baseline e a letra nova.
+        import shutil
+        canon_dir = spec_path_canon.parent
+        if canon_dir.name == v_canon_real and canon_dir.resolve().is_relative_to(Path(clip_folder).resolve()):
+            try:
+                shutil.rmtree(canon_dir)
+            except OSError:
+                pass  # rollback best-effort: nunca mascara a falha original do pré-voo
+        raise
 
     # Render/promoção canônicos existentes (demote anterior, post, saida.json).
     info = RD.render(c, spec, clip_folder, recipe_name=spec.get("recipe"), version=v_canon_real,
