@@ -160,7 +160,7 @@ def roteiro_md(pacote: dict, arquivos: list[str]) -> str:
     linhas += ["", "## Música", ""]
     if pacote.get("music_file"):
         linhas += [f"- `{Path(pacote['music_file']).name}` — resolvida, mas fora dos projetos "
-                   "do spike (só referência; coloque a trilha na mão no editor)"]
+                   "(só referência; coloque a trilha na mão no editor)"]
     else:
         linhas.append("- (nenhuma)")
     if pacote.get("avisos"):

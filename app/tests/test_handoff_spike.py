@@ -1,4 +1,4 @@
-"""Spike de handoff (docs/superpowers/plans/2026-12-18-handoff-spike-kdenlive.md):
+"""Handoff semi-pronto (docs/superpowers/plans/2026-12-18-handoff-otio-gerador-real.md):
 núcleo do pacote — segmentos origem→final (cold open), legenda SRT com jitter de
 borda, repasse de b-roll, degradação de spec legado e guardas da v1. Formatos
 OTIO/FCPXML via OpenTimelineIO tipada (round-trip real) e conteúdos em memória."""

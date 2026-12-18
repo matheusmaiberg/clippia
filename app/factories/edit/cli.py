@@ -451,7 +451,7 @@ def _spec_versao_handoff(clip_folder: Path, versao: str) -> Path:
     return _sp(_vd(clip_folder, versoes[-1]))
 
 
-def cmd_handoff(a) -> None:
+def cmd_handoff(a) -> dict:
     """Spec já montado -> pacote handoff (OTIO/FCPXML + SRT + roteiro), sem renderizar."""
     from core.cliplayout import read_spec as _read_spec_h
     from factories.edit import handoff as HO
