@@ -705,5 +705,203 @@ class BootstrapFromSpec(unittest.TestCase):
         self.assertEqual(doc2["variants"][0]["hook"], ["Titulo"])
 
 
+@unittest.skipUnless(__import__("shutil").which("ffmpeg") and __import__("shutil").which("ffprobe"),
+                   "ffmpeg/ffprobe ausentes: validação operacional usa mídia sintética lavfi")
+class OperacionalE2E(unittest.TestCase):
+    """Validação operacional do fluxo clip-variants sobre fixture SINTÉTICA em tempdir:
+    --init -> editar A/B (contrato viewer/promessa) -> expandir (specs+preflight reais,
+    gate do pré-voo) -> --render explícito da variante no slot de teste -> --promote do
+    vencedor -> asserções em trace.json (test_render/promocao preservados; slots _tests
+    nunca vazam para vigente()). Render/promote/preflight REAIS (ffmpeg lavfi, receita
+    podcasts/cheio raiz, sem assets externos); campanha/clipe/mídia gerados no teste —
+    nenhum caminho real do usuário é tocado."""
+
+    EP = "ep-teste"
+    _SENTENCES = [
+        "Families follow one shared rule every single morning",
+        "Parents speak calmly while children listen with full attention",
+        "Shared meals bring warmth laughter stories and gentle habits",
+        "Small routines shape trust respect patience and daily courage",
+        "Morning sunlight fills the kitchen during quiet family breakfasts",
+        "Evening walks end with stories about school work and plans",
+        "Gentle words repair tension before small disagreements grow larger",
+        "Children copy habits from adults during ordinary everyday moments",
+        "Weekly traditions give families rhythm comfort memory and joy",
+        "Kind attention turns regular days into meaningful shared time",
+        "Simple rules help everyone feel safe welcome valued and heard",
+        "Family stories carry lessons across generations with love",
+    ]
+
+    def setUp(self):
+        import json as _json
+        import subprocess
+        import tempfile
+        self._t = tempfile.TemporaryDirectory(prefix="clip-variants-e2e-")
+        self.addCleanup(self._t.cleanup)
+        from core.paths import Campaign
+        from core.settings import load as _load_settings
+        self.root = Path(self._t.name) / "camp-teste"
+        self.c = Campaign(root=self.root)
+        s = _load_settings()
+        meta = s.naming.clipes["metadados"]
+        bruto = self.root / "bruto"; bruto.mkdir(parents=True)
+        docs = self.root / "documentos"; docs.mkdir()
+        transc = self.root / "transcricao"; transc.mkdir()
+        (self.root / "cortes").mkdir()
+        # mídia sintética lavfi (vídeo+tom) cobrindo os trechos; receita cheio não exige assets
+        src = bruto / "raw.mp4"
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y",
+                            "-f", "lavfi", "-i", "testsrc2=size=540x960:rate=10:duration=45",
+                            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=45",
+                            "-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                            "-c:a", "aac", "-b:a", "64k", str(src)],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        # palavras contínuas (0.4s), frases de 8 palavras alinhadas às fronteiras de corte
+        words = []
+        for k in range(104):
+            toks = self._SENTENCES[(k // 8) % len(self._SENTENCES)].split()
+            tok = toks[k % 8]
+            if k % 8 == 7:
+                tok += "."
+            elif k % 8:
+                tok = tok.lower()
+            st = round(k * 0.4, 3)
+            words.append({"w": tok, "s": st, "e": round(st + 0.35, 3), "p": 0.9})
+        self.payoff_end = words[95]["e"]  # fim da palavra terminal da unidade 11
+        (transc / f"{self.EP}.json").write_text(_json.dumps(
+            {"duration": 45.0, "segments": [{"start": 0.0, "end": 41.6, "words": words}]}), encoding="utf-8")
+        (docs / "fontes.yaml").write_text(
+            f"fontes:\n  {self.EP}:\n    arquivo: raw.mp4\n    tipo: download\n", encoding="utf-8")
+        (self.root / "campanha.json").write_text(_json.dumps({"marca_dagua": "nenhuma"}), encoding="utf-8")
+        # spec baseline vigente (versão única 'a'): segmentos = [abertura, payoff]
+        self.clip = self.root / "cortes" / "009 Shared family rule"
+        self.meta = meta
+        vdir = self.clip / meta / "a"; vdir.mkdir(parents=True)
+        baseline = {
+            "schema": "clip/1", "id": "C009", "name": "Shared family rule",
+            "campaign": "camp-teste", "episode": self.EP, "recipe": "podcasts/cheio",
+            "title": "Shared family rule",
+            "hook": ["Families follow one shared rule", "see the quiet payoff"],
+            "segments": [[0.0, 3.2], [9.6, self.payoff_end]],
+            "source": str(src),
+        }
+        from core.yamlstrict import write_canonical as _wc
+        _wc(vdir / "clip.yaml", baseline)
+        self.baseline_spec = vdir / "clip.yaml"
+
+    def _cli(self, *extra):
+        import argparse
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest import mock
+        from core.paths import Campaign
+        from factories.edit import cli as ECLI
+        p = argparse.ArgumentParser()
+        ECLI.register(p.add_subparsers(dest="cmd"))
+        a = p.parse_args(["clip-variants", "--campaign", "camp-teste", "--clip", "C009", *extra])
+        with mock.patch.object(Campaign, "find", classmethod(lambda cls, name: self.c)), \
+                redirect_stdout(StringIO()):
+            return a.fn(a)
+
+    def _trace(self):
+        import json as _json
+        p = self.clip / self.meta / "_tests" / "trace.json"
+        return _json.loads(p.read_text(encoding="utf-8"))
+
+    def _por_id(self, trace):
+        return {r["id"]: r for r in trace["resultados"]}
+
+    def test_fluxo_operacional_init_expand_render_promote(self):
+        from core.hashing import sha1_file
+        from core.yamlstrict import load_file as _load_yaml, write_canonical as _wc
+        from factories.edit.post_io import vigente
+
+        # baseline é a vigente antes de qualquer variante
+        self.assertEqual(vigente(self.clip), ("a", self.baseline_spec))
+
+        # 1) --init: template a partir do spec vigente (payoff congelado, A/B iniciais)
+        res = self._cli("--init")
+        self.assertTrue(res["init"])
+        vp = self.clip / self.meta / "variants.yaml"
+        self.assertTrue(vp.is_file())
+        doc = _load_yaml(vp)
+        self.assertEqual(doc["defaults"]["payoff_segments"], [f"9.6-{self.payoff_end}"])
+        self.assertEqual([v["first_second"] for v in doc["variants"]], [["0-3.2"], ["0-3.2"]])
+
+        # 2) editar A/B: contrato viewer/promessa completo, hook/first_second distintos
+        A, B = doc["variants"]
+        A.update({"promise_1s": "Families follow one shared rule every morning",
+                  "payoff_proof": "payoff states the shared rule", "context_ok": True,
+                  "context_note": "", "viewer_effect": "curiosidade"})
+        B.update({"hook": ["Morning light fills the kitchen", "quiet rules shape families"],
+                  "first_second": ["3.2-6.4"],
+                  "promise_1s": "Morning light reveals the quiet family routine",
+                  "payoff_proof": "payoff states the shared rule", "context_ok": True,
+                  "context_note": "", "viewer_effect": "admiracao"})
+        _wc(vp, doc)
+        self.assertEqual(_erros(doc), [])
+        a_exp, b_exp = V.expand(doc)
+        self.assertEqual(a_exp.payoff_segments, b_exp.payoff_segments)  # mesmo payoff
+        self.assertEqual(b_exp.segments[1:], [(9.6, self.payoff_end)])
+        self.assertNotEqual(a_exp.promise_1s, b_exp.promise_1s)
+
+        # 3) expandir: specs+preflight por variante (gate real do pré-voo, sem ERRO)
+        res = self._cli()
+        self.assertEqual([v["status"] for v in res["variantes"]], ["ok", "ok"])
+        for vid in ("a", "b"):
+            slot = self.clip / self.meta / "_tests" / vid
+            self.assertTrue((slot / "clip.yaml").is_file(), vid)
+            self.assertTrue((slot / "preflight.md").is_file(), vid)
+        trace = self._trace()
+        by = self._por_id(trace)
+        self.assertEqual(by["a"]["promise_1s"], A["promise_1s"])
+        self.assertEqual(by["b"]["viewer_effect"], "admiracao")
+        self.assertNotIn("test_render", by["a"])
+        self.assertNotIn("promocao", by["a"])
+        # slot de teste não vaza: vigente continua a baseline, raiz sem mp4
+        self.assertEqual(vigente(self.clip), ("a", self.baseline_spec))
+        self.assertEqual(list(self.clip.glob("*.mp4")), [])
+
+        # 4) --render a: explícito, só no slot (não promove, sem post na raiz)
+        res = self._cli("--render", "a")
+        self.assertFalse(res["promoted"])
+        slot_a = self.clip / self.meta / "_tests" / "a"
+        slot_mp4 = Path(res["mp4"])
+        self.assertTrue(slot_mp4.is_file())
+        self.assertEqual(slot_mp4.parent, slot_a)
+        by = self._por_id(self._trace())
+        self.assertFalse(by["a"]["test_render"]["promoted"])
+        self.assertEqual(by["a"]["test_render"]["mp4_sha1"], sha1_file(slot_mp4))
+        self.assertNotIn("promocao", by["a"])
+        self.assertEqual(list(self.clip.glob("*.mp4")), [])  # nada promovido à raiz
+        self.assertEqual(vigente(self.clip), ("a", self.baseline_spec))  # _tests não vaza
+
+        # 5) --promote a: vencedor vira versão canônica nova (letra != id de variante)
+        res = self._cli("--promote", "a")
+        self.assertTrue(res["promoted"])
+        self.assertEqual(res["version_canonica"], "c")
+        canon_mp4 = Path(res["mp4"])
+        self.assertEqual(canon_mp4, self.clip / "cheio-c.mp4")
+        self.assertTrue(canon_mp4.is_file())
+        self.assertEqual(canon_mp4.read_bytes()[:8], slot_mp4.read_bytes()[:8])  # mesmo encode base
+        self.assertEqual(vigente(self.clip)[0], "c")
+        trace = self._trace()
+        by = self._por_id(trace)
+        self.assertEqual((trace["winner"], trace["winner_version_canonica"]), ("a", "c"))
+        self.assertEqual(by["a"]["promocao"]["version_canonica"], "c")
+        self.assertEqual(by["a"]["promocao"]["mp4_sha1"], sha1_file(canon_mp4))
+        self.assertTrue(by["a"]["test_render"]["mp4_sha1"])  # test_render preservado
+
+        # 6) re-expandir sem mudar o spec: test_render/promocao/winner preservados no trace
+        self._cli()
+        trace = self._trace()
+        by = self._por_id(trace)
+        self.assertEqual((trace["winner"], trace["winner_version_canonica"]), ("a", "c"))
+        self.assertEqual(by["a"]["promocao"]["version_canonica"], "c")
+        self.assertEqual(by["a"]["test_render"]["mp4_sha1"], sha1_file(slot_mp4))
+        self.assertNotIn("promocao", by["b"])
+
+
 if __name__ == "__main__":
     unittest.main()
