@@ -121,7 +121,7 @@ def _signal_context(ctx: Ctx) -> tuple[dict[str, dict] | None, float | None, dic
     Boundary ?nica pool<->sinais: o pool n?o conhece wav/cache/schema; s? consome
     (marks, reacao_weight, evidencia). Nunca bloqueia o pool."""
     try:
-        from factories.moments import signals as _sig
+        from factories.moments.api import signals as _sig
     except Exception:
         return None, None, {"ativado": False, "motivo": "import_error"}
     try:
