@@ -2,6 +2,7 @@
 OTIO é JSON montado à mão (sem dependência nova); .kdenlive entra via molde do usuário."""
 from __future__ import annotations
 
+import copy
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -93,4 +94,76 @@ def escrever_fcpxml(pacote: dict, source_path: Path, out: Path) -> Path:
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     write_text(out, montar_fcpxml(pacote, Path(source_path).resolve().as_uri()))
+    return out
+
+
+def escrever_kdenlive(pacote: dict, source_path: Path, molde_path: Path,
+                      srt_path: Path, out: Path) -> Path:
+    """Molde MLT -> projeto com um producer clonado por segmento na primeira track.
+
+    Limitação do spike (inventário do molde): sem producer de legenda/título replicável
+    a partir do esqueleto validado no melt — `srt_path` fica reservado e a legenda vai
+    avulsa; o título vai no roteiro.
+    """
+    try:
+        root = ET.parse(Path(molde_path)).getroot()
+    except (ET.ParseError, OSError) as e:
+        raise SystemExit(f"molde .kdenlive não reconhecido: {molde_path} ilegível ({e})") from e
+
+    def props(el):
+        return {p.get("name"): p.text for p in el.findall("property") if p.get("name")}
+
+    template = next((p for p in root.findall("producer")
+                     if props(p).get("mlt_service") == "avformat-novalidate"), None)
+    tractor = root.find("tractor[@id='main']")
+    if tractor is None:
+        tractor = root.find("tractor")
+    track = tractor.find("track") if tractor is not None else None
+    playlist_id = track.get("producer") if track is not None else None
+    playlist = (next((pl for pl in root.findall("playlist") if pl.get("id") == playlist_id), None)
+                if playlist_id else None)
+    if template is None or playlist is None:
+        raise SystemExit("molde .kdenlive não reconhecido: produtor avformat-novalidate ou "
+                         "playlist da primeira track do tractor main ausentes")
+
+    fps = float(pacote["fps"])
+    source_url = Path(source_path).resolve().as_uri()
+    try:
+        from core.media_probe import probe_duration
+        length = round(probe_duration(Path(source_path)) * fps)
+    except Exception:  # fonte de teste/ilegível: mantém o length do produtor-modelo
+        length = None
+
+    usados = {el.get("id") for el in root.iter() if el.get("id")}
+    idx = list(root).index(template)
+    root.remove(template)
+    clones = []
+    for i, seg in enumerate(pacote["segments"]):
+        a, b = seg["origem_s"]
+        a_f, b_f = round(a * fps), max(round(a * fps), round(b * fps) - 1)
+        clone = copy.deepcopy(template)
+        novo_id = f"producer{i}"
+        while novo_id in usados:
+            novo_id += "_h"
+        usados.add(novo_id)
+        clone.set("id", novo_id)
+        clone.set("in", str(a_f))
+        clone.set("out", str(b_f))
+        for p in clone.findall("property"):
+            if p.get("name") == "resource":
+                p.text = source_url
+            elif p.get("name") == "length" and length is not None:
+                p.text = str(length)
+        root.insert(idx + i, clone)
+        clones.append((novo_id, b_f - a_f))
+
+    for entry in playlist.findall("entry"):
+        playlist.remove(entry)
+    for prod_id, dur_f in clones:
+        ET.SubElement(playlist, "entry", {"producer": prod_id, "in": "0", "out": str(dur_f)})
+
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ET.indent(root)
+    write_text(out, '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode"))
     return out

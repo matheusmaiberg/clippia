@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from factories.edit.handoff import montar_pacote, render_srt, roteiro_md, validar_v1  # noqa: E402
-from factories.edit.handoff_formats import montar_fcpxml, montar_otio  # noqa: E402
+from factories.edit.handoff_formats import escrever_kdenlive, montar_fcpxml, montar_otio  # noqa: E402
 
 
 def W(spec):
@@ -85,6 +85,62 @@ class FormatosTests(unittest.TestCase):
         self.assertEqual(len(clips), 2)
         self.assertEqual([c.get("offset") for c in clips], ["0s", "300/30s"])
         self.assertEqual([c.get("duration") for c in clips], ["300/30s", "300/30s"])
+
+
+MOLDE_MINIMO = """<mlt LC_NUMERIC="C" version="7.43.0" title="molde" producer="main" profile="custom">
+  <profile description="custom" width="1920" height="1080" progressive="1" sample_aspect_num="1" sample_aspect_den="1" display_aspect_num="16" display_aspect_den="9" frame_rate_num="30" frame_rate_den="1" colorspace="709"/>
+  <producer id="producer0" in="0" out="1349">
+    <property name="length">1350</property>
+    <property name="eof">pause</property>
+    <property name="resource">file:///C:/molde/test45.mp4</property>
+    <property name="mlt_service">avformat-novalidate</property>
+    <property name="seekable">1</property>
+  </producer>
+  <playlist id="playlist0">
+    <entry producer="producer0" in="0" out="299"/>
+  </playlist>
+  <tractor id="main" title="molde">
+    <property name="mlt_service">mix</property>
+    <track producer="playlist0"/>
+  </tractor>
+</mlt>
+"""
+
+
+class KdenliveTests(unittest.TestCase):
+    def setUp(self):
+        self.pacote = montar_pacote(SPEC, WORDS, RECIPE)
+
+    def _molde(self, td, texto=MOLDE_MINIMO):
+        p = Path(td) / "molde.kdenlive"
+        p.write_text(texto, encoding="utf-8")
+        return p
+
+    def test_molde_invalido_recusa_nomeado(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(SystemExit, "molde"):
+                escrever_kdenlive(self.pacote, Path("C:/ep.mp4"), self._molde(td, "<mlt/>"),
+                                  Path(td) / "legendas.srt", Path(td) / "s.kdenlive")
+
+    def test_injeta_segmentos_e_gera_xml_parseavel(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            fonte = Path("C:/media/ep um.mp4")
+            out = escrever_kdenlive(self.pacote, fonte, self._molde(td),
+                                    Path(td) / "legendas.srt", Path(td) / "s.kdenlive")
+            root = ET.parse(out).getroot()
+            av = [p for p in root.findall("producer")
+                  if any(pr.get("name") == "mlt_service" and pr.text == "avformat-novalidate"
+                         for pr in p.findall("property"))]
+            self.assertEqual(len(av), 2)
+            playlist = next(pl for pl in root.findall("playlist") if pl.get("id") == "playlist0")
+            entries = playlist.findall("entry")
+            self.assertEqual([e.get("producer") for e in entries], [p.get("id") for p in av])
+            self.assertEqual([(int(e.get("in")), int(e.get("out"))) for e in entries],
+                             [(0, 299), (0, 299)])
+            recurso = {pr.get("name"): pr.text for pr in av[0].findall("property")}
+            self.assertIn("%20", recurso["resource"])
 
 
 if __name__ == "__main__":
