@@ -409,6 +409,10 @@ def viewer_promise(idx, m: dict, code_risks: list[dict] | None = None) -> dict:
         reason_codes.append("contrato_invalido")
     if ctx["ok"] is not True and not reason_codes:
         reason_codes.append("contexto_faltando")
+    # Avisos do gate via superficie decide() (avisos F2): AVISOs nao bloqueiam o
+    # lote, mas ficam registrados no gate em vez de se perderem na borda do pool.
+    from core.findings import decide as _decide, to_preflight_dict as _to_pf
+    _dec = _decide(res.get("findings") or [], mode="preflight_only", domain="swarm")
     return {
         "viewer_effect": data.get("viewer_effect"),
         "promise_1s": data.get("promise_1s"),
@@ -420,6 +424,7 @@ def viewer_promise(idx, m: dict, code_risks: list[dict] | None = None) -> dict:
             "status": res["status"],
             "reason_codes": reason_codes,
             "reasons": res.get("reasons") or [],
+            "warnings": [_to_pf(f) for f in _dec.warnings],
         },
     }
 
