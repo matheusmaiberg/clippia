@@ -250,6 +250,12 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         from factories.edit import seams
         au = seams.Audio(wav)
         fs += preflight.seam_findings(seams.seam_levels(au, segs_t), au.threshold(), segs_t, words, (c.transcricao / f"{ep}.aligned.json").exists())
+    # Fase 2 dead-air: filler candidato = AVISO deterministico (regex da receita); so leitura, nao muta segments.
+    _cr_filler = recipe.get("cut_rules") or {}
+    if _cr_filler.get("filler_regex"):
+        from factories.edit import seams as _seams_filler
+        fs += preflight.filler_findings(
+            _seams_filler.filler_candidates(words, segs_t, _cr_filler.get("filler_regex"), _cr_filler.get("filler_max_words", 5)), tl)
     photos = None
     if recipe.get("layout", {}).get("type") == "split":
         from ..assets import api

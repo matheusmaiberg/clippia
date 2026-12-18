@@ -9,6 +9,7 @@ quando pelo menos UM dos dois lados é silêncio (fim de palavra seguido de paus
 """
 from __future__ import annotations
 
+import re
 import wave
 from pathlib import Path
 
@@ -137,6 +138,62 @@ def dead_air_gaps(words: list[dict], segs: list[tuple[float, float]], min_gap_s:
             if g1 - g0 > min_gap_s:
                 out.append({"trecho": i, "de": round(float(g0), 3), "ate": round(float(g1), 3),
                             "dur_s": round(float(g1 - g0), 3)})
+    return out
+
+
+def filler_candidates(words: list[dict], segs: list[tuple[float, float]], filler_regex, filler_max_words=5) -> list[dict]:
+    """Fase 2 (PRD dead-air): candidatos a filler DENTRO dos trechos tocados, por regra explicita da
+    receita (`cut_rules.filler_regex`/`filler_max_words`, mesmo conceito de `resolve.segments_from_units`).
+    Deterministico e SO LEITURA: nao muta `words`/`segs` nem devolve trechos novos — quem reporta e
+    `preflight.filler_findings` (AVISO); corte de filler e Fase 3 opt-in.
+    Fronteira de palavra = invariante anti-falso-positivo: a sequencia candidata e de palavras inteiras
+    (1..`filler_max_words`) e o regex precisa consumir a sequencia TODA (`match` ate o fim), entao
+    "umbrella"/"yours"/"knowledge" nunca casam "um"/"you know". Varredura gulosa pela maior sequencia.
+    -> [{trecho, de, ate, texto}] em segundos da ORIGEM."""
+    try:
+        max_words = int(filler_max_words)
+    except (TypeError, ValueError):
+        max_words = 5
+    if max_words < 1 or not filler_regex:
+        return []
+    patterns = []
+    for p in filler_regex:
+        if not isinstance(p, str):
+            continue
+        try:
+            patterns.append(re.compile(p))
+        except re.error:
+            continue                    # regex invalida na receita nao pode derrubar o preflight
+    if not patterns:
+        return []
+
+    def _s(w):
+        return w.get("s", w.get("start"))
+
+    def _e(w):
+        return w.get("e", w.get("end"))
+
+    def _txt(w):
+        return str(w.get("w", w.get("word", "")) or "").strip()
+
+    out: list[dict] = []
+    for i, (a, b) in enumerate(segs):
+        ws = sorted((w for w in words if _s(w) is not None and _e(w) is not None and _txt(w)
+                     and _e(w) > a and _s(w) < b), key=lambda w: _s(w))
+        k = 0
+        while k < len(ws):
+            hit = None
+            for n in range(min(max_words, len(ws) - k), 0, -1):    # maior sequencia primeiro (you know what... > you know)
+                text = " ".join(_txt(w).lower() for w in ws[k:k + n])
+                if any((m := r.match(text)) and m.end() == len(text) for r in patterns):
+                    hit = n
+                    break
+            if hit is None:
+                k += 1
+                continue
+            out.append({"trecho": i, "de": round(float(_s(ws[k])), 3), "ate": round(float(_e(ws[k + hit - 1])), 3),
+                        "texto": " ".join(_txt(w) for w in ws[k:k + hit])})
+            k += hit
     return out
 
 
