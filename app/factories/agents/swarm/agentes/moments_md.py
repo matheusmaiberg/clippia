@@ -74,6 +74,21 @@ def _aviso_fala_perdida(ep: str, g11: dict, motivo: str = "") -> str:
             f"(não conta como aprovado).")
 
 
+def _linha_sinais(ep: str, pool: dict | None) -> str:
+    """Resumo comparável de sinais acústicos (telemetria; não altera ranking)."""
+    s = ((pool or {}).get("metrics") or {}).get("sinais") or {}
+    if not s.get("ativado") and not s.get("config_ativado"):
+        return ""
+    if not s.get("ativado"):
+        motivo = s.get("motivo") or "desativado"
+        return f"Sinais {ep}: desativado ({motivo})"
+    top_n = int(s.get("top_n") or 10)
+    return (f"Sinais {ep}: ativado | top{top_n} com reação {s.get('n_reacao_topN') or 0}"
+            f" | excitação média top{top_n} {_cel(s.get('excitacao_media_topN'))}"
+            f" | heurísticos com reação {s.get('candidatos_heuristicos_com_reacao') or 0}/{s.get('candidatos_heuristicos_total') or 0}"
+            f" | influenciou candidatos {bool(s.get('sinal_influenciou_candidatos'))}")
+
+
 def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: dict[str, str] | None = None,
            banda=None) -> str:
     """docs: episódio -> {moments: moments/1, pool: dict|None, nota_metrics: dict, model, health, idx}.
@@ -107,6 +122,10 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
         aviso = _aviso_fala_perdida(ep, g11, str(d.get("health_motivo") or ""))
         if aviso:
             L.append(aviso)
+    for ep, d in docs.items():
+        linha = _linha_sinais(ep, d.get("pool"))
+        if linha:
+            L.append(linha)
     for ep, d in docs.items():
         h = d.get("health") or {}
         if h.get("fala_perdida_s"):
@@ -240,6 +259,8 @@ def run(ctx: Ctx) -> dict:
                       "riscos": [r["code"] for r in cd["risks"]], "retencao": (cd.get("retention") or {}).get("score"), "gancho": (m.get("flags") or {}).get("gancho")}
         if por_medida.get(cd["id"]):
             m["flags"]["medidas"] = por_medida[cd["id"]]
+        if cd.get("sinais") is not None:
+            m["flags"]["sinais"] = cd["sinais"]
         moments.append(m)
     method = {"name": "swarm", "version": "4", "executor": "swarm", "prompt_sha1": None,
               "params": {"t_min": ctx.params["t_min"], "nota_model": nota.get("model")}}

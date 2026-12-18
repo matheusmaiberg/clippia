@@ -1,4 +1,4 @@
-"""Agente pool: lista de momentos por CÓDIGO, a 0 requisição (substitui o `candidate_pool` por janelas de LLM).
+﻿"""Agente pool: lista de momentos por CÓDIGO, a 0 requisição (substitui o `candidate_pool` por janelas de LLM).
 Fontes: (a) fichas `stories[]` do episode_map -> momento montado (gancho `hook.fit_hook`, payoff `payoff_uid`, `fit` ajusta a duração, `pregate.Gate` conserta); (b) heurístico `find_moments(top=K)`.
 Fusão por sobreposição >= 50 %: fica a de maior retenção, as outras vão para `variantes[]`. NUNCA remove: falha objetiva vira risco (`duracao_fora`, `nao_renderizavel`) e o momento segue na lista
 (`listados + fundidos == gerados`; `removidos == 0`). IDs `m###` estáveis (sha1 das unidades), persistidos em `runs/<run>/moment_ids.json`.
@@ -145,12 +145,13 @@ def _signal_context(ctx: Ctx) -> tuple[dict[str, dict] | None, float | None, dic
                 except Exception:
                     meta["motivo"] = "sem_sinal"
             return None, None, meta
-        marks = _sig.marks(doc) or None
+        raw = _sig.marks(doc)
+        marks = raw if isinstance(raw, dict) else {}
         peso = cfg.get("peso_reacao")
         if peso is not None and (isinstance(peso, bool) or not isinstance(peso, (int, float)) or not math.isfinite(float(peso))):
             peso = None
         meta = _sig.describe(doc)
-        meta["marks"] = len(marks or {})
+        meta["marks"] = len(marks)
         if peso is not None:
             meta["reacao_weight"] = float(peso)
         return marks, peso, meta
@@ -163,6 +164,99 @@ def _signal_context(ctx: Ctx) -> tuple[dict[str, dict] | None, float | None, dic
         if config_ativado:
             meta["config_ativado"] = True
         return None, None, meta
+
+
+_SIGNAL_TOP_N = 10
+
+
+def _moment_signal(idx, m: dict, marks: dict[str, dict] | None) -> dict | None:
+    """Evidência de sinal acústico por momento (telemetria; não altera score/ranking)."""
+    if marks is None:
+        return None
+    try:
+        ks = played(idx, m)
+    except Exception:
+        return {"medido": False, "unidades_marcadas": 0, "n_reacao": 0, "n_grito": 0,
+                "excitacao_max": 0.0, "tem_reacao": False}
+    n_re = n_gr = marcadas = 0
+    exc = 0.0
+    for k in ks:
+        try:
+            mk = marks.get(idx.units[k].uid)
+        except Exception:
+            continue
+        if not isinstance(mk, dict) or not mk:
+            continue
+        marcadas += 1
+        try:
+            exc = max(exc, float(mk.get("excitacao") or 0.0))
+        except Exception:
+            pass
+        if mk.get("reacao"):
+            n_re += 1
+        if mk.get("grito"):
+            n_gr += 1
+    return {
+        "medido": True,
+        "unidades_marcadas": marcadas,
+        "n_reacao": n_re,
+        "n_grito": n_gr,
+        "excitacao_max": round(exc, 4),
+        "tem_reacao": (n_re + n_gr) > 0,
+    }
+
+
+def _signal_observability(cands: list[dict], sig_marks: dict[str, dict] | None, top_n: int = _SIGNAL_TOP_N) -> dict:
+    """Métricas comparáveis de impacto do sinal (telemetria; não altera seleção/score)."""
+    units_com_reacao = None
+    if sig_marks is not None:
+        units_com_reacao = sum(1 for mk in sig_marks.values() if isinstance(mk, dict) and mk.get("reacao"))
+    top = cands[:max(top_n, 0)]
+    exc_vals: list[float] = []
+    n_reacao_top = None
+    if sig_marks is not None:
+        n_reacao_top = 0
+        for c in top:
+            sm = c.get("sinais")
+            if not isinstance(sm, dict):
+                continue
+            if sm.get("tem_reacao"):
+                n_reacao_top += 1
+            if sm.get("medido"):
+                try:
+                    exc_vals.append(float(sm.get("excitacao_max") or 0.0))
+                except Exception:
+                    pass
+    heur = [c for c in cands if c.get("origem") == "heuristico"]
+    medido = sig_marks is not None
+    heur_com_reacao = sum(1 for c in heur if isinstance(c.get("sinais"), dict) and c["sinais"].get("tem_reacao")) if medido else None
+    # "influenciou candidatos": sinal foi passado ao heurístico E houve material (reação/excitação) em candidato heurístico.
+    influenciou = False
+    if sig_marks:
+        for c in heur:
+            sm = c.get("sinais")
+            if not isinstance(sm, dict):
+                continue
+            if sm.get("tem_reacao"):
+                influenciou = True
+                break
+            try:
+                if float(sm.get("excitacao_max") or 0.0) > 0.0:
+                    influenciou = True
+                    break
+            except Exception:
+                continue
+    return {
+        "units_com_reacao": units_com_reacao,
+        "top_n": top_n,
+        "n_reacao_topN": n_reacao_top,
+        "excitacao_media_topN": round(sum(exc_vals) / len(exc_vals), 4) if exc_vals else None,
+        "sinal_influenciou_candidatos": influenciou,
+        "candidatos_heuristicos_com_reacao": heur_com_reacao,
+        "candidatos_heuristicos_total": len(heur),
+        "candidatos_com_reacao_total": sum(1 for c in cands if isinstance(c.get("sinais"), dict) and c["sinais"].get("tem_reacao")) if medido else None,
+        "categoria_reacao_heuristicos": sum(1 for c in heur if ((c.get("moment") or {}).get("category") == "reacao")),
+    }
 
 
 def objective_risks(ctx: Ctx, m: dict, health: dict | None = None, words: list[dict] | None = None) -> list[dict]:
@@ -648,10 +742,14 @@ def run(ctx: Ctx) -> dict:
         m["score"] = it["retention"]["score"]
         i, j = idx.span(m["u_start"], m["u_end"])
         in_map = any(not (j < idx.pos[x["u_start"]] or i > idx.pos[x["u_end"]]) for x in mp.get("candidates") or [])
-        cands.append({"id": it["id"], "rank": rank, "origem": it["origem"], "ch_id": it.get("ch_id"), "ch_title": it.get("ch_title"), "moment": m,
-                      "dur": it["dur"], "retention": it["retention"], "heat": it["heat"], "pregate": it["pregate"],
-                      "code_risks": it["code_risks"], "variantes": it["variantes"], "score": m["score"],
-                      "votes": 1, "voters": ["pool"], "in_map": in_map, "heuristic": None})
+        cand = {"id": it["id"], "rank": rank, "origem": it["origem"], "ch_id": it.get("ch_id"), "ch_title": it.get("ch_title"), "moment": m,
+                "dur": it["dur"], "retention": it["retention"], "heat": it["heat"], "pregate": it["pregate"],
+                "code_risks": it["code_risks"], "variantes": it["variantes"], "score": m["score"],
+                "votes": 1, "voters": ["pool"], "in_map": in_map, "heuristic": None}
+        sm = _moment_signal(idx, m, sig_marks)
+        if sm is not None:
+            cand["sinais"] = sm
+        cands.append(cand)
     cobertos = {c["ch_id"] for c in cands if c["ch_id"]}
     por_origem: dict[str, int] = {}
     for c in cands:
@@ -660,6 +758,10 @@ def run(ctx: Ctx) -> dict:
     if lacunas_sem_ia:
         clog.warn(f"pool parcial: {len(lacunas_sem_ia)} lacunas sem resposta do modelo (anotadas em lacunas_sem_ia)", janelas_falhas=len(lacunas_sem_ia))
     dt = time.perf_counter() - t0
+    try:
+        sig_meta = {**sig_meta, **_signal_observability(cands, sig_marks)}
+    except Exception as e:
+        clog.warn("pool: observabilidade de sinais falhou; seguindo sem telemetria extra", erro=type(e).__name__)
     clog.step(f"pool concluído: {len(cands)} momentos ({n_fichas} fichas, {len(lacunas)} lacunas), {fundidos} fundidos")
     clog.metric("phase_duration_s", round(dt, 3), phase="pool", listados=len(cands), fundidos=fundidos, lacunas=len(lacunas))
     return {"schema": SCHEMA, "version": VERSION, "created": datetime.now().isoformat(timespec="seconds"),

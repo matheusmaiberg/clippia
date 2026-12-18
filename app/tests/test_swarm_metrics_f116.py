@@ -259,7 +259,7 @@ class RegressaoRunRealTests(unittest.TestCase):
                          ["m112", "m842", "m021", "m899", "m761",
                           "m743", "m432", "m786", "m059", "m261"])
         self.assertEqual(_diferencas(atual, recalculado),
-                         ["g11.fala_perdida_medido", "nota_rotulos.top10_ia"])
+                         ["funnel.pool.sinais", "g11.fala_perdida_medido", "nota_rotulos.top10_ia"])
 
 
 if __name__ == "__main__":

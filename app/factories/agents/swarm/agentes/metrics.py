@@ -400,7 +400,8 @@ def compute(run_dir: Path, idx, chapters: list[dict], gold: dict | None = None, 
             "pool": {"gerados": mmetrics.get("gerados"), "listados": mmetrics.get("listados", len(clusters)), "fundidos": mmetrics.get("fundidos"), "removidos": mmetrics.get("removidos"),
                      "por_origem": mmetrics.get("por_origem") or {}, "lacunas": mmetrics.get("lacunas"), "janelas_falhas": mmetrics.get("janelas_falhas"),
                      "capitulos_cobertos": mmetrics.get("capitulos_cobertos"), "capitulos_total": mmetrics.get("capitulos_total"), "code_risks": dict(code_risks),
-                     "speech_s": round(speech_s, 1), "per_10min": round(len(clusters) / (speech_s / 600.0), 2) if speech_s else 0.0, "durs": sorted(round(d, 1) for d in durs)},
+                     "speech_s": round(speech_s, 1), "per_10min": round(len(clusters) / (speech_s / 600.0), 2) if speech_s else 0.0, "durs": sorted(round(d, 1) for d in durs),
+                     "sinais": mmetrics.get("sinais") or {}},
             "nota": {"listados": nmetrics.get("listados"), "com_nota": nmetrics.get("com_nota"), "sem_nota_ia": nmetrics.get("sem_nota_ia"), "lotes": nmetrics.get("lotes"),
                      "removidos": nmetrics.get("removidos")},
         },
@@ -502,8 +503,15 @@ def report_md(doc: dict) -> str:
     L = [f"# Métricas do swarm ({doc['run']})", "",
          f"- momentos listados: {m['listados']} de {m['gerados']} gerados ({m['fundidos']} fundidos, {m['removidos']} removidos) | {m['per_10min']}/10 min de fala",
          f"- origem: {', '.join(f'{k} {v}' for k, v in sorted(m['por_origem'].items())) or '-'} | lacunas {m['lacunas']} (sem resposta {m['janelas_falhas']}) | riscos de código: {', '.join(f'{k}={v}' for k, v in sorted(m['code_risks'].items())) or '-'}",
-         f"- nota: {n['com_nota']} com nota, {n['sem_nota_ia']} sem nota, {n['lotes']} lote(s), {n['removidos']} removidos",
-         "", f"## Cobertura",
+         f"- nota: {n['com_nota']} com nota, {n['sem_nota_ia']} sem nota, {n['lotes']} lote(s), {n['removidos']} removidos"]
+    s = m.get("sinais") or {}
+    if s.get("ativado") or s.get("config_ativado"):
+        if s.get("ativado"):
+            top_n = int(s.get("top_n") or 10)
+            L.append(f"- sinais (telemetria): ativado | units_com_reacao {s.get('units_com_reacao') or 0} | top{top_n} com reação {s.get('n_reacao_topN') or 0} | excitação média top{top_n} {_num(s.get('excitacao_media_topN'))} | heurísticos com reação {s.get('candidatos_heuristicos_com_reacao') or 0}/{s.get('candidatos_heuristicos_total') or 0} | influenciou candidatos {bool(s.get('sinal_influenciou_candidatos'))}")
+        else:
+            L.append(f"- sinais (telemetria): desativado ({s.get('motivo') or 'desativado'})")
+    L += ["", f"## Cobertura",
          f"- união dos momentos {cov['union_s']:.0f} s = **{cov['pct_union']:.1%}** do episódio ({cov['total_s']:.0f} s); soma das durações {cov['sum_durations_s']:.0f} s",
          f"- capítulos com momento: **{cov['chapters_with_candidate']}/{cov['chapters_total']}**; com ≥25 s de fala: {cov['chapters_useful_with_candidate']}/{cov['chapters_useful']}",
          "", f"## Diversidade D = **{div['D']:.2f}** (H_cap {div['H_cap']:.2f}, pessoas {div['people']}, tipos {div['hook_types_n']}, faixas de duração ok {div['dur_bands_ok']}/3)", ""]
