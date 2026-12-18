@@ -456,9 +456,11 @@ def cmd_handoff(a) -> dict:
     from core.cliplayout import read_spec as _read_spec_h
     from factories.edit import handoff as HO
     from factories.edit import handoff_formats as HF
+    from factories.edit import handoff_gate as HG
+    from factories.edit import handoff_recipe as HR
     from factories.edit import recipe as recipe_mod
     from factories.edit import resolve as RS
-    from core.policy import campaign_defaults
+    from core.policy import campaign_defaults, merge_recipe_overrides
     c = Campaign.find(a.campaign)
     _validar_version(getattr(a, "version", ""))
     cr = parse_clip_ref(c.root, a.clip)
@@ -466,7 +468,10 @@ def cmd_handoff(a) -> dict:
     spec = _read_spec_h(spec_path_h)
     if not spec.get("recipe"):
         raise SystemExit(f"{spec_path_h}: spec sem recipe; o handoff precisa da receita (velocidade/canvas/fps)")
-    recipe = recipe_mod.load(spec["recipe"], campaign_defaults(c))
+    recipe, avisos_receita = HR.receita_vencedora(
+        spec, spec_path_h.parent,
+        lambda ov: recipe_mod.load(spec["recipe"],
+                                   merge_recipe_overrides(campaign_defaults(c), ov)))
     HO.validar_v1(spec, recipe)
     words = RS.load_words(c, spec.get("episode", ""))
     src_spec = Path(str(spec.get("source") or ""))
@@ -476,7 +481,7 @@ def cmd_handoff(a) -> dict:
     if getattr(a, "episode", "") not in ("", "episodio") and str(a.episode) != str(spec.get("episode") or ""):
         print(f"  aviso: --episode {a.episode!r} difere do episódio do spec ({spec.get('episode')!r}); usando o do spec")
 
-    avisos = []
+    avisos = list(avisos_receita)
     avisos.append("Caminho principal no Kdenlive: importar o .otio (suporte nativo >= 25.04)")
     avisos.append("B-roll entra na V2 do .otio; no .fcpxml fica fora (adapter FCPX achata lanes)")
 
@@ -493,7 +498,10 @@ def cmd_handoff(a) -> dict:
         spec = {**spec, "broll": resolvidos}
 
     music_file = None
+    _rm = recipe.get("music") or {}
     music_id = str((spec.get("music") or {}).get("file", "")) if isinstance(spec.get("music"), dict) else ""
+    if not music_id and _rm.get("enabled") and _rm.get("file"):
+        music_id = str(_rm["file"])  # mesma precedência do render (render.py:871)
     if music_id:
         cand = recipe_mod.resolve_path(music_id, c)
         if Path(cand).is_file():
@@ -506,20 +514,26 @@ def cmd_handoff(a) -> dict:
     clip_id = pacote["clip_id"] or f"C{cr.number:03d}"
     outdir = spec_path_h.parent
     arquivos = [f"{clip_id}.otio", f"{clip_id}.fcpxml", "legendas.srt", "roteiro-kdenlive.md"]
-    # Todos os conteúdos em memória antes do primeiro write (lib OTIO, adapter fcpx_xml,
-    # pacote válido) — nunca pacote parcial.
-    dur_fonte = HF._duracao(Path(source), 0.0) or None
-    durs_broll = [HF._duracao(p, 0.0) or None for p in broll_files]
-    conteudo_otio = HF.conteudo_otio(pacote, source, broll_files=broll_files,
-                                     source_duration_s=dur_fonte, broll_durations_s=durs_broll)
-    conteudo_fx = HF.conteudo_fcpxml(pacote, source, source_duration_s=dur_fonte)
-    conteudo_srt = HO.render_srt(pacote["captions"])
-    conteudo_roteiro = HO.roteiro_md(pacote, arquivos)
-    outdir.mkdir(parents=True, exist_ok=True)
-    write_text(outdir / f"{clip_id}.otio", conteudo_otio)
-    write_text(outdir / f"{clip_id}.fcpxml", conteudo_fx)
-    write_text(outdir / "legendas.srt", conteudo_srt)
-    write_text(outdir / "roteiro-kdenlive.md", conteudo_roteiro)
+    # Lib/adapter e probes nomeados ANTES de montar conteúdo (erro limpo, nada escrito).
+    HF._import_otio()
+    dur_fonte = HG.duracao_nomeada(Path(source))
+    durs_broll = [HG.duracao_nomeada(p) for p in broll_files]
+    avisos_gate = HG.validar_contra_midias(pacote, dur_fonte, durs_broll)
+    for _rot, _path in [("fonte", Path(source))] + [("B-roll", p) for p in broll_files]:
+        _av = HG.streams_aviso(_path, _rot)
+        if _av:
+            avisos_gate.append(_av)
+    if avisos_gate:
+        pacote = {**pacote, "avisos": list(pacote["avisos"]) + avisos_gate}
+    # Todos os conteúdos em memória antes do primeiro write — nunca pacote parcial.
+    conteudos = {
+        f"{clip_id}.otio": HF.conteudo_otio(pacote, source, broll_files=broll_files,
+                                            source_duration_s=dur_fonte, broll_durations_s=durs_broll),
+        f"{clip_id}.fcpxml": HF.conteudo_fcpxml(pacote, source, source_duration_s=dur_fonte),
+        "legendas.srt": HO.render_srt(pacote["captions"]),
+        "roteiro-kdenlive.md": HO.roteiro_md(pacote, arquivos),
+    }
+    HG.publicar_pacote(outdir, conteudos)
     for nome in arquivos:
         print(f"  {outdir / nome}")
     return {"clipe": cr.folder.name, "pasta": str(outdir), "arquivos": arquivos}

@@ -1,6 +1,7 @@
-"""Handoff semi-pronto (spike): traduz spec+palavras+receita num pacote normalizado
+"""Handoff semi-pronto: traduz spec+palavras+receita num pacote normalizado
 para editores (cortes na ordem final, legenda SRT, b-roll em tempos finais).
-Núcleo puro, sem I/O — writers ficam em handoff_formats.py."""
+Núcleo puro, sem I/O — writers ficam em handoff_formats.py; probes/validação
+contra a mídia real ficam em handoff_gate.py; decisão de receita em handoff_recipe.py."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -63,7 +64,26 @@ def _validar_broll(spec: dict, final_dur: float) -> list[dict]:
     return itens
 
 
-def _captions(words: list[dict], segs: list[tuple[float, float]], tl: Timeline) -> list[dict]:
+def _limites_legenda(recipe: dict) -> tuple[int, int]:
+    cap = recipe.get("captions") or {}
+    try:
+        max_words = int(cap.get("words_per_group") or MAX_WORDS)
+    except (TypeError, ValueError):
+        max_words = MAX_WORDS
+    try:
+        max_chars = int(cap.get("max_chars") or MAX_CHARS)
+    except (TypeError, ValueError):
+        max_chars = MAX_CHARS
+    return (max_words if max_words > 0 else MAX_WORDS,
+            max_chars if max_chars > 0 else MAX_CHARS)
+
+
+_NAO_TRANSFERIDOS = ("framing", "layout", "audio", "music", "overlay", "interludes", "tracking")
+
+
+def _captions(words: list[dict], segs: list[tuple[float, float]], tl: Timeline,
+              limites: tuple[int, int] = (MAX_WORDS, MAX_CHARS)) -> list[dict]:
+    max_words, max_chars = limites
     """Palavras dos trechos -> legendas simples nos tempos finais (sem tags ASS do captions.events)."""
     out = []
     for (a, b), off in zip(tl.segments, tl.offsets):
@@ -85,8 +105,8 @@ def _captions(words: list[dict], segs: list[tuple[float, float]], tl: Timeline) 
             txt = str(w.get("w", "")).strip()
             if not txt:
                 continue
-            if cur and (len(cur) >= MAX_WORDS
-                        or sum(len(t) for _, _, t in cur) + len(cur) + len(txt) > MAX_CHARS):
+            if cur and (len(cur) >= max_words
+                        or sum(len(t) for _, _, t in cur) + len(cur) + len(txt) > max_chars):
                 flush()
             # Conversão POR TRECHO (nunca a busca global do Timeline): trecho repetido
             # na origem precisa mapear para a SUA faixa final, não para a primeira.
@@ -123,13 +143,16 @@ def montar_pacote(spec: dict, words: list[dict], recipe: dict,
         "hook": _hooks(spec),
         "source": str(spec.get("source") or ""),
         "segments": segments,
-        "captions": _captions(words or [], segs, tl),
+        "captions": _captions(words or [], segs, tl, _limites_legenda(recipe)),
         "broll": [{"file": str(b.get("file", "")), "start": float(b.get("start", 0.0)),
                    "end": float(b.get("end", 0.0)), "src_start": float(b.get("src_start", 0) or 0)}
                   for b in broll_itens],
         "music_file": music_file,
         "avisos": list(avisos),
         "fps": float((recipe.get("canvas") or {}).get("fps", 30)),
+        "canvas_w": int((recipe.get("canvas") or {}).get("w", 0) or 0),
+        "canvas_h": int((recipe.get("canvas") or {}).get("h", 0) or 0),
+        "nao_transferidos": [k for k in _NAO_TRANSFERIDOS if recipe.get(k)],
     }
 
 
@@ -139,13 +162,32 @@ def render_srt(captions: list[dict]) -> str:
 
 
 def roteiro_md(pacote: dict, arquivos: list[str]) -> str:
-    """Roteiro-checklist do pacote: independe de qualquer formato abrir certo."""
+    """Roteiro-procedimento do pacote: o que abrir, em que ordem, e o que conferir."""
     linhas = [f"# Handoff {pacote['clip_id']} — roteiro", "",
               f"Título: {pacote['title'] or '(sem título no spec)'}", ""]
+    w, h = int(pacote.get("canvas_w") or 0), int(pacote.get("canvas_h") or 0)
+    fps = float(pacote.get("fps") or 30)
+    linhas += ["## Perfil do projeto", ""]
+    if w and h:
+        linhas.append(f"- Projeto alvo: {w}x{h} @ {fps:g} fps — crie/configure o projeto "
+                      "com esse perfil ANTES de importar (o .fcpxml nasce landscape por padrão do adapter; "
+                      "não confie no perfil sugerido pelo arquivo)")
+    else:
+        linhas.append(f"- Projeto alvo: (canvas não declarado na receita) @ {fps:g} fps")
+    linhas += ["", "## Procedimento no editor", "",
+               "1. Abra o `.otio` (Kdenlive >= 25.04 importa nativo; caminhos são absolutos — "
+               "se mover a campanha de pasta/drive, regenere o handoff ou religue a mídia)",
+               "2. Confira cortes/ordem contra a tabela abaixo; agrupe V1+A1 de cada trecho antes de trimar",
+               "3. Importe `legendas.srt` na trilha de legenda (tempos já finais)",
+               "4. Layout/split, título, mix e export — acabamento manual",
+               "5. Preencha `## Resultado` (um re-run do handoff preserva esta seção)"]
+    if pacote.get("nao_transferidos"):
+        linhas += ["", "## Não transferido (faça na mão)", "",
+                   "- " + ", ".join(pacote["nao_transferidos"]) +
+                   " da receita não entram no pacote"]
     if pacote.get("hook"):
-        linhas += ["Hook (texto de tela sugerido no spec):", ""]
+        linhas += ["", "Hook (texto de tela sugerido no spec):", ""]
         linhas += [f"- {h}" for h in pacote["hook"]]
-        linhas += [""]
     linhas += ["## Trechos (ordem final)", "",
                "| # | Origem | Final | Nome |", "|---|---|---|---|"]
     for s in pacote["segments"]:
@@ -153,18 +195,22 @@ def roteiro_md(pacote: dict, arquivos: list[str]) -> str:
                       f"| {s['final_s'][0]:.1f}-{s['final_s'][1]:.1f}s | {s['nome']} |")
     linhas += ["", "## B-roll", ""]
     if pacote["broll"]:
-        linhas += [f"- `{Path(b['file']).name}` em {b['start']:.1f}-{b['end']:.1f}s "
+        linhas += [f"- `{b['file']}` em {b['start']:.1f}-{b['end']:.1f}s "
                    f"(começa em {b['src_start']:.1f}s do arquivo)" for b in pacote["broll"]]
     else:
         linhas.append("- (nenhum)")
+    if pacote.get("source"):
+        linhas += ["", "## Mídia", "", f"- fonte: `{pacote['source']}`"]
     linhas += ["", "## Música", ""]
     if pacote.get("music_file"):
-        linhas += [f"- `{Path(pacote['music_file']).name}` — resolvida, mas fora dos projetos "
+        linhas += [f"- `{pacote['music_file']}` — resolvida, mas fora dos projetos "
                    "(só referência; coloque a trilha na mão no editor)"]
     else:
         linhas.append("- (nenhuma)")
-    if pacote.get("avisos"):
-        linhas += ["", "## Avisos", ""] + [f"- {a}" for a in pacote["avisos"]]
+    avisos = list(pacote.get("avisos") or [])
+    avisos.append("o .fcpxml não é gateado em nenhum editor ainda — trate-o como cópia de "
+                  "compatibilidade; o caminho provado é o .otio")
+    linhas += ["", "## Avisos", ""] + [f"- {a}" for a in avisos]
     linhas += ["", "## Arquivos gerados", ""] + [f"- `{a}`" for a in arquivos]
     linhas += ["", "## Checklist por formato", "",
                "Para cada arquivo abaixo: abriu sem erro? tempos batem com o áudio? "
