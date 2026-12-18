@@ -132,7 +132,10 @@ class FormatosOtioTests(unittest.TestCase):
         # available_range cobre a mídia inteira (trim manual posterior não é truncado)
         ref = v1[0].media_reference
         self.assertEqual(round(ref.available_range.duration.to_seconds(), 3), 100.0)
-        self.assertIn("%20", ref.target_url)
+        # Regressão Kdenlive: target_url como caminho Windows simples, nunca URI file://
+        # (o import OTIO do Kdenlive junta URI como se fosse relativa ao projeto).
+        self.assertEqual(ref.target_url, "C:/media/episódio um.mp4")
+        self.assertFalse(ref.target_url.startswith("file:"))
         # A1 espelha V1 (mesmos ranges)
         a1 = [c for c in tracks["A1"] if c.name]
         self.assertEqual([c.source_range.start_time.to_seconds() for c in a1],
@@ -165,7 +168,8 @@ class FormatosOtioTests(unittest.TestCase):
                                      source_duration_s=100.0)
             texto = out_fx.read_text(encoding="utf-8")
             ET.fromstring(texto)
-            self.assertIn(self.fonte.resolve().as_uri(), texto)
+            self.assertIn("C:/media/episódio um.mp4", texto)
+            self.assertNotIn("file:///", texto)
             relido_fx = otio.adapters.read_from_file(str(out_fx), adapter_name="fcpx_xml")
             self.assertEqual(round(relido_fx.duration().to_seconds(), 3), 20.0)
 

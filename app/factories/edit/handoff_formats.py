@@ -21,6 +21,12 @@ def _import_otio():
     return otio
 
 
+def _caminho_otio(path: Path) -> str:
+    """target_url como caminho simples com barras — o import OTIO do Kdenlive junta
+    URI file:/// como se fosse relativa ao diretório do projeto (erro 'Cannot open file')."""
+    return Path(path).resolve().as_posix()
+
+
 def _duracao(path: Path, fallback: float) -> float:
     try:
         from core.media_probe import probe_duration
@@ -37,7 +43,7 @@ def _track_v1a1(otio, pacote: dict, source_path: Path, source_duration_s: float 
     dur_src = float(source_duration_s) if source_duration_s else _duracao(
         Path(source_path), max((b for _, b in (s["origem_s"] for s in pacote["segments"])), default=0.0))
     ref = otio.schema.ExternalReference(
-        target_url=Path(source_path).resolve().as_uri(),
+        target_url=_caminho_otio(Path(source_path)),
         available_range=opentime.TimeRange(
             opentime.RationalTime.from_seconds(0.0, fps),
             opentime.RationalTime.from_seconds(dur_src, fps)))
@@ -73,7 +79,7 @@ def _track_v2(otio, pacote: dict, broll_files: list[Path], broll_durations_s):
         sondada = float(durs[i]) if i < len(durs) and durs[i] else 0.0
         dur = sondada if sondada > 0 else _duracao(path, float(b.get("src_start", 0)) + (end - start))
         ref = otio.schema.ExternalReference(
-            target_url=path.resolve().as_uri(),
+            target_url=_caminho_otio(path),
             available_range=opentime.TimeRange(
                 opentime.RationalTime.from_seconds(0.0, fps),
                 opentime.RationalTime.from_seconds(dur, fps)))
