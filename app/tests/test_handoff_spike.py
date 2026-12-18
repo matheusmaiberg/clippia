@@ -3,11 +3,13 @@ núcleo do pacote — segmentos origem→final (cold open), legenda SRT com jitt
 borda, repasse de b-roll, degradação de spec legado e guardas da v1."""
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from factories.edit.handoff import montar_pacote, render_srt, roteiro_md, validar_v1  # noqa: E402
+from factories.edit.handoff_formats import montar_fcpxml, montar_otio  # noqa: E402
 
 
 def W(spec):
@@ -62,6 +64,27 @@ class PacoteTests(unittest.TestCase):
             validar_v1({**SPEC, "preroll": {"video": "x.mp4"}}, RECIPE)
         with self.assertRaisesRegex(SystemExit, "interlúdio"):
             validar_v1({**SPEC, "interludes": [{"tipo": "stat-counter"}]}, RECIPE)
+
+
+class FormatosTests(unittest.TestCase):
+    def setUp(self):
+        self.pacote = montar_pacote(SPEC, WORDS, RECIPE)
+        self.url = Path("C:/media/episódio um.mp4").resolve().as_uri()
+
+    def test_otio_ordem_e_ranges_da_origem(self):
+        d = montar_otio(self.pacote, self.url)
+        self.assertEqual(d["OTIO_SCHEMA"], "Timeline.1")
+        clips = d["tracks"]["children"][0]["children"]
+        self.assertEqual([c["source_range"]["start_time"]["value"] for c in clips], [30.0, 10.0])
+        self.assertEqual([c["source_range"]["duration"]["value"] for c in clips], [10.0, 10.0])
+        self.assertIn("%20", clips[0]["media_reference"]["target_url"])
+
+    def test_fcpxml_offsets_acumulados(self):
+        root = ET.fromstring(montar_fcpxml(self.pacote, self.url))
+        clips = root.findall(".//asset-clip")
+        self.assertEqual(len(clips), 2)
+        self.assertEqual([c.get("offset") for c in clips], ["0s", "300/30s"])
+        self.assertEqual([c.get("duration") for c in clips], ["300/30s", "300/30s"])
 
 
 if __name__ == "__main__":
