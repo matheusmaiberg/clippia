@@ -71,6 +71,42 @@ class PacoteTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "interlúdio"):
             validar_v1({**SPEC, "interludes": [{"tipo": "stat-counter"}]}, RECIPE)
 
+    def test_segmentos_invalidos_recusados_nomeados(self):
+        for segs, padrao in (([], "sem segmentos"), ([[10.0, 5.0]], "trecho 1"),
+                             ([[5.0, 5.0]], "trecho 1"), ([[0.0, 10.0], [9.0, 8.0]], "trecho 2")):
+            with self.assertRaisesRegex(SystemExit, padrao):
+                montar_pacote({**SPEC, "segments": segs, "broll": []}, [], RECIPE)
+
+    def test_broll_invalido_recusado_nomeado(self):
+        casos = [
+            [{"file": "b.mp4", "start": 5.0, "end": 5.0}],
+            [{"file": "b.mp4", "start": -1.0, "end": 2.0}],
+            [{"file": "b.mp4", "start": 18.0, "end": 25.0}],
+            [{"file": "b.mp4", "start": 2.0, "end": 6.0}, {"file": "b.mp4", "start": 5.0, "end": 8.0}],
+            [{"file": "b.mp4", "start": -0.0, "end": 2.0, "src_start": -1.0}],
+        ]
+        for broll in casos:
+            with self.assertRaisesRegex(SystemExit, "B-roll"):
+                montar_pacote({**SPEC, "broll": broll}, [], RECIPE)
+
+    def test_legenda_trecho_repetido_nao_colapsa(self):
+        spec = {"id": "C1", "segments": [[10.0, 20.0], [10.0, 20.0]], "broll": []}
+        words = W([("Again", 10.5, 11.0), ("twice.", 11.1, 11.6)])
+        p = montar_pacote(spec, words, RECIPE)
+        self.assertEqual([(c["t0"], c["t1"]) for c in p["captions"]],
+                         [(0.5, 1.6), (10.5, 11.6)])
+
+    def test_hook_string_vira_um_item(self):
+        p = montar_pacote({**SPEC, "hook": "Big claim|second"}, [], RECIPE)
+        self.assertEqual(p["hook"], ["Big claim", "second"])
+        self.assertIn("- Big claim", roteiro_md(p, []))
+
+    def test_roteiro_avisa_musica_resolvida_fora_dos_projetos(self):
+        p = montar_pacote(SPEC, [], RECIPE, music_file="C:/media/bed.mp3")
+        md = roteiro_md(p, [])
+        self.assertIn("bed.mp3", md)
+        self.assertIn("fora dos projetos", md)
+
 
 class FormatosOtioTests(unittest.TestCase):
     """Round-trip contra a lib tipada: relê o arquivo gerado, nunca a estrutura manual."""
@@ -107,22 +143,12 @@ class FormatosOtioTests(unittest.TestCase):
         self.assertEqual(round(v2[1].source_range.duration.to_seconds(), 3), 2.0)
         self.assertEqual(round(tl.duration().to_seconds(), 3), 20.0)
 
-    def test_erros_nomeados_sem_lib(self):
-        import builtins
-        import factories.edit.handoff_formats as hf
-        real_import = builtins.__import__
-
-        def sem_otio(name, *args, **kwargs):
-            if name == "opentimelineio":
-                raise ImportError("sem otio")
-            return real_import(name, *args, **kwargs)
-
-        builtins.__import__ = sem_otio
-        try:
-            with self.assertRaisesRegex(SystemExit, "OpenTimelineIO"):
-                hf.montar_timeline_otio(self.pacote, self.fonte)
-        finally:
-            builtins.__import__ = real_import
+    def test_duracao_broll_none_cai_no_fallback(self):
+        tl = montar_timeline_otio(self.pacote, self.fonte, broll_files=[self.broll],
+                                  source_duration_s=100.0, broll_durations_s=[None])
+        v2 = next(t for t in tl.tracks if t.name == "V2")
+        clip = next(c for c in v2 if c.name)
+        self.assertEqual(round(clip.media_reference.available_range.duration.to_seconds(), 3), 3.5)
 
     def test_roundtrip_otio_e_fcpxml_pela_lib(self):
         import tempfile
@@ -232,6 +258,27 @@ class ResolucaoVersaoTests(unittest.TestCase):
             pasta.mkdir()
             with self.assertRaisesRegex(SystemExit, "sem spec"):
                 _spec_versao_handoff(pasta, "")
+
+
+class SemLibTests(unittest.TestCase):
+    """Sem o extra instalado: o erro nomeia a dependência (nunca pula — é o ambiente que este teste cobre)."""
+
+    def test_erros_nomeados_sem_lib(self):
+        import builtins
+        import factories.edit.handoff_formats as hf
+        real_import = builtins.__import__
+
+        def sem_otio(name, *args, **kwargs):
+            if name == "opentimelineio":
+                raise ImportError("sem otio")
+            return real_import(name, *args, **kwargs)
+
+        builtins.__import__ = sem_otio
+        try:
+            with self.assertRaisesRegex(SystemExit, "OpenTimelineIO"):
+                hf.montar_timeline_otio(montar_pacote(SPEC, WORDS, RECIPE), Path("C:/ep.mp4"))
+        finally:
+            builtins.__import__ = real_import
 
 
 if __name__ == "__main__":

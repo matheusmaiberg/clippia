@@ -471,6 +471,10 @@ def cmd_handoff_spike(a) -> None:
     words = RS.load_words(c, spec.get("episode", ""))
     src_spec = Path(str(spec.get("source") or ""))
     source = src_spec if src_spec.is_file() else sources.caminho(c, spec.get("episode", ""))
+    if not Path(source).is_file():
+        raise SystemExit(f"fonte do episódio não encontrada: {source} (spec episode={spec.get('episode')!r})")
+    if getattr(a, "episode", "") not in ("", "episodio") and str(a.episode) != str(spec.get("episode") or ""):
+        print(f"  aviso: --episode {a.episode!r} difere do episódio do spec ({spec.get('episode')!r}); usando o do spec")
 
     avisos = []
     if getattr(a, "kdenlive_version", ""):
@@ -497,21 +501,30 @@ def cmd_handoff_spike(a) -> None:
         cand = recipe_mod.resolve_path(music_id, c)
         if Path(cand).is_file():
             music_file = str(cand)
+            avisos.append("música resolvida, mas fora dos projetos do spike (só referência no roteiro)")
         else:
             avisos.append(f"música do spec não resolvida ({music_id}); entra só como referência, sem trilha")
 
     pacote = HO.montar_pacote(spec, words, recipe, music_file=music_file, avisos=tuple(avisos))
     clip_id = pacote["clip_id"] or f"C{cr.number:03d}"
     outdir = spec_path_h.parent / "handoff-spike"
-    outdir.mkdir(parents=True, exist_ok=True)
     srt_path = outdir / "legendas.srt"
-    write_text(srt_path, HO.render_srt(pacote["captions"]))
+    # Pré-valida tudo antes do primeiro write: lib, adapter, molde e fps do profile.
+    HF._import_otio()
     dur_fonte = HF._duracao(Path(source), 0.0) or None
     durs_broll = [HF._duracao(p, 0.0) or None for p in broll_files]
-    HF.escrever_otio(pacote, source, outdir / f"{clip_id}.otio", broll_files=broll_files,
-                     source_duration_s=dur_fonte, broll_durations_s=durs_broll)
-    HF.escrever_fcpxml(pacote, source, outdir / f"{clip_id}.fcpxml", source_duration_s=dur_fonte)
-    HF.escrever_kdenlive(pacote, source, Path(a.template), srt_path, outdir / f"{clip_id}.kdenlive")
+    tl_otio = HF.montar_timeline_otio(pacote, source, broll_files=broll_files,
+                                      source_duration_s=dur_fonte, broll_durations_s=durs_broll)
+    conteudo_otio = HF._import_otio().adapters.write_to_string(tl_otio, adapter_name="otio_json")
+    conteudo_fx = HF._import_otio().adapters.write_to_string(
+        HF._timeline_so_v1a1(HF._import_otio(), pacote, Path(source), dur_fonte),
+        adapter_name="fcpx_xml")
+    conteudo_kden = HF.conteudo_kdenlive(pacote, source, Path(a.template))
+    outdir.mkdir(parents=True, exist_ok=True)
+    write_text(srt_path, HO.render_srt(pacote["captions"]))
+    write_text(outdir / f"{clip_id}.otio", conteudo_otio)
+    write_text(outdir / f"{clip_id}.fcpxml", conteudo_fx)
+    write_text(outdir / f"{clip_id}.kdenlive", conteudo_kden)
     nomes = [f"{clip_id}.otio", f"{clip_id}.fcpxml", f"{clip_id}.kdenlive", "legendas.srt"]
     write_text(outdir / "roteiro-kdenlive.md", HO.roteiro_md(pacote, nomes))
     arquivos = nomes + ["roteiro-kdenlive.md"]

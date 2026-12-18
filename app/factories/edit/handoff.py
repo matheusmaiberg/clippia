@@ -29,6 +29,40 @@ def validar_v1(spec: dict, recipe: dict) -> None:
         raise SystemExit("handoff v1 não cobre interlúdios declarados no spec; renderize pela receita")
 
 
+def _hooks(spec: dict) -> list[str]:
+    """hook legado pode ser string "a|b" (variantes) ou lista — nunca explodir string em caracteres."""
+    hook = spec.get("hook") or []
+    if isinstance(hook, str):
+        return [h.strip() for h in hook.split("|") if h.strip()]
+    return [str(h).strip() for h in hook if str(h).strip()]
+
+
+def _validar_segmentos(spec: dict) -> list[tuple[float, float]]:
+    segs = [(float(a), float(b)) for a, b in (spec.get("segments") or [])]
+    if not segs:
+        raise SystemExit("handoff: spec sem segmentos — nada para montar")
+    for i, (a, b) in enumerate(segs, 1):
+        if not b > a:
+            raise SystemExit(f"handoff: trecho {i} inválido (origem {a}-{b}s): fim precisa ser maior que o início")
+    return segs
+
+
+def _validar_broll(spec: dict, final_dur: float) -> list[dict]:
+    itens = list(spec.get("broll") or [])
+    prev_end = 0.0
+    for i, b in enumerate(itens, 1):
+        start, end = float(b.get("start", 0.0)), float(b.get("end", 0.0))
+        src_start = float(b.get("src_start", 0) or 0)
+        if not (0.0 <= start < end <= final_dur):
+            raise SystemExit(f"handoff: B-roll {i} fora da faixa ({start}-{end}s; timeline 0-{final_dur:.3f}s)")
+        if src_start < 0:
+            raise SystemExit(f"handoff: B-roll {i} com src_start negativo ({src_start}s)")
+        if start < prev_end:
+            raise SystemExit(f"handoff: B-roll {i} sobreposto ao anterior (começa em {start}s, anterior termina em {prev_end:.3f}s)")
+        prev_end = end
+    return itens
+
+
 def _captions(words: list[dict], segs: list[tuple[float, float]], tl: Timeline) -> list[dict]:
     """Palavras dos trechos -> legendas simples nos tempos finais (sem tags ASS do captions.events)."""
     out = []
@@ -54,10 +88,11 @@ def _captions(words: list[dict], segs: list[tuple[float, float]], tl: Timeline) 
             if cur and (len(cur) >= MAX_WORDS
                         or sum(len(t) for _, _, t in cur) + len(cur) + len(txt) > MAX_CHARS):
                 flush()
-            tf0 = tl.to_final(float(w["s"]))
-            tf1 = tl.to_final(float(w["e"]))
-            cur.append((f_start if tf0 is None else tf0,
-                        f_end if tf1 is None else tf1, txt))
+            # Conversão POR TRECHO (nunca a busca global do Timeline): trecho repetido
+            # na origem precisa mapear para a SUA faixa final, não para a primeira.
+            tf0 = off + (float(w["s"]) - a)
+            tf1 = off + (min(float(w["e"]), b) - a)
+            cur.append((tf0, tf1, txt))
             if txt[-1:] in ".?!":
                 flush()
         flush()
@@ -68,8 +103,9 @@ def montar_pacote(spec: dict, words: list[dict], recipe: dict,
                   music_file: str | None = None, avisos: tuple[str, ...] = ()) -> dict:
     """Spec montado + palavras + receita resolvida -> pacote do handoff (ver plano, Task 1)."""
     validar_v1(spec, recipe)
-    segs = [(float(a), float(b)) for a, b in (spec.get("segments") or [])]
+    segs = _validar_segmentos(spec)
     tl = Timeline(segs, 1.0)
+    broll_itens = _validar_broll(spec, tl.final_dur)
     pm_segs = ((spec.get("parts_map") or {}).get("segments") or [])
     segments = []
     for i, ((a, b), off) in enumerate(zip(tl.segments, tl.offsets)):
@@ -84,13 +120,13 @@ def montar_pacote(spec: dict, words: list[dict], recipe: dict,
     return {
         "clip_id": str(spec.get("id") or ""),
         "title": str(spec.get("title") or ""),
-        "hook": list(spec.get("hook") or []),
+        "hook": _hooks(spec),
         "source": str(spec.get("source") or ""),
         "segments": segments,
         "captions": _captions(words or [], segs, tl),
         "broll": [{"file": str(b.get("file", "")), "start": float(b.get("start", 0.0)),
                    "end": float(b.get("end", 0.0)), "src_start": float(b.get("src_start", 0) or 0)}
-                  for b in (spec.get("broll") or [])],
+                  for b in broll_itens],
         "music_file": music_file,
         "avisos": list(avisos),
         "fps": float((recipe.get("canvas") or {}).get("fps", 30)),
@@ -121,8 +157,12 @@ def roteiro_md(pacote: dict, arquivos: list[str]) -> str:
                    f"(começa em {b['src_start']:.1f}s do arquivo)" for b in pacote["broll"]]
     else:
         linhas.append("- (nenhum)")
-    linhas += ["", "## Música", "",
-               f"- `{Path(pacote['music_file']).name}`" if pacote.get("music_file") else "- (nenhuma)"]
+    linhas += ["", "## Música", ""]
+    if pacote.get("music_file"):
+        linhas += [f"- `{Path(pacote['music_file']).name}` — resolvida, mas fora dos projetos "
+                   "do spike (só referência; coloque a trilha na mão no editor)"]
+    else:
+        linhas.append("- (nenhuma)")
     if pacote.get("avisos"):
         linhas += ["", "## Avisos", ""] + [f"- {a}" for a in pacote["avisos"]]
     linhas += ["", "## Arquivos gerados", ""] + [f"- `{a}`" for a in arquivos]

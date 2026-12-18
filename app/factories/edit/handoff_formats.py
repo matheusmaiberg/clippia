@@ -70,7 +70,8 @@ def _track_v2(otio, pacote: dict, broll_files: list[Path], broll_durations_s):
                 opentime.RationalTime.from_seconds(0.0, fps),
                 opentime.RationalTime.from_seconds(start - cursor, fps))))
         path = Path(b["file"]) if i >= len(arquivos) else Path(arquivos[i])
-        dur = float(durs[i]) if i < len(durs) else _duracao(path, float(b.get("src_start", 0)) + (end - start))
+        sondada = float(durs[i]) if i < len(durs) and durs[i] else 0.0
+        dur = sondada if sondada > 0 else _duracao(path, float(b.get("src_start", 0)) + (end - start))
         ref = otio.schema.ExternalReference(
             target_url=path.resolve().as_uri(),
             available_range=opentime.TimeRange(
@@ -115,14 +116,12 @@ def _timeline_so_v1a1(otio, pacote: dict, source_path: Path, source_duration_s: 
 
 def escrever_otio(pacote: dict, source_path: Path, out: Path, broll_files=None,
                   source_duration_s: float | None = None, broll_durations_s=None) -> Path:
-    otio = _import_otio()
-    _ = otio  # import já validado aqui; montar_timeline_otio reimporta (barato, cacheado)
     tl = montar_timeline_otio(pacote, source_path, broll_files=broll_files,
                               source_duration_s=source_duration_s,
                               broll_durations_s=broll_durations_s)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    write_text(out, otio.adapters.write_to_string(tl, adapter_name="otio_json"))
+    write_text(out, _import_otio().adapters.write_to_string(tl, adapter_name="otio_json"))
     return out
 
 
@@ -139,18 +138,25 @@ def escrever_fcpxml(pacote: dict, source_path: Path, out: Path,
     return out
 
 
-def escrever_kdenlive(pacote: dict, source_path: Path, molde_path: Path,
-                      srt_path: Path, out: Path) -> Path:
-    """Molde MLT -> projeto com um producer clonado por segmento na primeira track.
+def conteudo_kdenlive(pacote: dict, source_path: Path, molde_path: Path) -> str:
+    """Molde MLT -> conteúdo do projeto com um producer clonado por segmento (sem escrever).
 
-    Limitação do spike (inventário do molde): sem producer de legenda/título replicável
-    a partir do esqueleto validado no melt — `srt_path` fica reservado e a legenda vai
-    avulsa; o título vai no roteiro.
+    Recusa molde ilegível/sem estrutura e avisa (via SystemExit nomeado) fps divergente
+    entre receita e <profile> do molde — os in/out em frames usam o fps do pacote.
     """
     try:
         root = ET.parse(Path(molde_path)).getroot()
     except (ET.ParseError, OSError) as e:
         raise SystemExit(f"molde .kdenlive não reconhecido: {molde_path} ilegível ({e})") from e
+    profile = root.find("profile")
+    if profile is not None:
+        try:
+            fps_molde = float(profile.get("frame_rate_num") or 0) / float(profile.get("frame_rate_den") or 1)
+        except (TypeError, ValueError, ZeroDivisionError):
+            fps_molde = 0.0
+        if fps_molde and abs(fps_molde - float(pacote["fps"])) > 1e-6:
+            raise SystemExit(f"molde .kdenlive com fps {fps_molde:g} diverge da receita ({pacote['fps']:g}); "
+                             "salve o molde na configuração de fps do clipe")
 
     def props(el):
         return {p.get("name"): p.text for p in el.findall("property") if p.get("name")}
@@ -204,8 +210,15 @@ def escrever_kdenlive(pacote: dict, source_path: Path, molde_path: Path,
     for prod_id, dur_f in clones:
         ET.SubElement(playlist, "entry", {"producer": prod_id, "in": "0", "out": str(dur_f)})
 
+    ET.indent(root)
+    return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode")
+
+
+def escrever_kdenlive(pacote: dict, source_path: Path, molde_path: Path,
+                      srt_path: Path, out: Path) -> Path:
+    """Limitação do spike (inventário do molde): `srt_path` fica reservado — legenda vai
+    avulsa no SRT e título no roteiro."""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    ET.indent(root)
-    write_text(out, '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode"))
+    write_text(out, conteudo_kdenlive(pacote, source_path, molde_path))
     return out
