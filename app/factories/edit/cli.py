@@ -424,6 +424,96 @@ def cmd_pendencias(a) -> None:
                     "pendencias_md": pmd, "gate": gate})
     return {"clipes": out}
 
+def _spec_versao_handoff(clip_folder: Path, versao: str) -> Path:
+    """Spec do handoff: mesma cadeia do cmd_pendencias (explícita -> promovida -> única ->
+    legado flat -> última com spec), com recusa nomeada se a versão pedida não tem spec."""
+    from core.cliplayout import promoted_clip, sole_version_spec, spec_path as _sp, version_dir as _vd
+    if versao:
+        p = _sp(_vd(clip_folder, versao))
+        if not p.is_file():
+            raise SystemExit(f"{clip_folder.name}: sem spec na versão {versao!r} (_fontes/{versao}/)")
+        return p
+    promovido = promoted_clip(clip_folder)
+    if promovido is not None:
+        return promovido[0]
+    unica = sole_version_spec(clip_folder)
+    if unica is not None:
+        return unica
+    fontes = clip_folder / settings().naming.clipes["metadados"]
+    for nome in ("clip.yaml", "clip.json"):
+        legado = fontes / nome
+        if legado.is_file():
+            return legado
+    versoes = sorted([p.name for p in fontes.iterdir() if p.is_dir()
+                      and ((p / "clip.yaml").is_file() or (p / "clip.json").is_file())]) if fontes.is_dir() else []
+    if not versoes:
+        raise SystemExit(f"{clip_folder.name}: sem spec em _fontes/ para gerar o pacote handoff")
+    return _sp(_vd(clip_folder, versoes[-1]))
+
+
+def cmd_handoff_spike(a) -> None:
+    """SPIKE descartável: spec já montado -> pacote semi-pronto (otio/fcpxml/kdenlive + SRT + roteiro), sem renderizar."""
+    from core.cliplayout import read_spec as _read_spec_h
+    from factories.edit import handoff as HO
+    from factories.edit import handoff_formats as HF
+    from factories.edit import recipe as recipe_mod
+    from factories.edit import resolve as RS
+    from core.policy import campaign_defaults
+    c = Campaign.find(a.campaign)
+    _validar_version(getattr(a, "version", ""))
+    cr = parse_clip_ref(c.root, a.clip)
+    spec_path_h = _spec_versao_handoff(cr.folder, getattr(a, "version", "") or "")
+    spec = _read_spec_h(spec_path_h)
+    if not spec.get("recipe"):
+        raise SystemExit(f"{spec_path_h}: spec sem recipe; o handoff precisa da receita (velocidade/canvas/fps)")
+    recipe = recipe_mod.load(spec["recipe"], campaign_defaults(c))
+    HO.validar_v1(spec, recipe)
+    words = RS.load_words(c, spec.get("episode", ""))
+    src_spec = Path(str(spec.get("source") or ""))
+    source = src_spec if src_spec.is_file() else sources.caminho(c, spec.get("episode", ""))
+
+    avisos = []
+    if getattr(a, "kdenlive_version", ""):
+        avisos.append(f"Kdenlive de referência: {a.kdenlive_version} (molde: {Path(a.template).name})")
+    avisos.append("Spike .kdenlive: só os cortes V1 — legenda no legendas.srt avulso e título "
+                  "neste roteiro (sem trilha de legenda/título no projeto; ver inventário do molde)")
+
+    if spec.get("broll"):
+        from factories.edit.broll_resolve import resolve_broll_file
+        resolvidos = []
+        for b in spec["broll"]:
+            f = resolve_broll_file(str(b.get("file", "")), c, cr.folder, spec.get("episode", ""))
+            if not Path(f).is_file():
+                raise SystemExit(f"B-roll ausente: {f}")
+            resolvidos.append({**b, "file": str(f)})
+        spec = {**spec, "broll": resolvidos}
+
+    music_file = None
+    music_id = str((spec.get("music") or {}).get("file", "")) if isinstance(spec.get("music"), dict) else ""
+    if music_id:
+        cand = recipe_mod.resolve_path(music_id, c)
+        if Path(cand).is_file():
+            music_file = str(cand)
+        else:
+            avisos.append(f"música do spec não resolvida ({music_id}); entra só como referência, sem trilha")
+
+    pacote = HO.montar_pacote(spec, words, recipe, music_file=music_file, avisos=tuple(avisos))
+    clip_id = pacote["clip_id"] or f"C{cr.number:03d}"
+    outdir = spec_path_h.parent / "handoff-spike"
+    outdir.mkdir(parents=True, exist_ok=True)
+    srt_path = outdir / "legendas.srt"
+    write_text(srt_path, HO.render_srt(pacote["captions"]))
+    HF.escrever_otio(pacote, source, outdir / f"{clip_id}.otio")
+    HF.escrever_fcpxml(pacote, source, outdir / f"{clip_id}.fcpxml")
+    HF.escrever_kdenlive(pacote, source, Path(a.template), srt_path, outdir / f"{clip_id}.kdenlive")
+    nomes = [f"{clip_id}.otio", f"{clip_id}.fcpxml", f"{clip_id}.kdenlive", "legendas.srt"]
+    write_text(outdir / "roteiro-kdenlive.md", HO.roteiro_md(pacote, nomes))
+    arquivos = nomes + ["roteiro-kdenlive.md"]
+    for nome in arquivos:
+        print(f"  {outdir / nome}")
+    return {"clipe": cr.folder.name, "pasta": str(outdir), "arquivos": arquivos}
+
+
 def cmd_broll_status(a) -> None:
     """Diagnostico deterministico por slot (PRD broll-integracao-fluxo Fase 1): cruza broll.md x manifesto/arquivo x preflight."""
     from factories.edit.api import broll_diag as BD
@@ -1291,6 +1381,12 @@ def register(sub) -> None:
     g = sp.add_mutually_exclusive_group()
     g.add_argument("--dry-run", action="store_true", help="lista a 1 passada mecanica (Fase 2) sem escrever nada")
     g.add_argument("--apply", action="store_true", help="aplica a 1 passada mecanica (Fase 2, whitelist) e regenera PENDENCIAS.md")
+    sp = sub.add_parser("handoff-spike", help="(SPIKE) pacote semi-pronto otio/fcpxml/kdenlive+srt+roteiro a partir do spec, sem renderizar")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_handoff_spike)
+    sp.add_argument("--clip", required=True, help="id do clipe (ex.: C009, 9, '009 Título')")
+    sp.add_argument("--version", default="", help="versao do spec (padrão: promovida/única/última)")
+    sp.add_argument("--template", required=True, help="molde .kdenlive (MLT) da versão instalada do Kdenlive")
+    sp.add_argument("--kdenlive-version", default="", help="versão do Kdenlive do molde (entra no roteiro)")
     sp = sub.add_parser("clip-broll-status", help="diagnostico deterministico por slot de B-roll (broll.md x manifesto/arquivo x preflight)")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_broll_status)
     sp.add_argument("--clip", default=""); sp.add_argument("--version", default="", help="versao do spec (padrao: promovida/unica/ultima)"); sp.add_argument("--all", action="store_true")

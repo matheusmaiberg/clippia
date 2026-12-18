@@ -143,5 +143,39 @@ class KdenliveTests(unittest.TestCase):
             self.assertIn("%20", recurso["resource"])
 
 
+class ResolucaoVersaoTests(unittest.TestCase):
+    def _pasta(self, td, versoes):
+        pasta = Path(td) / "009 Teste"
+        for v in versoes:
+            d = pasta / "_fontes" / v
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "clip.yaml").write_text("schema: clip/1\n", encoding="utf-8")
+        return pasta
+
+    def test_versao_unica_sem_saida_resolve(self):
+        import tempfile
+        from factories.edit.cli import _spec_versao_handoff
+        with tempfile.TemporaryDirectory() as td:
+            pasta = self._pasta(td, ["a"])
+            self.assertEqual(_spec_versao_handoff(pasta, ""), pasta / "_fontes" / "a" / "clip.yaml")
+
+    def test_versao_explicita_inexistente_recusa_nomeado(self):
+        import tempfile
+        from factories.edit.cli import _spec_versao_handoff
+        with tempfile.TemporaryDirectory() as td:
+            pasta = self._pasta(td, ["a"])
+            with self.assertRaisesRegex(SystemExit, "sem spec"):
+                _spec_versao_handoff(pasta, "b")
+
+    def test_pasta_sem_spec_recusa(self):
+        import tempfile
+        from factories.edit.cli import _spec_versao_handoff
+        with tempfile.TemporaryDirectory() as td:
+            pasta = Path(td) / "009 Teste"
+            pasta.mkdir()
+            with self.assertRaisesRegex(SystemExit, "sem spec"):
+                _spec_versao_handoff(pasta, "")
+
+
 if __name__ == "__main__":
     unittest.main()
