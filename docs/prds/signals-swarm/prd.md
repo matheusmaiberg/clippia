@@ -1,6 +1,6 @@
 ﻿# PRD — Sinais acústicos de reação no Swarm (seleção de momentos)
 
-- **Status:** rascunho técnico (Fases 1-2 implementadas/commitadas; Fases 3-5 implementadas e revisadas neste patch, pendente commit)
+- **Status:** implementado (Fases 1-5 conclu?das com revis?o+commit; rollout por campanha continua config-gated/off por padr?o).
 - **Data:** 2026-12-17
 - **Escopo:** integrar o motor acústico de reação (`signals.py`) na seleção de momentos do Swarm, com foco em Shorts
 - **Não escopo desta entrega:** mudar gate de hook/contexto, mudar default de campanha, mudar modelo/LLM, UI
