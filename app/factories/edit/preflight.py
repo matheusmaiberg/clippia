@@ -336,19 +336,79 @@ def parts_map_markdown(spec: dict, silences: list[dict] | None = None) -> str:
         rows.append(f"- trecho {s.get('ordem', '?') + 1}: origem {s['origem_s'][0]:.1f}-{s['origem_s'][1]:.1f}s -> final {s['final_s'][0]:.1f}-{s['final_s'][1]:.1f}s · unidades {rotulo_unis}")
         for g in (silences or []):
             if g.get("trecho") == s.get("ordem"):
-                rows.append(f"  - silêncio removível: final {g['final_s'][0]:.1f}-{g['final_s'][1]:.1f}s (origem {g['de']:.1f}-{g['ate']:.1f}s, ~{g['dur_s']:.1f}s)")
+                rows.append(
+                    f"  - gap_palavra (word timestamps, diagnóstico): final {g['final_s'][0]:.1f}-{g['final_s'][1]:.1f}s "
+                    f"(origem {g['de']:.1f}-{g['ate']:.1f}s, ~{g['dur_s']:.1f}s)"
+                )
     for p in pm.get("partes") or []:
         rows.append(f"- parte {p.get('role') or '?'} ({p.get('u_start')}..{p.get('u_end')}): final {p['final_s'][0]:.1f}-{p['final_s'][1]:.1f}s")
     return "\n## Mapa de trechos (parts_map: origem -> ordem final; truncar pela FAIXA FINAL/unidade)\n" + "\n".join(rows) + "\n"
 
 
+def _fmt_origem(r: dict) -> str:
+    oi, of = r.get("origem_inicio"), r.get("origem_fim")
+    if not oi and not of:
+        return "origem=indisponivel (report legado sem origem por borda)"
+    if oi == of:
+        return f"origem={oi}"
+    return f"origem_inicio={oi or '?'} origem_fim={of or '?'}"
+
+
+def dead_air_markdown(dead_air: dict | None) -> str:
+    """Secao dead-air: gap_palavra (diagnostico por palavra) + corte_aplicado (com origem snap/margem)."""
+    da = dead_air or {}
+    enabled = bool(da.get("enabled"))
+    gaps = list(da.get("gap_palavra") or [])
+    cuts = list(da.get("corte_aplicado") or [])
+    indisponivel = bool(da.get("gap_palavra_indisponivel"))
+    if not enabled and not gaps and not cuts and not indisponivel:
+        return ""
+    min_gap_s = float(da.get("min_gap_s", 0.45))
+    keep_s = float(da.get("keep_s", 0.25))
+    rows = [f"- config: enabled={str(enabled).lower()} min_gap_s={min_gap_s:g}s keep_s={keep_s:g}s"]
+    if gaps:
+        rows.append("- gap_palavra (word timestamps, diagnostico; gaps detectados por palavra):")
+        for g in gaps:
+            fs = g.get("final_s")
+            fin = (f"final {fs[0]:.1f}-{fs[1]:.1f}s " if fs and len(fs) == 2 and abs(float(fs[1]) - float(fs[0])) >= 0.05 else "")
+            rows.append(
+                f"  - {fin}(origem {float(g['de']):.2f}-{float(g['ate']):.2f}s, ~{float(g.get('dur_s', 0.0)):.2f}s)")
+    elif indisponivel:
+        rows.append("- gap_palavra (word timestamps, diagnostico): indisponivel (report legado sem gap_* e sem segments_origem para reconstruir)")
+    else:
+        rows.append("- gap_palavra (word timestamps, diagnostico): nenhum gap acima do limiar")
+    if cuts:
+        rows.append("- corte_aplicado (efetivo; origem por borda: snap | margem_palavra | borda_segmento):")
+        for r in cuts:
+            fs = r.get("final_s")
+            fin = (f"final {fs[0]:.1f}-{fs[1]:.1f}s " if fs and len(fs) == 2 and abs(float(fs[1]) - float(fs[0])) >= 0.05 else "")
+            gap = ""
+            if "gap_de" in r and "gap_ate" in r:
+                gfs = r.get("gap_final_s")
+                gfin = (f"final {gfs[0]:.1f}-{gfs[1]:.1f}s " if gfs and len(gfs) == 2 and abs(float(gfs[1]) - float(gfs[0])) >= 0.05 else "")
+                gap = f" | gap_palavra {gfin}(origem {float(r['gap_de']):.2f}-{float(r['gap_ate']):.2f}s, ~{float(r.get('gap_dur_s', 0.0)):.2f}s)"
+            rows.append(
+                f"  - {fin}(origem {float(r['de']):.2f}-{float(r['ate']):.2f}s, removido ~{float(r.get('removido_s', 0.0)):.2f}s, {_fmt_origem(r)}){gap}")
+    elif enabled:
+        rows.append("- corte_aplicado: nenhum (dead_air habilitado, mas nenhum gap cortado)")
+    else:
+        rows.append("- corte_aplicado: n/a (dead_air desabilitado; nada cortado)")
+    return "\n## Dead-air (silencios/pausas)\n" + "\n".join(rows) + "\n"
+
+
 def to_markdown(spec: dict, script: list[dict], fs: list[dict], pops: list[dict], final_dur: float, photos: list[dict] | None = None,
                 changes: list[dict] | None = None, vclips: list[dict] | None = None, cards: list[dict] | None = None, regras: str = "",
-                nao_verificado: list[str] | None = None, silences: list[dict] | None = None) -> str:
+                nao_verificado: list[str] | None = None, silences: list[dict] | None = None, dead_air: dict | None = None) -> str:
+    script = script or []
+    fs = fs or []
+    pops = pops or []
+    changes = changes or []
     rows = "\n".join(f"| {l['t']:>5.1f} | {l['speaker']} | {l['text']} |" for l in script)
     fl = "\n".join(f"- **{f['nivel']}** `{f['codigo']}`" + (f" [{f['categoria']}]" if f.get("categoria") else "") + f" ({f['t']:.1f}s): {f['msg']}" for f in fs) or "- nenhum achado determinístico"
-    pmap = parts_map_markdown(spec, silences)
+    dam = dead_air_markdown(dead_air)
+    pmap = parts_map_markdown(spec, None if dam else silences)
     pp = "\n".join(f"- {p.get('said', '?')} -> {Path(p['file']).name} em {p['at']:.1f}s" for p in pops) or "- nenhum"
+    ch = ""
     ch = ""
     if changes:
         ch = "\n## Frases alteradas pelo corte (origem -> tocado): ler antes de aprovar\n" + "\n".join(
@@ -377,7 +437,7 @@ Duração final {final_dur:.1f} s · texto na tela: {' / '.join(spec.get('hook',
 
 ## Fotos que deslizam
 {pp}
-{ph}{ch}{pmap}
+{ph}{ch}{pmap}{dam}
 ## Achados determinísticos
 {fl}
 {nv}
