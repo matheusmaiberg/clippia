@@ -24,6 +24,7 @@
     "validate",
     "recipe",
     "clip-score",
+    "clip-variants",
     "post-seo",
     "post-build",
     "post-check",
