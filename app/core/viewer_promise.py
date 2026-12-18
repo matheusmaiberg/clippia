@@ -83,6 +83,8 @@ _OVERLAY_GENERIC = frozenset({
     "must", "watch", "look", "wait", "seen", "breaking", "exclusive", "secret", "revealed",
     "top", "bottom", "first", "last", "only", "whole", "entire",
     "coach", "king", "boss", "legend", "goat",
+    "upset", "showdown", "comeback", "twist", "changer", "drama", "battle", "war", "beef",
+    "reaction", "responds", "response", "exposed", "destroyed", "ended", "wins", "loses",
 })
 
 
@@ -113,11 +115,12 @@ def _has_concrete_anchor(text: str, overlay_text: str = "") -> bool:
         return True
     # Overlay muitas vezes traz o sujeito em CAIXA ALTA (ex.: "GEORGE FOREMAN").
     # Aceita so quando ha evidencia de entidade real: 2+ tokens nome-like na mesma linha
-    # e ao menos 1 nao-generico/hype. Palavras soltas de hype ("CRAZY MOMENT") nao ancoram.
+    # e pelo menos 2 nao-genericos/hype. "HUGE UPSET" (1 generico + 1 comum) nao ancora.
     for line in str(overlay_text).splitlines():
         toks = [w for w in re.findall(r"[A-Za-zÀ-ÿ']+", line) if len(w) >= 3]
         name_like = [w for w in toks if w[0].isupper() and _name_like(w)]
-        if len(name_like) >= 2 and any(w.lower() not in _OVERLAY_GENERIC for w in name_like):
+        non_generic = [w for w in name_like if w.lower() not in _OVERLAY_GENERIC]
+        if len(name_like) >= 2 and len(non_generic) >= 2:
             return True
     # Nome proprio no inicio do texto tambem conta (ex.: "Tyson said..." / "Mike Tyson...").
     words = re.findall(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'\-]*", text)
@@ -234,18 +237,33 @@ def gate(data: dict[str, Any], *, opening_text: str = "", payoff_text: str = "",
     """Decisao deterministica: passa gate ou vai para reserva.
 
     Regra do PRD: passa quando promise_1s e concreta E payoff_proof existe E context_ok ok.
-    Heuristicas deterministicas avaliam `opening_text`; quando vazio, usa `promise_1s` do contrato.
+    Avalia `promise_1s` do contrato (quando presente) e, se fornecido, tambem `opening_text`.
+    Falha se qualquer texto avaliado violar heuristica de concretude.
     """
     contract_errors = validate_contract(data)
-    opening = opening_text
-    if not str(opening or "").strip() and isinstance(data, dict):
-        opening = str(data.get("promise_1s") or "")
-    findings = evaluate_opening(opening, payoff_text=payoff_text, overlay_text=overlay_text)
+    promise_text = str(data.get("promise_1s") or "").strip() if isinstance(data, dict) else ""
+    opening = str(opening_text or "").strip()
 
+    texts_to_eval: list[tuple[str, str]] = []
+    if promise_text:
+        texts_to_eval.append(("promise_1s", promise_text))
+    if opening and opening != promise_text:
+        texts_to_eval.append(("opening_text", opening))
+    if not texts_to_eval:
+        texts_to_eval.append(("opening_text", ""))
+
+    findings: list[dict[str, Any]] = []
     reasons: list[str] = list(contract_errors)
-    for f in findings:
-        if f["nivel"] == "ERRO":
-            reasons.append(f"{f['codigo']}: {f['msg']}")
+    seen: set[tuple[str, str]] = set()
+    for _source, txt in texts_to_eval:
+        for f in evaluate_opening(txt, payoff_text=payoff_text, overlay_text=overlay_text):
+            key = (str(f.get("codigo", "")), str(f.get("msg", "")))
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(f)
+            if f["nivel"] == "ERRO":
+                reasons.append(f"{f['codigo']}: {f['msg']}")
 
     ctx = normalize_context_ok(data.get("context_ok") if isinstance(data, dict) else None)
     status = "pass" if not reasons and ctx["ok"] is True else "reserva"

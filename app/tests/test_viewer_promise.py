@@ -150,6 +150,13 @@ class OpeningEvaluation(unittest.TestCase):
             codes = self._codes("This is something they could do", overlay_text=overlay)
             self.assertIn("promessa_sem_ancora_concreta", codes, overlay)
 
+    def test_overlay_hype_fora_da_blocklist_ainda_nao_ancora(self):
+        # Evidencia de entidade exige 2+ tokens nao-genericos (nao basta 1 token hype + 1 comum).
+        for overlay in ("HUGE UPSET", "EPIC SHOWDOWN", "INSANE COMEBACK", "SHOCKING TWIST", "GAME CHANGER"):
+            codes = self._codes("This is something they could do", overlay_text=overlay)
+            self.assertIn("promessa_sem_ancora_concreta", codes, overlay)
+            self.assertIn("promessa_deictico_sem_referente", codes, overlay)
+
     def test_overlay_entidade_real_continua_ancorando(self):
         codes = self._codes("His coach told him to stop", overlay_text="GEORGE FOREMAN / COACH ROONEY")
         self.assertNotIn("promessa_pronome_orfao", codes)
@@ -207,13 +214,23 @@ class Gate(unittest.TestCase):
         self.assertEqual(res["status"], "pass")
         self.assertEqual(res["reasons"], [])
 
-    def test_gate_opening_text_explicito_tem_prioridade(self):
-        # opening_text explicito vence promise_1s vaga (compatibilidade).
+    def test_gate_falha_quando_promise_1s_vaga_mesmo_com_opening_concreto(self):
+        # PRD: gate avalia promise_1s; opening_text concreto nao mascara promise_1s vaga.
         res = gate(
             _valid_contract(promise_1s="This is something they could do"),
             opening_text="Mike Tyson reveals the $10,000 bet he lost",
         )
-        self.assertEqual(res["status"], "pass")
+        self.assertEqual(res["status"], "reserva")
+        self.assertTrue(any("promessa_" in r for r in res["reasons"]))
+
+    def test_gate_avalia_opening_text_tambem_quando_presente(self):
+        # opening_text ruim tambem falha (avalia ambos).
+        res = gate(
+            _valid_contract(promise_1s="Mike Tyson reveals the $10,000 bet he lost"),
+            opening_text="This is something they could do",
+        )
+        self.assertEqual(res["status"], "reserva")
+        self.assertTrue(any("promessa_" in r for r in res["reasons"]))
 
 
 if __name__ == "__main__":
