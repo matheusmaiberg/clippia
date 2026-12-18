@@ -245,19 +245,40 @@ def preroll_tts_limit(regras_text: str) -> float:
     return 0.0
 
 
+def exclusoes_de(c) -> tuple[tuple[tuple[float, float], ...], tuple]:
+    """Único leitor de `exclusoes.json`: (ranges na ordem do arquivo, chapter_patterns crus).
+
+    Fase 3 do PRD de avisos: `CampaignPolicy.exclusoes` e o `evidence` do swarm
+    liam o mesmo arquivo por conta própria. Aqui a leitura é uma só; cada
+    consumidor mantém sua apresentação (policy: ordem/duplicados do arquivo;
+    evidence: soma capítulos e ordena sem duplicar). Patterns não são
+    normalizados — quem casa com títulos é o chamador, como sempre foi.
+    Ausente = ((), ()).
+    """
+    exc_p = c.config("exclusoes.json")
+    if not exc_p.exists():
+        return (), ()
+    exc = read_json(exc_p)
+    ranges = tuple((float(r["start"]), float(r["end"])) for r in exc.get("ranges", []))
+    patterns = tuple(exc.get("chapter_patterns", []))
+    return ranges, patterns
+
+
 class FilePolicy:
     """Adapter filesystem: lê os três arquivos da campanha, se existirem."""
 
-    def load(self, c) -> CampaignPolicy:
+    def load(self, c, cfg=None) -> CampaignPolicy:
+        """`cfg` = `campanha.json` já lido pelo chamador (composição de leitura
+        única em `campaign_cfg.load`); None = lê aqui, como sempre."""
         nomes = _settings().naming.documentos
         cfg_p = c.config("campanha.json")
         regras_p = c.documento(nomes["regras"])
         exc_p = c.config("exclusoes.json")
         fontes_p = c.documento(nomes["fontes"])
-        cfg = read_json(cfg_p) if cfg_p.exists() else {}
+        if cfg is None:
+            cfg = read_json(cfg_p) if cfg_p.exists() else {}
         regras = regras_p.read_text(encoding="utf-8-sig") if regras_p.exists() else ""
-        exc = read_json(exc_p) if exc_p.exists() else {}
-        ranges = tuple((float(r["start"]), float(r["end"])) for r in exc.get("ranges", []))
+        ranges, _chapter_patterns = exclusoes_de(c)
         mapa_fontes, mapa_offsets = sources.policy_fontes(c)
         fontes = tuple((k, v) for k, v in mapa_fontes.items())
         offsets = tuple((k, v) for k, v in mapa_offsets.items())
