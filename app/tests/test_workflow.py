@@ -205,5 +205,91 @@ class TestWorkflow(Base):
         registry.discover()
 
 
+def _pendencias_md(pronto: bool, bloqueios: str = "", acao: str = "revisao_humana") -> str:
+    checks = "\n".join(
+        f"- [{'x' if pronto or i else ' '}] `{cid}`: {'ok' if pronto or i else '1 ERRO(s)'} (fonte: x)"
+        for i, cid in enumerate(("preflight_sem_erro", "broll_sem_pendencia_bloqueante", "camera_decisao_explicita", "post_nao_stale")))
+    return ("# PENDENCIAS — C001 Teste va\n\n"
+            f"- status: **{'pronto_para_revisao_humana' if pronto else 'pendente'}**\n"
+            f"- pronto_para_revisao_humana: **{'sim' if pronto else 'nao'}**\n"
+            f"- proxima_acao: `{acao}`\n\n"
+            "## Gate (checklist derivado; nao aprova conteudo)\n" + checks + "\n"
+            + (f"- bloqueios: {bloqueios}\n" if bloqueios else ""))
+
+
+class TestWorkflowPendencias(Base):
+    """Fase 3 PRD #3: status aponta PENDENCIAS.md + gate §4.3 (sim/não + motivo), só leitura."""
+
+    def _grava(self, clip: str, texto: str, t: float) -> Path:
+        vdir = self.c.cortes / clip / "_fontes" / "a"
+        vdir.mkdir(parents=True, exist_ok=True)
+        p = vdir / "pendencias.md"
+        p.write_text(texto, encoding="utf-8")
+        os.utime(p, (t, t))
+        return p
+
+    def test_gate_sim_aponta_pendencias_e_motivo_checks_ok(self):
+        agora = time.time()
+        self._grava("C001 Teste", _pendencias_md(True), agora - 10)
+        r, out = self.rodar(W.cmd_status, self.args())
+        self.assertIn("pronto pra revisão humana: sim", out)
+        self.assertIn("C001 Teste", out)
+        self.assertIn("pendencias.md", out)
+        self.assertEqual(r["pendencias"][0]["veredito"], "sim")
+        self.assertTrue(r["pendencias"][0]["pronto"])
+        self.assertIn("4/4", r["pendencias"][0]["motivo"])
+        self.assertEqual(self.chamadas, [])          # status nunca executa comando
+
+    def test_gate_nao_mostra_motivo_dos_bloqueios(self):
+        agora = time.time()
+        bloq = "preflight_sem_erro:1 ERRO(s), broll_sem_pendencia_bloqueante:bloqueios: broll_pendente"
+        self._grava("C001 Teste", _pendencias_md(False, bloq, "resolver_broll"), agora - 10)
+        r, out = self.rodar(W.cmd_status, self.args())
+        self.assertIn("pronto pra revisão humana: não", out)
+        self.assertIn("broll_pendente", out)
+        self.assertFalse(r["pendencias"][0]["pronto"])
+        self.assertIn("broll_pendente", r["pendencias"][0]["motivo"])
+        self.assertEqual(r["pendencias"][0]["proxima_acao"], "resolver_broll")
+
+    def test_gate_desatualizado_quando_preflight_e_mais_novo(self):
+        agora = time.time()
+        p = self._grava("C001 Teste", _pendencias_md(True), agora - 500)
+        pf = p.parent / "preflight.md"
+        pf.write_text("x", encoding="utf-8")
+        os.utime(pf, (agora - 10, agora - 10))
+        r, out = self.rodar(W.cmd_status, self.args())
+        self.assertIn("pronto pra revisão humana: não", out)
+        self.assertIn("desatualizado", r["pendencias"][0]["motivo"])
+        self.assertFalse(r["pendencias"][0]["pronto"])
+
+    def test_gate_ilegivel_vira_nao_sem_quebrar_status(self):
+        self._grava("C001 Teste", "lixo sem gate\n", time.time() - 10)
+        r, out = self.rodar(W.cmd_status, self.args())
+        self.assertIn("pronto pra revisão humana: não", out)
+        self.assertFalse(r["pendencias"][0]["pronto"])
+
+    def test_sem_pendencias_mas_com_spec_aponta_a_falta(self):
+        vdir = self.c.cortes / "C001 Teste" / "_fontes" / "a"
+        vdir.mkdir(parents=True)
+        (vdir / "clip.json").write_text("{}", encoding="utf-8")
+        r, out = self.rodar(W.cmd_status, self.args())
+        self.assertIn("pronto pra revisão humana: não", out)
+        self.assertIn("sem PENDENCIAS.md", out)
+        self.assertEqual(len(r["pendencias"]), 1)
+
+    def test_sem_clipes_sem_linha_de_pendencias(self):
+        r, out = self.rodar(W.cmd_status, self.args())
+        self.assertEqual(r["pendencias"], [])
+        self.assertNotIn("[pendencias]", out)
+
+    def test_multiplos_clipes_ordenados_por_arquivo(self):
+        agora = time.time()
+        self._grava("C002 Teste", _pendencias_md(True), agora - 10)
+        self._grava("C001 Teste", _pendencias_md(False, "post_nao_stale:post_stale", "atualizar_post"), agora - 10)
+        r, _ = self.rodar(W.cmd_status, self.args())
+        self.assertEqual(len(r["pendencias"]), 2)
+        self.assertLess(r["pendencias"][0]["arquivo"], r["pendencias"][1]["arquivo"])
+
+
 if __name__ == "__main__":
     unittest.main()
