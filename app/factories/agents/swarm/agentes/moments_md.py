@@ -62,7 +62,7 @@ def _gate_label(vp: dict | None) -> str:
 
 
 def _gate_reserva(m: dict) -> bool:
-    """Reserva quando o gate de promessa do viewer reprova; sem gate = não separa (compat)."""
+    """Reserva quando o gate reprova ou não foi avaliado (sem gate = não promovido)."""
     gate = (((m.get("flags") or {}).get("viewer_promise") or {}).get("gate") or {})
     if not gate:
         return True
@@ -152,7 +152,7 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
         sem_gate = len(ms) - len(avaliados_gate)
         detalhe = f"Gate promessa viewer: {lote_n} lote (passou) | {reserva_n} reserva."
         if sem_gate:
-            detalhe += f" ({sem_gate} sem avalia??o.)"
+            detalhe += f" ({sem_gate} sem avalia??o; tratado como reserva.)"
         else:
             detalhe += " Sem contrato = reserva."
         L.append(detalhe)

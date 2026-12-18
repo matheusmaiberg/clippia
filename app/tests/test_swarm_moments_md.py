@@ -82,12 +82,18 @@ class MdTests(MdBase):
             cels = _cels(l)
             self.assertEqual(len(cels), 16, l)
             self.assertTrue(all(cels), l)
-            # colunas base preservadas nas mesmas posi??es
-            self.assertEqual(cels[1], _cels(l)[1])  # id
         header = [l for l in self.md().splitlines() if l.startswith("| # |")][0]
         cols = _cels(header)
         self.assertEqual(cols[:11], list(moments_md.BASE_COLUNAS))
         self.assertEqual(cols[11:], list(moments_md.PROMESSA_COLUNAS))
+        # valores base preservados nas mesmas posi??es
+        rows = [_cels(l) for l in self.linhas()]
+        by_id = {r[cols.index("id")]: r for r in rows}
+        self.assertEqual(by_id["m001"][cols.index("nota")], "—")
+        self.assertEqual(by_id["m001"][cols.index("origem")], "ficha")
+        self.assertEqual(by_id["m002"][cols.index("nota")], "7")
+        self.assertEqual(by_id["m002"][cols.index("motivo")], "a / b")
+        self.assertEqual(by_id["m002"][cols.index("origem")], "ficha")
 
     def test_md_mmss_bate_com_segundos(self):
         moms = [_m(1, 5, 356.4, 397.2), _m(2, 4, 3725.0, 3790.0)]

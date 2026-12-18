@@ -202,6 +202,29 @@ class MomentsMdViewerPromiseTests(unittest.TestCase):
         # ordem por nota desc preservada
         self.assertEqual([self.cels(l)[1] for l in self.linhas()], ["m002", "m001"])
 
+    def test_md_misto_gate_e_legado_sem_gate(self):
+        vp_pass = {"viewer_effect": "curiosidade", "promise_1s": "Mike Tyson reveals the bet",
+                   "payoff_proof": "00:45 admits bet", "context_ok": True, "context_note": "",
+                   "gate": {"pass": True, "status": "pass", "reason_codes": [], "reasons": []}}
+        # m001: avaliado (pass, nota menor) | m002: legado sem gate (nota maior) -> n?o promove legado
+        _run(self.c, "20261201-000001_swarm", "ep1", [
+            _m(1, 5.0, 10, 40, viewer_promise=vp_pass, hook="Mike Tyson reveals the bet"),
+            _m(2, 9.0, 50, 90, hook="Legacy moment without gate"),
+        ])
+        moments_md.regerar(self.c)
+        md = self.md()
+        self.assertIn("## Lote (passou gate)", md)
+        self.assertIn("## Reserva", md)
+        self.assertIn("1 lote (passou) | 1 reserva.", md)
+        self.assertIn("1 sem avalia??o; tratado como reserva.", md)
+        linhas = self.linhas()
+        self.assertEqual(len(linhas), 2)  # nada deletado
+        ids = [self.cels(l)[1] for l in linhas]
+        self.assertEqual(ids, ["m001", "m002"])  # lote primeiro; legado sem gate n?o ? promovido
+        by_id = {self.cels(l)[1]: self.cels(l) for l in linhas}
+        self.assertIn("lote", by_id["m001"][15])
+        self.assertEqual(by_id["m002"][15], "—")  # sem gate avaliado
+
     def test_run_persiste_viewer_promise_nos_flags(self):
         # fluxo real: pool -> nota -> moments_md.run persiste viewer_promise no moments.json
         pool_doc = _pool_doc()
@@ -229,6 +252,45 @@ class MomentsMdViewerPromiseTests(unittest.TestCase):
             self.assertIn("hook", m)
             self.assertIn("flags", m)
             self.assertIn("nota", m["flags"])
+
+
+    def test_run_propaga_campos_viewer_promise_no_topo_do_momento(self):
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        c = replay._campaign(self.root, fx)
+        pool_doc = _pool_doc()
+        # injeta contrato preenchido no primeiro candidato (sem os campos no momento)
+        cand = pool_doc["candidates"][0]
+        cand["viewer_promise"] = {
+            "viewer_effect": "curiosidade",
+            "promise_1s": "Mike Tyson reveals the bet",
+            "payoff_proof": "00:45 admits bet",
+            "context_ok": True,
+            "context_note": "ok",
+            "gate": {"pass": True, "status": "pass", "reason_codes": [], "reasons": []},
+        }
+        # garante que o momento n?o tinha os campos (para testar propaga??o)
+        for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok", "context_note"):
+            cand["moment"].pop(k, None)
+        nota_doc = _rodar_nota(pool_doc, TransporteNota())
+        run_dir = self.c.runs / "20261201-000002_swarm"
+        run_dir.mkdir(parents=True)
+        write_json(run_dir / "run.json", {"run": run_dir.name, "episode": replay.EPISODE})
+        params = replay._params(runner.load_graph(), "moments", c)
+        ctx = Ctx(c, idx, "replay", replay.EPISODE, TransporteNota(), replay._catalog({"llm": {("x", MODELO): 1}}),
+                  router.load_routing(), params, inputs={"pool": pool_doc, "nota": nota_doc}, run_dir=run_dir)
+        out = moments_md.run(ctx)
+        doc = out["_files"]["moments.json"]
+        alvo = next(m for m in doc["moments"] if m["id"] == cand["id"])
+        vp = alvo["flags"]["viewer_promise"]
+        self.assertEqual(vp["viewer_effect"], "curiosidade")
+        self.assertEqual(vp["gate"]["status"], "pass")
+        # propaga??o top-level (quando ausente no momento)
+        self.assertEqual(alvo["viewer_effect"], "curiosidade")
+        self.assertEqual(alvo["promise_1s"], "Mike Tyson reveals the bet")
+        self.assertEqual(alvo["payoff_proof"], "00:45 admits bet")
+        self.assertEqual(alvo["context_ok"], True)
+        self.assertEqual(alvo["context_note"], "ok")
 
 
 if __name__ == "__main__":

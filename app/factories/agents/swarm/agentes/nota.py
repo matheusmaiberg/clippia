@@ -107,7 +107,7 @@ def _chunks(xs: list, n: int) -> list[list]:
 
 
 def _gate_reserva(c: dict) -> bool:
-    """Reserva quando o gate de promessa do viewer reprova; sem gate = não separa (compat)."""
+    """Reserva quando o gate reprova ou não foi avaliado (sem gate = não promovido)."""
     gate = ((c.get("viewer_promise") or {}).get("gate") or {})
     if not gate:
         return True

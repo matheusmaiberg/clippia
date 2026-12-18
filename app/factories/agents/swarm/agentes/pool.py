@@ -387,7 +387,7 @@ def _payoff_text(idx, m: dict) -> str:
 
 
 def viewer_promise(idx, m: dict) -> dict:
-    """Contrato de promessa do viewer (determin?stico; reusa core.viewer_promise)."""
+    """Contrato de promessa do viewer (determinístico; reusa core.viewer_promise)."""
     data = {k: m.get(k) for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok")}
     ctx = _vp_normalize_context_ok(m.get("context_ok"))
     opening = str(m.get("hook") or "").strip()
