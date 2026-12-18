@@ -1,6 +1,6 @@
 ﻿# PRD — Sinais acústicos de reação no Swarm (seleção de momentos)
 
-- **Status:** rascunho técnico (Fase 1 implementada neste PR)
+- **Status:** rascunho técnico (Fases 1-2 implementadas/commitadas; Fases 3-5 implementadas e revisadas neste patch, pendente commit)
 - **Data:** 2026-12-17
 - **Escopo:** integrar o motor acústico de reação (`signals.py`) na seleção de momentos do Swarm, com foco em Shorts
 - **Não escopo desta entrega:** mudar gate de hook/contexto, mudar default de campanha, mudar modelo/LLM, UI
@@ -16,6 +16,15 @@ Já existe um motor acústico determinístico (`app/factories/moments/signals.py
 - **NÃO é consumido** no Swarm v4, que monta o pool por código (`pool.py`) chamando a heurística sem sinais.
 
 Resultado: o Swarm seleciona por texto/estrutura/fit/retention, mas perde um sinal barato de "momento quente" (reação/risada/berro/hype) que é especialmente útil para Shorts.
+
+### Evidência externa (referência lida)
+
+Fonte: `docs/referencias/lleo-500m-views/analise.md` (derivada da transcrição limpa `transcript.clean.txt`; vídeo LLEO4REAL "I Studied 500 Million Views So You Don't Have To", 2026-11-08; 4.472 clipes, ~500M views, topo de campanhas Whop Content Rewards). Pontos do material que tocam este PRD:
+
+- **Jogo de acerto (hits):** 42% dos clipes do topo ficaram abaixo de 10.000 views; só ~1/6 passou de 100.000; top 1% (44 clipes) = 1/3 das views; top 10% = 76%. O autor conclui "clipping is a hits game" e "your job is... to give yourself as many chances as possible to hit" (transcrição). Implicação para este PRD: sinal de reação deve aumentar chance de acerto sem reduzir a diversidade/oportunidade do pool.
+- **Primeiro segundo/hook decide:** "Start at the peak. Don't build up to it." / "Your first second should already be the most interesting frame" / "the hook is what decides if a clip lives or dies" / "fix the first second, not the caption" (transcrição). O vídeo recomenda contexto em 1 linha de texto no topo, não 10s de fala. Implicação: abertura/hook é gargalo dominante; sinal acústico não substitui isso.
+- **Stakes/história movem view:** momentos grandes têm dinheiro/erro/surpresa e dão motivo para continuar ("answer, the price, or how it ends"); caption curta/número funcionou, e "tricks" (pergunta, "comment this", "watch till the end", hashtags) não ajudaram ou foram piores (transcrição). Implicação: reação acústica pode ser proxy útil de payoff/energia, mas não de clareza de stakes no primeiro segundo.
+- **Distinção operacional (inferência a partir do material + natureza do `signals.py`):** o "pico" acústico medido pelo motor (reação/grito/excitação, muitas vezes no payoff/meio) não é o mesmo que "começar no pico" (primeiro frame/segundo interessante). O consumo do sinal precisa preservar o gate/qualidade de hook.
 
 ### Evidência no código (estado confirmado)
 
@@ -56,6 +65,8 @@ Objetivos mensuráveis (operacionais):
 - Não reescrever `signals.py` nem trocar o algoritmo por modelo/ML.
 - Não mudar defaults de campanha, pesos globais, schema de `moments.json` público ou contrato de fases.
 - Não introduzir gate de hook/contexto no pool (fase separada).
+- Não tratar pico acústico (reação/payoff) como "começar no pico" do primeiro segundo (abertura/hook é eixo separado).
+- Não reduzir o pool/candidatos por corte duro baseado só em sinal (contrário à evidência de "hits game" do material LLEO).
 - Não adicionar dependências pesadas.
 - Não fazer tuning automático por analytics nesta fase.
 
@@ -67,7 +78,7 @@ Objetivos mensuráveis (operacionais):
 4. **Nunca bloquear**: sem wav, sem config, cache inválido, erro de leitura/análise => segue sem sinal (com evidência).
 5. **Cache-first**: reaproveita `signals/1` existente (`audio_signals/`); custo ~0 warm, 1x cold por episódio.
 6. **Boundary pequena**: um único ponto de integração no pool resolve "obter marks de sinal (ou None)"; sem espalhar `if sinais` pelo código.
-7. **Separação de responsabilidades**: geração de sinal (já existe) ≠ consumo/ranking (Fase 1) ≠ gate de hook/contexto (fase futura).
+7. **Separação de responsabilidades**: geração de sinal (já existe) ≠ consumo/ranking (Fase 1) ≠ gate de hook/contexto (fase futura). Reação acústica é sinal de payoff/energia, não de clareza do primeiro segundo.
 8. **Reversível**: desligar por config remove o efeito; remover o adapter não quebra o pool.
 
 ## 5. Estado atual (resumo técnico)
@@ -199,8 +210,9 @@ Quando desligado/ausente: `marks=None`, `reacao_weight=None`, evidência `ativad
 **Escopo**
 - Regra desacoplada: reação alta só ganha prioridade se passar no gate de hook/contexto (pregate/retention/hook score).
 - Bloquear/penalizar "reação sem contexto" explicitamente.
+- Preservar a distinção evidenciada pelo LLEO: "primeiro segundo/pico" = abertura (hook), não pico acústico de payoff.
 
-**Aceite**: menos clips "quentes porém confusos"; melhora em stayed-to-watch nos experimentos.
+**Aceite**: menos clips "quentes porém confusos"; melhora em stayed-to-watch nos experimentos; reação não promove momento com primeiro segundo fraco.
 **Risco**: médio; depende de calibrar hook.
 
 ### Fase 5 — Calibração por tipo de campanha/Shorts
@@ -217,22 +229,27 @@ Quando desligado/ausente: `marks=None`, `reacao_weight=None`, evidência `ativad
 - stayed-to-watch (principal, alvo: subir de ~62%)
 - retenção 3s / 5s / primeiro swipe-away
 - % de Shorts publicados vindos de momentos com `category=reacao` ou sinal alto
+- distribuição de desempenho por lote (esperada assimétrica; LLEO: "hits game", top 10% concentrou 76% das views) — avaliar experimento por conjunto, não por clipe isolado
 
 ### Operacionais
 - `pool.metrics.sinais.ativado` / `motivo` / `erro`
 - `gritos`, `reacoes`, `unidades`, `base_db`, `marks`
 - tempo de fase pool (warm vs cold)
 - % de runs com sinal disponível
+- diversidade do pool com sinal ligado vs desligado (quantidade/tipos de candidatos não devem colapsar)
 
 ### Segurança de rollout
 - diff de seleção com config desligada = zero
 - runs sem wav não falham
+- sinal não reduz o volume de candidatos elegíveis (no-op/default off preservado)
 
 ## 10. Riscos e mitigação
 
 | Risco | Impacto | Mitigação |
 |---|---|---|
-| Reação != contexto | sobe energia mas mantém 62% | manter sinal como bônus; gate de hook em fase separada |
+| Reação != contexto/hook | sobe energia mas mantém 62% stayed-to-watch; momento "quente" pode abrir fraco | manter sinal como bônus; gate de hook em fase separada; nunca usar sinal como proxy de hook |
+| Pico acústico confundido com "começar no pico" | boost favorece payoff/reação no meio e ignora primeiro segundo fraco (contradiz LLEO: "start at the peak" / hook decide) | tratar reação como sinal de payoff/energia, não de abertura; em Fase 4 só priorizar reação quando hook/contexto passar |
+| Over-ranking reduz chances (hits game) | pool fica estreito; menos "chances de acertar" (LLEO: maioria ok, poucos hits) | não remover candidato por falta de sinal; bônus leve; default off; medir diversidade/distribuição |
 | Falso positivo (música/aplausos/edição) | momento ruim sobe | baseline por episódio já existe; pesos conservadores; config-gated |
 | Custo cold cache | atraso no 1º run | 1x por episódio, cacheado por wav+units+params |
 | Erro de leitura wav/formato | quebra run | helper captura exceção => no-op com evidência |
@@ -244,6 +261,9 @@ Quando desligado/ausente: `marks=None`, `reacao_weight=None`, evidência `ativad
 - Não espalhar `if sinais` em várias funções/fases.
 - Não tornar sinal obrigatório para rodar pool/swarm.
 - Não usar sinal como proxy de hook.
+- Não confundir pico acústico de reação (payoff/meio) com "começar no pico" do primeiro segundo (evidência LLEO: hook/primeiro segundo decide).
+- Não reduzir diversidade do pool nem descartar candidatos só por falta/baixa reação (evidência LLEO: clipping é jogo de acerto; dar mais chances).
+- Não gatear o bônus de reação dentro da heurística nesta fase (limitação conhecida: o gate da Fase 4 atua no pool/fusão/ordem, não na geração heurística; aceitável enquanto peso/config forem conservadores).
 - Não mudar defaults globais nem pesos sem experimento.
 - Não bloquear seleção por ausência de wav.
 - Não adicionar dependência de ML/rede para sinal.

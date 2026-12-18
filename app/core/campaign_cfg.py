@@ -19,8 +19,9 @@
                     Inválido (min >= max, alvo fora da faixa, valor não numérico) = ERRO CLARO na leitura
                     (`banda_dur`): nunca um valor silencioso. Ver `banda_dur`.
   swarm             sobrescritas de params do swarm.json (p.ex. {"fit": {"stretch": false}}), mescladas em profundidade
-  sinais            motor de áudio (gritos/reações): {"ativado": true, "peso_reacao", "gs_db", "rc_db", ...}. FALSO por padrão
-                    (só a campanha que opta muda o `find`); streams ligam, podcast fica no texto. Ver factories/moments/signals.py
+  sinais            motor de áudio (gritos/reações): {"ativado": true, "usar_no_pool", "perfil", "peso_reacao", "gs_db", "rc_db", ...}.
+                    FALSO por padrão (só a campanha que opta muda o `find`); `usar_no_pool` (default false) só ativa desempate leve
+                    no pool. `perfil` aplica preset conservador (podcast/stream/shorts). Ver factories/moments/signals.py
 """
 from __future__ import annotations
 

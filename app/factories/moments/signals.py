@@ -47,6 +47,14 @@ DEFAULTS: dict[str, float] = {
     "exc_pct": 99.0,       # pico que normaliza a excitação para 1,0
 }
 
+# Perfis conservadores por tipo de campanha (Fase 5). Só aplicam quando `sinais.perfil`
+# é informado; campanha explícita sempre vence. "podcast"/"shorts" mantêm defaults.
+PROFILES: dict[str, dict[str, float | int | bool]] = {
+    "podcast": {},
+    "stream": {"gs_db": 10.0, "rc_db": 6.0, "gz_pct": 85.0, "peso_reacao": 2.0},
+    "shorts": {"peso_reacao": 2.5},
+}
+
 
 def _pct(a: np.ndarray, p: float) -> float:
     return float(np.percentile(a, p)) if a.size else -120.0
@@ -140,7 +148,12 @@ def config(c) -> dict:
     só a campanha que opta em usar o motor de áudio muda de comportamento."""
     from core import campaign_cfg
 
-    return {"ativado": False, **DEFAULTS, **(campaign_cfg.load(c).get("sinais") or {})}
+    raw = campaign_cfg.load(c).get("sinais") or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    perfil = raw.get("perfil")
+    preset = PROFILES.get(str(perfil).strip().lower(), {}) if isinstance(perfil, str) and perfil.strip() else {}
+    return {"ativado": False, **DEFAULTS, **preset, **raw}
 
 
 def load(c, episode: str, idx, params: dict | None = None, force: bool = False) -> dict | None:

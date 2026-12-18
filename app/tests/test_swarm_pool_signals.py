@@ -323,5 +323,246 @@ class PoolSignalsTests(unittest.TestCase):
         self.assertTrue(all(not c.get("sinais", {}).get("tem_reacao") for c in doc["candidates"]))
 
 
+
+class PoolSignalsPhase3Tests(unittest.TestCase):
+    def _idx(self):
+        return UnitIndex.from_doc(replay.load()["units"])
+
+    def _item(self, idx, ks, *, score=0.8, origem="heuristico", hook="hook limpo", pregate=None, code_risks=None):
+        us = idx.units
+        m = {
+            "u_start": us[ks[0]].uid,
+            "u_end": us[ks[-1]].uid,
+            "start": us[ks[0]].start,
+            "end": us[ks[-1]].end,
+            "hook": hook,
+            "parts": [{"role": "clip", "u_start": us[ks[0]].uid, "u_end": us[ks[-1]].uid}],
+        }
+        return {
+            "origem": origem,
+            "moment": m,
+            "retention": {"score": score},
+            "code_risks": code_risks or [],
+            "pregate": pregate or {"anotacoes": [], "acoes": []},
+            "variantes": [],
+            "_set": set(ks),
+        }
+
+    def test_fuse_default_sem_flag_nao_muda(self):
+        idx = self._idx()
+        a = self._item(idx, [0, 1, 2], score=0.8)
+        b = self._item(idx, [1, 2, 3], score=0.8)
+        marks = {idx.units[3].uid: {"excitacao": 0.9, "reacao": True, "grito": False}}
+        kept_off, _ = pool.fuse(idx, [a, b], sig_marks=marks, usar_no_pool=False)
+        self.assertEqual(kept_off[0]["moment"]["u_start"], a["moment"]["u_start"])
+
+    def test_fuse_tiebreak_por_reacao_quando_flag_ligada(self):
+        idx = self._idx()
+        # a=[0,1,2], b=[1,2,3] sobrepõem >=50%. Retenção igual (empate técnico).
+        a = self._item(idx, [0, 1, 2], score=0.8)
+        b = self._item(idx, [1, 2, 3], score=0.8)
+        marks = {idx.units[k].uid: {"excitacao": 0.0, "reacao": False, "grito": False} for k in range(10)}
+        marks[idx.units[3].uid] = {"excitacao": 0.9, "reacao": True, "grito": False}
+
+        kept_off, _ = pool.fuse(idx, [self._item(idx, [0, 1, 2], score=0.8), self._item(idx, [1, 2, 3], score=0.8)],
+                                sig_marks=marks, usar_no_pool=False)
+        self.assertEqual(kept_off[0]["moment"]["u_start"], a["moment"]["u_start"])
+
+        kept_on, _ = pool.fuse(idx, [self._item(idx, [0, 1, 2], score=0.8), self._item(idx, [1, 2, 3], score=0.8)],
+                               sig_marks=marks, usar_no_pool=True)
+        self.assertEqual(kept_on[0]["moment"]["u_start"], b["moment"]["u_start"])
+        self.assertEqual(len(kept_on), 1)
+        self.assertEqual(kept_on[0]["variantes"][0]["u_start"], a["moment"]["u_start"])
+
+    def test_fuse_reacao_nao_domina_retencao(self):
+        idx = self._idx()
+        a = self._item(idx, [0, 1, 2], score=0.9)
+        b = self._item(idx, [1, 2, 3], score=0.5)
+        marks = {idx.units[k].uid: {"excitacao": 0.0, "reacao": False, "grito": False} for k in range(10)}
+        marks[idx.units[3].uid] = {"excitacao": 1.0, "reacao": True, "grito": True}
+        kept, _ = pool.fuse(idx, [a, b], sig_marks=marks, usar_no_pool=True)
+        self.assertEqual(kept[0]["moment"]["u_start"], a["moment"]["u_start"])
+
+    def test_fuse_reacao_sem_contexto_nao_ganha_prioridade(self):
+        idx = self._idx()
+        a = self._item(idx, [0, 1, 2], score=0.8)
+        b = self._item(idx, [1, 2, 3], score=0.8,
+                       pregate={"anotacoes": [{"code": "pronome_sem_dono", "detalhe": "he sem dono"}], "acoes": []})
+        marks = {idx.units[k].uid: {"excitacao": 0.0, "reacao": False, "grito": False} for k in range(10)}
+        marks[idx.units[3].uid] = {"excitacao": 1.0, "reacao": True, "grito": False}
+        kept, _ = pool.fuse(idx, [a, b], sig_marks=marks, usar_no_pool=True)
+        self.assertEqual(kept[0]["moment"]["u_start"], a["moment"]["u_start"])
+
+    def test_fuse_reacao_com_contexto_ganha_desempate(self):
+        idx = self._idx()
+        a = self._item(idx, [0, 1, 2], score=0.8)
+        b = self._item(idx, [1, 2, 3], score=0.8)
+        marks = {idx.units[k].uid: {"excitacao": 0.0, "reacao": False, "grito": False} for k in range(10)}
+        marks[idx.units[3].uid] = {"excitacao": 0.9, "reacao": True, "grito": False}
+        kept, _ = pool.fuse(idx, [a, b], sig_marks=marks, usar_no_pool=True)
+        self.assertEqual(kept[0]["moment"]["u_start"], b["moment"]["u_start"])
+
+    def test_reacao_sem_contexto_bloqueia_por_code_risk(self):
+        idx = self._idx()
+        a = self._item(idx, [0, 1, 2], score=0.8)
+        b = self._item(idx, [1, 2, 3], score=0.8,
+                       code_risks=[{"code": "pronome_sem_referente", "detail": "sem dono", "source": "codigo"}])
+        marks = {idx.units[k].uid: {"excitacao": 0.0, "reacao": False, "grito": False} for k in range(10)}
+        marks[idx.units[3].uid] = {"excitacao": 0.9, "reacao": True, "grito": False}
+        kept, _ = pool.fuse(idx, [a, b], sig_marks=marks, usar_no_pool=True)
+        self.assertEqual(kept[0]["moment"]["u_start"], a["moment"]["u_start"])
+
+
+class PoolSignalsPhase4Tests(unittest.TestCase):
+    def test_hook_context_ok_detecta_pronome_sem_dono(self):
+        it = {"moment": {"hook": "He said it"}, "pregate": {"anotacoes": [{"code": "pronome_sem_dono"}]}, "code_risks": []}
+        self.assertFalse(pool._hook_context_ok(it))
+
+    def test_hook_context_ok_detecta_referente_ambiguo_por_risco(self):
+        it = {"moment": {"hook": "They said it"}, "pregate": {"anotacoes": []}, "code_risks": [{"code": "referente_ambiguo"}]}
+        self.assertFalse(pool._hook_context_ok(it))
+
+    def test_hook_context_ok_passagem_limpa(self):
+        it = {"moment": {"hook": "Caleb said it"}, "pregate": {"anotacoes": []}, "code_risks": []}
+        self.assertTrue(pool._hook_context_ok(it))
+
+    def test_hook_context_ok_bloqueia_hook_vazio(self):
+        it = {"moment": {"hook": ""}, "pregate": {"anotacoes": []}, "code_risks": []}
+        self.assertFalse(pool._hook_context_ok(it))
+
+    def test_hook_context_ok_bloqueia_pregate_descartado(self):
+        it = {"moment": {"hook": "Hook limpo"}, "pregate": {"estado": "descartado", "motivo": "anuncio_inteiro", "acoes": []}, "code_risks": [{"code": "nao_renderizavel", "detail": "pré-portão: anuncio_inteiro", "source": "codigo"}]}
+        self.assertFalse(pool._hook_context_ok(it))
+
+    def test_observabilidade_conta_reacao_sem_contexto(self):
+        cands = [
+            {"origem": "heuristico", "moment": {"category": "reacao", "hook": "He did it"}, "pregate": {"anotacoes": [{"code": "pronome_sem_dono"}]}, "code_risks": [],
+             "sinais": {"medido": True, "tem_reacao": True, "excitacao_max": 0.9, "n_reacao": 2, "n_grito": 0, "contexto_ok": False, "reacao_sem_contexto": True}},
+            {"origem": "heuristico", "moment": {"category": "reacao", "hook": "Caleb did it"}, "pregate": {"anotacoes": []}, "code_risks": [],
+             "sinais": {"medido": True, "tem_reacao": True, "excitacao_max": 0.8, "n_reacao": 1, "n_grito": 0, "contexto_ok": True, "reacao_sem_contexto": False}},
+        ]
+        marks = {"u1": {"reacao": True}}
+        obs = pool._signal_observability(cands, marks)
+        self.assertEqual(obs["reacao_sem_contexto_total"], 1)
+        self.assertEqual(obs["reacao_sem_contexto_topN"], 1)
+        self.assertEqual(obs["elegiveis_tiebreak"], 1)
+        self.assertEqual(obs["falso_positivo_ruido"]["reacao_sem_contexto"], 1)
+        self.assertEqual(obs["falso_positivo_ruido"]["total_com_reacao"], 2)
+        self.assertAlmostEqual(obs["falso_positivo_ruido"]["taxa"], 0.5)
+
+    def test_falso_positivo_taxa_none_quando_sem_reacao(self):
+        cands = [{"origem": "heuristico", "moment": {}, "pregate": {"anotacoes": []}, "code_risks": [],
+                  "sinais": {"medido": True, "tem_reacao": False, "excitacao_max": 0.0, "n_reacao": 0, "n_grito": 0, "contexto_ok": True, "reacao_sem_contexto": False}}]
+        obs = pool._signal_observability(cands, {"u1": {"reacao": False}})
+        self.assertEqual(obs["falso_positivo_ruido"]["total_com_reacao"], 0)
+        self.assertEqual(obs["falso_positivo_ruido"]["reacao_sem_contexto"], 0)
+        self.assertIsNone(obs["falso_positivo_ruido"]["taxa"])
+
+    def test_run_marca_usar_no_pool_nas_metricas(self):
+        signals_doc = {
+            "schema": "signals/1", "baseline": {"base_db": -20.0},
+            "unidades": {"u0000": {"excitacao": 1.0, "reacao": True, "grito": False}},
+            "resumo": {"n_grito": 0, "n_reacao": 1, "n_unidades": 1},
+        }
+        doc, _ = _rodar(signals_doc=signals_doc, signals_cfg={"ativado": True, "usar_no_pool": True})
+        self.assertTrue(doc["metrics"]["sinais"]["usar_no_pool"])
+        self.assertTrue(doc["metrics"]["sinais"]["ordenacao_por_reacao"])
+
+    def test_run_default_sem_usar_no_pool(self):
+        doc, _ = _rodar()
+        self.assertFalse(doc["metrics"]["sinais"]["usar_no_pool"])
+        self.assertFalse(doc["metrics"]["sinais"]["ordenacao_por_reacao"])
+
+    def test_run_com_sinais_ativos_anota_contexto_por_candidato(self):
+        fx = replay.load()
+        with tempfile.TemporaryDirectory(prefix="pool-signals-") as td:
+            c = replay._campaign(Path(td), fx)
+            idx = UnitIndex.from_doc(fx["units"])
+            unidades = {u.uid: {"excitacao": 0.7, "reacao": True, "grito": False, "pico_db": 6.0, "zcr": 0.1, "n_picos": 2, "rms_db": -18.0} for u in idx.units}
+            signals_doc = {"schema": "signals/1", "baseline": {"base_db": -20.0}, "unidades": unidades,
+                           "resumo": {"n_grito": 0, "n_reacao": len(unidades), "n_unidades": len(unidades)}}
+            graph = runner.load_graph()
+            params = {**replay._params(graph, "pool", c), "_chapters": [{"title": "tudo", "start": 0.0, "end": 1484.0}]}
+            ctx = Ctx(c, idx, "replay", replay.EPISODE, _SemRede(), replay._catalog({"llm": {("x", MODELO): 1}}), router.load_routing(), params, inputs={"episode_map": fx["episode_map"]}, run_dir=None)
+            cfg = {"ativado": True, "usar_no_pool": True}
+            with mock.patch.object(heuristic, "find_moments", wraps=heuristic.find_moments), \
+                 mock.patch("factories.moments.signals.load", return_value=signals_doc), \
+                 mock.patch("factories.moments.signals.config", return_value=cfg), \
+                 mock.patch("factories.moments.signals.marks", return_value=unidades), \
+                 mock.patch("factories.moments.signals.describe", return_value={
+                     "ativado": True, "wav": "audio/episodio.wav", "gritos": 0, "reacoes": len(unidades), "unidades": len(unidades), "base_db": -20.0,
+                 }):
+                doc = pool.run(ctx)
+        sinais = [c["sinais"] for c in doc["candidates"] if c.get("sinais")]
+        self.assertTrue(sinais)
+        self.assertTrue(all("contexto_ok" in s for s in sinais))
+        self.assertTrue(all("reacao_sem_contexto" in s for s in sinais))
+        m = doc["metrics"]["sinais"]
+        self.assertIn("falso_positivo_ruido", m)
+        self.assertIn("elegiveis_tiebreak", m)
+        self.assertIsInstance(m["falso_positivo_ruido"]["taxa"], float)
+
+
+class SignalsProfileTests(unittest.TestCase):
+    def test_default_sem_perfil_igual_antes(self):
+        from factories.moments import signals
+        with mock.patch("core.campaign_cfg.load", return_value={}):
+            cfg = signals.config(object())
+        self.assertFalse(cfg["ativado"])
+        self.assertEqual(cfg["gs_db"], 9.0)
+        self.assertEqual(cfg["rc_db"], 5.0)
+        self.assertNotIn("perfil", cfg)
+
+    def test_perfil_stream_aplica_preset_conservador(self):
+        from factories.moments import signals
+        with mock.patch("core.campaign_cfg.load", return_value={"sinais": {"ativado": True, "perfil": "stream"}}):
+            cfg = signals.config(object())
+        self.assertTrue(cfg["ativado"])
+        self.assertEqual(cfg["perfil"], "stream")
+        self.assertEqual(cfg["gs_db"], 10.0)
+        self.assertEqual(cfg["rc_db"], 6.0)
+        self.assertEqual(cfg["gz_pct"], 85.0)
+        self.assertEqual(cfg["peso_reacao"], 2.0)
+
+    def test_campanha_explicita_vence_perfil(self):
+        from factories.moments import signals
+        with mock.patch("core.campaign_cfg.load", return_value={"sinais": {"perfil": "stream", "gs_db": 12.0, "peso_reacao": 1.5}}):
+            cfg = signals.config(object())
+        self.assertEqual(cfg["gs_db"], 12.0)
+        self.assertEqual(cfg["rc_db"], 6.0)
+        self.assertEqual(cfg["peso_reacao"], 1.5)
+
+    def test_perfil_desconhecido_ignorado(self):
+        from factories.moments import signals
+        with mock.patch("core.campaign_cfg.load", return_value={"sinais": {"perfil": "inexistente", "ativado": True}}):
+            cfg = signals.config(object())
+        self.assertTrue(cfg["ativado"])
+        self.assertEqual(cfg["gs_db"], 9.0)
+        self.assertEqual(cfg["rc_db"], 5.0)
+
+    def test_podcast_preset_nao_muda_defaults(self):
+        from factories.moments import signals
+        with mock.patch("core.campaign_cfg.load", return_value={"sinais": {"perfil": "podcast"}}):
+            cfg = signals.config(object())
+        self.assertFalse(cfg["ativado"])
+        self.assertEqual(cfg["gs_db"], 9.0)
+        self.assertEqual(cfg["rc_db"], 5.0)
+
+    def test_shorts_preset_conservador(self):
+        from factories.moments import signals
+        with mock.patch("core.campaign_cfg.load", return_value={"sinais": {"perfil": "shorts"}}):
+            cfg = signals.config(object())
+        self.assertFalse(cfg["ativado"])
+        self.assertEqual(cfg["gs_db"], 9.0)
+        self.assertEqual(cfg["peso_reacao"], 2.5)
+
+    def test_sinais_nao_dict_fallback(self):
+        from factories.moments import signals
+        with mock.patch("core.campaign_cfg.load", return_value={"sinais": "ruim"}):
+            cfg = signals.config(object())
+        self.assertFalse(cfg["ativado"])
+        self.assertEqual(cfg["gs_db"], 9.0)
+
+
 if __name__ == "__main__":
     unittest.main()

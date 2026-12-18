@@ -144,6 +144,10 @@ def _signal_context(ctx: Ctx) -> tuple[dict[str, dict] | None, float | None, dic
                     meta["motivo"] = "wav_ausente" if not _sig.wav_for(ctx.c, ctx.episode).exists() else "sem_sinal"
                 except Exception:
                     meta["motivo"] = "sem_sinal"
+            if cfg.get("usar_no_pool"):
+                meta["usar_no_pool"] = bool(cfg.get("usar_no_pool"))
+            if cfg.get("perfil"):
+                meta["perfil"] = cfg.get("perfil")
             return None, None, meta
         raw = _sig.marks(doc)
         marks = raw if isinstance(raw, dict) else {}
@@ -154,6 +158,9 @@ def _signal_context(ctx: Ctx) -> tuple[dict[str, dict] | None, float | None, dic
         meta["marks"] = len(marks)
         if peso is not None:
             meta["reacao_weight"] = float(peso)
+        meta["usar_no_pool"] = bool(cfg.get("usar_no_pool"))
+        if cfg.get("perfil"):
+            meta["perfil"] = cfg.get("perfil")
         return marks, peso, meta
     except Exception as e:
         try:
@@ -206,6 +213,69 @@ def _moment_signal(idx, m: dict, marks: dict[str, dict] | None) -> dict | None:
     }
 
 
+_HOOK_CTX_CODES = frozenset({
+    "pronome_sem_dono", "pronome_sem_referente", "referente_ambiguo",
+    "contexto_faltando", "abertura_host_cta", "gancho_fora_da_janela",
+})
+
+
+def _hook_context_ok(it: dict) -> bool:
+    """Gate Fase 4: reação só ganha prioridade com hook/contexto minimamente ok."""
+    pg = it.get("pregate") or {}
+    if pg.get("estado") == "descartado":
+        return False
+    for a in pg.get("anotacoes") or []:
+        if a.get("code") in _HOOK_CTX_CODES:
+            return False
+    for r in it.get("code_risks") or []:
+        if r.get("code") in _HOOK_CTX_CODES:
+            return False
+    m = it.get("moment") or {}
+    if not str(m.get("hook") or "").strip():
+        return False
+    return True
+
+
+def _reaction_tiebreak(idx, m: dict, marks: dict[str, dict] | None) -> tuple[float, int]:
+    """Tiebreaker leve (Fase 3): só desempata; nunca substitui retenção."""
+    if not marks:
+        return (0.0, 0)
+    try:
+        ks = played(idx, m)
+    except Exception:
+        return (0.0, 0)
+    exc = 0.0
+    n = 0
+    for k in ks:
+        try:
+            mk = marks.get(idx.units[k].uid)
+        except Exception:
+            continue
+        if not isinstance(mk, dict):
+            continue
+        try:
+            exc = max(exc, float(mk.get("excitacao") or 0.0))
+        except Exception:
+            pass
+        if mk.get("reacao"):
+            n += 1
+        if mk.get("grito"):
+            n += 1
+    return (round(exc, 4), n)
+
+
+def _reaction_priority(it: dict, idx, marks: dict[str, dict] | None, usar_no_pool: bool) -> tuple[float, int]:
+    """Prioridade de reação para desempate (Fase 3), bloqueada sem hook/contexto (Fase 4)."""
+    if not usar_no_pool or not marks:
+        return (0.0, 0)
+    tb = _reaction_tiebreak(idx, it.get("moment") or {}, marks)
+    if tb == (0.0, 0):
+        return tb
+    if not _hook_context_ok(it):
+        return (0.0, 0)
+    return tb
+
+
 def _signal_observability(cands: list[dict], sig_marks: dict[str, dict] | None, top_n: int = _SIGNAL_TOP_N) -> dict:
     """Métricas comparáveis de impacto do sinal (telemetria; não altera seleção/score)."""
     units_com_reacao = None
@@ -246,6 +316,19 @@ def _signal_observability(cands: list[dict], sig_marks: dict[str, dict] | None, 
                     break
             except Exception:
                 continue
+    reacao_sem_contexto = None
+    total_com_reacao = None
+    falso_positivo_ruido = None
+    elegiveis_tiebreak = None
+    if medido:
+        total_com_reacao = sum(1 for c in cands if isinstance(c.get("sinais"), dict) and c["sinais"].get("tem_reacao"))
+        reacao_sem_contexto = sum(1 for c in cands if isinstance(c.get("sinais"), dict) and c["sinais"].get("reacao_sem_contexto"))
+        elegiveis_tiebreak = sum(1 for c in cands if isinstance(c.get("sinais"), dict) and c["sinais"].get("tem_reacao") and c["sinais"].get("contexto_ok"))
+        falso_positivo_ruido = {
+            "reacao_sem_contexto": reacao_sem_contexto,
+            "total_com_reacao": total_com_reacao,
+            "taxa": round(reacao_sem_contexto / total_com_reacao, 4) if total_com_reacao else None,
+        }
     return {
         "units_com_reacao": units_com_reacao,
         "top_n": top_n,
@@ -256,6 +339,10 @@ def _signal_observability(cands: list[dict], sig_marks: dict[str, dict] | None, 
         "candidatos_heuristicos_total": len(heur),
         "candidatos_com_reacao_total": sum(1 for c in cands if isinstance(c.get("sinais"), dict) and c["sinais"].get("tem_reacao")) if medido else None,
         "categoria_reacao_heuristicos": sum(1 for c in heur if ((c.get("moment") or {}).get("category") == "reacao")),
+        "reacao_sem_contexto_topN": sum(1 for c in top if isinstance(c.get("sinais"), dict) and c["sinais"].get("reacao_sem_contexto")) if medido else None,
+        "reacao_sem_contexto_total": reacao_sem_contexto,
+        "elegiveis_tiebreak": elegiveis_tiebreak,
+        "falso_positivo_ruido": falso_positivo_ruido,
     }
 
 
@@ -288,9 +375,16 @@ def _played_set(idx, m: dict) -> set[int]:
         return set()
 
 
-def fuse(idx, items: list[dict]) -> tuple[list[dict], int]:
+def fuse(idx, items: list[dict], *, sig_marks: dict[str, dict] | None = None, usar_no_pool: bool = False) -> tuple[list[dict], int]:
     """Guloso por retenção: sobreposição >= OVERLAP_MIN vira variante do que já ficou. -> (mantidos, fundidos)."""
-    order = sorted(items, key=lambda it: (-it["retention"]["score"], it["origem"] != "ficha"))
+    def _k(it):
+        ret = -it["retention"]["score"]
+        if not usar_no_pool or not sig_marks:
+            return (ret, it["origem"] != "ficha")
+        exc, n = _reaction_priority(it, idx, sig_marks, usar_no_pool)
+        return (ret, -exc, -n, it["origem"] != "ficha")
+
+    order = sorted(items, key=_k)
     kept: list[dict] = []
     fundidos = 0
     for it in order:
@@ -687,8 +781,9 @@ def run(ctx: Ctx) -> dict:
     k_heur = max(1, math.ceil(_speech_minutes(idx, t_min)))
     lo, hi, alvo = banda(ctx)
     sig_marks, sig_reacao_weight, sig_meta = _signal_context(ctx)
+    usar_no_pool = bool(sig_meta.get("usar_no_pool")) and bool(sig_marks)
     if sig_meta.get("ativado"):
-        clog.info("pool: sinais acústicos ativos", gritos=sig_meta.get("gritos"), reacoes=sig_meta.get("reacoes"), unidades=sig_meta.get("unidades"), marks=sig_meta.get("marks"))
+        clog.info("pool: sinais acústicos ativos", gritos=sig_meta.get("gritos"), reacoes=sig_meta.get("reacoes"), unidades=sig_meta.get("unidades"), marks=sig_meta.get("marks"), usar_no_pool=usar_no_pool)
     for m in heuristic.find_moments(idx, min_dur=lo, max_dur=hi, dur_alvo=alvo, t_min=t_min, exclude=evidence.exclude_ranges(ctx.c), top=k_heur, signals=sig_marks, reacao_weight=sig_reacao_weight):
         brutos.append(("heuristico", m))
 
@@ -696,7 +791,7 @@ def run(ctx: Ctx) -> dict:
     gerados = len(items)
     chs = chapters_of(ctx)
     _label(chs, items)
-    kept, fundidos = fuse(idx, items)
+    kept, fundidos = fuse(idx, items, sig_marks=sig_marks, usar_no_pool=usar_no_pool)
 
     # ---- lacunas: capítulo com fala e sem momento -> 1 chamada por capítulo (2 metades se passar de 4 000 tokens)
     lacunas = find_gaps(ctx, chs, kept)
@@ -718,7 +813,7 @@ def run(ctx: Ctx) -> dict:
             novos += [_item(ctx, gate, "lacuna_llm", m, words, rcfg, hm, hmax, health) for m in moments]
         gerados += len(novos)
         _label(chs, novos)
-        kept, f2 = fuse(idx, kept + novos)
+        kept, f2 = fuse(idx, kept + novos, sig_marks=sig_marks, usar_no_pool=usar_no_pool)
         fundidos += f2
     lacunas_sem_ia = [x for x in sem_ia if not any(it.get("ch_id") == x["ch_id"] for it in kept)]    # metade que falhou com a outra respondendo não deixa o capítulo aberto
 
@@ -734,7 +829,10 @@ def run(ctx: Ctx) -> dict:
         atomicio.write_json(mids, mapa)
     anotar_ganchos_duplicados(kept)          # depois dos ids: o risco cita o irmão; a lista não muda
 
-    kept.sort(key=lambda it: (-it["retention"]["score"], it["id"]))
+    if usar_no_pool:
+        kept.sort(key=lambda it: (-it["retention"]["score"],) + tuple(-x for x in _reaction_priority(it, idx, sig_marks, True)) + (it["id"],))
+    else:
+        kept.sort(key=lambda it: (-it["retention"]["score"], it["id"]))
     cands: list[dict] = []
     for rank, it in enumerate(kept, 1):
         m = it["moment"]
@@ -748,6 +846,9 @@ def run(ctx: Ctx) -> dict:
                 "votes": 1, "voters": ["pool"], "in_map": in_map, "heuristic": None}
         sm = _moment_signal(idx, m, sig_marks)
         if sm is not None:
+            ctx_ok = _hook_context_ok(it)
+            sm["contexto_ok"] = ctx_ok
+            sm["reacao_sem_contexto"] = bool(sm.get("tem_reacao")) and not ctx_ok
             cand["sinais"] = sm
         cands.append(cand)
     cobertos = {c["ch_id"] for c in cands if c["ch_id"]}
@@ -759,9 +860,10 @@ def run(ctx: Ctx) -> dict:
         clog.warn(f"pool parcial: {len(lacunas_sem_ia)} lacunas sem resposta do modelo (anotadas em lacunas_sem_ia)", janelas_falhas=len(lacunas_sem_ia))
     dt = time.perf_counter() - t0
     try:
-        sig_meta = {**sig_meta, **_signal_observability(cands, sig_marks)}
+        sig_meta = {**sig_meta, "usar_no_pool": usar_no_pool, "ordenacao_por_reacao": usar_no_pool, **_signal_observability(cands, sig_marks)}
     except Exception as e:
         clog.warn("pool: observabilidade de sinais falhou; seguindo sem telemetria extra", erro=type(e).__name__)
+        sig_meta = {**sig_meta, "usar_no_pool": usar_no_pool, "ordenacao_por_reacao": usar_no_pool}
     clog.step(f"pool concluído: {len(cands)} momentos ({n_fichas} fichas, {len(lacunas)} lacunas), {fundidos} fundidos")
     clog.metric("phase_duration_s", round(dt, 3), phase="pool", listados=len(cands), fundidos=fundidos, lacunas=len(lacunas))
     return {"schema": SCHEMA, "version": VERSION, "created": datetime.now().isoformat(timespec="seconds"),
