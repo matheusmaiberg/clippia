@@ -19,7 +19,7 @@ from __future__ import annotations
 import importlib
 import re
 
-from factories.vision.trackdoc import TrackDocument, TrackSemChavesError
+from factories.vision.api import TrackDocument, TrackSemChavesError
 
 CUT_ZOOM_PREFIX = "video.zoom.cut-alternate"
 FREEZE_WINDOW_S = 0.25    # congela o centro do crop durante a rampa do zoom (só com cut-alternate declarado)

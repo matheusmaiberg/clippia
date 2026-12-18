@@ -37,6 +37,7 @@ def _screen_bad(txt: str, name: str = "campo") -> list[str]:
 
 
 def clean_titles(raw, env) -> tuple[list[str], list[dict]]:
+    from factories.edit.api import cards as cards_mod
     out, drop = [], []
     for t in raw if isinstance(raw, list) else []:
         t = re.sub(r"\s+", " ", str(t)).strip()

@@ -160,6 +160,48 @@ class TestDependencias(unittest.TestCase):
                         ruins.append(f"{p.relative_to(APP)} -> {m}")
         self.assertEqual([r for r in ruins if r not in EXCECOES], [])
 
+    def test_factories_exceto_vision_so_importam_de_vision_pela_api(self):
+        """Toda factory exceto `vision` importa de `factories.vision` apenas via `api`
+        (terceiro segmento != "api" é violação; exceções: lista vazia)."""
+        EXCECOES: list[str] = []
+        ruins = []
+        for d in sorted(p for p in fc.FACTORIES_DIR.iterdir() if p.is_dir() and p.name != "vision"):
+            for p in py_files(d):
+                for m in imports_of(p, APP):
+                    t = m.split(".")
+                    if t[:2] == ["factories", "vision"] and len(t) >= 3 and t[2] != "api":
+                        ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual([r for r in ruins if r not in EXCECOES], [])
+
+    def test_factories_exceto_moments_so_importam_de_moments_pela_api(self):
+        """Toda factory exceto `moments` importa de `factories.moments` apenas via `api`
+        (terceiro segmento != "api" é violação; exceções: lista vazia)."""
+        EXCECOES: list[str] = []
+        ruins = []
+        for d in sorted(p for p in fc.FACTORIES_DIR.iterdir() if p.is_dir() and p.name != "moments"):
+            for p in py_files(d):
+                for m in imports_of(p, APP):
+                    t = m.split(".")
+                    if t[:2] == ["factories", "moments"] and len(t) >= 3 and t[2] != "api":
+                        ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual([r for r in ruins if r not in EXCECOES], [])
+
+    def test_factories_exceto_motion_so_importam_de_motion_pela_api(self):
+        """Toda factory exceto `motion` importa de `factories.motion` apenas via `api`
+        (terceiro segmento != "api" é violação). Exceção nomeada (D1/X1/X2): `edit/render.py`
+        importa `interludes` lazy porque o módulo carrega catálogo/IA no import
+        (`interludes.py` chama `ai_templates.load_all()`); `interludes` fica fora da fachada."""
+        EXCECOES = {("factories/edit/render.py", "factories.motion.interludes")}
+        ruins = []
+        for d in sorted(p for p in fc.FACTORIES_DIR.iterdir() if p.is_dir() and p.name != "motion"):
+            for p in py_files(d):
+                rel = p.relative_to(APP).as_posix()
+                for m in imports_of(p, APP):
+                    t = m.split(".")
+                    if t[:2] == ["factories", "motion"] and len(t) >= 3 and t[2] != "api":
+                        ruins.append((rel, m))
+        self.assertEqual([r for r in ruins if r not in EXCECOES], [])
+
     def test_edit_nao_importa_swarm(self):
         """G4.3: dependência de mão única (swarm -> edit)."""
         ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "edit") for m in imports_of(p, APP)
@@ -178,6 +220,19 @@ class TestDependencias(unittest.TestCase):
                  if m == "factories.edit.camera" or m.startswith("factories.edit.camera.")]
         self.assertEqual(ruins, [])
 
+    def test_vision_nao_importa_edit_fora_do_cli(self):
+        """Fora do `cli.py`, `vision` não importa `factories.edit` (a dependência reversa foi quebrada por `core.dictmerge`)."""
+        EXCECOES: list[str] = []
+        cli = (APP / "factories" / "vision" / "cli.py").resolve()
+        ruins = []
+        for p in py_files(APP / "factories" / "vision"):
+            if p.resolve() == cli:
+                continue
+            for m in imports_of(p, APP):
+                if m == "factories.edit" or m.startswith("factories.edit."):
+                    ruins.append(f"{p.relative_to(APP)} -> {m}")
+        self.assertEqual([r for r in ruins if r not in EXCECOES], [])
+
     def test_edit_api_sem_logica(self):
         """G4.2: `edit/api.py` só tem import/`__all__`: 0 def/class, <= 40 linhas."""
         p = APP / "factories" / "edit" / "api.py"
@@ -190,6 +245,101 @@ class TestDependencias(unittest.TestCase):
         p = APP / "factories" / "effects" / "api.py"
         self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
         ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_vision_api_sem_logica(self):
+        """`vision/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_effects_api_sem_logica`)."""
+        p = APP / "factories" / "vision" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_vision_api_reexporta(self):
+        """`vision/api.py` re-exporta os mesmos objetos dos módulos (identidade, não cópia)."""
+        from factories.vision import api, autocam, face, track, trackdoc
+        self.assertIs(api.track, track)
+        self.assertIs(api.trackdoc, trackdoc)
+        self.assertIs(api.TrackDocument, trackdoc.TrackDocument)
+        self.assertIs(api.TrackSemChavesError, trackdoc.TrackSemChavesError)
+        self.assertIs(api.face, face)
+        self.assertIs(api.autocam, autocam)
+
+    def test_moments_api_sem_logica(self):
+        """`moments/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_effects_api_sem_logica`)."""
+        p = APP / "factories" / "moments" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_moments_api_reexporta(self):
+        """`moments/api.py` re-exporta os mesmos módulos (identidade, não cópia)."""
+        from factories.moments import api, features, heuristic, llm, signals
+        self.assertIs(api.heuristic, heuristic)
+        self.assertIs(api.features, features)
+        self.assertIs(api.llm, llm)
+        self.assertIs(api.signals, signals)
+
+    def test_motion_api_sem_logica(self):
+        """`motion/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_effects_api_sem_logica`)."""
+        p = APP / "factories" / "motion" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_motion_api_reexporta(self):
+        """`motion/api.py` re-exporta `elements` (identidade) e não expõe/carrega `interludes`."""
+        from factories.motion import api, elements
+        self.assertIs(api.elements, elements)
+        self.assertNotIn("interludes", api.__all__)
+        self.assertNotIn("interludes", vars(api))
+
+    def test_campaign_api_sem_logica(self):
+        """`campaign/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_effects_api_sem_logica`)."""
+        p = APP / "factories" / "campaign" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_campaign_api_reexporta(self):
+        """`campaign/api.py` re-exporta `TrackingFile` (identidade, não cópia)."""
+        from factories.campaign import api, tracking
+        self.assertIs(api.TrackingFile, tracking.TrackingFile)
+
+    def test_transcribe_api_sem_logica(self):
+        """`transcribe/api.py` só tem import/`__all__`: 0 def/class/lambda, <= 40 linhas (espelho de `test_effects_api_sem_logica`)."""
+        p = APP / "factories" / "transcribe" / "api.py"
+        self.assertLessEqual(len(p.read_text(encoding="utf-8").splitlines()), 40)
+        ruins = [n for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        self.assertEqual(ruins, [])
+
+    def test_transcribe_api_reexporta(self):
+        """`transcribe/api.py` re-exporta `transcribe_words` (identidade, não cópia)."""
+        from factories.transcribe import api, transcribe as mod
+        self.assertIs(api.transcribe_words, mod.transcribe_words)
+
+    def test_factories_com_api_so_sao_importadas_pela_api(self):
+        """Toda factory que tem `api.py` só é importada de fora pela `api` (exceção nomeada: edit/render.py -> factories.motion.interludes, lazy por carga pesada no import)."""
+        EXCECOES: set[tuple[str, str]] = {("factories/edit/render.py", "factories.motion.interludes")}
+        alvos = [(d, nome) for d, nome in fc.iter_dirs() if (d / "api.py").is_file()]
+        ruins = []
+        for d_fonte, nome_fonte in fc.iter_dirs():
+            for p in py_files(d_fonte):
+                rel = p.relative_to(APP).as_posix()
+                for m in imports_of(p, APP):
+                    t = m.split(".")
+                    if t[0] != "factories" or len(t) < 3:
+                        continue
+                    for _d_alvo, nome_alvo in alvos:
+                        partes = nome_alvo.split(".")
+                        if nome_fonte == nome_alvo or nome_fonte.startswith(nome_alvo + "."):
+                            continue
+                        if t[1:1 + len(partes)] != partes:
+                            continue
+                        if len(t) > 1 + len(partes) and t[1 + len(partes)] == "api":
+                            continue
+                        if (rel, m) in EXCECOES:
+                            continue
+                        ruins.append(f"{rel} -> {m}")
         self.assertEqual(ruins, [])
 
     def test_sem_imports_de_caminhos_antigos(self):

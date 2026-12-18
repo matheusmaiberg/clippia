@@ -1,6 +1,8 @@
 """Monta o LLMClient de uma campanha (catálogo em cache, orçamento, chave do ambiente/.env). A chave NUNCA é impressa."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from .paths import PROJECT_ROOT, Campaign
 
 ENV_PATH = PROJECT_ROOT / ".env"

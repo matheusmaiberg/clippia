@@ -16,7 +16,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from factories.motion import elements as E
+from factories.motion.api import elements as E
 from . import compliance, resolve as RS
 from .timeline import Timeline
 

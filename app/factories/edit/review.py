@@ -268,7 +268,7 @@ def _saida_postada(c: Campaign, clip_numero: int, saida: str) -> bool:
     if not tp.exists():
         return False
     try:
-        from factories.campaign.tracking import TrackingFile
+        from factories.campaign.api import TrackingFile
     except Exception:
         return False
     tf = TrackingFile(c)

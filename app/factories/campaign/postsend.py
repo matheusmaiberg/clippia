@@ -331,7 +331,7 @@ def _textos(c, folder: Path, plats, version_dir: Path | None = None) -> tuple[di
     Fonte can?nica: `_fontes/post.yaml` (post/1, via post_io.load_post) ? lido primeiro.
     Legado (fallback): `post.json` / `*.post.json` e, por fim, seed determin?stico do spec.
     Com `version_dir`, o fallback legado/seed respeita a vers?o pedida; o post.yaml ? de n?vel do clipe."""
-    from factories.edit import post as P, post_io
+    from factories.edit.api import post as P, post_io
     from core.policy import FilePolicy
     pol = FilePolicy().load(c)
 
@@ -1259,7 +1259,7 @@ def cmd_post_upload(a, campanha=None) -> dict:
     """Fase 1 (cola guiada): post-check + dry-run completo e PARA. Nada enviado."""
     from core.cliplayout import parse_clip_ref
     from core.policy import FilePolicy
-    from factories.edit import post_io
+    from factories.edit.api import post_io
 
     if campanha is None:
         from core.paths import Campaign

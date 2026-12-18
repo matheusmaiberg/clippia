@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from core.atomicio import read_json, write_json
+from core.dictmerge import deep_merge
 
 from .ports import FaceDetector
 
@@ -32,8 +33,7 @@ DEFAULTS = {
 
 
 def params_of(recipe: dict) -> dict:
-    from factories.edit.api import recipe as _recipe
-    return _recipe.deep_merge(DEFAULTS, recipe.get("tracking") or {})
+    return deep_merge(DEFAULTS, recipe.get("tracking") or {})
 
 
 # ---------------------------------------------------------------- funções puras

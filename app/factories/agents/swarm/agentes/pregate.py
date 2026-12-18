@@ -15,7 +15,7 @@ from core.atomicio import read_json
 from core.contracts import HOOK_MAX_S, HOOK_TOL_S, part_indices, parts_duration, validate_moment
 from core.policy import FilePolicy
 
-from factories.moments import heuristic
+from factories.moments.api import heuristic
 
 from . import evidence, fit, hook, speakers
 from .common import played

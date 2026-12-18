@@ -12,7 +12,7 @@ from factories.effects.api import Registry, get_registry, reset_registry  # noqa
 from factories.effects.api import EffectContext, Fmt, AssetView, FxOut
 from factories.effects.api import mesclar_achados
 from .timeline import Timeline
-from factories.vision.trackdoc import TrackDocument
+from factories.vision.api import TrackDocument
 
 from .camera_plan import CameraPlan
 from .broll_resolve import erro_contrato_graph

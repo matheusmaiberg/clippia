@@ -179,7 +179,7 @@ def cmd_render(a) -> None:
             logevt.step("template de clipe da campanha aplicado", clip=cid, campos=_aplic_render)
     if (rec.get("tracking", {}).get("enabled") and not spec.get("cameras")
             and not spec.get("no_camera") and spec.get("camera_decision") != "no_camera"):
-        from factories.vision import autocam as _AC_render
+        from factories.vision.api import autocam as _AC_render
         _janelas_auto, _warns_ac = _AC_render.detectar_janelas(
             RD.find_source(c, spec), [tuple(s) for s in spec["segments"]], rec,
             comando_manual=_AC_render.comando_manual_faces(c.name, spec=str(spec_path)))

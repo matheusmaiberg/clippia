@@ -7,7 +7,7 @@ construído aqui sem timeline — os cortes vêm dos trechos/blocos do track_doc
 """
 from __future__ import annotations
 
-from factories.vision.trackdoc import TrackDocument
+from factories.vision.api import TrackDocument
 
 from .camera_plan import CameraPlan, _gaze_line, face_lines, grid_lines, mask_shift_px, window_rect  # noqa: F401  (re-export compat)
 

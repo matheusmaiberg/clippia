@@ -1,4 +1,4 @@
-﻿"""Agente pool: lista de momentos por CÓDIGO, a 0 requisição (substitui o `candidate_pool` por janelas de LLM).
+"""Agente pool: lista de momentos por CÓDIGO, a 0 requisição (substitui o `candidate_pool` por janelas de LLM).
 Fontes: (a) fichas `stories[]` do episode_map -> momento montado (gancho `hook.fit_hook`, payoff `payoff_uid`, `fit` ajusta a duração, `pregate.Gate` conserta); (b) heurístico `find_moments(top=K)`.
 Fusão por sobreposição >= 50 %: fica a de maior retenção, as outras vão para `variantes[]`. NUNCA remove: falha objetiva vira risco (`duracao_fora`, `nao_renderizavel`) e o momento segue na lista
 (`listados + fundidos == gerados`; `removidos == 0`). IDs `m###` estáveis (sha1 das unidades), persistidos em `runs/<run>/moment_ids.json`.
@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from core.llm_budget import BudgetExceeded
 
-from factories.moments import heuristic, llm as mllm
+from factories.moments.api import heuristic, llm as mllm
 
 from .. import dimensionamento
 from . import episode_map, nota, evidence, fit, hook, pregate, retention, transcricao
@@ -121,7 +121,7 @@ def _signal_context(ctx: Ctx) -> tuple[dict[str, dict] | None, float | None, dic
     Boundary ?nica pool<->sinais: o pool n?o conhece wav/cache/schema; s? consome
     (marks, reacao_weight, evidencia). Nunca bloqueia o pool."""
     try:
-        from factories.moments import signals as _sig
+        from factories.moments.api import signals as _sig
     except Exception:
         return None, None, {"ativado": False, "motivo": "import_error"}
     try:
