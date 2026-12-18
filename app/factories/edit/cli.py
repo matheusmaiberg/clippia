@@ -986,7 +986,9 @@ def cmd_cortes_migrate(a) -> None:
 
 
 def cmd_clip_variants(a) -> None:
-    """Valida variants.yaml e gera spec+preflight por variante em slot de teste (_fontes/_tests/<id>/). MVP: sem render, sem promoção."""
+    """Valida variants.yaml e gera spec+preflight por variante em slot de teste (_fontes/_tests/<id>/).
+    --render <id>: render explícito do slot (não promovido). --promote <id>: promove vencedor como versão canônica nova.
+    """
     from factories.edit import variants as VAR
     c = Campaign.find(a.campaign)
     clip_id = _normalizar_id(c, a.clip)
@@ -1004,6 +1006,38 @@ def cmd_clip_variants(a) -> None:
     if not variants_path.is_file():
         raise SystemExit(f"variants.yaml não encontrado: {variants_path}")
     doc = VAR.load(variants_path)
+
+    render_id = str(getattr(a, "render_variant", "") or "").strip()
+    promote_id = str(getattr(a, "promote", "") or "").strip()
+    if render_id and promote_id:
+        raise SystemExit("use --render ou --promote (um por vez; ações explícitas)")
+    if (getattr(a, "ignore_preflight", False) or getattr(a, "ignore_broll", False)) and not promote_id:
+        raise SystemExit("--ignore-preflight/--ignore-broll só valem com --promote")
+
+    if render_id:
+        info = VAR.render_test_variant(c, doc, variants_path, clip_folder=clip_folder, variant_id=render_id)
+        print(f"variant {render_id}: render de teste (não promovido)")
+        print(f"  slot: {info.get('slot')}")
+        print(f"  mp4: {info.get('mp4')}")
+        print(f"  sha1: {info.get('mp4_sha1', '')}")
+        for item in (info.get("mp4_cache") or []):
+            print(f"  cache anterior: {item.get('sha1')} -> {item.get('cache')}")
+        for w in info.get("warnings", []) or []:
+            print("  aviso:", w)
+        return {"clip": clip_folder.name, "variant": render_id, "slot": info.get("slot"), "mp4": str(info.get("mp4")), "mp4_sha1": info.get("mp4_sha1"), "promoted": False}
+
+    if promote_id:
+        info = VAR.promover_vencedor(c, doc, variants_path, clip_folder=clip_folder, variant_id=promote_id,
+                                     ignore_preflight=bool(getattr(a, "ignore_preflight", False)),
+                                     ignore_broll=bool(getattr(a, "ignore_broll", False)))
+        print(f"variant {promote_id}: promovida como versão canônica {info.get('version_canonica')} (nova letra, sem sobrescrever entregue)")
+        print(f"  spec: {info.get('spec_path')}")
+        print(f"  mp4: {info.get('mp4')}")
+        print(f"  sha1: {info.get('mp4_sha1', '')}")
+        for w in info.get("warnings", []) or []:
+            print("  aviso:", w)
+        return {"clip": clip_folder.name, "variant": promote_id, "version_canonica": info.get("version_canonica"), "mp4": str(info.get("mp4")), "mp4_sha1": info.get("mp4_sha1"), "promoted": True}
+
     trace = VAR.gerar_specs_preflight(c, doc, variants_path, clip_folder=clip_folder)
     print(f"variants: {variants_path}")
     print(f"clip: {clip_folder.name}  receita={trace.get('recipe')}  episodio={trace.get('episode')}")
@@ -1011,7 +1045,14 @@ def cmd_clip_variants(a) -> None:
     for r in trace.get("resultados", []):
         pf = r.get("preflight", {})
         status = pf.get("status", "?")
-        print(f"  - {r['id']}: spec={r.get('spec_path','')} preflight={r.get('preflight_path','')} [{status}]")
+        promo = r.get("promocao") or {}
+        test = r.get("test_render") or {}
+        extra = ""
+        if promo.get("version_canonica"):
+            extra += f" promovida={promo['version_canonica']}"
+        if test.get("mp4_sha1"):
+            extra += f" test_sha1={str(test['mp4_sha1'])[:12]}"
+        print(f"  - {r['id']}: spec={r.get('spec_path','')} preflight={r.get('preflight_path','')} [{status}]{extra}")
         for msg in (r.get("broll_avisos") or []):
             print(f"    AVISO broll: {msg}")
         if r.get("erro"):
@@ -1019,7 +1060,17 @@ def cmd_clip_variants(a) -> None:
     return {
         "clip": clip_folder.name,
         "trace": trace.get("trace_path"),
-        "variantes": [{"id": r["id"], "spec": r.get("spec_path"), "preflight": r.get("preflight_path"), "status": r.get("preflight", {}).get("status")} for r in trace.get("resultados", [])],
+        "variantes": [
+            {
+                "id": r["id"],
+                "spec": r.get("spec_path"),
+                "preflight": r.get("preflight_path"),
+                "status": r.get("preflight", {}).get("status"),
+                "test_render": (r.get("test_render") or {}).get("mp4_sha1", ""),
+                "promovida": (r.get("promocao") or {}).get("version_canonica", ""),
+            }
+            for r in trace.get("resultados", [])
+        ],
     }
 
 
@@ -1089,10 +1140,14 @@ def register(sub) -> None:
     sp.add_argument("--clip", required=True, help="id do clipe, ex.: C01"); sp.add_argument("--version", default="", help="versão da variante A/B (padrão: próxima letra livre; use v1, a, b...)")
     sp = sub.add_parser("clip-score"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_score)
     sp.add_argument("--clip", default=""); sp.add_argument("--recipe", default="", help="nome do arquivo sem .mp4 (ex.: split-video-a)"); sp.add_argument("--all", action="store_true")
-    sp = sub.add_parser("clip-variants", help="gera spec+preflight por variante A/B (MVP: sem render, slot de teste)")
+    sp = sub.add_parser("clip-variants", help="gera spec+preflight por variante A/B (slots de teste; render/promoção explícitos)")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_variants)
     sp.add_argument("--clip", required=True, help="id do clipe (ex.: C009, 9, '009 Título')")
     sp.add_argument("--file", default="", help="caminho do variants.yaml (padrão: <clipe>/_fontes/variants.yaml)")
+    sp.add_argument("--render", dest="render_variant", default="", metavar="VARIANT_ID", help="render explícito de UMA variante no slot de teste (não promovido)")
+    sp.add_argument("--promote", default="", metavar="VARIANT_ID", help="promove vencedor como versão canônica nova (sem sobrescrever entregue)")
+    sp.add_argument("--ignore-preflight", action="store_true", help="só com --promote: ignora ERRO de preflight (não libera trava de B-roll)")
+    sp.add_argument("--ignore-broll", action="store_true", help="só com --promote: libera só trava de B-roll")
     sp = sub.add_parser("clip-rename", help="renomeia a pasta do clipe (layout novo: NNN Título)")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_rename)
     sp.add_argument("--clip", required=True, help="id do clipe (ex.: C01, 1, 001, '001 Título')")

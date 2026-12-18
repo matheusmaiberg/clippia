@@ -324,6 +324,63 @@ def _slot_dir(clip_folder: Path, variant_id: str) -> Path:
     return clip_folder / meta / "_tests" / safe
 
 
+def trace_path(clip_folder: Path) -> Path:
+    from core.settings import load as _settings
+    meta = _settings().naming.clipes["metadados"]
+    return Path(clip_folder) / meta / "_tests" / "trace.json"
+
+
+def load_trace(clip_folder: Path) -> dict | None:
+    p = trace_path(clip_folder)
+    if not p.is_file():
+        return None
+    try:
+        from core.atomicio import read_json
+        data = read_json(p)
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save_trace(clip_folder: Path, trace: dict) -> Path:
+    from core.atomicio import write_json
+    p = trace_path(clip_folder)
+    write_json(p, trace, indent=2)
+    return p
+
+
+def _trace_result(trace: dict | None, variant_id: str) -> dict | None:
+    if not isinstance(trace, dict):
+        return None
+    for r in trace.get("resultados") or []:
+        if isinstance(r, dict) and r.get("id") == variant_id:
+            return r
+    return None
+
+
+def _merge_trace_result(clip_folder: Path, variant_id: str, patch: dict) -> dict:
+    trace = load_trace(clip_folder) or {"schema": "clip-variants-trace/1", "resultados": []}
+    resultados = list(trace.get("resultados") or [])
+    found = False
+    for i, r in enumerate(resultados):
+        if isinstance(r, dict) and r.get("id") == variant_id:
+            merged = dict(r)
+            for k, v in patch.items():
+                if v is None:
+                    merged.pop(k, None)  # None = remove chave (ex.: test_render stale)
+                else:
+                    merged[k] = v
+            resultados[i] = merged
+            found = True
+            break
+    if not found:
+        resultados.append({"id": variant_id, **{k: v for k, v in patch.items() if v is not None}})
+    trace["resultados"] = resultados
+    trace["atualizado_em"] = datetime.now().isoformat(timespec="seconds")
+    save_trace(clip_folder, trace)
+    return trace
+
+
 def _cache_slot_mp4s(slot: Path, campaign_root: Path) -> list[dict]:
     """Antes de sobrescrever slot de teste, move MP4s existentes para cache por sha1 (sem apagar versão entregue)."""
     moved: list[dict] = []
@@ -451,6 +508,7 @@ def gerar_specs_preflight(c: Campaign, doc: dict, variants_path: Path, *, clip_f
     payoff_segments = expanded[0].payoff_segments if expanded else []
     old_spec_broll = _find_existing_spec_com_broll(clip_folder)
 
+    old_trace = load_trace(clip_folder)
     resultados = []
     for ev in expanded:
         slot = _slot_dir(clip_folder, ev.id)
@@ -472,13 +530,38 @@ def gerar_specs_preflight(c: Campaign, doc: dict, variants_path: Path, *, clip_f
             validar_spec_estrito(spec)
 
             slot.mkdir(parents=True, exist_ok=True)
-            mp4_cache = _cache_slot_mp4s(slot, camp_root)
-
             # Rastreio (não entra no spec: clip/1 é estrito)
             spec_sha = _spec_sha1(spec)
-            spec_path = _write_spec(slot, spec)
+            old_r = _trace_result(old_trace, ev.id)
+            spec_mudou = not (old_r and old_r.get("spec_sha1") == spec_sha)
+            # Só cacheia MP4 do slot quando o spec muda: se o spec é idêntico, o test_render
+            # existente (se houver) continua válido e o mp4 não deve sumir do slot.
+            mp4_cache = _cache_slot_mp4s(slot, camp_root) if spec_mudou else []
+            if mp4_cache:
+                # MP4 antigo saiu do slot: cache + invalidação de test_render stale (crash-safe).
+                hist_early = list((old_r or {}).get("mp4_cache_hist") or [])
+                prev_cache_early = list((old_r or {}).get("mp4_cache") or [])
+                seen_early = {(x.get("sha1"), x.get("mp4")) for x in hist_early if isinstance(x, dict)}
+                for x in [*prev_cache_early, *mp4_cache]:
+                    if isinstance(x, dict):
+                        k = (x.get("sha1"), x.get("mp4"))
+                        if k not in seen_early:
+                            hist_early.append(x)
+                            seen_early.add(k)
+                _merge_trace_result(clip_folder, ev.id, {"id": ev.id, "mp4_cache_hist": hist_early, "mp4_cache": mp4_cache, "test_render": None})
+            if spec_mudou:
+                spec_path = _write_spec(slot, spec)
+                spec_preflight = spec
+            else:
+                # Spec gerado idêntico: preserva o spec on-disk (pode conter freeze de câmera/pops do render).
+                spec_path = slot / "clip.yaml"
+                try:
+                    from core.cliplayout import read_spec as _read_spec
+                    spec_preflight = _read_spec(spec_path) if spec_path.is_file() else spec
+                except Exception:
+                    spec_preflight = spec
 
-            preflight = _run_preflight(c, spec, recipe, words, clip_folder, slot)
+            preflight = _run_preflight(c, spec_preflight, recipe, words, clip_folder, slot)
             preflight_path = slot / "preflight.md"
         except Exception as e:
             msg = str(e) if isinstance(e, SystemExit) else f"{type(e).__name__}: {e}"
@@ -524,6 +607,31 @@ def gerar_specs_preflight(c: Campaign, doc: dict, variants_path: Path, *, clip_f
             "montar_avisos": [str(w) for w in warns],
         })
 
+    for r in resultados:
+        old = _trace_result(old_trace, r["id"])
+        if not old:
+            continue
+        # Promoção aponta para versão canônica real (independente do slot) — preservar.
+        if old.get("promocao"):
+            r["promocao"] = old["promocao"]
+        # Render de teste só continua válido se o spec do slot não mudou.
+        if old.get("test_render") and old.get("spec_sha1") and old.get("spec_sha1") == r.get("spec_sha1"):
+            r["test_render"] = old["test_render"]
+        # Histórico de hashes de MP4 cacheados no slot (append-only, sem duplicar).
+        old_cache = list(old.get("mp4_cache") or [])
+        old_hist = list(old.get("mp4_cache_hist") or [])
+        if old_cache or old_hist:
+            seen = {(x.get("sha1"), x.get("mp4")) for x in (r.get("mp4_cache") or []) if isinstance(x, dict)}
+            hist: list[dict] = []
+            for x in [*old_hist, *old_cache]:
+                if isinstance(x, dict):
+                    k = (x.get("sha1"), x.get("mp4"))
+                    if k not in seen:
+                        hist.append(x)
+                        seen.add(k)
+            if hist:
+                r["mp4_cache_hist"] = hist
+
     trace = {
         "schema": "clip-variants-trace/1",
         "gerado_em": datetime.now().isoformat(timespec="seconds"),
@@ -544,12 +652,217 @@ def gerar_specs_preflight(c: Campaign, doc: dict, variants_path: Path, *, clip_f
         "resultados": resultados,
         "avisos": [f.get("msg", "") for f in avisos],
     }
+    # Preserva marcação operacional do vencedor (fonte única: trace.json).
+    if isinstance(old_trace, dict):
+        winner = str(old_trace.get("winner") or "")
+        if winner and any(r.get("id") == winner and r.get("promocao") for r in resultados):
+            trace["winner"] = winner
+            if old_trace.get("winner_version_canonica"):
+                trace["winner_version_canonica"] = old_trace.get("winner_version_canonica")
 
-    from core.settings import load as _settings
-    from core.atomicio import write_json
-    meta = _settings().naming.clipes["metadados"]
-    trace_path = clip_folder / meta / "_tests" / "trace.json"
-    # sobrescrita do trace é ok (é derivado do lote); não é versão entregue.
-    write_json(trace_path, trace, indent=2)
-    trace["trace_path"] = str(trace_path)
+    p = save_trace(clip_folder, trace)
+    trace["trace_path"] = str(p)
     return trace
+
+
+def _resolver_variante(doc: dict, variant_id: str) -> dict:
+    for v in doc.get("variants") or []:
+        if isinstance(v, dict) and str(v.get("id")) == str(variant_id):
+            return v
+    ids = ", ".join(str(x.get("id")) for x in (doc.get("variants") or []) if isinstance(x, dict))
+    raise SystemExit(f"variante {variant_id!r} não existe em {doc.get('clip_id', '?')} (ids: {ids})")
+
+
+def _assert_variants_doc_coerente(c: Campaign, doc: dict, variants_path: Path, clip_folder: Path) -> str:
+    """Valida coerência mínima doc<->campanha<->clipe. Devolve episode id resolvido."""
+    validate_strict(doc, source=str(variants_path))
+    doc_camp = str(doc.get("campaign") or "").strip().lower()
+    camp_name = c.name.strip().lower()
+    if doc_camp != camp_name and not doc_camp.endswith("/" + camp_name):
+        raise SystemExit(f"campaign do variants ({doc.get('campaign')!r}) não bate com a campanha resolvida ({c.name!r})")
+    ep = c.episode_id(str(doc.get("episode") or ""))
+    clip_id = str(doc["clip_id"])
+    resolved = parse_clip_ref(c.root, clip_id)
+    if resolved.folder.resolve() != clip_folder.resolve():
+        raise SystemExit(f"clip_id do variants ({clip_id}) resolveu para pasta diferente do alvo: {resolved.folder} != {clip_folder}")
+    from core.cliplayout import layout_of
+    if layout_of(clip_folder) != "novo":
+        raise SystemExit(f"clip {clip_id} não está em layout novo reconhecido ({clip_folder}): variantes exigem layout novo")
+    return ep
+
+
+def _letra_canonica_livre(clip_folder: Path, variant_ids: set[str]) -> str:
+    """Próxima letra livre para versão canônica, evitando colisão com ids de variante (fonte de confusão)."""
+    from core.cliplayout import next_version, version_dir
+    letras = "abcdefghijklmnopqrstuvwxyz"
+    v = next_version(clip_folder, "clip")
+    guard = 0
+    while guard < 60:
+        entregue = any(clip_folder.glob(f"*-{v}.mp4")) or version_dir(clip_folder, v).exists()
+        if v not in variant_ids and not entregue:
+            return v
+        # bump (colide com id de variante, com versão entregue na raiz, ou com dir de versão já existente)
+        if len(v) == 1 and v in letras:
+            i = letras.index(v)
+            v = letras[i + 1] if i + 1 < len(letras) else f"v{guard + 2}"
+        elif re.fullmatch(r"v\d+", v):
+            v = f"v{int(v[1:]) + 1}"
+        else:
+            v = f"v{guard + 2}"
+        guard += 1
+    raise SystemExit(f"não foi possível alocar letra canônica sem colidir com ids de variante {sorted(variant_ids)}")
+
+
+def render_test_variant(c: Campaign, doc: dict, variants_path: Path, *, clip_folder: Path, variant_id: str) -> dict:
+    """Render EXPLÍCITO de uma variante no slot de teste (não promovido). Sem promoção para raiz."""
+    from factories.edit import render as RD
+    from core.atomicio import read_json
+    from core.cliplayout import read_spec
+
+    _assert_variants_doc_coerente(c, doc, variants_path, clip_folder)
+    _resolver_variante(doc, variant_id)
+
+    slot = _slot_dir(clip_folder, variant_id)
+    spec_p = slot / "clip.yaml"
+    if not spec_p.is_file():
+        raise SystemExit(f"spec da variante {variant_id!r} não encontrado: {spec_p} (rode `clippia clip-variants --clip ...` antes)")
+
+    spec = read_spec(spec_p)
+    camp_root = campaign_root_of(clip_folder)
+
+    # Guarda hash/cache do MP4 de teste anterior antes de sobrescrever (nunca versão entregue).
+    mp4_cache = _cache_slot_mp4s(slot, camp_root)
+
+    # Registra cache ANTES do render (se o render falhar, o hash já fica rastreado no trace).
+    trace = load_trace(clip_folder)
+    old = _trace_result(trace, variant_id)
+    hist = list((old or {}).get("mp4_cache_hist") or [])
+    prev_cache = list((old or {}).get("mp4_cache") or [])
+    seen = {(x.get("sha1"), x.get("mp4")) for x in hist if isinstance(x, dict)}
+    for x in [*prev_cache, *mp4_cache]:
+        if not isinstance(x, dict):
+            continue
+        k = (x.get("sha1"), x.get("mp4"))
+        if k not in seen:
+            hist.append(x)
+            seen.add(k)
+    if mp4_cache:
+        # O MP4 antigo saiu do slot: test_render anterior deixa de apontar para arquivo existente.
+        _merge_trace_result(clip_folder, variant_id, {"id": variant_id, "slot": str(slot), "mp4_cache_hist": hist, "mp4_cache": mp4_cache, "test_render": None})
+
+    broll_md = slot / "broll.md"
+    info = RD.render(c, spec, clip_folder, recipe_name=spec.get("recipe"), version=variant_id,
+                     broll_md=broll_md if broll_md.is_file() else None,
+                     promote=False, slot_dir=slot, cache_version=f"test-{variant_id}")
+
+    saida_path = slot / "saida.json"
+    saida = {}
+    if saida_path.is_file():
+        try:
+            saida = read_json(saida_path)
+        except Exception:
+            saida = {}
+
+    patch = {
+        "id": variant_id,
+        "slot": str(slot),
+        "test_render": {
+            "promoted": False,
+            "slot": "test",
+            "variant_id": variant_id,
+            "recipe": str(info.get("recipe") or spec.get("recipe") or ""),
+            "mp4": str(info.get("mp4") or ""),
+            "mp4_sha1": str(info.get("mp4_sha1") or saida.get("mp4_sha1") or ""),
+            "content_hash": str(info.get("content_hash") or saida.get("content_hash") or ""),
+            "rendered_at": str(saida.get("rendered_at") or datetime.now().isoformat(timespec="seconds")),
+            "saida_path": str(saida_path),
+        },
+        "mp4_cache_hist": hist,
+        "mp4_cache": mp4_cache,
+    }
+    _merge_trace_result(clip_folder, variant_id, patch)
+    info["variant_id"] = variant_id
+    info["slot"] = str(slot)
+    info["mp4_cache"] = mp4_cache
+    return info
+
+
+def promover_vencedor(c: Campaign, doc: dict, variants_path: Path, *, clip_folder: Path, variant_id: str,
+                      ignore_preflight: bool = False, ignore_broll: bool = False) -> dict:
+    """Promove o vencedor como versão canônica normal (nova letra). Sem sobrescrever versão entregue."""
+    from factories.edit import render as RD
+    from factories.edit.helpers import _persistir_spec, validar_spec_estrito, _preflight
+    from factories.edit import recipe as R, resolve as RS
+    from core.policy import FilePolicy, campaign_defaults, merge_recipe_overrides
+    from core.cliplayout import read_spec
+    from core.atomicio import read_json
+
+    _assert_variants_doc_coerente(c, doc, variants_path, clip_folder)
+    _resolver_variante(doc, variant_id)
+
+    slot = _slot_dir(clip_folder, variant_id)
+    spec_p = slot / "clip.yaml"
+    if not spec_p.is_file():
+        raise SystemExit(f"spec da variante {variant_id!r} não encontrado: {spec_p} (rode `clippia clip-variants --clip ...` antes)")
+
+    spec = read_spec(spec_p)
+    policy = FilePolicy().load(c)
+    recipe = R.load(spec.get("recipe") or doc.get("recipe"), merge_recipe_overrides(campaign_defaults(c), spec.get("overrides")))
+    validar_spec_estrito(spec)
+
+    # Não confundir id de variante com letra da versão promovida: sempre aloca letra nova.
+    variant_ids = {str(x.get("id")) for x in (doc.get("variants") or []) if isinstance(x, dict)}
+    v_canon = _letra_canonica_livre(clip_folder, variant_ids)
+    spec_path_canon = _persistir_spec(c, spec, clip_folder, version=v_canon,
+                                      recipe_name=recipe.get("name", ""), recipe_version=recipe.get("version", ""),
+                                      recipe_encode=recipe.get("encode"))
+    v_canon_real = spec_path_canon.parent.name
+    if v_canon_real in variant_ids:
+        raise SystemExit(f"refuso promover: letra canônica {v_canon_real!r} colide com id de variante ({sorted(variant_ids)}) — não confundir variante com versão promovida")
+
+    # Preflight do spec promovido (gate normal). Escreve no dir da versão canônica.
+    words = RS.load_words(c, spec.get("episode", ""))
+    a = SimpleNamespace(preflight_only=False, strict=False,
+                        ignore_preflight=bool(ignore_preflight), ignore_broll=bool(ignore_broll))
+    broll_md = spec_path_canon.parent / "broll.md"
+    _preflight(c, spec, recipe, words, clip_folder, a, policy=policy,
+               broll_md=broll_md if broll_md.is_file() else None, spec_dir=spec_path_canon.parent)
+
+    # Render/promoção canônicos existentes (demote anterior, post, saida.json).
+    info = RD.render(c, spec, clip_folder, recipe_name=spec.get("recipe"), version=v_canon_real,
+                     broll_md=broll_md if broll_md.is_file() else None,
+                     promote=True)
+
+    saida_path = spec_path_canon.parent / "saida.json"
+    saida = {}
+    if saida_path.is_file():
+        try:
+            saida = read_json(saida_path)
+        except Exception:
+            saida = {}
+
+    patch = {
+        "id": variant_id,
+        "slot": str(slot),
+        "promocao": {
+            "variant_id": variant_id,
+            "version_canonica": v_canon_real,
+            "recipe": str(info.get("recipe") or spec.get("recipe") or ""),
+            "spec_path": str(spec_path_canon),
+            "mp4": str(info.get("mp4") or ""),
+            "mp4_sha1": str(info.get("mp4_sha1") or saida.get("mp4_sha1") or ""),
+            "content_hash": str(info.get("content_hash") or saida.get("content_hash") or ""),
+            "promoted_at": str(saida.get("promoted_at") or info.get("promoted_at") or datetime.now().isoformat(timespec="seconds")),
+            "saida_path": str(saida_path),
+        },
+    }
+    trace = _merge_trace_result(clip_folder, variant_id, patch)
+    # Marca winner no trace (fonte única de rastreio operacional).
+    trace["winner"] = variant_id
+    trace["winner_version_canonica"] = v_canon_real
+    save_trace(clip_folder, trace)
+
+    info["variant_id"] = variant_id
+    info["version_canonica"] = v_canon_real
+    info["spec_path"] = str(spec_path_canon)
+    return info

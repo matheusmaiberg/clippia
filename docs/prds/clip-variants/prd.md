@@ -1,6 +1,6 @@
 # PRD — Variantes/testes de clipe (A/B de hook / 1º segundo, mesmo payoff)
 
-Status: proposta (PRD). Fase 1 (MVP) implementada em código (validação+expansão+spec/preflight em slot de teste); render explícito/promoção continuam fora do MVP.
+Status: proposta (PRD). Fase 1 implementada. Fase 2 implementada em código (render explícito de slot de teste + promoção explícita do vencedor + rastreio em `trace.json`); falta validação operacional em campanha real e integração swarm/comparação empacotada.
 Data: 2026-12-17.
 Autor do contexto: decisão registrada nesta conversa + evidência do código atual.
 
@@ -11,6 +11,14 @@ Autor do contexto: decisão registrada nesta conversa + evidência do código at
 - Guardrails: sem render automático, sem promoção para raiz, sem sobrescrita de versão entregue; MP4 de teste pré-existente no slot (futuro) é movido para cache por sha1 antes de sobrescrever.
 - B-roll (conservador, MVP): abertura não herdada cegamente; B-roll herdado do spec antigo só é mantido se mapear inteiro para o MESMO segmento de payoff e for remapeado com confiança para a timeline da variante; caso contrário é descartado com aviso.
 - Pendente (fases futuras): render explícito de slot não promovido, promoção do vencedor para versão canônica, marcação de `winner` operacional, integração swarm, comparação A/B empacotada.
+
+## Status de implementação (fase 2)
+
+- Implementado: `clippia clip-variants ... --render <variant-id>` renderiza **uma** variante no slot de teste (`_fontes/_tests/<id>/`) sem promoção para raiz, sem demote de versão canônica e sem `post.yaml`/`post.md`; antes de sobrescrever MP4 do slot, move o anterior para `.clippia/cache/mp4/<sha1>.mp4`.
+- Implementado: `clippia clip-variants ... --promote <variant-id>` promove vencedor como versão canônica normal (nova letra alocada, diferente do id da variante; `_persistir_spec` + preflight + `render` normal com promoção), sem sobrescrever versão entregue.
+- Implementado: `trace.json` (fonte única) acumula por variante `test_render` (slot/sha1/rendered_at) e `promocao` (variant_id -> version_canonica/spec/sha1/promoted_at); re-gerar specs/preflight preserva promoção e preserva test_render só quando o `spec_sha1` do slot não mudou.
+- Guardrails mantidos: sem render em massa; `--render`/`--promote` são explícitos e mutuamente exclusivos; `post_io.vigente()` continua apontando só para versão promovida/única/legado (slots `_tests` não entram).
+- Pendente (fases futuras): validação operacional em campanha real, marcação de `winner` também em `variants.yaml` (avaliar divergência de fonte), integração swarm, comparação A/B empacotada.
 
 ## Referências obrigatórias (ler antes de implementar)
 
