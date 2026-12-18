@@ -585,6 +585,13 @@ class ViewerPromiseContrato(unittest.TestCase):
         msgs = " ".join(e["msg"] for e in _erros(d))
         self.assertIn("todas as variantes", msgs.lower())
 
+    def test_promise_1s_whitespace_sozinha_dispara_contrato(self):
+        # chave presente (mesmo inválida) indica intenção de contrato: não pode escapar do gate
+        d = _doc()
+        d["variants"][0]["promise_1s"] = "   "
+        msgs = " ".join(e["msg"] for e in _erros(d))
+        self.assertIn("obrigatório", msgs.lower())
+
     def test_viewer_effect_invalido_rejeitado(self):
         d = _doc()
         d["variants"][0]["viewer_effect"] = "medo"
@@ -593,6 +600,109 @@ class ViewerPromiseContrato(unittest.TestCase):
     def test_sem_campos_novos_continua_compativel(self):
         # garante retrocompat: doc antigo sem viewer_effect/promise_1s continua válido
         self.assertEqual(_erros(_doc()), [])
+
+    def test_contrato_parcial_rejeita_campos_faltantes(self):
+        # declarou promise_1s -> contrato completo obrigatório (viewer_effect/payoff_proof/context_ok)
+        d = _doc()
+        d["variants"][0]["promise_1s"] = "Promise A"
+        d["variants"][1]["promise_1s"] = "Promise B"
+        msgs = " ".join(e["msg"] for e in _erros(d))
+        self.assertIn("viewer_effect", msgs)
+        self.assertIn("payoff_proof", msgs)
+        self.assertIn("context_ok", msgs)
+
+    def test_context_ok_objeto_sem_note_rejeita_quando_false(self):
+        d = _doc()
+        d["variants"][0].update({"viewer_effect": "curiosidade", "promise_1s": "Promise A", "payoff_proof": "42s", "context_ok": {"ok": False}})
+        d["variants"][1].update({"viewer_effect": "tensao", "promise_1s": "Promise B", "payoff_proof": "55s", "context_ok": {"ok": False}})
+        msgs = " ".join(e["msg"] for e in _erros(d))
+        self.assertIn("note", msgs.lower())
+
+    def test_context_ok_objeto_true_sem_note_valido(self):
+        # drift com core.viewer_promise: nota só é obrigatória quando context_ok=false
+        d = _doc()
+        d["variants"][0].update({"viewer_effect": "curiosidade", "promise_1s": "Promise A", "payoff_proof": "42s", "context_ok": {"ok": True}})
+        d["variants"][1].update({"viewer_effect": "tensao", "promise_1s": "Promise B", "payoff_proof": "55s", "context_ok": {"ok": True}})
+        self.assertEqual(_erros(d), [])
+
+    def test_context_ok_false_sem_note_rejeita(self):
+        # drift com core.viewer_promise: bool false sem nota deve ser rejeitado
+        d = _doc()
+        for i, (p, ve) in enumerate([("Promise A", "curiosidade"), ("Promise B", "tensao")]):
+            d["variants"][i].update({"viewer_effect": ve, "promise_1s": p, "payoff_proof": "42s", "context_ok": False})
+        msgs = " ".join(e["msg"] for e in _erros(d))
+        self.assertIn("context_ok=false", msgs.lower())
+
+    def test_context_ok_false_valido_quando_contrato_completo(self):
+        d = _doc()
+        for i, (p, ve) in enumerate([("Promise A", "curiosidade"), ("Promise B", "tensao")]):
+            d["variants"][i].update({"viewer_effect": ve, "promise_1s": p, "payoff_proof": "42s", "context_ok": False, "context_note": "sem contexto"})
+        self.assertEqual(_erros(d), [])
+
+
+class BootstrapFromSpec(unittest.TestCase):
+    def test_bootstrap_gera_template_valido_de_spec_multisegmento(self):
+        spec = {
+            "schema": "clip/1",
+            "id": "C009",
+            "name": "Mingi babies rule",
+            "campaign": "guillaume-dulude",
+            "episode": "ep1",
+            "recipe": "podcasts/janela-elegante",
+            "title": "Mingi babies",
+            "moment_id": "m153",
+            "hook": ["Hook A line 1", "Hook A line 2"],
+            "segments": [[5813.57, 5821.45], [5830.29, 5854.35], [5865.51, 5875.97]],
+        }
+        doc = V.bootstrap_from_spec(spec, campaign="guillaume-dulude", episode="ep1", clip_id="C009", name="Mingi babies rule")
+        self.assertEqual(doc["schema"], "clip-variants/1")
+        self.assertEqual(doc["campaign"], "guillaume-dulude")
+        self.assertEqual(doc["episode"], "ep1")
+        self.assertEqual(doc["clip_id"], "C009")
+        self.assertEqual(doc["moment"], "m153")
+        self.assertEqual(doc["recipe"], "podcasts/janela-elegante")
+        self.assertEqual(doc["defaults"]["payoff_segments"], ["5830.29-5854.35", "5865.51-5875.97"])
+        self.assertEqual(doc["variants"][0]["first_second"], ["5813.57-5821.45"])
+        self.assertEqual(doc["variants"][1]["first_second"], ["5813.57-5821.45"])
+        self.assertEqual(doc["variants"][0]["hook"], ["Hook A line 1", "Hook A line 2"])
+        # template válido (schema/contrato) e expansível
+        self.assertEqual(_erros(doc), [])
+        exp = V.expand(doc)
+        self.assertEqual(exp[0].payoff_segments, exp[1].payoff_segments)
+        self.assertNotEqual(exp[0].promise_1s, exp[1].promise_1s)  # comparável/rastreável
+
+    def test_bootstrap_preserva_payoff_compartilhado(self):
+        spec = {"segments": [[0.0, 1.0], [10.0, 20.0], [30.0, 40.0]], "hook": ["h1"], "title": "T", "recipe": "r", "episode": "ep1"}
+        doc = V.bootstrap_from_spec(spec, campaign="c", episode="ep1", clip_id="C001", name="N")
+        a, b = V.expand(doc)
+        self.assertEqual(a.payoff_segments, b.payoff_segments)
+        self.assertEqual(a.segments[1:], b.segments[1:])
+
+    def test_bootstrap_split_first(self):
+        spec = {"segments": [[0.0, 1.0], [2.0, 3.0], [10.0, 20.0]], "hook": ["h1"], "title": "T", "recipe": "r", "episode": "ep1"}
+        doc = V.bootstrap_from_spec(spec, campaign="c", episode="ep1", clip_id="C001", name="N", split_first=2)
+        self.assertEqual(doc["defaults"]["payoff_segments"], ["10-20"])
+        self.assertEqual(doc["variants"][0]["first_second"], ["0-1", "2-3"])
+        self.assertEqual(_erros(doc), [])
+
+    def test_bootstrap_falha_com_segmento_unico(self):
+        spec = {"segments": [[0.0, 10.0]], "hook": ["h1"], "title": "T", "recipe": "r", "episode": "ep1"}
+        with self.assertRaises(SystemExit) as cm:
+            V.bootstrap_from_spec(spec, campaign="c", episode="ep1", clip_id="C001", name="N")
+        self.assertIn("apenas 1 segmento", str(cm.exception))
+
+    def test_bootstrap_falha_sem_segments(self):
+        spec = {"segments": [], "hook": ["h1"], "title": "T", "recipe": "r", "episode": "ep1"}
+        with self.assertRaises(SystemExit):
+            V.bootstrap_from_spec(spec, campaign="c", episode="ep1", clip_id="C001", name="N")
+
+    def test_bootstrap_hook_string_e_fallback(self):
+        spec = {"segments": [[0.0, 1.0], [10.0, 20.0]], "hook": "Linha 1|Linha 2", "title": "T", "recipe": "r", "episode": "ep1"}
+        doc = V.bootstrap_from_spec(spec, campaign="c", episode="ep1", clip_id="C001", name="N")
+        self.assertEqual(doc["variants"][0]["hook"], ["Linha 1", "Linha 2"])
+        spec2 = {"segments": [[0.0, 1.0], [10.0, 20.0]], "title": "Titulo", "recipe": "r", "episode": "ep1"}
+        doc2 = V.bootstrap_from_spec(spec2, campaign="c", episode="ep1", clip_id="C001", name="N")
+        self.assertEqual(doc2["variants"][0]["hook"], ["Titulo"])
 
 
 if __name__ == "__main__":

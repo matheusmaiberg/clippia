@@ -1003,16 +1003,54 @@ def cmd_clip_variants(a) -> None:
     else:
         meta = settings().naming.clipes["metadados"]
         variants_path = clip_folder / meta / "variants.yaml"
-    if not variants_path.is_file():
-        raise SystemExit(f"variants.yaml não encontrado: {variants_path}")
-    doc = VAR.load(variants_path)
 
+    init = bool(getattr(a, "init", False))
     render_id = str(getattr(a, "render_variant", "") or "").strip()
     promote_id = str(getattr(a, "promote", "") or "").strip()
     if render_id and promote_id:
         raise SystemExit("use --render ou --promote (um por vez; ações explícitas)")
+    if init and (render_id or promote_id):
+        raise SystemExit("--init não combina com --render/--promote (init só gera o variants.yaml template)")
     if (getattr(a, "ignore_preflight", False) or getattr(a, "ignore_broll", False)) and not promote_id:
         raise SystemExit("--ignore-preflight/--ignore-broll só valem com --promote")
+
+    if init:
+        from core.cliplayout import read_spec as _read_spec
+        from factories.edit import post_io as _post_io
+        vig = _post_io.vigente(clip_folder)
+        if vig is None:
+            raise SystemExit(f"sem spec vigente para {clip_folder.name}: rode `clippia clip ...` antes (--init precisa de um spec vigente como base)")
+        _versao, spec_path = vig
+        spec = _read_spec(spec_path)
+        post = _post_io.load_post(clip_folder) or {}
+        caption = str((post.get("conteudo") or {}).get("caption") or post.get("caption") or "")
+        episode = c.episode_id(str(spec.get("episode") or getattr(a, "episode", "") or ""))
+        doc = VAR.bootstrap_from_spec(
+            spec,
+            campaign=c.name,
+            episode=episode,
+            clip_id=clip_id,
+            name=str(spec.get("name") or spec.get("nome") or clip_folder.name),
+            moment=str(spec.get("moment_id") or spec.get("moment") or ""),
+            post_caption=caption,
+            split_first=int(getattr(a, "split_first", 1) or 1),
+        )
+        if variants_path.exists() and not bool(getattr(a, "force", False)):
+            raise SystemExit(f"variants.yaml já existe: {variants_path} (use --force para sobrescrever)")
+        variants_path.parent.mkdir(parents=True, exist_ok=True)
+        from core.yamlstrict import write_canonical as _write_canonical
+        _write_canonical(variants_path, doc)
+        print(f"variants template: {variants_path}")
+        print("  origem: spec vigente", spec_path)
+        print("  payoff (defaults):", ", ".join(doc["defaults"]["payoff_segments"]))
+        print("  first_second (A/B inicial):", ", ".join(doc["variants"][0]["first_second"]))
+        print("  PREENCHER antes de usar como teste real: promise_1s/payoff_proof/context_ok e diferenciar hook/first_second da variante B.")
+        print("  próximo passo: edite o arquivo e rode `clippia clip-variants --campaign {} --clip {}` para gerar specs+preflight.".format(c.name, clip_id))
+        return {"clip": clip_folder.name, "variants": str(variants_path), "init": True, "spec_origem": str(spec_path)}
+
+    if not variants_path.is_file():
+        raise SystemExit(f"variants.yaml não encontrado: {variants_path}")
+    doc = VAR.load(variants_path)
 
     if render_id:
         info = VAR.render_test_variant(c, doc, variants_path, clip_folder=clip_folder, variant_id=render_id)
@@ -1147,6 +1185,9 @@ def register(sub) -> None:
     add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_variants)
     sp.add_argument("--clip", required=True, help="id do clipe (ex.: C009, 9, '009 Título')")
     sp.add_argument("--file", default="", help="caminho do variants.yaml (padrão: <clipe>/_fontes/variants.yaml)")
+    sp.add_argument("--init", action="store_true", help="gera variants.yaml (template) a partir do spec vigente; não sobrescreve sem --force")
+    sp.add_argument("--force", action="store_true", help="com --init: sobrescreve variants.yaml existente")
+    sp.add_argument("--split-first", type=int, default=1, metavar="N", help="com --init: quantos segmentos iniciais viram first_second (padrão 1); resto = payoff")
     sp.add_argument("--render", dest="render_variant", default="", metavar="VARIANT_ID", help="render explícito de UMA variante no slot de teste (não promovido)")
     sp.add_argument("--promote", default="", metavar="VARIANT_ID", help="promove vencedor como versão canônica nova (sem sobrescrever entregue)")
     sp.add_argument("--ignore-preflight", action="store_true", help="só com --promote: ignora ERRO de preflight (não libera trava de B-roll)")

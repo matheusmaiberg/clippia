@@ -1,6 +1,6 @@
 # PRD — Variantes/testes de clipe (A/B de hook / 1º segundo, mesmo payoff)
 
-Status: proposta (PRD). Fase 1 implementada. Fase 2 implementada em código (render explícito de slot de teste + promoção explícita do vencedor + rastreio em `trace.json`); falta validação operacional em campanha real e integração swarm/comparação empacotada.
+Status: proposta (PRD). Fase 1 implementada. Fase 2 implementada em código (render explícito de slot de teste + promoção explícita do vencedor + rastreio em `trace.json`). Fase 3 prática implementada em código (contrato viewer/promessa alinhado + `--init` template do spec vigente; falta validação operacional em campanha real e integração swarm/comparação empacotada).
 Data: 2026-12-17.
 Autor do contexto: decisão registrada nesta conversa + evidência do código atual.
 
@@ -23,8 +23,9 @@ Autor do contexto: decisão registrada nesta conversa + evidência do código at
 ## Status de implementação (fase 3 - contrato viewer/promessa)
 
 - Implementado (compat): schema `clip-variants/1` aceita campos opcionais por variante `viewer_effect`, `promise_1s`, `payoff_proof`, `context_ok`, `context_note` (além de `goal` legado).
-- Validação: quando `promise_1s` é declarado, todas as variantes devem declarar e as promessas devem ser distintas (A/B por promessa, mesmo payoff). `payoff_segments` continua único em `defaults`.
-- Trace/CLI: resultado de variantes propaga `viewer_effect/promise_1s/...` quando presentes (sem quebrar consumidores antigos).
+- Validação: ao usar contrato de promessa/viewer (qualquer campo do contrato), `viewer_effect/promise_1s/payoff_proof/context_ok` devem estar completos em todas as variantes (A/B comparável). `promise_1s` deve ser distinta entre variantes; `defaults.payoff_segments` continua único (mesmo payoff).
+- Operacional: `clippia clip-variants --init --campaign ... --clip ...` gera template `_fontes/variants.yaml` a partir do spec vigente (primeiro segmento = first_second, resto = payoff), sem render. Fluxo: init -> editar A/B (hook/1ºs/promessa) -> `clip-variants` (gera specs+preflight, gate normal) -> `--render <id>` explícito -> `--promote <id>`.
+- Trace/CLI: resultado de variantes propaga `viewer_effect/promise_1s/payoff_proof/context_ok/context_note` quando presentes (sem quebrar consumidores antigos).
 
 ## Referências obrigatórias (ler antes de implementar)
 

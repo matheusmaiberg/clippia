@@ -189,17 +189,47 @@ def validate(doc: dict, *, path: str = "$") -> list[dict]:
                 if k in {"payoff_segments", "segments"}:
                     continue  # já reportado com mensagem específica acima
                 out.append(_err(f"{base}.{k}", f"{base}.{k}: campo não permitido na variante (delta: hook, first_second, goal, notes; contrato viewer: viewer_effect, promise_1s, payoff_proof, context_ok, context_note)"))
-    # Fase 3 (PRD momentos-promessa-viewer): quando promessa é declarada, A/B deve ter promessa distinta.
-    promises = []
-    for i, v in enumerate(doc.get("variants") or []):
+    # Fase 3 (PRD momentos-promessa-viewer / clip-variants): contrato de promessa.
+    # Compat: campos opcionais. Quando qualquer variante declara campo do contrato,
+    # o contrato completo deve estar presente em TODAS as variantes (A/B comparável).
+    any_contract = False
+    for v in doc.get("variants") or []:
         if not isinstance(v, dict):
             continue
-        p = str(v.get("promise_1s") or "").strip()
-        if p:
-            promises.append((i, p))
-    if promises:
-        if len(promises) != len([v for v in (doc.get("variants") or []) if isinstance(v, dict)]):
-            out.append(_err(f"{path}.variants", f"{path}.variants: quando usar promise_1s, declare em todas as variantes (A/B = promessas distintas, mesmo payoff)"))
+        if "context_ok" in v and v.get("context_ok") is not None:
+            any_contract = True
+            break
+        if any(k in v and v.get(k) is not None for k in ("viewer_effect", "promise_1s", "payoff_proof")):
+            any_contract = True
+            break
+    if any_contract:
+        from core.viewer_promise import normalize_context_ok as _normalize_context_ok
+        for i, v in enumerate(doc.get("variants") or []):
+            if not isinstance(v, dict):
+                continue
+            base = f"{path}.variants[{i}]"
+            for k in ("viewer_effect", "promise_1s", "payoff_proof"):
+                if not str(v.get(k) or "").strip():
+                    out.append(_err(f"{base}.{k}", f"{base}.{k}: obrigatório quando usar contrato de promessa/viewer (preencher em todas as variantes para A/B comparável)"))
+            if "context_ok" not in v or v.get("context_ok") is None or (isinstance(v.get("context_ok"), str) and not str(v.get("context_ok")).strip()):
+                out.append(_err(f"{base}.context_ok", f"{base}.context_ok: obrigatório quando usar contrato de promessa/viewer (bool ou objeto com nota)"))
+            elif not isinstance(v.get("context_ok"), (bool, dict)):
+                out.append(_err(f"{base}.context_ok", f"{base}.context_ok: precisa ser bool ou objeto {{ok: bool, note: ...}} quando usar contrato de promessa/viewer"))
+            else:
+                ctx = _normalize_context_ok(v.get("context_ok"))
+                note = str(ctx.get("note") or v.get("context_note") or "").strip()
+                if ctx["ok"] is None:
+                    out.append(_err(f"{base}.context_ok", f"{base}.context_ok: precisa ser bool ou objeto {{ok: bool, note: ...}} quando usar contrato de promessa/viewer"))
+                elif ctx["ok"] is False and not note:
+                    out.append(_err(f"{base}.context_ok.note", f"{base}.context_ok: quando context_ok=false, informe nota (context_ok.note ou context_note) explicando o que falta"))
+        # A/B: promessas distintas, mesmo payoff (payoff já é compartilhado por schema/defaults).
+        promises = []
+        for i, v in enumerate(doc.get("variants") or []):
+            if not isinstance(v, dict):
+                continue
+            p = str(v.get("promise_1s") or "").strip()
+            if p:
+                promises.append((i, p))
         norm = [(" ".join(p.lower().split()), i) for i, p in promises]
         seenp: dict[str, int] = {}
         for np, i in norm:
@@ -250,6 +280,96 @@ def expand(doc: dict) -> list[ExpandedVariant]:
             context_note=ctx_note,
         ))
     return out
+
+
+def _segments_from_spec(spec: dict) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    for i, seg in enumerate(spec.get("segments") or []):
+        if isinstance(seg, (list, tuple)) and len(seg) >= 2:
+            a, b = float(seg[0]), float(seg[1])
+            if a >= 0.0 and b > a:
+                out.append((round(a, 3), round(b, 3)))
+            else:
+                raise SystemExit(f"spec.segments[{i}]: segmento inválido {seg!r}")
+        elif isinstance(seg, str):
+            out.extend(_parse_segments([seg], "$.segments"))
+        else:
+            raise SystemExit(f"spec.segments[{i}]: formato inválido {seg!r} (esperado [inicio,fim])")
+    if not out:
+        raise SystemExit("spec sem segments: não dá para gerar variants.yaml")
+    for i in range(1, len(out)):
+        if out[i][0] < out[i - 1][1] - 0.001:
+            raise SystemExit(f"spec.segments[{i}]: sobrepõe segmento anterior ({_fmt_seg(out[i-1])} vs {_fmt_seg(out[i])})")
+    return out
+
+
+def bootstrap_from_spec(spec: dict, *, campaign: str, episode: str, clip_id: str, name: str,
+                        moment: str = "", post_caption: str = "", split_first: int = 1) -> dict:
+    """Gera um variants.yaml (clip-variants/1) a partir de um spec vigente.
+
+    Convenção padrão: primeiro(s) segmento(s) = first_second; restante = payoff.
+    `split_first` controla quantos segmentos iniciais viram abertura (padrão 1).
+    O resultado é um TEMPLATE editável (o usuário ajusta hook/first_second/promise da variante B).
+    """
+    segs = _segments_from_spec(spec)
+    n = max(1, min(int(split_first), len(segs) - 1)) if len(segs) > 1 else 0
+    if len(segs) < 2 or n < 1:
+        raise SystemExit(
+            "spec tem apenas 1 segmento: não dá para separar first_second/payoff automaticamente. "
+            "Crie o variants.yaml manualmente definindo first_second e payoff_segments sem sobreposição."
+        )
+    first_second = [_fmt_seg(s) for s in segs[:n]]
+    payoff_segments = [_fmt_seg(s) for s in segs[n:]]
+    hook = spec.get("hook")
+    if isinstance(hook, str):
+        hook = [line for line in hook.split("|") if line.strip()] or [hook.strip()]
+    if not isinstance(hook, list) or not [h for h in hook if str(h).strip()]:
+        hook = [str(spec.get("title") or name or "HOOK LINE 1").strip()]
+    hook = [str(h).strip() for h in hook if str(h).strip()][:2]
+    title = str(spec.get("title") or name or clip_id).strip()
+    recipe = str(spec.get("recipe") or "podcasts/simple-plus").strip()
+    moment_id = str(moment or spec.get("moment_id") or spec.get("moment") or "").strip()
+    notes_base = "BOOTSTRAP a partir do spec vigente: ajuste hook/first_second/promise da variante B (mesmo payoff)."
+    return {
+        "schema": SCHEMA_TAG,
+        "campaign": str(campaign),
+        "episode": str(episode),
+        "clip_id": str(clip_id),
+        "name": str(name),
+        "moment": moment_id,
+        "recipe": recipe,
+        "defaults": {
+            "title": title,
+            "caption": str(post_caption or ""),
+            "payoff_segments": payoff_segments,
+        },
+        "variants": [
+            {
+                "id": "a",
+                "goal": "baseline",
+                "viewer_effect": "curiosidade",
+                "promise_1s": "PREENCHER: o que o viewer entende/espera no 1o segundo (sujeito+acao/conflito)",
+                "payoff_proof": "PREENCHER: trecho/timestamp onde a promessa se cumpre",
+                "context_ok": False,
+                "context_note": "PREENCHER: espectador frio entende sem contexto externo?",
+                "hook": hook,
+                "first_second": list(first_second),
+                "notes": notes_base + " Variante A = baseline do spec atual.",
+            },
+            {
+                "id": "b",
+                "goal": "teste_promessa",
+                "viewer_effect": "curiosidade",
+                "promise_1s": "PREENCHER: promessa DISTINTA da variante A (mesmo payoff)",
+                "payoff_proof": "PREENCHER: trecho/timestamp onde a promessa se cumpre",
+                "context_ok": False,
+                "context_note": "PREENCHER: espectador frio entende sem contexto externo?",
+                "hook": list(hook),
+                "first_second": list(first_second),
+                "notes": notes_base + " Variante B = TROCAR hook/first_second/promise; manter payoff igual.",
+            },
+        ],
+    }
 
 
 def remap_brolls_conservador(spec_novo: dict, spec_antigo: dict | None, payoff_segments: list[tuple[float, float]], speed: float) -> tuple[list[dict], list[dict]]:

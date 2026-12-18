@@ -1,6 +1,6 @@
 # PRD ? Momentos por promessa/efeito no viewer (poucos, por?m bons)
 
-Status: em andamento (Fase 0/1 implementada e validada em A/B mike-tyson ep001 pos-T5: 14/33 lote, 0 contrato_invalido, casos cr?ticos preservados; calibra??o fina pendente). Prioridade 1 do pipeline.
+Status: em andamento (Fase 0/1 implementada e validada em A/B mike-tyson ep001 pos-T5: 14/33 lote, 0 contrato_invalido, casos críticos preservados; calibração fina pendente). Fase 3 clip-variants alinhada em código (contrato completo quando declarado + `--init` template do spec vigente). Prioridade 1 do pipeline.
 Data: 2026-12-18.
 Base: elicita??o em sess?o (Hindsight/Pre-mortem, Red Team vs Blue Team, Tree of Thoughts, Escape Room) + diagn?stico 62% stayed-to-watch + an?lise LLEO 500M views.
 
