@@ -21,7 +21,7 @@ COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind
                     "campaign-init", "campaign-tracking", "post-send", "post-upload", "postiz-accounts", "contentrewards-links", "contentrewards", "swarm",
                     "list", "show", "validate-effect", "index", "explain-order", "eval-effect", "scan-sounds",
                     "clip-review",
-                    "clip-broll-status", "clip-pendencias", "handoff-spike",
+                    "clip-broll-status", "clip-pendencias", "handoff",
                     # F9: camada de intencao e gatilhos por campanha
                     "gatilhos-draft", "gatilhos-approve", "gatilhos-show", "swarm-fx", "eval-effects",
                     "workflow",   # F9 (workflow-desacoplado)

@@ -451,8 +451,8 @@ def _spec_versao_handoff(clip_folder: Path, versao: str) -> Path:
     return _sp(_vd(clip_folder, versoes[-1]))
 
 
-def cmd_handoff_spike(a) -> None:
-    """SPIKE descartável: spec já montado -> pacote semi-pronto (otio/fcpxml/kdenlive + SRT + roteiro), sem renderizar."""
+def cmd_handoff(a) -> None:
+    """Spec já montado -> pacote handoff (OTIO/FCPXML + SRT + roteiro), sem renderizar."""
     from core.cliplayout import read_spec as _read_spec_h
     from factories.edit import handoff as HO
     from factories.edit import handoff_formats as HF
@@ -477,10 +477,7 @@ def cmd_handoff_spike(a) -> None:
         print(f"  aviso: --episode {a.episode!r} difere do episódio do spec ({spec.get('episode')!r}); usando o do spec")
 
     avisos = []
-    if getattr(a, "kdenlive_version", ""):
-        avisos.append(f"Kdenlive de referência: {a.kdenlive_version} (molde: {Path(a.template).name})")
-    avisos.append("Caminho principal no Kdenlive: importar o .otio (suporte nativo >= 25.04) — "
-                  "o .kdenlive manual é só comparativo do spike e traz só os cortes")
+    avisos.append("Caminho principal no Kdenlive: importar o .otio (suporte nativo >= 25.04)")
     avisos.append("B-roll entra na V2 do .otio; no .fcpxml fica fora (adapter FCPX achata lanes)")
 
     broll_files: list[Path] = []
@@ -501,33 +498,28 @@ def cmd_handoff_spike(a) -> None:
         cand = recipe_mod.resolve_path(music_id, c)
         if Path(cand).is_file():
             music_file = str(cand)
-            avisos.append("música resolvida, mas fora dos projetos do spike (só referência no roteiro)")
+            avisos.append("música resolvida, mas fora dos projetos (só referência no roteiro)")
         else:
             avisos.append(f"música do spec não resolvida ({music_id}); entra só como referência, sem trilha")
 
     pacote = HO.montar_pacote(spec, words, recipe, music_file=music_file, avisos=tuple(avisos))
     clip_id = pacote["clip_id"] or f"C{cr.number:03d}"
-    outdir = spec_path_h.parent / "handoff-spike"
-    srt_path = outdir / "legendas.srt"
-    # Pré-valida tudo antes do primeiro write: lib, adapter, molde e fps do profile.
-    HF._import_otio()
+    outdir = spec_path_h.parent
+    arquivos = [f"{clip_id}.otio", f"{clip_id}.fcpxml", "legendas.srt", "roteiro-kdenlive.md"]
+    # Todos os conteúdos em memória antes do primeiro write (lib OTIO, adapter fcpx_xml,
+    # pacote válido) — nunca pacote parcial.
     dur_fonte = HF._duracao(Path(source), 0.0) or None
     durs_broll = [HF._duracao(p, 0.0) or None for p in broll_files]
-    tl_otio = HF.montar_timeline_otio(pacote, source, broll_files=broll_files,
-                                      source_duration_s=dur_fonte, broll_durations_s=durs_broll)
-    conteudo_otio = HF._import_otio().adapters.write_to_string(tl_otio, adapter_name="otio_json")
-    conteudo_fx = HF._import_otio().adapters.write_to_string(
-        HF._timeline_so_v1a1(HF._import_otio(), pacote, Path(source), dur_fonte),
-        adapter_name="fcpx_xml")
-    conteudo_kden = HF.conteudo_kdenlive(pacote, source, Path(a.template))
+    conteudo_otio = HF.conteudo_otio(pacote, source, broll_files=broll_files,
+                                     source_duration_s=dur_fonte, broll_durations_s=durs_broll)
+    conteudo_fx = HF.conteudo_fcpxml(pacote, source, source_duration_s=dur_fonte)
+    conteudo_srt = HO.render_srt(pacote["captions"])
+    conteudo_roteiro = HO.roteiro_md(pacote, arquivos)
     outdir.mkdir(parents=True, exist_ok=True)
-    write_text(srt_path, HO.render_srt(pacote["captions"]))
     write_text(outdir / f"{clip_id}.otio", conteudo_otio)
     write_text(outdir / f"{clip_id}.fcpxml", conteudo_fx)
-    write_text(outdir / f"{clip_id}.kdenlive", conteudo_kden)
-    nomes = [f"{clip_id}.otio", f"{clip_id}.fcpxml", f"{clip_id}.kdenlive", "legendas.srt"]
-    write_text(outdir / "roteiro-kdenlive.md", HO.roteiro_md(pacote, nomes))
-    arquivos = nomes + ["roteiro-kdenlive.md"]
+    write_text(outdir / "legendas.srt", conteudo_srt)
+    write_text(outdir / "roteiro-kdenlive.md", conteudo_roteiro)
     for nome in arquivos:
         print(f"  {outdir / nome}")
     return {"clipe": cr.folder.name, "pasta": str(outdir), "arquivos": arquivos}
@@ -1400,12 +1392,10 @@ def register(sub) -> None:
     g = sp.add_mutually_exclusive_group()
     g.add_argument("--dry-run", action="store_true", help="lista a 1 passada mecanica (Fase 2) sem escrever nada")
     g.add_argument("--apply", action="store_true", help="aplica a 1 passada mecanica (Fase 2, whitelist) e regenera PENDENCIAS.md")
-    sp = sub.add_parser("handoff-spike", help="(SPIKE) pacote semi-pronto otio/fcpxml/kdenlive+srt+roteiro a partir do spec, sem renderizar")
-    add_campaign_args(sp); sp.set_defaults(fn=cmd_handoff_spike)
+    sp = sub.add_parser("handoff", help="(semi-pronto OTIO/FCPXML+SRT+roteiro a partir do spec, sem renderizar)")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_handoff)
     sp.add_argument("--clip", required=True, help="id do clipe (ex.: C009, 9, '009 Título')")
     sp.add_argument("--version", default="", help="versao do spec (padrão: promovida/única/última)")
-    sp.add_argument("--template", required=True, help="molde .kdenlive (MLT) da versão instalada do Kdenlive")
-    sp.add_argument("--kdenlive-version", default="", help="versão do Kdenlive do molde (entra no roteiro)")
     sp = sub.add_parser("clip-broll-status", help="diagnostico deterministico por slot de B-roll (broll.md x manifesto/arquivo x preflight)")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_broll_status)
     sp.add_argument("--clip", default=""); sp.add_argument("--version", default="", help="versao do spec (padrao: promovida/unica/ultima)"); sp.add_argument("--all", action="store_true")
