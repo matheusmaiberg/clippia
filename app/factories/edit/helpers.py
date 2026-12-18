@@ -255,6 +255,16 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         fs += preflight.photo_findings(photos, pw)
     ws_final = scorecard.played_words(words, tl)
     fs += preflight.hook_findings(ws_final, screen_txt, reg_efetiva, policy)
+    # Sinal novo (AVISO por padr?o): clareza/promessa da abertura no 1s (viewer_promise).
+    _vp = preflight.viewer_promise_findings(spec, script, hook_text=scorecard.hook_text(ws_final), nivel="AVISO")
+    _ja = {f.get("codigo") for f in fs}
+    _overlap = {"promessa_pronome_orfao": {"pronome_sem_referente"}, "promessa_deictico_sem_referente": {"pronome_sem_referente", "referente_ambiguo"}}
+    for _f in _vp:
+        if _f.get("codigo") in _ja:
+            continue
+        if _ja & _overlap.get(_f.get("codigo", ""), set()):
+            continue
+        fs.append(_f)
     for pid in people.famosos_nao_declarados(c, words, tl, spec.get("hook", [])):
         fs.append({"nivel": "ERRO", "codigo": "famoso_nao_declarado", "t": 0.0,
                    "msg": f"famoso '{pid}' é nomeado mas não está em documentos/gatilhos.yaml da campanha: sem foto/pop automático (declare-o ou ignore). Regra: famoso nomeado pela 1ª vez ganha foto."})

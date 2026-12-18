@@ -1052,6 +1052,8 @@ def cmd_clip_variants(a) -> None:
             extra += f" promovida={promo['version_canonica']}"
         if test.get("mp4_sha1"):
             extra += f" test_sha1={str(test['mp4_sha1'])[:12]}"
+        if r.get("viewer_effect") or r.get("promise_1s"):
+            extra += f" viewer_effect={r.get('viewer_effect','')} promise_1s={r.get('promise_1s','')!r}"
         print(f"  - {r['id']}: spec={r.get('spec_path','')} preflight={r.get('preflight_path','')} [{status}]{extra}")
         for msg in (r.get("broll_avisos") or []):
             print(f"    AVISO broll: {msg}")
@@ -1068,6 +1070,7 @@ def cmd_clip_variants(a) -> None:
                 "status": r.get("preflight", {}).get("status"),
                 "test_render": (r.get("test_render") or {}).get("mp4_sha1", ""),
                 "promovida": (r.get("promocao") or {}).get("version_canonica", ""),
+                **({"viewer_effect": r.get("viewer_effect", ""), "promise_1s": r.get("promise_1s", "")} if (r.get("viewer_effect") or r.get("promise_1s")) else {}),
             }
             for r in trace.get("resultados", [])
         ],

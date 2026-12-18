@@ -560,5 +560,40 @@ class RenderTestVariantFalha(unittest.TestCase):
             self.assertTrue(r["mp4_cache"])
             self.assertTrue(r["mp4_cache_hist"])
 
+
+class ViewerPromiseContrato(unittest.TestCase):
+    def test_schema_aceita_campos_de_promessa_viewer(self):
+        d = _doc()
+        d["variants"][0].update({"viewer_effect": "curiosidade", "promise_1s": "Tyson bites Holyfield ear", "payoff_proof": "u42", "context_ok": True})
+        d["variants"][1].update({"viewer_effect": "tensao", "promise_1s": "Holyfield reacts to Tyson bite", "payoff_proof": "u50", "context_ok": {"ok": True, "note": "nomeado"}})
+        self.assertEqual(_erros(d), [])
+        a, b = V.expand(d)
+        self.assertEqual(a.viewer_effect, "curiosidade")
+        self.assertEqual(a.promise_1s, "Tyson bites Holyfield ear")
+        self.assertEqual(b.promise_1s, "Holyfield reacts to Tyson bite")
+
+    def test_promise_1s_repetida_rejeita(self):
+        d = _doc()
+        d["variants"][0]["promise_1s"] = "Same promise"
+        d["variants"][1]["promise_1s"] = "same   promise"
+        msgs = " ".join(e["msg"] for e in _erros(d))
+        self.assertIn("promessa repetida", msgs.lower())
+
+    def test_promise_1s_parcial_rejeita(self):
+        d = _doc()
+        d["variants"][0]["promise_1s"] = "Only one has promise"
+        msgs = " ".join(e["msg"] for e in _erros(d))
+        self.assertIn("todas as variantes", msgs.lower())
+
+    def test_viewer_effect_invalido_rejeitado(self):
+        d = _doc()
+        d["variants"][0]["viewer_effect"] = "medo"
+        self.assertTrue(_erros(d))
+
+    def test_sem_campos_novos_continua_compativel(self):
+        # garante retrocompat: doc antigo sem viewer_effect/promise_1s continua válido
+        self.assertEqual(_erros(_doc()), [])
+
+
 if __name__ == "__main__":
     unittest.main()

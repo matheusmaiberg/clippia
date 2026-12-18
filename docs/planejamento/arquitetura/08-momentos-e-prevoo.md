@@ -27,6 +27,7 @@ Antes de renderizar, o roteiro tocado é lido como um espectador FRIO. Nasceu do
   standard e passa no split.
 - **Pré-voo do split:** audita as fotos da metade de baixo (`foto_split`, `foto_generica`, `foto_parada_demais`, `split_sem_foto`) e roda também no comando `render`.
 - **Uso obrigatório:** `AGENTS.md` manda rodar `/clip-preflight` antes de renderizar ou entregar qualquer clipe novo ou alterado.
+- **Sinal de promessa/viewer no pré-voo (AVISO por padrão):** `preflight.viewer_promise_findings(...)` aplica `core.viewer_promise.evaluate_opening` na abertura falada/overlay (e payoff) e emite achados `promessa_*` como **AVISO** por padrão (não bloqueia render). O `helpers._preflight` integra esse sinal e evita duplicar quando já existe `pronome_sem_referente`/`referente_ambiguo`. A skill/markdown do pré-voo traz checklist operacional de 1s (entendi em 3s? promessa cumpre? falta contexto?).
 - **Gate determinístico de promessa (swarm):** `core.viewer_promise` avalia o contrato (`viewer_effect/promise_1s/payoff_proof/context_ok`) e a concretude da abertura (pronome/deíctico sem referente, saudação/CTA de host, sem âncora). O swarm expõe o resultado em `viewer_promise` (pool/nota/moments_md) e separa lote vs reserva; sem contrato = reserva (não promove, não descarta).
 
 ## Auditoria de erros e feedback da seleção (`factories/audit`, `moments/heuristic.py` v2)

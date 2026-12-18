@@ -48,7 +48,12 @@
             "minItems": 1,
             "items": {"type": "string", "pattern": "^\\d+(?:\\.\\d+)?-\\d+(?:\\.\\d+)?$"}
           },
-          "notes": {"type": "string"}
+          "notes": {"type": "string"},
+          "viewer_effect": {"type": "string", "enum": ["curiosidade", "tensao", "surpresa", "admiracao", "indignacao", "empatia", "alivio"]},
+          "promise_1s": {"type": "string", "minLength": 1},
+          "payoff_proof": {"type": "string", "minLength": 1},
+          "context_ok": {"type": ["boolean", "object"]},
+          "context_note": {"type": "string"}
         }
       }
     },

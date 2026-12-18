@@ -20,6 +20,12 @@ Autor do contexto: decisão registrada nesta conversa + evidência do código at
 - Guardrails mantidos: sem render em massa; `--render`/`--promote` são explícitos e mutuamente exclusivos; `post_io.vigente()` continua apontando só para versão promovida/única/legado (slots `_tests` não entram).
 - Pendente (fases futuras): validação operacional em campanha real, marcação de `winner` também em `variants.yaml` (avaliar divergência de fonte), integração swarm, comparação A/B empacotada.
 
+## Status de implementação (fase 3 - contrato viewer/promessa)
+
+- Implementado (compat): schema `clip-variants/1` aceita campos opcionais por variante `viewer_effect`, `promise_1s`, `payoff_proof`, `context_ok`, `context_note` (além de `goal` legado).
+- Validação: quando `promise_1s` é declarado, todas as variantes devem declarar e as promessas devem ser distintas (A/B por promessa, mesmo payoff). `payoff_segments` continua único em `defaults`.
+- Trace/CLI: resultado de variantes propaga `viewer_effect/promise_1s/...` quando presentes (sem quebrar consumidores antigos).
+
 ## Referências obrigatórias (ler antes de implementar)
 
 - `docs/referencias/lleo-500m-views/analise.md` — análise principal (lições LLEO e mapa para o Clippia; base deste PRD).

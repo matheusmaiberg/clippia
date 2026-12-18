@@ -37,6 +37,11 @@ class ExpandedVariant:
     title: str
     caption: str
     notes: str
+    viewer_effect: str = ""
+    promise_1s: str = ""
+    payoff_proof: str = ""
+    context_ok: object = None
+    context_note: str = ""
 
 
 def _schema() -> dict:
@@ -180,10 +185,28 @@ def validate(doc: dict, *, path: str = "$") -> list[dict]:
                         out.append(_err(f"{base}.first_second", f"{base}.first_second: sobrepõe payoff ({_fmt_seg(fs)} vs {_fmt_seg(ps)})"))
 
         for k in v.keys():
-            if k not in {"id", "goal", "hook", "first_second", "notes"}:
+            if k not in {"id", "goal", "hook", "first_second", "notes", "viewer_effect", "promise_1s", "payoff_proof", "context_ok", "context_note"}:
                 if k in {"payoff_segments", "segments"}:
                     continue  # já reportado com mensagem específica acima
-                out.append(_err(f"{base}.{k}", f"{base}.{k}: campo não permitido na variante MVP (delta só: hook, first_second, goal, notes)"))
+                out.append(_err(f"{base}.{k}", f"{base}.{k}: campo não permitido na variante (delta: hook, first_second, goal, notes; contrato viewer: viewer_effect, promise_1s, payoff_proof, context_ok, context_note)"))
+    # Fase 3 (PRD momentos-promessa-viewer): quando promessa é declarada, A/B deve ter promessa distinta.
+    promises = []
+    for i, v in enumerate(doc.get("variants") or []):
+        if not isinstance(v, dict):
+            continue
+        p = str(v.get("promise_1s") or "").strip()
+        if p:
+            promises.append((i, p))
+    if promises:
+        if len(promises) != len([v for v in (doc.get("variants") or []) if isinstance(v, dict)]):
+            out.append(_err(f"{path}.variants", f"{path}.variants: quando usar promise_1s, declare em todas as variantes (A/B = promessas distintas, mesmo payoff)"))
+        norm = [(" ".join(p.lower().split()), i) for i, p in promises]
+        seenp: dict[str, int] = {}
+        for np, i in norm:
+            if np in seenp:
+                out.append(_err(f"{path}.variants[{i}].promise_1s", f"{path}.variants[{i}].promise_1s: promessa repetida entre variantes (A/B exige promessa distinta, mesmo payoff)"))
+                break
+            seenp[np] = i
     return out
 
 
@@ -206,6 +229,10 @@ def expand(doc: dict) -> list[ExpandedVariant]:
     for v in doc["variants"]:
         first_second = _parse_segments(v["first_second"], f"$.variants[{v['id']}].first_second")
         segments = list(first_second) + list(payoff)
+        ctx = v.get("context_ok")
+        ctx_note = str(v.get("context_note") or "")
+        if isinstance(ctx, dict):
+            ctx_note = str(ctx.get("note") or ctx_note)
         out.append(ExpandedVariant(
             id=str(v["id"]),
             goal=str(v.get("goal") or ""),
@@ -216,6 +243,11 @@ def expand(doc: dict) -> list[ExpandedVariant]:
             title=title,
             caption=caption,
             notes=str(v.get("notes") or ""),
+            viewer_effect=str(v.get("viewer_effect") or ""),
+            promise_1s=str(v.get("promise_1s") or ""),
+            payoff_proof=str(v.get("payoff_proof") or ""),
+            context_ok=ctx,
+            context_note=ctx_note,
         ))
     return out
 
@@ -568,6 +600,11 @@ def gerar_specs_preflight(c: Campaign, doc: dict, variants_path: Path, *, clip_f
             resultados.append({
                 "id": ev.id,
                 "goal": ev.goal,
+                "viewer_effect": ev.viewer_effect,
+                "promise_1s": ev.promise_1s,
+                "payoff_proof": ev.payoff_proof,
+                "context_ok": ev.context_ok,
+                "context_note": ev.context_note,
                 "hook": ev.hook,
                 "first_second": [_fmt_seg(s) for s in ev.first_second],
                 "payoff_segments": [_fmt_seg(s) for s in ev.payoff_segments],
@@ -590,6 +627,11 @@ def gerar_specs_preflight(c: Campaign, doc: dict, variants_path: Path, *, clip_f
         resultados.append({
             "id": ev.id,
             "goal": ev.goal,
+            "viewer_effect": ev.viewer_effect,
+            "promise_1s": ev.promise_1s,
+            "payoff_proof": ev.payoff_proof,
+            "context_ok": ev.context_ok,
+            "context_note": ev.context_note,
             "hook": ev.hook,
             "first_second": [_fmt_seg(s) for s in ev.first_second],
             "payoff_segments": [_fmt_seg(s) for s in ev.payoff_segments],

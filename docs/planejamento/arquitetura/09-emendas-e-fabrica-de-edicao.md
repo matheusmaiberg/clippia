@@ -16,6 +16,7 @@ cortar no tempo dele deixava a emenda em cima de fala (10 de 22 bordas dos C01/C
 - **Guardas no pré-voo:** `emenda_em_fala` (energia por emenda; ERRO acima de limiar+15 dB), `ressalva_cortada` (negação, condição, "but/although/thought/if", número que SAI de uma frase tocada em
   parte: ERRO), `marcador_orfao` ("excuse me / I mean" abrindo trecho emendado), `corte_em_palavra_incerta` (Whisper com p < 0,6 ou duração < 0,06 s), `emendas_demais`
   (> 6 ou > 1 a cada 4 s) e a tabela "Frases alteradas pelo corte (origem -> tocado)" no `preflight.md` para o humano aprovar regra 9.
+- **Sinal promessa/viewer (AVISO por padrão):** o pré-voo também emite achados `promessa_*` (`core.viewer_promise`) sobre clareza da abertura 1s (âncora concreta, sem host/CTA/deíctico órfão, alinhamento com payoff). Sinal novo = AVISO por padrão (não bloqueia); `pronome_sem_referente`/`referente_ambiguo` existentes continuam valendo.
 - **Ainda não feito (plano):** limpeza automática de repetição/falso começo nas pontas, cláusulas como unidade do LLM (contrato `moments/1` estendido, nunca índice de palavra),
   alinhador forçado (wav2vec2; precisa de torch) e teste cego sobre o MP4. O Whisper some com as hesitações ("uh/um": 8 em 41 min), então cortar hesitação pelo texto não funciona.
 

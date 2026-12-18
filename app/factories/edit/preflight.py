@@ -385,6 +385,8 @@ Duração final {final_dur:.1f} s · texto na tela: {' / '.join(spec.get('hook',
 Responda, lendo SÓ o roteiro acima (como alguém que nunca viu o podcast): 1) Sobre quem/o quê é o vídeo, em uma frase? 2) Cada
 "he/him/they" aponta para quem? 3) O que o espectador precisa saber de fora? 4) O gancho se cumpre no final? 5) Algum trecho faz o
 convidado ou o podcast parecer mal? Se qualquer resposta for incerta, o corte precisa mudar (cortar, trazer o contexto ou nomear).
+
+Checklist promessa/1s (operacional): (A) entendi em 3s sobre quem/o quê é? (B) a promessa do 1s é concreta e se cumpre no payoff? (C) falta contexto para espectador frio? Se B/C falhar, não promover ao lote (vai para reserva).
 """
 
 
@@ -576,6 +578,44 @@ def hook_payoff_findings(spec: dict, script: list[dict], recipe: dict | None = N
     return [{"nivel": "AVISO", "codigo": "hook_sem_payoff", "t": 0.0,
              "msg": f"hook de tela («{' / '.join(hook_lines)}») não referencia o payoff («{payoff_text[:80]}»): "
                     "nenhuma palavra de conteúdo em comum — o hook deve prometer o final (ciclo hook→setup→tension→payoff)"}]
+
+
+def viewer_promise_findings(spec: dict, script: list[dict], hook_text: str = "", *, nivel: str = "AVISO") -> list[dict]:
+    """Sinal AVISO (default) de clareza/promessa da abertura (contrato viewer_promise).
+
+    Usa `core.viewer_promise.evaluate_opening` no texto de abertura (hook falado /
+    primeiras falas) + overlay do spec e o texto do payoff. Nível forçado para AVISO
+    por padrão: sinal novo, não bloqueia render (desacoplamento de regra/gate).
+    """
+    from core.viewer_promise import evaluate_opening
+
+    overlay = " ".join(str(h).strip() for h in (spec.get("hook") or []) if str(h).strip())
+    opening = str(hook_text or "").strip()
+    if not opening:
+        # fallback: primeiras linhas faladas (até ~3s) ou primeira linha do roteiro
+        early = [ln["text"] for ln in script if float(ln.get("t", 0.0)) <= 3.5 and str(ln.get("text", "")).strip()]
+        opening = " ".join(early).strip() if early else (str(script[0].get("text", "")).strip() if script else "")
+    if not opening and not overlay:
+        return []
+    # payoff: última fala (mesma heurística do hook_payoff_findings sem phases)
+    payoff_text = ""
+    if script:
+        ph = spec.get("phases") or []
+        payoff_ph = next((p for p in ph if p.get("role") == "payoff"), None)
+        if payoff_ph:
+            rows = [r for r in script if float(payoff_ph["start"]) - 0.01 <= float(r["t"]) < float(payoff_ph["end"])]
+            payoff_text = " ".join(r["text"] for r in rows).strip()
+        else:
+            payoff_text = str(script[-1].get("text", "")).strip()
+    raw = evaluate_opening(opening or overlay, payoff_text=payoff_text, overlay_text=overlay)
+    out: list[dict] = []
+    for f in raw:
+        item = dict(f)
+        item["nivel"] = nivel
+        item["t"] = 0.0
+        # Mantém código/msg do módulo (promessa_*) para rastreio; categoria factual por padrão.
+        out.append(item)
+    return out
 
 
 def narrative_findings(spec: dict, script: list[dict], segs: list[tuple[float, float]], words: list[dict], final_dur: float, recipe: dict | None = None) -> list[dict]:
