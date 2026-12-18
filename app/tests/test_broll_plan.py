@@ -213,7 +213,7 @@ class IdentidadeEMescla(unittest.TestCase):
     def test_rf4_mesclar_so_preserva_fim_conferido_e_arquivo_valido(self):
         nova = [{"n": 1, "inicio": 3.8, "fim": 5.8, "palavra": "belt", "mostrar": "x", "busca": "y", "arquivo": None, "src_start": None, "status": "pendente"}]
         indice_ok = [{"arquivo": "belt.mp4", "nome": "belt.mp4", "dur_s": 8.0, "termos": {},
-                      "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
+                      "flags": {"revisado_humano": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
         velha_ok = {"n": 1, "inicio": 3.8, "fim": 5.8, "palavra": "belt", "mostrar": "velho", "busca": "y",
                     "arquivo": "belt.mp4", "src_start": 1.0, "status": "ok"}
         avisos = []
@@ -233,8 +233,8 @@ class IdentidadeEMescla(unittest.TestCase):
         # I2: dois itens com o mesmo `nome` — o 1º não é promovível, o 2º é. A linha guarda o nome:
         # basta um match promovível (o código antigo retornava no primeiro match por nome/base).
         nova = [{"n": 1, "inicio": 3.8, "fim": 5.8, "palavra": "belt", "mostrar": "x", "busca": "y", "arquivo": None, "src_start": None, "status": "pendente"}]
-        flags_ruim = {"revisado": False, "sensitive": False, "ai_generated": False, "licenca": "third-party"}
-        flags_boa = {**flags_ruim, "revisado": True}
+        flags_ruim = {"revisado_humano": False, "sensitive": False, "ai_generated": False, "licenca": "third-party"}
+        flags_boa = {**flags_ruim, "revisado_humano": True}
         indice = [{"arquivo": "asset:111111111111", "nome": "belt.mp4", "dur_s": 8.0, "termos": {}, "flags": flags_ruim},
                   {"arquivo": "asset:222222222222", "nome": "belt.mp4", "dur_s": 8.0, "termos": {}, "flags": flags_boa}]
         velha = {"n": 1, "inicio": 3.8, "fim": 5.8, "palavra": "belt", "mostrar": "velho", "busca": "y",
@@ -255,7 +255,7 @@ class IdentidadeEMescla(unittest.TestCase):
             return {k: {"mostrar": "cena belt", "busca": "belt"} for k in range(len(pts))}, "m", None
 
         indice = [{"arquivo": "asset:0123456789ab", "nome": "belt.mp4", "dur_s": 8.0, "termos": {"belt": 4.0},
-                   "origem": "assets/ep", "flags": {"revisado": False, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
+                   "origem": "assets/ep", "flags": {"revisado_humano": False, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
         recipe = {"speed": 1.0, "broll": {"enabled": True, "cada_s": 5.0, "max_s": 2.0, "spacing_s": 3.0}}
         with tempfile.TemporaryDirectory() as d:
             res, md = self._montar(d, recipe, textos, indice=indice)

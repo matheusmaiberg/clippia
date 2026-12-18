@@ -133,7 +133,7 @@ class MakeIdsCache(unittest.TestCase):
         case.setUp()
         idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0,
                 "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep",
-                "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
+                "flags": {"revisado_humano": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
         try:
             out1, _ = case.rodar(render=True, indice=idx)
             self.assertEqual(out1[0]["status"], "renderizado", out1[0].get("motivos"))
@@ -168,7 +168,7 @@ class MakeIdsCache(unittest.TestCase):
         # pré-voo reprova antes do cache (elicitação F0a; o fixture do experimento era pré-PRD-2).
         idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0,
                 "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep",
-                "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
+                "flags": {"revisado_humano": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
         try:
             out1, _ = case.rodar(render=True, indice=idx)
             self.assertEqual(out1[0]["status"], "renderizado", out1[0].get("motivos"))
@@ -204,7 +204,7 @@ class MakeIdsCache(unittest.TestCase):
         case = Cache(methodName="run")
         Cache.setUpClass()
         case.setUp()
-        _flags = {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}
+        _flags = {"revisado_humano": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}
         idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0,
                 "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep", "flags": _flags},
                {"arquivo": "asset:def789abc123", "nome": "y.mp4", "dur_s": 20.0,

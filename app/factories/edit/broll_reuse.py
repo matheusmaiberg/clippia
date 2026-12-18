@@ -56,9 +56,8 @@ def _termos_do_meta(meta: dict, extra: list[str]) -> dict[str, float]:
 
 
 def _revisado_humano(hr) -> bool:
-    """Confirmação humana registrada (`human_reviewed` {by, at}; `True` legado aceito à mão)."""
-    if hr is True:
-        return True
+    """Confirmação humana registrada: SÓ `human_reviewed` {by, at} normalizado conta
+    (`True` puro / marcador vazio = não confirmado — sem credencial legada)."""
     return AS.normalize_human_reviewed(hr) is not None
 
 
@@ -87,10 +86,7 @@ def _promovivel(item: dict) -> bool:
     if api.usable({"license": flags.get("licenca"), "ai_generated": flags.get("ai_generated"),
                    "missing": False}):
         return False
-    revisado = flags.get("revisado_humano")
-    if revisado is None:
-        revisado = True if flags.get("revisado") is True else False   # compat: fixture antiga à mão
-    return bool(revisado) and not flags.get("sensitive")
+    return bool(flags.get("revisado_humano")) and not flags.get("sensitive")
 
 
 def _item(arquivo: Path, sha1: str, dur, meta: dict, extra: list[str], origem: str) -> dict | None:

@@ -46,6 +46,10 @@ class MotivoEncaixe(unittest.TestCase):
         self.assertEqual(BF.motivo_encaixe({**item_base(human_reviewed={"by": "o"}), "visual": {"sensitive": "logo"}}, True, 2.0), "sensivel")
         self.assertEqual(BF.motivo_encaixe(item_base(human_reviewed={"by": "o"}, ai_generated=True), True, 2.0), "ia")
 
+    def test_human_reviewed_true_puro_e_nao_confirmado(self):
+        item = item_base(human_reviewed=True)
+        self.assertEqual(BF.motivo_encaixe(item, True, 2.0), "nao_confirmado")
+
     def test_cada_motivo_na_ordem_do_gate(self):
         ok = item_base(human_reviewed={"by": "o"})
         self.assertIsNone(BF.motivo_encaixe(ok, True, 2.0))

@@ -35,7 +35,7 @@ def motivo_encaixe(item: dict | None, arquivo_existe: bool, janela_s: float) -> 
     if not isinstance(item, dict) or not item:
         return "sem_manifesto"
     hr = item.get("human_reviewed")
-    confirmado = hr is True or normalize_human_reviewed(hr) is not None or broll_diag._logo_confirmado(item)
+    confirmado = normalize_human_reviewed(hr) is not None or broll_diag._logo_confirmado(item)
     if not confirmado:
         return "nao_confirmado"
     defaults = item.get("defaults") if isinstance(item.get("defaults"), dict) else {}

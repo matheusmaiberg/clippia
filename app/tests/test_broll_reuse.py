@@ -270,7 +270,26 @@ class GatePromocao(unittest.TestCase):
 
 
 class ConfirmacaoHumana(unittest.TestCase):
-    """Task 2: `read_by` da visão é evidência, nunca revisão — promoção exige `human_reviewed`."""
+    """Task 2: `read_by` da visão é evidência, nunca revisão — promoção exige `human_reviewed`.
+    Fix round 1: credencial legada (`revisado: True` à mão / `human_reviewed: true` sem forma)
+    NÃO promove — só `normalize_human_reviewed` {by, at} conta (review Important)."""
+
+    def test_flag_legada_revisado_sem_revisado_humano_nao_promove(self):
+        item = {"flags": {"revisado": True, "sensitive": False,
+                          "ai_generated": False, "licenca": "third-party"}, "arquivo": Path("x.mp4")}
+        self.assertFalse(RU._promovivel(item))
+
+    def test_human_reviewed_true_puro_nao_promove(self):
+        flags = RU._flags({"visual": {"read_by": "visao x", "sensitive": ""},
+                           "defaults": {"license": "third-party", "ai_generated": False},
+                           "human_reviewed": True})
+        self.assertFalse(flags["revisado_humano"])
+        self.assertFalse(RU._promovivel({"flags": flags, "arquivo": Path("x.mp4")}))
+        flags2 = RU._flags({"visual": {"read_by": "visao x", "sensitive": ""},
+                            "defaults": {"license": "third-party", "ai_generated": False},
+                            "human_reviewed": {"by": "op", "at": "2026-12-18"}})
+        self.assertTrue(flags2["revisado_humano"])
+
 
     def test_read_by_da_visao_sem_confirmacao_humana_nao_promove(self):
         item = {"flags": {"revisado_humano": False, "descrito_visao": True, "sensitive": False,

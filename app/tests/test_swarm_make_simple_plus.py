@@ -204,7 +204,7 @@ class MakeIds(Base):
         spec_p.write_text(json.dumps(spec), encoding="utf-8")
         # RF4 (PRD-2): a linha `ok` só sobrevive porque o arquivo valida no índice injetado (porta do PRD-1)
         idx = [{"arquivo": "canelo.mp4", "nome": "canelo.mp4", "dur_s": 20.0, "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep",
-                "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
+                "flags": {"revisado_humano": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
         out2, ctx2 = self.rodar(indice=idx)
         self.assertEqual(set(ctx2.calls), {"broll_plan"})
         self.assertEqual(len(ctx2.calls), out2[0]["passos"]["broll_plan"]["requisicoes_llm"])   # F3: nº de lotes executados
@@ -214,7 +214,7 @@ class MakeIds(Base):
     def test_make_reaproveita_a_biblioteca(self):
         # arquivo da biblioteca que casa com todas as buscas ("search"), 8 s: serve a vários pontos com src_start diferentes
         idx = [{"arquivo": "asset:abc123def456", "nome": "x.mp4", "dur_s": 20.0, "termos": {"search": 2.0, "footage": 2.0}, "origem": "assets/ep",
-                "flags": {"revisado": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
+                "flags": {"revisado_humano": True, "sensitive": False, "ai_generated": False, "licenca": "third-party"}}]
         out, _ = self.rodar(indice=idx)
         _, rows = BP.parse_doc(Path(out[0]["broll_md"]).read_text(encoding="utf-8"))
         oks = [r for r in rows if r["status"] == "ok"]
