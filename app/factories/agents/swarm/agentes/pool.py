@@ -14,6 +14,7 @@ from collections import Counter
 from datetime import datetime
 
 from core import atomicio
+from core import log as clog
 from core.contracts import DUR_ALVO_PADRAO, DUR_MAX, DUR_MIN, HOOK_MAX_S, HOOK_TOL_S, make_moment, norm, part_indices, parts_duration, validate_moment
 
 from concurrent.futures import ThreadPoolExecutor
@@ -111,6 +112,57 @@ def banda(ctx: Ctx) -> tuple[float, float, float]:
     except (TypeError, ValueError):
         return (DUR_MIN, DUR_MAX, DUR_ALVO_PADRAO)
     return (lo, hi, alvo)
+
+
+def _signal_context(ctx: Ctx) -> tuple[dict[str, dict] | None, float | None, dict]:
+    """Sinais ac?sticos (lazy+cache, config-gated). No-op total quando desligado/indispon?vel.
+
+    Boundary ?nica pool<->sinais: o pool n?o conhece wav/cache/schema; s? consome
+    (marks, reacao_weight, evidencia). Nunca bloqueia o pool."""
+    try:
+        from factories.moments import signals as _sig
+    except Exception:
+        return None, None, {"ativado": False, "motivo": "import_error"}
+    try:
+        cfg = _sig.config(ctx.c)
+        if not isinstance(cfg, dict):
+            cfg = {}
+    except Exception as e:
+        try:
+            clog.warn("pool: config de sinais indispon?vel; seguindo sem sinal", erro=type(e).__name__)
+        except Exception:
+            pass
+        return None, None, {"ativado": False, "motivo": "config_erro", "erro": type(e).__name__}
+    config_ativado = bool(cfg.get("ativado"))
+    try:
+        doc = _sig.load(ctx.c, ctx.episode, ctx.idx)
+        if not doc:
+            meta = {"ativado": False}
+            if config_ativado:
+                meta["config_ativado"] = True
+                try:
+                    meta["motivo"] = "wav_ausente" if not _sig.wav_for(ctx.c, ctx.episode).exists() else "sem_sinal"
+                except Exception:
+                    meta["motivo"] = "sem_sinal"
+            return None, None, meta
+        marks = _sig.marks(doc) or None
+        peso = cfg.get("peso_reacao")
+        if peso is not None and (isinstance(peso, bool) or not isinstance(peso, (int, float)) or not math.isfinite(float(peso))):
+            peso = None
+        meta = _sig.describe(doc)
+        meta["marks"] = len(marks or {})
+        if peso is not None:
+            meta["reacao_weight"] = float(peso)
+        return marks, peso, meta
+    except Exception as e:
+        try:
+            clog.warn("pool: sinais ac?sticos indispon?veis; seguindo sem sinal", erro=type(e).__name__)
+        except Exception:
+            pass
+        meta = {"ativado": False, "motivo": "erro", "erro": type(e).__name__}
+        if config_ativado:
+            meta["config_ativado"] = True
+        return None, None, meta
 
 
 def objective_risks(ctx: Ctx, m: dict, health: dict | None = None, words: list[dict] | None = None) -> list[dict]:
@@ -511,7 +563,6 @@ def _label(chs: list[dict], items: list[dict]) -> None:
 
 
 def run(ctx: Ctx) -> dict:
-    from core import log as clog
     clog.step("iniciando pool")
     t0 = time.perf_counter()
     idx = ctx.idx
@@ -541,7 +592,10 @@ def run(ctx: Ctx) -> dict:
     n_fichas = len(brutos)
     k_heur = max(1, math.ceil(_speech_minutes(idx, t_min)))
     lo, hi, alvo = banda(ctx)
-    for m in heuristic.find_moments(idx, min_dur=lo, max_dur=hi, dur_alvo=alvo, t_min=t_min, exclude=evidence.exclude_ranges(ctx.c), top=k_heur):
+    sig_marks, sig_reacao_weight, sig_meta = _signal_context(ctx)
+    if sig_meta.get("ativado"):
+        clog.info("pool: sinais acústicos ativos", gritos=sig_meta.get("gritos"), reacoes=sig_meta.get("reacoes"), unidades=sig_meta.get("unidades"), marks=sig_meta.get("marks"))
+    for m in heuristic.find_moments(idx, min_dur=lo, max_dur=hi, dur_alvo=alvo, t_min=t_min, exclude=evidence.exclude_ranges(ctx.c), top=k_heur, signals=sig_marks, reacao_weight=sig_reacao_weight):
         brutos.append(("heuristico", m))
 
     items = [_item(ctx, gate, origem, m, words, rcfg, hm, hmax, health) for origem, m in brutos]
@@ -613,4 +667,5 @@ def run(ctx: Ctx) -> dict:
             "capitulos": [{"id": f"c{k + 1:02d}", "title": ch.get("title"), "start": ch["start"], "end": ch["end"]} for k, ch in enumerate(chs)],
             "metrics": {"gerados": gerados, "listados": len(cands), "por_origem": por_origem, "fundidos": fundidos, "removidos": gerados - fundidos - len(cands),
                         "capitulos_total": len(chs), "capitulos_cobertos": len(cobertos), "lacunas": len(lacunas),
-                        "janelas_falhas": len(lacunas_sem_ia), "requisicoes": len(pedidos), "wall_s": round(dt, 3)}}
+                        "janelas_falhas": len(lacunas_sem_ia), "requisicoes": len(pedidos), "wall_s": round(dt, 3),
+                        "sinais": sig_meta}}

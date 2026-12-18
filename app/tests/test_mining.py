@@ -149,5 +149,36 @@ class TestFindPhrases(unittest.TestCase):
         self.assertLessEqual(max(m["score"] for m in novo), max(m["score"] for m in base))
 
 
+class TestReacaoWeight(unittest.TestCase):
+    def test_reacao_weight_default_equivale_ao_peso_do_mining(self):
+        idx = mkidx(BASE)
+        signals = {u.uid: {"excitacao": 0.0, "reacao": False, "grito": False} for u in idx.units}
+        signals["u0000"] = {"excitacao": 1.0, "reacao": True, "grito": True}
+        signals["u0001"] = {"excitacao": 0.8, "reacao": True, "grito": False}
+        default, _ = mining.find_phrases(idx, min_dur=22, max_dur=60, top=None, block_s=0,
+                                         signals=signals, reacao_weight=None)
+        explicit, _ = mining.find_phrases(idx, min_dur=22, max_dur=60, top=None, block_s=0,
+                                          signals=signals, reacao_weight=mining.WEIGHTS["reacao"])
+        self.assertEqual([m["score"] for m in default], [m["score"] for m in explicit])
+
+    def test_reacao_weight_zero_remove_bonus_de_reacao(self):
+        idx = mkidx(BASE)
+        signals = {u.uid: {"excitacao": 0.0, "reacao": False, "grito": False} for u in idx.units}
+        signals["u0000"] = {"excitacao": 1.0, "reacao": True, "grito": True}
+        signals["u0001"] = {"excitacao": 0.8, "reacao": True, "grito": False}
+        boosted, _ = mining.find_phrases(idx, min_dur=22, max_dur=60, top=None, block_s=0,
+                                         signals=signals, reacao_weight=3.0)
+        zeroed, _ = mining.find_phrases(idx, min_dur=22, max_dur=60, top=None, block_s=0,
+                                        signals=signals, reacao_weight=0.0)
+        self.assertGreaterEqual(max(m["score"] for m in boosted), max(m["score"] for m in zeroed))
+        self.assertGreater(max(m["score"] for m in boosted), max(m["score"] for m in zeroed))
+
+    def test_reacao_weight_sem_sinais_nao_muda(self):
+        idx = mkidx(BASE)
+        a, _ = mining.find_phrases(idx, min_dur=22, max_dur=60, top=None, block_s=0, reacao_weight=9.0)
+        b, _ = mining.find_phrases(idx, min_dur=22, max_dur=60, top=None, block_s=0, reacao_weight=None)
+        self.assertEqual([m["score"] for m in a], [m["score"] for m in b])
+
+
 if __name__ == "__main__":
     unittest.main()
