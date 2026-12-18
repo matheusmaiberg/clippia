@@ -1,6 +1,6 @@
 # Mapa de desacoplamento — `app/ARCHITECTURE.md` → `arquitetura/` (Trilha B)
 
-Objetivo: aposentar o monolito em ~22 documentos por tema em [`../arquitetura/`](../arquitetura/README.md), um lar por fato. **Move físico concluído na F7 (2026-12-14):** o monolito vive hoje em `docs/planejamento/_legacy/ARCHITECTURE.md` como **só-ponteiros** (9,5 KB, 107 linhas — conferido por `indice_check.py`); fato novo nasce no lar novo (`arquitetura/NN-*.md`), nunca no monolito.
+Objetivo: aposentar o monolito em documentos por tema em [`../arquitetura/`](../arquitetura/README.md), um lar por fato. **Move físico concluído na F7 (2026-12-14):** o monolito vive hoje em `docs/planejamento/_legacy/ARCHITECTURE.md` como **só-ponteiros** (conferido por `indice_check.py`); fato novo nasce no lar novo (`arquitetura/NN-*.md`), nunca no monolito.
 
 PRD: [`../../prds/scraper-campanhas/prd.md`](../../prds/scraper-campanhas/prd.md) §7.11 · Plano: F7 · Índice de linhas: [`architecture.indice.md`](architecture.indice.md) (regenerar a cada fatia; check `python -I docs/planejamento/_tools/indice_check.py`).
 

@@ -36,6 +36,8 @@ from pathlib import Path
 
 LAUNCH = subprocess.Popen
 SLEEP = time.sleep
+BROWSE_RUN = subprocess.run
+BROWSE_CMD = "browse"
 ORIGEM = "https://contentrewards.com"
 CR_CAMPANHA_PATH = "/c/campaigns/{cid}"
 API_CANDIDATOS = "/api/submission/submissions/candidate-videos?campaignId={cid}"
@@ -129,6 +131,80 @@ def executar(fetch_fn, campaign_id, plano):
                  erro="" if ok else _resumo_erro(body, status))
         saida.append(r)
     return saida
+
+
+# ---------------------------------------------------------------- contrato de sessão
+class BrowserSession:
+    """Contrato mínimo: navegar, avaliar JS, href, fechar (+ context manager).
+
+    `fetch_api` é implementado em termos de `avaliar` (same-origin fetch na página).
+    Aliases `navigate`/`evaluate`/`inner_text`/`wait_for_text` permitem reuso pelo scraper.
+    """
+
+    modo = "browser"
+
+    def navegar(self, url: str, timeout_s: float = 30.0) -> None:
+        raise NotImplementedError
+
+    def avaliar(self, expressao: str, timeout: float = 60.0):
+        raise NotImplementedError
+
+    def href(self) -> str:
+        v = self.avaliar("location.href", timeout=15)
+        return str(v or "")
+
+    def fechar(self) -> None:
+        raise NotImplementedError
+
+    def mensagem_login_necessario(self) -> str:
+        return "sessão não logada no Content Rewards; faça login no navegador real e rode o --submit de novo"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.fechar()
+
+    def fetch_api(self, metodo: str, path: str, corpo=None, timeout: float = 60.0):
+        """fetch same-origin (credentials include = cookie da sessão, sem lê-lo)."""
+        expr = ("(async () => { const r = await fetch(%s, {method: %s, credentials: 'include', "
+                "headers: %s, body: %s}); const t = await r.text(); let j = null; "
+                "try { j = JSON.parse(t); } catch (e) {} "
+                "return {status: r.status, body: j, texto: t.slice(0, 600)}; })()"
+                % (json.dumps(path), json.dumps(metodo),
+                   json.dumps({"content-type": "application/json"} if corpo is not None else {}),
+                   json.dumps(json.dumps(corpo)) if corpo is not None else "undefined"))
+        res = self.avaliar(expr, timeout=timeout)
+        if not isinstance(res, dict) or "status" not in res:
+            raise CRSubmitError(f"fetch na página sem resposta estruturada: {str(res)[:200]}")
+        return int(res["status"]), res.get("body"), str(res.get("texto") or "")
+
+    # --- aliases/compat para reuso (scraper submit / BrowserProvider-like) ---
+    def navigate(self, url: str, *, timeout_ms: int = 30_000) -> None:
+        return self.navegar(url, timeout_s=max(timeout_ms, 1) / 1000.0)
+
+    def evaluate(self, expressao: str, timeout: float = 60.0):
+        return self.avaliar(expressao, timeout=timeout)
+
+    def inner_text(self, selector: str = "body") -> str:
+        val = self.avaliar(
+            f"(document.querySelector({json.dumps(selector)})?.innerText ?? \"\")",
+            timeout=15)
+        return val if isinstance(val, str) else ""
+
+    def wait_for_text(self, text, *, timeout_ms: int = 30_000) -> None:
+        itens = [text] if isinstance(text, str) else [str(t) for t in text]
+        if not itens:
+            raise TimeoutError("wait_for_text sem nenhum texto candidato")
+        deadline = time.monotonic() + max(timeout_ms, 0) / 1000.0
+        expr = (f"({json.dumps(itens, ensure_ascii=False)}).some("
+                't => (document.body?.innerText || "").includes(t))')
+        while True:
+            if self.avaliar(expr, timeout=10):
+                return
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"texto não apareceu em {timeout_ms}ms: {itens}")
+            SLEEP(min(0.5, max(deadline - time.monotonic(), 0.1)))
 
 
 # ---------------------------------------------------------------- WS mínimo p/ CDP (stdlib)
@@ -300,6 +376,8 @@ def normalizar_cdp_url(raw) -> str:
     u = str(raw or "").strip()
     if not u:
         return ""
+    if u.lower() in ("auto", "default", "browser", "own"):
+        return "http://127.0.0.1:9222"
     if u.isdigit():
         return f"http://127.0.0.1:{u}"
     if "://" not in u:
@@ -307,7 +385,7 @@ def normalizar_cdp_url(raw) -> str:
     return u.rstrip("/")
 
 
-class _Sessao:
+class CdpSessao(BrowserSession):
     """Edge com perfil persistente + aba no Content Rewards; fetch same-origin com a sessão.
 
     Com `cdp_url` (modo attach): NÃO lança processo — anexa no navegador já aberto naquela
@@ -316,8 +394,10 @@ class _Sessao:
 
     def __init__(self, perfil: Path, headless: bool = False, cdp_url: str = ""):
         self.perfil = Path(perfil)
+        self.cdp_url = cdp_url
         self.base_url = normalizar_cdp_url(cdp_url)
         self._target_id = ""
+        self.modo = "cdp" if self.base_url else "profile"
         if self.base_url:
             self.porta = 0
             self.proc = None
@@ -346,15 +426,27 @@ class _Sessao:
                 return
             except Exception:
                 SLEEP(0.5)
-        raise CRSubmitError(f"navegador não respondeu na depuração {self.base_url} (perfil: {self.perfil}); "
-                            "no modo attach, abra o navegador com --remote-debugging-port=<porta>")
+        porta = urllib.parse.urlsplit(self.base_url).port or 9222
+        if self.proc is None:  # attach: usuário pediu para usar o navegador real dele
+            raise CRSubmitError(
+                f"não consegui conectar ao navegador em {self.base_url} (modo --cr-cdp-url / navegador próprio). "
+                "O browser precisa estar rodando com depuração remota ligada. "
+                "Feche TODAS as janelas do navegador e abra de novo com a flag (Windows): "
+                f'Edge:  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" --remote-debugging-port={porta} ; '
+                f'Chrome: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --remote-debugging-port={porta} . '
+                "Depois faça login no Content Rewards nesse navegador (sua sessão normal) e rode o comando de novo. "
+                "Não uso perfil dedicado/fallback automático nesse modo.")
+        raise CRSubmitError(f"navegador não respondeu na depuração {self.base_url} (perfil: {self.perfil})")
 
     def _abrir_aba(self):
         alvo = _http_json(f"{self.base_url}/json/new?about:blank", metodo="PUT", timeout=15)
         self._target_id = str(alvo.get("id") or "")
         ws = alvo.get("webSocketDebuggerUrl") or ""
         if not ws:
-            raise CRSubmitError("CDP não devolveu webSocketDebuggerUrl da aba")
+            raise CRSubmitError(
+                "CDP não devolveu webSocketDebuggerUrl da aba nova. "
+                "Confirme que o navegador foi iniciado com --remote-debugging-port e que a porta está acessível em "
+                f"{self.base_url}.")
         self.cdp = _CDP(ws)
         self.cdp.chamar("Runtime.enable", timeout=15)
         self.cdp.chamar("Page.enable", timeout=15)
@@ -376,12 +468,6 @@ class _Sessao:
             except Exception:
                 pass
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.fechar()
-
     def navegar(self, url: str, timeout_s: float = 30.0):
         assert self.cdp
         self.cdp.chamar("Page.navigate", {"url": url}, timeout=timeout_s)
@@ -397,46 +483,202 @@ class _Sessao:
             raise CRSubmitError(f"avaliação na página falhou: {str(exc)[:300]}")
         return (r.get("result") or {}).get("value")
 
-    def href(self) -> str:
-        v = self.avaliar("location.href", timeout=15)
-        return str(v or "")
-
-    def fetch_api(self, metodo: str, path: str, corpo=None, timeout: float = 60.0):
-        """fetch same-origin (credentials include = cookie da sessão, sem lê-lo)."""
-        expr = ("(async () => { const r = await fetch(%s, {method: %s, credentials: 'include', "
-                "headers: %s, body: %s}); const t = await r.text(); let j = null; "
-                "try { j = JSON.parse(t); } catch (e) {} "
-                "return {status: r.status, body: j, texto: t.slice(0, 600)}; })()"
-                % (json.dumps(path), json.dumps(metodo),
-                   json.dumps({"content-type": "application/json"} if corpo is not None else {}),
-                   json.dumps(json.dumps(corpo)) if corpo is not None else "undefined"))
-        res = self.avaliar(expr, timeout=timeout)
-        if not isinstance(res, dict) or "status" not in res:
-            raise CRSubmitError(f"fetch na página sem resposta estruturada: {str(res)[:200]}")
-        return int(res["status"]), res.get("body"), str(res.get("texto") or "")
+    def mensagem_login_necessario(self) -> str:
+        if self.modo == "cdp":
+            return ("sessão não logada no Content Rewards (navegador anexado via CDP); "
+                    "faça login no navegador aberto e rode o --submit de novo")
+        return ("sessão não logada no Content Rewards (perfil dedicado); rode uma vez "
+                "`clippia contentrewards-links --campaign <c> --clip <C##> --login` e faça login no navegador")
 
 
+# Alias compatível com testes/código legado.
+_Sessao = CdpSessao
+
+
+# ---------------------------------------------------------------- sessão via extensão/relay browse
+def _extrair_json_saida(texto: str):
+    t = str(texto or "").strip()
+    if not t:
+        return None
+    try:
+        return json.loads(t)
+    except ValueError:
+        # browse às vezes pode prefixar linhas; tenta a última linha JSON.
+        for linha in reversed(t.splitlines()):
+            linha = linha.strip()
+            if not linha:
+                continue
+            try:
+                return json.loads(linha)
+            except ValueError:
+                continue
+    return t
+
+
+def browse_conectado(browse_cmd: str = BROWSE_CMD, run=None, timeout: float = 10.0) -> bool:
+    """True se o relay browse está conectado a um browser real (extensão)."""
+    run = run or BROWSE_RUN
+    cmd = [browse_cmd or BROWSE_CMD, "status", "--json"]
+    try:
+        p = run(cmd, capture_output=True, text=True, timeout=timeout)
+    except Exception:
+        return False
+    if getattr(p, "returncode", 1) != 0:
+        return False
+    data = _extrair_json_saida(getattr(p, "stdout", ""))
+    return bool(isinstance(data, dict) and data.get("connected"))
+
+
+class BrowseSessao(BrowserSession):
+    """Sessão via extensão/relay browse (navegador real do usuário, já logado).
+
+    Abre uma aba nova em grupo e fecha só essa aba no fim. Sem perfil dedicado, sem porta debug.
+    """
+
+    modo = "extension"
+
+    def __init__(self, grupo: str = "agent-contentrewards", browse_cmd: str = BROWSE_CMD,
+                 timeout_s: float = 60.0, run=None):
+        self.grupo = str(grupo or "agent-contentrewards")
+        self.browse_cmd = browse_cmd or BROWSE_CMD
+        self.timeout_s = timeout_s
+        self._run = run or BROWSE_RUN
+        self._tab = None
+        self._abrir_tab()
+
+    def _chamar(self, *args, timeout: float | None = None):
+        timeout = self.timeout_s if timeout is None else timeout
+        cmd = [self.browse_cmd, *args]
+        try:
+            p = self._run(cmd, capture_output=True, text=True, timeout=max(10, float(timeout) + 10))
+        except FileNotFoundError as e:
+            raise CRSubmitError(
+                f"browse (extensão) indisponível: comando {self.browse_cmd!r} não encontrado no PATH") from e
+        except subprocess.TimeoutExpired as e:
+            raise CRSubmitError(f"browse (extensão) demorou demais: {' '.join(str(a) for a in args[:2])}") from e
+        out = (getattr(p, "stdout", "") or "").strip()
+        err = (getattr(p, "stderr", "") or "").strip()
+        if getattr(p, "returncode", 1) != 0:
+            msg = err or out or f"exit {getattr(p, 'returncode', '?')}"
+            raise CRSubmitError(f"browse (extensão) falhou ({' '.join(str(a) for a in args[:2])}): {msg[:300]}")
+        if not out:
+            return None
+        return _extrair_json_saida(out)
+
+    def _abrir_tab(self):
+        res = self._chamar("tabs", "new", "--url", "about:blank", "--group", self.grupo, "--keepOpen", timeout=30)
+        tab = res.get("tab") if isinstance(res, dict) else None
+        if tab is None:
+            raise CRSubmitError(f"browse (extensão) não devolveu id da aba nova: {str(res)[:200]}")
+        self._tab = tab
+
+    def navegar(self, url: str, timeout_s: float = 30.0):
+        if self._tab is None:
+            raise CRSubmitError("browse (extensão): aba não está aberta")
+        self._chamar("navigate", "--tab", str(self._tab), "--url", str(url),
+                     "--waitUntil", "load", "--timeout", str(int(timeout_s * 1000)),
+                     timeout=timeout_s)
+
+    def avaliar(self, expressao: str, timeout: float = 60.0):
+        if self._tab is None:
+            raise CRSubmitError("browse (extensão): aba não está aberta")
+        return self._chamar("eval", "--tab", str(self._tab), "--expression", str(expressao),
+                            "--timeout", str(int(timeout * 1000)), timeout=timeout)
+
+    def fechar(self):
+        tab = self._tab
+        self._tab = None
+        if tab is None:
+            return
+        try:
+            self._chamar("tabs", "close", "--tab", str(tab), timeout=15)
+        except Exception:
+            pass
+
+    def mensagem_login_necessario(self) -> str:
+        return ("sessão não logada no Content Rewards (navegador real via extensão browse); "
+                "faça login no Content Rewards no navegador real conectado à extensão browse e rode o --submit de novo")
+
+
+def perfil_padrao(cr_profile: str = "") -> Path:
+    """Perfil persistente do Edge dedicado ao Content Rewards (login único do usuário).
+
+    Sem override: `.clippia/edge-cr-profile` na RAIZ do repo (este módulo mora em
+    `app/factories/campaign/`, parents[3] = raiz — conferir antes de mexer)."""
+    override = str(cr_profile or "")
+    if override:
+        return Path(override)
+    return Path(__file__).resolve().parents[3] / ".clippia" / "edge-cr-profile"
+
+
+def criar_sessao_factory(*, browser: str = "auto", perfil: Path | None = None, headless: bool = False,
+                         cdp_url: str = "", grupo: str = "agent-contentrewards",
+                         browse_cmd: str = BROWSE_CMD, browse_run=None):
+    """Resolve modo -> (factory, modo_resolvido). Sem fallback silencioso quando o modo foi pedido explicitamente."""
+    browser = str(browser or "auto").strip().lower()
+    cdp_url_norm = normalizar_cdp_url(cdp_url)
+    perfil = Path(perfil) if perfil is not None else perfil_padrao()
+
+    if browser == "auto":
+        if cdp_url_norm:
+            browser = "cdp"
+        elif browse_conectado(browse_cmd, run=browse_run):
+            browser = "extension"
+        else:
+            browser = "profile"
+
+    if browser in ("extension", "browse"):
+        def factory():
+            return BrowseSessao(grupo=grupo, browse_cmd=browse_cmd, run=browse_run)
+        return factory, "extension"
+
+    if browser == "cdp":
+        alvo = cdp_url_norm or "http://127.0.0.1:9222"
+        def factory():
+            return CdpSessao(perfil, headless=headless, cdp_url=alvo)
+        return factory, "cdp"
+
+    if browser == "profile":
+        def factory():
+            return CdpSessao(perfil, headless=headless, cdp_url="")
+        return factory, "profile"
+
+    raise CRSubmitError(f"modo de browser desconhecido: {browser!r} (use auto|extension|cdp|profile)")
+
+
+# ---------------------------------------------------------------- orquestração (submissão)
 def _eh_login(href: str, status: int) -> bool:
     return status in (401, 403) or "/login" in href or "signin" in href
 
 
-def submeter(campaign_id: str, itens, *, perfil: Path, headless: bool = False,
-             ledger_norm=frozenset(), timeout_s: float = 60.0, cdp_url: str = "") -> dict:
+def _login_necessario(sessao, cdp_url: str = ""):
+    msg = getattr(sessao, "mensagem_login_necessario", None)
+    if callable(msg):
+        raise LoginNecessario(msg())
+    if normalizar_cdp_url(cdp_url):
+        raise LoginNecessario("sessão não logada no Content Rewards (navegador anexado via CDP); "
+                              "faça login no navegador aberto e rode o --submit de novo")
+    raise LoginNecessario("sessão não logada no Content Rewards (perfil dedicado); rode uma vez "
+                          "`clippia contentrewards-links --campaign <c> --clip <C##> --login` e faça login no navegador")
+
+
+def submeter(campaign_id: str, itens, *, perfil: Path | None = None, headless: bool = False,
+             ledger_norm=frozenset(), timeout_s: float = 60.0, cdp_url: str = "",
+             sessao_factory=None) -> dict:
     """Fluxo real: candidatos (dedupe no servidor) -> plano -> POST por plataforma.
     Levanta LoginNecessario sem tentar POST se a sessão não estiver logada.
-    Com `cdp_url`, anexa no navegador já aberto (aba nova temporária, fechada no fim)."""
+    Com `cdp_url`, anexa no navegador já aberto (aba nova temporária, fechada no fim).
+    Com `sessao_factory`, usa o contrato de sessão injetado (extension/cdp/profile)."""
     url_camp = ORIGEM + CR_CAMPANHA_PATH.format(cid=campaign_id)
-    with _Sessao(perfil, headless=headless, cdp_url=cdp_url) as s:
+    if sessao_factory is None:
+        if perfil is None:
+            perfil = perfil_padrao()
+        sessao_factory = lambda: CdpSessao(Path(perfil), headless=headless, cdp_url=cdp_url)
+    with sessao_factory() as s:
         s.navegar(url_camp)
         status, body, _ = s.fetch_api("GET", API_CANDIDATOS.format(cid=campaign_id), timeout=timeout_s)
         if _eh_login(s.href(), status):
-            if normalizar_cdp_url(cdp_url):
-                raise LoginNecessario(
-                    "sessão não logada no Content Rewards (navegador anexado via CDP); "
-                    "faça login no navegador aberto e rode o --submit de novo")
-            raise LoginNecessario(
-                "sessão não logada no Content Rewards (perfil dedicado); rode uma vez "
-                "`clippia contentrewards-links --campaign <c> --clip <C##> --login` e faça login no navegador")
+            _login_necessario(s, cdp_url=cdp_url)
         if status != 200 or not isinstance(body, dict):
             raise CRSubmitError(f"candidate-videos respondeu HTTP {status} (esperado 200 com a sessão logada)")
         dados = body.get("data") if isinstance(body.get("data"), dict) else body
@@ -452,12 +694,18 @@ def submeter(campaign_id: str, itens, *, perfil: Path, headless: bool = False,
     return {"plano": plano, "resultados": resultados, "servidor_ja_cadastrados": len(servidor)}
 
 
-def garantir_login(campaign_id: str, *, perfil: Path, timeout_s: float = 180.0, cdp_url: str = "") -> bool:
+def garantir_login(campaign_id: str, *, perfil: Path | None = None, timeout_s: float = 180.0, cdp_url: str = "",
+                   sessao_factory=None) -> bool:
     """Login ÚNICO manual: abre o perfil dedicado (visível) na campanha e espera o usuário logar.
     Com `cdp_url`, espera o login numa aba nova do navegador já aberto (fechada ao concluir).
+    Com `sessao_factory`, usa o contrato de sessão injetado.
     Retorna True quando candidate-videos responder 200 fora de página de login."""
     url_camp = ORIGEM + CR_CAMPANHA_PATH.format(cid=campaign_id)
-    with _Sessao(perfil, headless=False, cdp_url=cdp_url) as s:
+    if sessao_factory is None:
+        if perfil is None:
+            perfil = perfil_padrao()
+        sessao_factory = lambda: CdpSessao(Path(perfil), headless=False, cdp_url=cdp_url)
+    with sessao_factory() as s:
         s.navegar(url_camp)
         fim = time.monotonic() + timeout_s
         while time.monotonic() < fim:
@@ -469,3 +717,4 @@ def garantir_login(campaign_id: str, *, perfil: Path, timeout_s: float = 180.0, 
                 pass
             SLEEP(5)
     return False
+
