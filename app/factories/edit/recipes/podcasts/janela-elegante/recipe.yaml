@@ -111,8 +111,8 @@ cut_rules:
   pad_start_s: 0.08
 dead_air:
   enabled: true
-  keep_s: 0.25
-  min_gap_s: 0.45
+  keep_s: 0.10
+  min_gap_s: 0.25
 descricao: 'Elegant (Inside Deal / Ryan Serhant, ref 01_ronanmohapatra 299k): fundo preto #0B0B0B, janela 4:5 (1004x1254 em 1080x1920) deslocada para baixo (topo y=540, offset_y=207 sobre o centro), cantos r=42, SEM abertura animada (já aberta em t=0,1s); eyebrow persistente no topo (• RYAN SERHANT · THE INSIDE DEAL, cinza #969696 Arial 29 com letterspacing (thin spaces) e ponto dourado — default da receita para esta campanha; outra campanha sobrescreve hook.eyebrow via overrides do spec), manchete persistente alinhada à esquerda: L1 Arial Bold branco 69, L2 serifada itálica dourada #F8CD43 (Georgia 82); pílula de watermark top-center (margin_top=574, largura 410; PNG da identidade já é a pílula preta com ícone+handle — trocar o arquivo por plataforma: watermark-youtube/tiktok/instagram.png); legenda frase (até 3 palavras), sentence case (asis), branca Arial Bold 44 sem rodízio de cor, baixa dentro da janela (margin_v=700, fora do rosto); herda de dark-motivation: voz tratada, dead_air, loudnorm -14 LUFS 2 passadas, tracking agil, riser/música, fade final. Clipe-alvo curto (15-25s, retenção 0:02 do lote de 2026-12-14) e encode crf 18/medium (uplift de qualidade 2026-12-15; era CRF 24/veryfast): hook de tela já visível em t=0,1s sem fade — o payoff dos 2 primeiros segundos vem do cold-open do spec, não de setup cronológico. Receita autônoma (sem extends): o motor só permite extends em variante de raiz (podcasts/<raiz>/<variante>) e elegant é-raiz como dark-motivation — conteúdo derivado dela com o visual trocado.'
 encode:
   audio_bitrate: 160k

@@ -7,12 +7,14 @@ aliases:
   fortnite-creative: "Emiru/Fortnite"
   emiru-fortnite: "Emiru/Fortnite"
   shannon-briggs: "podcast/double-coverage/shannon-briggs"
+  zack-pool: "podcast/double-coverage/zack-pool"
   financial-audit: "podcast/caleb-hammer/financial-audit"
   puffco: "streams/BenDaDonnn/puffco"
   sledgehammer: "podcast/tom-segura/sledgehammer"
   inside-deal: "podcast/inside-deal/ryan-serhant"
   sean-omalley: "podcast/double-coverage/sean-omalley"
   guillaume-dulude: "podcast/guillaume-dulude/dr-guillaume-dulude"
+  mike-tyson: "podcast/double-coverage/mike-tyson"
 
 # Domínio de uso de cada campanha (enum em core/asset_schema.py: DOMAINS).
 # assets-find/split/broll_reuse filtram os assets por ele; campanha sem entrada aqui
@@ -24,7 +26,9 @@ domains:
   emiru-fortnite: gaming
   financial-audit: finance
   shannon-briggs: combat-sports
+  zack-pool: combat-sports
   sean-omalley: combat-sports
+  mike-tyson: combat-sports
   inside-deal: business
   guillaume-dulude: entertainment
 

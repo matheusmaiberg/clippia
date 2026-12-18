@@ -80,8 +80,8 @@ cut_rules:
   pad_start_s: 0.08
 dead_air:
   enabled: true
-  keep_s: 0.25
-  min_gap_s: 0.45
+  keep_s: 0.10
+  min_gap_s: 0.25
 descricao: 'Luxury (variação da janela-elegante p/ guillaume-dulude): fundo BRANCO (layout.bg 0xFFFFFF -> pad/máscara/moldura via knob bg_color, fallback preto), janela 4:5 (1004x1254 em 1080x1920) deslocada para baixo (offset_y=207), cantos r=42 visíveis sobre o branco, SEM abertura animada; eyebrow persistente escuro #555555 Arial 29 com ponto dourado #F8CD43 (sobrescrevível via overrides.hook.eyebrow); manchete: L1 Arial Bold PRETA #111111 (hook.line1_color) 69, L2 serifada itálica dourada #F8CD43 (Georgia 82); legenda frase Arial Bold 44 BRANCA sem contorno, sombra levíssima (captions.color/outline/shadow) baixa na janela (margin_v=414) — legenda mora sobre o vídeo escuro, então fica branca como na elegante; resto idêntico à elegante (dead_air, loudnorm, tracking agil, riser/música, fade final, watermark).'
 encode:
   audio_bitrate: 160k

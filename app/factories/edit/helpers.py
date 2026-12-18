@@ -377,6 +377,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     else:
         pf_path = out_dir / meta / "preflight.md"
     pf_path.parent.mkdir(parents=True, exist_ok=True)
+    fs = fs or []
     write_text(pf_path, preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs, regras=policy.regras_text,
                                                                           nao_verificado=None if cams.exists() else preflight.NAO_VERIFICADO_SEM_CAMERAS,
                                                                           silences=silences, dead_air=dead_air_info))
