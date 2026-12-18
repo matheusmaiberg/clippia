@@ -233,5 +233,206 @@ class Gate(unittest.TestCase):
         self.assertTrue(any("promessa_" in r for r in res["reasons"]))
 
 
+class PairAnchorCalibration(unittest.TestCase):
+    """T5 (calibracao pos A/B): ancora bloqueia so quando NENHUM texto ancora."""
+
+    def test_hook_sem_ancora_mas_promise_ancorada_passa(self):
+        # m180/m483 pattern: hook 1a pessoa sem nome, promise LLM nomeia sujeito.
+        res = gate(
+            _valid_contract(promise_1s="Tyson ficou surdo e venceu todas as probabilidades"),
+            opening_text="I became deaf. I beat all the odds.",
+            payoff_text="Tyson admits he lost hearing and still won",
+        )
+        self.assertEqual(res["status"], "pass")
+        self.assertFalse(any("promessa_sem_ancora_concreta" in r for r in res["reasons"]))
+        # observabilidade: finding de ancora vira AVISO, nao ERRO bloqueante
+        avisos = [f for f in res["findings"] if f["codigo"] == "promessa_sem_ancora_concreta"]
+        self.assertTrue(avisos)
+        self.assertTrue(all(f["nivel"] == "AVISO" for f in avisos))
+
+    def test_promise_sem_ancora_mas_hook_ancorado_passa(self):
+        # m899 pattern: hook nomeia Pernell, promise LLM reescreveu sem nome/numero.
+        res = gate(
+            _valid_contract(promise_1s="O que fazer contra um lutador com seiscentas lutas?"),
+            opening_text="Look at Pernell, he got like six hundred fights.",
+            payoff_text="Pernell had six hundred fights",
+        )
+        self.assertEqual(res["status"], "pass")
+        self.assertFalse(any("promessa_sem_ancora_concreta" in r for r in res["reasons"]))
+
+    def test_ambos_sem_ancora_continua_bloqueando(self):
+        res = gate(
+            _valid_contract(promise_1s="When I go back and watch you as a young man"),
+            opening_text="When I go back and watch you as a young man",
+        )
+        self.assertEqual(res["status"], "reserva")
+        self.assertTrue(any("promessa_sem_ancora_concreta" in r for r in res["reasons"]))
+
+    def test_deictico_continua_bloqueando_mesmo_com_promise_ancorada(self):
+        # m241 pattern: promise tem Tyson (ancora), mas hook e deictico.
+        res = gate(
+            _valid_contract(promise_1s="Tyson viu algo que o mundo precisa ver"),
+            opening_text="And well, I said, the world has to see this.",
+        )
+        self.assertEqual(res["status"], "reserva")
+        self.assertTrue(any("promessa_deictico_sem_referente" in r for r in res["reasons"]))
+        self.assertFalse(any("promessa_sem_ancora_concreta" in r for r in res["reasons"]))
+
+    def test_pronome_orfao_continua_bloqueando_mesmo_com_promise_ancorada(self):
+        res = gate(
+            _valid_contract(promise_1s="Tyson revelou o segredo do treinador"),
+            opening_text="His coach told him to stop",
+        )
+        self.assertEqual(res["status"], "reserva")
+        self.assertTrue(any("promessa_pronome_orfao" in r for r in res["reasons"]))
+
+    def test_host_continua_bloqueando_mesmo_com_ancora(self):
+        # m526: tem numero/entidade no texto, mas e abertura de host.
+        res = gate(
+            _valid_contract(promise_1s="Apresentacao do episodio 16 do Double Coverage com Mike Tyson"),
+            opening_text="Welcome back to episode 16 of Double Coverage.",
+            payoff_text="Mike Tyson joins the show",
+        )
+        self.assertEqual(res["status"], "reserva")
+        self.assertTrue(any("promessa_abertura_host" in r for r in res["reasons"]))
+
+    def test_deictico_e_pronome_continuam_bloqueando_sem_ancora_no_par(self):
+        # m260: this + they + sem ancora no par -> reserva.
+        res = gate(
+            _valid_contract(promise_1s="As criancas podem lidar sozinhas com bullying e dificuldades."),
+            opening_text="This is something that they could do without anybody helping them.",
+            payoff_text="Kids can handle bullying on their own",
+        )
+        self.assertEqual(res["status"], "reserva")
+        self.assertIn("promessa_deictico_sem_referente", [f["codigo"] for f in res["findings"] if f["nivel"] == "ERRO"])
+        self.assertIn("promessa_pronome_orfao", [f["codigo"] for f in res["findings"] if f["nivel"] == "ERRO"])
+        self.assertIn("promessa_sem_ancora_concreta", [f["codigo"] for f in res["findings"] if f["nivel"] == "ERRO"])
+
+    def test_contexto_faltando_continua_bloqueando(self):
+        # m364/m239 pattern: contexto faltando domina.
+        res = gate(
+            _valid_contract(
+                promise_1s="A luta de Tyson no Congo sera no mesmo lugar do historico combate de Ali",
+                context_ok={"ok": False, "note": "falta explicar Rumble in the Jungle para viewer frio"},
+            ),
+            opening_text="And how cool is it it's going to be the same place as the Rumble in the jungle?",
+            payoff_text="They discuss the Congo fight venue",
+        )
+        self.assertEqual(res["status"], "reserva")
+        self.assertEqual(res["contract_errors"], [])
+
+    def test_m409_style_ainda_passa(self):
+        res = gate(
+            _valid_contract(
+                viewer_effect="admiracao",
+                promise_1s="Tyson procura um ninguem que queira ser alguem pelo boxe",
+                payoff_proof="Tyson explains he wants hungry fighters",
+                context_ok=True,
+            ),
+            opening_text="I'm looking for somebody, I'm looking for a nobody that wants to be somebody.",
+            payoff_text="looking for somebody hungry to be somebody in boxing",
+        )
+        self.assertEqual(res["status"], "pass")
+
+
+class ContextoEReferenciaCalibracao(unittest.TestCase):
+    """T5: contexto_ok sem nota (LLM) e suavizado so com evidencia; refs pessoais bloqueiam."""
+
+    def test_referencia_pessoal_bloqueia_mesmo_com_ancora(self):
+        # m239 pattern: "your daughter Malam..." tem nome, mas depende de contexto pessoal.
+        res = gate(
+            _valid_contract(
+                promise_1s="A filha de Tyson, Malam, e uma grande jogadora de tenis",
+                context_ok={"ok": False, "note": "context_ok=false (sem nota do LLM)"},
+            ),
+            opening_text="Yeah yeah your daughter Malam, she's a great tennis player",
+            payoff_text="they talk about Malam playing tennis",
+        )
+        self.assertEqual(res["status"], "reserva")
+        self.assertTrue(any("promessa_referencia_pessoal" in r for r in res["reasons"]))
+
+    def test_referencia_same_place_bloqueia(self):
+        # m364 pattern: "same place as..." depende de contexto historico.
+        res = gate(
+            _valid_contract(
+                promise_1s="A luta de Tyson no Congo sera no mesmo lugar do historico combate de Ali",
+                context_ok={"ok": False, "note": "context_ok=false (sem nota do LLM)"},
+            ),
+            opening_text="And how cool is it it's going to be the same place as the Rumble in the jungle?",
+            payoff_text="They discuss the Congo fight venue",
+        )
+        self.assertEqual(res["status"], "reserva")
+        self.assertTrue(any("promessa_referencia_contextual" in r for r in res["reasons"]))
+
+    def test_contexto_sem_nota_suaviza_com_emocao_forte_e_ancora(self):
+        # LLM marcou false sem explicar; sinais deterministicos fortes -> passa.
+        res = gate(
+            _valid_contract(
+                viewer_effect="admiracao",
+                promise_1s="Tyson tinha tanto orgulho que parou de roubar depois de comecar a boxear",
+                payoff_proof="Tyson admits he stopped robbing after boxing",
+                context_ok={"ok": False, "note": "context_ok=false (sem nota do LLM)"},
+            ),
+            opening_text="I had too much pride to go out there and work.",
+            payoff_text="Tyson says he stopped stealing when he started boxing",
+        )
+        self.assertEqual(res["status"], "pass")
+        self.assertTrue(any(f["codigo"] == "contexto_faltando_sem_nota" and f["nivel"] == "AVISO" for f in res["findings"]))
+
+    def test_contexto_sem_nota_suaviza_com_numero_no_hook(self):
+        # m253-like: numero no hook e ancora concreta suficiente.
+        res = gate(
+            _valid_contract(
+                viewer_effect="curiosidade",
+                promise_1s="Alguem derrotou Trevor Burbick em 1986",
+                payoff_proof="Trevor Burbick lost in 1986",
+                context_ok={"ok": False, "note": "context_ok=false (sem nota do LLM)"},
+            ),
+            opening_text="When in 1986, he defeated Trevor Burbick.",
+            payoff_text="Trevor Burbick was defeated in 1986",
+        )
+        self.assertEqual(res["status"], "pass")
+
+    def test_contexto_sem_nota_nao_suaviza_sem_sinal_de_clareza(self):
+        # Sem emocao forte, sem numero/acronimo, sem 1a pessoa -> reserva.
+        res = gate(
+            _valid_contract(
+                viewer_effect="curiosidade",
+                promise_1s="Team Tyson vai enfrentar times do mundo inteiro",
+                payoff_proof="Team Tyson fights the world",
+                context_ok={"ok": False, "note": "context_ok=false (sem nota do LLM)"},
+            ),
+            opening_text="Team Tyson versus the world.",
+            payoff_text="Team Tyson versus the world tournament",
+        )
+        self.assertEqual(res["status"], "reserva")
+
+    def test_contexto_com_nota_real_continua_bloqueando(self):
+        res = gate(
+            _valid_contract(
+                viewer_effect="admiracao",
+                promise_1s="Tyson fala da luta historica no Congo",
+                payoff_proof="Tyson talks about Congo fight",
+                context_ok={"ok": False, "note": "falta explicar Rumble in the Jungle para viewer frio"},
+            ),
+            opening_text="And how cool is it it's going to be the same place as the Rumble in the jungle?",
+            payoff_text="They discuss the venue",
+        )
+        self.assertEqual(res["status"], "reserva")
+
+    def test_contexto_com_risco_deterministico_continua_bloqueando(self):
+        res = gate(
+            _valid_contract(
+                viewer_effect="curiosidade",
+                promise_1s="Roberto Duran ligou porque ouviu o que eu estava fazendo.",
+                payoff_proof="Duran called after hearing about it",
+                context_ok={"ok": False, "note": "fallback: risco pronome_sem_referente"},
+            ),
+            opening_text="Roberto Duran had called me because he heard about what I was doing.",
+            payoff_text="Roberto Duran called me about what I was doing",
+        )
+        self.assertEqual(res["status"], "reserva")
+
+
 if __name__ == "__main__":
     unittest.main()

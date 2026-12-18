@@ -42,6 +42,13 @@ PRONOUNS = re.compile(r"\b(?:he|him|his|she|her|hers|they|them|their|theirs)\b",
 DEICTIC_START = re.compile(r"^(?:this|that|these|those|it)\b", re.I)
 DEICTIC_THIS_THAT = re.compile(r"\b(?:this|that|these|those)\b", re.I)
 
+# Referencia pessoal/contextual: viewer frio nao sabe de quem/onde fala.
+PERSONAL_REF = re.compile(
+    r"\byour\s+(?:daughter|son|kid|child|wife|husband|brother|sister|mom|dad|mother|father|family|team|friends?)\b",
+    re.I,
+)
+SAME_PLACE_REF = re.compile(r"\b(?:the\s+)?same\s+(?:place|building|arena|gym|ring|spot|room)\b", re.I)
+
 # Ancora concreta minima: numero, nome proprio (Maiuscula no meio), aspas.
 NUMBER = re.compile(r"\b\d[\d,.:]*\b")
 QUOTED = re.compile(r"[\"'][^\"'']{2,}[\"']")
@@ -56,6 +63,11 @@ _STOP = frozenset({
     "should", "just", "very", "really", "not", "no", "up", "out", "when", "what", "how", "why", "who", "all",
     "one", "two", "three", "get", "got", "go", "went", "said", "say", "says", "thing", "something", "anything",
     "someone", "somebody", "everyone", "everybody", "nobody", "guy", "guys", "stuff",
+    "i'm", "i've", "i'll", "i'd", "you're", "you've", "you'll", "you'd",
+    "he's", "she's", "it's", "we're", "we've", "we'll", "we'd",
+    "they're", "they've", "they'll", "they'd", "that's", "there's",
+    "what's", "who's", "here's", "let's", "don't", "can't", "won't",
+    "didn't", "doesn't", "isn't", "aren't", "wasn't", "weren't",
     "o", "a", "os", "as", "um", "uma", "de", "do", "da", "em", "no", "na", "e", "ou", "mas", "se", "que", "com",
     "por", "para", "ele", "ela", "eles", "elas", "eu", "nos", "nao", "não", "foi", "era", "ser", "isso", "isto",
     "aquilo", "esse", "essa", "este", "esta", "algo", "alguem", "ninguém", "coisa",
@@ -132,6 +144,11 @@ def _has_concrete_anchor(text: str, overlay_text: str = "") -> bool:
     # Nome proprio no meio do texto (entidade).
     if MID_CAP.search(text):
         return True
+    # Acronimo em caps (NBA, UFC, NFL...) e entidade concreta.
+    for tok in re.findall(r"\b[A-Z]{2,6}\b", text):
+        low = tok.lower()
+        if low not in _STOP and low not in _OVERLAY_GENERIC and low not in _GENERIC_SUBJECTS:
+            return True
     # Overlay muitas vezes traz o sujeito em CAIXA ALTA (ex.: "GEORGE FOREMAN").
     # Aceita so quando ha evidencia de entidade real: 2+ tokens nome-like na mesma linha
     # e pelo menos 2 nao-genericos/hype. "HUGE UPSET" (1 generico + 1 comum) nao ancora.
@@ -350,6 +367,16 @@ def evaluate_opening(text: str, *, payoff_text: str = "", overlay_text: str = ""
         out.append({"nivel": "ERRO", "codigo": "promessa_deictico_sem_referente", "t": 0.0,
                     "msg": f"'{deictic_any.group(0).lower()}' sem referente concreto na abertura: \"{text[:80]}\""})
 
+    # Referencias que dependem de contexto previo (cold viewer nao sabe quem/onde).
+    personal = PERSONAL_REF.search(text)
+    if personal:
+        out.append({"nivel": "ERRO", "codigo": "promessa_referencia_pessoal", "t": 0.0,
+                    "msg": f"referencia pessoal '{personal.group(0).lower()}' depende de contexto (viewer frio): \"{text[:80]}\""})
+    same_place = SAME_PLACE_REF.search(text)
+    if same_place:
+        out.append({"nivel": "ERRO", "codigo": "promessa_referencia_contextual", "t": 0.0,
+                    "msg": f"referencia '{same_place.group(0).lower()}' depende de contexto (viewer frio): \"{text[:80]}\""})
+
     if not anchor:
         out.append({"nivel": "ERRO", "codigo": "promessa_sem_ancora_concreta", "t": 0.0,
                     "msg": f"abertura sem entidade/numero/ancora concreta: \"{combined[:80]}\""})
@@ -370,6 +397,12 @@ def gate(data: dict[str, Any], *, opening_text: str = "", payoff_text: str = "",
     Regra do PRD: passa quando promise_1s e concreta E payoff_proof existe E context_ok ok.
     Avalia `promise_1s` do contrato (quando presente) e, se fornecido, tambem `opening_text`.
     Falha se qualquer texto avaliado violar heuristica de concretude.
+
+    Calibracao (pos A/B T5): `promessa_sem_ancora_concreta` so bloqueia quando NENHUM
+    texto avaliado (promise_1s/opening_text) tem ancora concreta. Se o par tem ancora,
+    a falta de ancora no outro texto fica como AVISO (observavel, nao bloqueia) para
+    nao punir reescrita LLM sem nome/numero nem hook pessoal ancorado pela promise.
+    Deictico/pronome orfao/host/CTA/contexto faltando continuam bloqueando.
     """
     contract_errors = validate_contract(data)
     promise_text = str(data.get("promise_1s") or "").strip() if isinstance(data, dict) else ""
@@ -383,6 +416,10 @@ def gate(data: dict[str, Any], *, opening_text: str = "", payoff_text: str = "",
     if not texts_to_eval:
         texts_to_eval.append(("opening_text", ""))
 
+    # ancora concreta no nivel do par: um texto ancora o outro (evita falso positivo
+    # quando LLM reescreve promise sem nome/numero ou hook e 1a pessoa sem entidade).
+    any_anchor = any(_has_concrete_anchor(txt, overlay_text) for _src, txt in texts_to_eval)
+
     findings: list[dict[str, Any]] = []
     reasons: list[str] = list(contract_errors)
     seen: set[tuple[str, str]] = set()
@@ -392,12 +429,43 @@ def gate(data: dict[str, Any], *, opening_text: str = "", payoff_text: str = "",
             if key in seen:
                 continue
             seen.add(key)
+            if f["nivel"] == "ERRO" and f["codigo"] == "promessa_sem_ancora_concreta" and any_anchor:
+                f = {**f, "nivel": "AVISO", "msg": f["msg"] + " (par tem ancora concreta; nao bloqueia sozinho)"}
             findings.append(f)
             if f["nivel"] == "ERRO":
                 reasons.append(f"{f['codigo']}: {f['msg']}")
 
     ctx = normalize_context_ok(data.get("context_ok") if isinstance(data, dict) else None)
-    status = "pass" if not reasons and ctx["ok"] is True else "reserva"
+    # context_ok=false sem nota explicativa (placeholder do LLM) = evidencia fraca:
+    # o LLM marcou false mas nao explicou. Soften so quando a clareza deterministica
+    # passa (sem ERRO), o par tem ancora e ha sinal concreto de emocao/identificacao:
+    # efeito forte != curiosidade, OU hook com ancora especifica (nome/numero/acronimo,
+    # nao so 1a palavra capitalizada), OU confessional em 1a pessoa (I...).
+    # Nota real/deterministica continua bloqueando (ex.: fallback: risco ...).
+    ctx_note = str(ctx.get("note") or "").strip().lower()
+    hook_text = opening or promise_text
+    # Sinais de emocao/identificacao no hook (norte de calibracao: retencao).
+    hook_strong_anchor = bool(
+        NUMBER.search(hook_text)
+        or re.search(r"\b[A-Z]{2,6}\b", hook_text)
+        or re.search(r"\b(?:hundred|thousand|million|billion)\b", hook_text, re.I)
+    )
+    hook_first_person = bool(re.match(r"^I\b", hook_text))
+    effect = str(data.get("viewer_effect") or "").strip().lower() if isinstance(data, dict) else ""
+    strong_emotion = effect in {"tensao", "surpresa", "admiracao", "indignacao", "empatia", "alivio"}
+    ctx_unexplained_false = (
+        ctx["ok"] is False
+        and ctx_note == "context_ok=false (sem nota do llm)"
+        and not reasons
+        and any_anchor
+        and (strong_emotion or hook_strong_anchor or hook_first_person)
+    )
+    if ctx["ok"] is False and ctx_note == "context_ok=false (sem nota do llm)":
+        msg = ("context_ok=false sem nota explicativa do LLM (nao bloqueia sozinho: clareza+ancora+emocao ok)"
+               if ctx_unexplained_false
+               else "context_ok=false sem nota explicativa do LLM (mantido em reserva: evidencia insuficiente)")
+        findings.append({"nivel": "AVISO", "codigo": "contexto_faltando_sem_nota", "t": 0.0, "msg": msg})
+    status = "pass" if not reasons and (ctx["ok"] is True or ctx_unexplained_false) else "reserva"
     return {
         "status": status,
         "reasons": reasons,
