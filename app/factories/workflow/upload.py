@@ -1,7 +1,9 @@
 """Constroi o argv do `post-upload` (cola de postagem Fase 1/2) a partir dos args do workflow."""
 from __future__ import annotations
 
-from factories.campaign.contentrewards import CR_ESPERA_PADRAO_S, CR_INTERVALO_PADRAO_S
+# Espelha defaults canonicos de factories.campaign.contentrewards (sem importar: workflow/* nao depende de factories).
+CR_ESPERA_PADRAO_S = 180
+CR_INTERVALO_PADRAO_S = 15
 
 
 def argv_upload(a) -> list[str]:
