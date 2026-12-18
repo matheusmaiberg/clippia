@@ -115,3 +115,15 @@ Heur?sticas m?nimas de "promessa concreta" (determin?sticas, aviso/ERRO conforme
 - PRD aprovado com contrato de campos e gate.
 - Fase 1 execut?vel no pr?ximo lote sem mudar render/paths.
 - Moments/variants conseguem carregar `viewer_effect/promise_1s/payoff_proof/context_ok`.
+
+
+## 12. D?bitos t?cnicos / follow-ups
+
+- [ ] Calibra??o fina do gate: p?s-T5 replay deu 14/33 (meta ~8-12/33); 12/14 passes dependem de `context_ok=false` sem nota LLM (softening). Ajustar ramo 1a pessoa/curiosidade para exigir ?ncora forte quando contexto ? placeholder.
+- [ ] Bordas fracas no lote: `m651/m831/m186` (hook/promise vagos, confessional 1a pessoa) ? revisar heur?stica/contrato.
+- [ ] `context_ok=false` sem nota LLM: sem?ntica rebaixada para evid?ncia fraca (deliberado); validar no pr?ximo A/B real.
+- [ ] Prompt `nota_v4` duplicou instru??o final "Responda apenas com JSON..." (ru?do menor).
+- [ ] `pool.viewer_promise()` n?o adiciona reason humano quando `context_ok=false` expl?cito sem ERRO.
+- [ ] Dead param `hook_text` em `infer_viewer_effect` (n?o usado).
+- [ ] Cobrir com teste: caso misto (avaliado + legado sem gate) no moments_md; propaga??o top-level no `run()`.
+- [ ] Repetir A/B real ap?s calibra??o e registrar compara??o.
