@@ -1,15 +1,19 @@
-"""Diagnóstico determinístico de B-roll por slot (PRD broll-integracao-fluxo, Fase 1).
+"""Diagnóstico determinístico de B-roll por slot (PRD broll-integracao-fluxo, Fase 1; fechamento Task 6).
 
 Cruza broll.md x manifesto/arquivo x preflight e classifica cada slot.
 Sem LLM. Sem escrita. Sem inventar asset.
 
 Status por slot (enum fechado):
-  ok_limpo | pendente | asset_faltando | nao_revisado | ia | sensivel | logo_nao_conferido
+  ok_limpo | pendente | asset_faltando | nao_revisado | nao_confirmado | ia | sensivel | logo_nao_conferido
 
-"logo_nao_conferido" é o estado honesto quando os gates automáticos passam mas não existe
-confirmação humana de logo/terceiros (não há detector automático). Evidência (frames.jpg/credit)
-é sempre apontada. `ok_limpo` só é emitido com confirmação explícita `logo_ok: true` no item
-do manifesto (marca humana; nunca auto-atribuída).
+"nao_confirmado" (Task 6): asset baixado e descrito pela visão, gates automáticos ok, mas sem
+confirmação humana (`human_reviewed`/`logo_ok`) — a visão sozinha nunca libera `ok_limpo`.
+"logo_nao_conferido" segue para item com `read_by` vazio (descrito à mão, sem olhar a folha).
+Evidência (frames.jpg/credit) é sempre apontada. `ok_limpo` só é emitido com confirmação
+explícita `logo_ok: true` ou `human_reviewed` no item do manifesto (marca humana; nunca
+auto-atribuída). Por slot o diagnóstico expõe `confirmado`, `candidatos` e `proxima_acao`
+determinística (interino: download manual via `download-asset`; nunca `broll-discover`
+enquanto as Tasks 4-5 do plano seguirem adiadas).
 """
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from core.asset_schema import normalize_human_reviewed
 from core.cliplayout import episode_manifest_dir, read_spec, spec_path, version_dir
 from core.paths import Campaign
 from core.settings import load as settings
@@ -25,7 +30,7 @@ from . import broll_plan, recipe as recipe_mod
 from . import broll_resolve
 
 SCHEMA = "broll-diagnostico/1"
-STATUS = ("ok_limpo", "pendente", "asset_faltando", "nao_revisado", "ia", "sensivel", "logo_nao_conferido")
+STATUS = ("ok_limpo", "pendente", "asset_faltando", "nao_revisado", "nao_confirmado", "ia", "sensivel", "logo_nao_conferido")
 
 
 def _raw_manifest_item(c: Campaign, episode: str, arquivo_nome: str) -> tuple[dict | None, Path | None]:
@@ -139,6 +144,75 @@ def _logo_confirmado(it: dict) -> bool:
     return bool(visual.get("logo_ok")) is True
 
 
+def _human_confirmado(it: dict | None) -> bool:
+    """Confirmação humana registrada: `human_reviewed` {by, at} (Task 2) ou o `logo_ok` legado."""
+    if not isinstance(it, dict):
+        return False
+    if normalize_human_reviewed(it.get("human_reviewed")) is not None:
+        return True
+    return _logo_confirmado(it)
+
+
+def _candidatos_do_manifesto(c: Campaign | None, episode: str) -> list[dict]:
+    """Itens do manifesto do episódio como candidatos do slot (arquivo/flags) — leitura crua,
+    sem escrita. Sem manifesto/sem episódio = []."""
+    if c is None or not episode:
+        return []
+    mf = episode_manifest_dir(c.root, episode) / "manifesto.json"
+    if not mf.is_file():
+        return []
+    try:
+        raw = json.loads(mf.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    items = raw.get("items") or {}
+    if not isinstance(items, dict):
+        return []
+    out = []
+    for it in items.values():
+        if not isinstance(it, dict) or not it.get("file"):
+            continue
+        visual = _as_dict(it.get("visual"))
+        defaults = _as_dict(it.get("defaults"))
+        out.append({
+            "arquivo": it.get("file"),
+            "sha1": it.get("sha1"),
+            "confirmado": _human_confirmado(it),
+            "flags": {
+                "revisado_humano": normalize_human_reviewed(it.get("human_reviewed")) is not None,
+                "descrito_visao": bool(str(visual.get("read_by") or "").strip()),
+                "sensitive": bool(str(visual.get("sensitive") or "").strip()),
+                "ai_generated": defaults.get("ai_generated"),
+                "licenca": defaults.get("license"),
+                "duration_s": _duracao_item(it),
+            },
+        })
+    return out
+
+
+def _proxima_acao(classificacao: str, *, confirmado: bool, candidatos: list[dict],
+                  campanha: str, clip_nome: str, dur_slot: float | None) -> str:
+    """Próxima ação única e determinística por slot. Interino (Tasks 4-5 adiadas):
+    slot sem asset confirmado aponta o download MANUAL via `download-asset` — nunca
+    `broll-discover` (comando inexistente)."""
+    if classificacao == "ok_limpo":
+        return "ok"
+    if classificacao == "nao_confirmado":
+        cand = next((x for x in candidatos if x.get("arquivo")), candidatos[0] if candidatos else None)
+        sha = str((cand or {}).get("sha1") or "")[:12]
+        return (f"confirmar {sha} (asset:{sha} — confira folha/credit e registre a confirmação humana)"
+                if sha else "confirmar asset (confira folha/credit e registre a confirmação humana)")
+    if classificacao == "pendente" and not confirmado:
+        janela = dur_slot if dur_slot and dur_slot > 0 else 2.0
+        return (f"download-asset --campaign {campanha or '<campanha>'} --clip {clip_nome or '<clip>'} "
+                f"--url <link> --start <s> --dur {janela:g} --note \"<o que aparece>\"")
+    if not confirmado and candidatos:
+        return "confirmar asset (confira folha/credit e registre a confirmação humana)"
+    if confirmado:
+        return "encaixar (arquivo/src_start/status=ok na linha do slot, após o gate)"
+    return "resolver slot (ver motivo)"
+
+
 def _evidencia(it: dict | None, manifest_path: Path | None, clip_folder: Path, episode: str, arquivo_resolvido: Path | None) -> dict:
     frames = None
     credit = ""
@@ -234,6 +308,9 @@ def diagnosticar_slot(
         "src_start": row.get("src_start"),
         "status_plano": status_plano,
     }
+    _dur_slot = (_num(fim) - _num(inicio)) if (_num(inicio) is not None and _num(fim) is not None) else None
+    _campanha = getattr(c, "name", "") if c is not None else ""
+    _cands_todos = _candidatos_do_manifesto(c, episode)
 
     def _res(classificacao: str, motivo: str, *, arquivo_resolvido: Path | None = None,
              manifest_item: dict | None = None, manifest_path: Path | None = None,
@@ -242,7 +319,23 @@ def diagnosticar_slot(
         if checks is None:
             checks = {}
         checks.setdefault("frames_existe", _frames_existe(ev))
-        checks.setdefault("logo_confirmado", _logo_confirmado(manifest_item) if isinstance(manifest_item, dict) else False)
+        logo_ok = _logo_confirmado(manifest_item) if isinstance(manifest_item, dict) else False
+        confirmado_item = _human_confirmado(manifest_item)
+        checks.setdefault("logo_confirmado", logo_ok)
+        checks.setdefault("confirmado", confirmado_item)
+        if arquivo_nome and manifest_item is not None:
+            cands = [{"arquivo": arquivo_nome, "sha1": (manifest_item.get("sha1") if isinstance(manifest_item, dict) else None),
+                      "confirmado": confirmado_item,
+                      "flags": {"revisado_humano": normalize_human_reviewed(
+                                    manifest_item.get("human_reviewed")) is not None,
+                                "descrito_visao": bool(str(_as_dict(manifest_item.get("visual")).get("read_by") or "").strip()),
+                                "sensitive": bool(str(_as_dict(manifest_item.get("visual")).get("sensitive") or "").strip()),
+                                "ai_generated": _as_dict(manifest_item.get("defaults")).get("ai_generated"),
+                                "licenca": _as_dict(manifest_item.get("defaults")).get("license"),
+                                "duration_s": _duracao_item(manifest_item)}}]
+        else:
+            cands = _cands_todos
+        confirmado = confirmado_item or any(x.get("confirmado") for x in cands)
         out = {
             **base,
             "classificacao": classificacao,
@@ -253,6 +346,11 @@ def diagnosticar_slot(
             "evidencia": ev,
             "checks": checks,
             "achados_preflight": _match_preflight(preflight_achados, row, arquivo_nome),
+            "confirmado": confirmado,
+            "candidatos": cands,
+            "proxima_acao": _proxima_acao(classificacao, confirmado=confirmado, candidatos=cands,
+                                         campanha=_campanha, clip_nome=Path(clip_folder).name,
+                                         dur_slot=_dur_slot),
         }
         if extra:
             out.update(extra)
@@ -367,10 +465,30 @@ def diagnosticar_slot(
     logo_ok = _logo_confirmado(item)
     checks["frames_existe"] = frames_ok
     checks["logo_confirmado"] = logo_ok
+    checks["confirmado"] = _human_confirmado(item)
 
-    if logo_ok:
-        # Confirmação humana explícita presente
-        motivo = "asset validado (auto gates ok + logo_ok humano)"
+    if not checks["confirmado"] and read_by:
+        # Baixado e descrito pela visão, gates ok, MAS sem confirmação humana (Task 6/Spec §6.4):
+        # a visão sozinha nunca vira ok_limpo — falta o ato humano de confirmar.
+        evid = _evidencia(item, manifest_path, clip_folder, episode, arquivo_resolvido)
+        partes = ["asset baixado e descrito por visão (read_by), gates automáticos ok, "
+                  "MAS sem confirmação humana (human_reviewed/logo_ok)"]
+        if src_nota:
+            partes[0] += f" (aviso: {src_nota})"
+        if not frames_ok:
+            partes.append("frames.jpg ausente (gere/rebaixe para evidência)")
+        else:
+            partes.append("frames.jpg disponível para revisão humana")
+        if evid.get("credit"):
+            partes.append(f"credit={evid['credit']!r}")
+        partes.append("confirme o asset (folha + credit) antes do ok")
+        return _res("nao_confirmado", "; ".join(partes),
+                    arquivo_resolvido=arquivo_resolvido, manifest_item=item, manifest_path=manifest_path,
+                    checks=checks)
+
+    if logo_ok or checks["confirmado"]:
+        # Confirmação humana explícita presente (logo_ok legado ou human_reviewed)
+        motivo = "asset validado (auto gates ok + confirmação humana)"
         if not frames_ok:
             motivo += "; aviso: frames.jpg não encontrado (evidência ausente)"
         if src_nota:
@@ -413,6 +531,7 @@ def _resumo_item(it: dict | None) -> dict | None:
         "note": str(it.get("note") or "") or None,
         "url": it.get("url"),
         "logo_ok": bool(it.get("logo_ok")) is True or bool(visual.get("logo_ok")) is True,
+        "human_reviewed": normalize_human_reviewed(it.get("human_reviewed")),
     }
 
 
@@ -568,7 +687,7 @@ def render_md(diag: dict) -> str:
     if inv:
         linhas.append(f"- plano_invalido: {inv.get('msg')}")
     r = diag.get("resumo") or {}
-    linhas.append(f"- resumo: total={r.get('total', 0)} ok_limpo={r.get('ok_limpo', 0)} logo_nao_conferido={r.get('logo_nao_conferido', 0)} pendente={r.get('pendente', 0)} asset_faltando={r.get('asset_faltando', 0)} nao_revisado={r.get('nao_revisado', 0)} ia={r.get('ia', 0)} sensivel={r.get('sensivel', 0)}")
+    linhas.append(f"- resumo: total={r.get('total', 0)} ok_limpo={r.get('ok_limpo', 0)} logo_nao_conferido={r.get('logo_nao_conferido', 0)} pendente={r.get('pendente', 0)} asset_faltando={r.get('asset_faltando', 0)} nao_revisado={r.get('nao_revisado', 0)} nao_confirmado={r.get('nao_confirmado', 0)} ia={r.get('ia', 0)} sensivel={r.get('sensivel', 0)}")
     linhas.append("")
     slots = diag.get("slots") or []
     if not slots:
@@ -584,13 +703,21 @@ def render_md(diag: dict) -> str:
         checks = s.get("checks") or {}
         evid = s.get("evidencia") or {}
         flags = []
-        for k in ("arquivo_existe", "manifesto_presente", "read_by_preenchido", "ai_nao", "sem_sensivel", "src_coerente", "frames_existe", "logo_confirmado"):
+        for k in ("arquivo_existe", "manifesto_presente", "read_by_preenchido", "ai_nao", "sem_sensivel", "src_coerente", "frames_existe", "logo_confirmado", "confirmado"):
             if k in checks:
                 flags.append(f"{k}={'sim' if checks[k] else 'nao'}")
         linhas.append(f"- n={s.get('n')} {s.get('inicio')}-{s.get('fim')}s palavra=\"{s.get('palavra', '')}\" plano={s.get('status_plano')} => **{s.get('classificacao')}**")
         linhas.append(f"  - motivo: {s.get('motivo')}")
         linhas.append(f"  - arquivo: {s.get('arquivo') or '-'} | resolvido: `{s.get('arquivo_resolvido') or '-'}`")
         linhas.append(f"  - manifesto: `{s.get('manifesto') or '-'}` | frames: `{evid.get('frames_jpg') or '-'}` | credit: {evid.get('credit') or '-'}")
+        linhas.append(f"  - confirmado: {'sim' if s.get('confirmado') else 'nao'} | proxima_acao: {s.get('proxima_acao') or '-'}")
+        for cand in s.get("candidatos") or []:
+            cf = cand.get("flags") or {}
+            linhas.append(f"  - candidato: {cand.get('arquivo')} sha={str(cand.get('sha1') or '')[:12]} "
+                          f"confirmado={'sim' if cand.get('confirmado') else 'nao'} "
+                          f"descrito_visao={'sim' if cf.get('descrito_visao') else 'nao'} "
+                          f"sensitive={'sim' if cf.get('sensitive') else 'nao'} "
+                          f"ai_generated={cf.get('ai_generated')} licenca={cf.get('licenca')} duration_s={cf.get('duration_s')}")
         if flags:
             linhas.append(f"  - checks: {', '.join(flags)}")
         for a in s.get("achados_preflight") or []:

@@ -46,7 +46,8 @@ def _write_broll(vdir: Path, rows, header="# Plano de B-roll - teste"):
 
 
 def _manifest_item(*, file, sha1="abc123", read_by="", ai_generated=None, sensitive="", duration_s=10.0,
-                   credit="fonte teste", note="teste", frames=None, logo_ok=None, url="https://x.test/v"):
+                   credit="fonte teste", note="teste", frames=None, logo_ok=None, url="https://x.test/v",
+                   human_reviewed=None):
     it = {
         "file": file,
         "sha1": sha1,
@@ -88,6 +89,8 @@ def _manifest_item(*, file, sha1="abc123", read_by="", ai_generated=None, sensit
     }
     if logo_ok is not None:
         it["logo_ok"] = logo_ok
+    if human_reviewed is not None:
+        it["human_reviewed"] = human_reviewed
     return it
 
 
@@ -229,8 +232,9 @@ class BrollDiag(unittest.TestCase):
         _write_broll(self.vdir, [self._row(status="ok", arquivo="clip.mp4", src_start=1.0)])
         diag = broll_diag.diagnosticar(c=self.c, clip_folder=self.clip, version="a", spec_path_in=sp)
         s = diag["slots"][0]
-        # sem confirmação humana de logo => logo_nao_conferido (não auto-aprova)
-        self.assertEqual(s["classificacao"], "logo_nao_conferido")
+        # sem confirmação humana => nao_confirmado (Task 6: visão só descreve; nunca ok_limpo)
+        self.assertEqual(s["classificacao"], "nao_confirmado")
+        self.assertFalse(s["confirmado"])
         self.assertTrue(s["checks"]["arquivo_existe"])
         self.assertTrue(s["checks"]["manifesto_presente"])
         self.assertTrue(s["checks"]["read_by_preenchido"])
@@ -273,11 +277,12 @@ class BrollDiag(unittest.TestCase):
         item = _manifest_item(file="clip.mp4", read_by="claude 2026-01-01", ai_generated=False)
         item.pop("duration_s", None)
         item.pop("technical", None)
+        item["human_reviewed"] = {"by": "op", "at": "2026-12-18"}   # confirmado: cai no logo_nao_conferido legado
         _write_manifest(self.root, "ep1", {"h1": item})
         _write_broll(self.vdir, [self._row(status="ok", arquivo="clip.mp4", src_start=1.0)])
         diag = broll_diag.diagnosticar(c=self.c, clip_folder=self.clip, version="a", spec_path_in=sp)
         s = diag["slots"][0]
-        self.assertEqual(s["classificacao"], "logo_nao_conferido")
+        self.assertEqual(s["classificacao"], "ok_limpo")
         self.assertTrue(s["checks"]["src_coerente"])
         self.assertIn("duracao_asset_desconhecida", s["motivo"])
 
@@ -315,8 +320,8 @@ class BrollDiag(unittest.TestCase):
         self.assertEqual(r["total"], 3)
         self.assertEqual(r["pendente"], 1)
         self.assertEqual(r["asset_faltando"], 1)
-        self.assertEqual(r["logo_nao_conferido"], 1)
-        self.assertEqual(len(diag["pendencias"]), 3)  # logo_nao_conferido também é pendência (não ok_limpo)
+        self.assertEqual(r["nao_confirmado"], 1)   # slot 3: baixado+descrito, sem confirmação humana
+        self.assertEqual(len(diag["pendencias"]), 3)  # nao_confirmado também é pendência (não ok_limpo)
 
     def test_render_md_deterministico(self):
         spec = _spec()
@@ -329,6 +334,73 @@ class BrollDiag(unittest.TestCase):
         self.assertIn("B-roll diagn", md1)
         self.assertIn("=> **pendente**", md1)
         self.assertIn("motivo:", md1)
+
+
+class FechamentoTask6(unittest.TestCase):
+    """Task 6 (interino): diagnóstico expõe candidatos/confirmação e `proxima_acao` determinística.
+    Slot pendente ⇒ download manual via `download-asset` (Tasks 4-5 adiadas: NUNCA `broll-discover`);
+    baixado sem confirmação ⇒ classificação `nao_confirmado` (antes de `ok_limpo`)."""
+
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory()
+        self.root = Path(self._t.name)
+        self.c = FakeCampaign(self.root)
+        self.clip = self.c.cortes / "001 Teste"
+        self.vdir = version_dir(self.clip, "a")
+        self.vdir.mkdir(parents=True, exist_ok=True)
+        self.assets = self.clip / "assets"
+        self.assets.mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        self._t.cleanup()
+
+    def _diag(self, rows, *, items=None):
+        spec = _spec(episode="ep1")
+        sp = _write_spec(self.clip, "a", spec)
+        if items is not None:
+            _write_manifest(self.root, "ep1", items)
+            for it in items.values():
+                (self.assets / it["file"]).parent.mkdir(parents=True, exist_ok=True)
+                (self.assets / it["file"]).write_bytes(b"fake")
+        _write_broll(self.vdir, rows)
+        return broll_diag.diagnosticar(c=self.c, clip_folder=self.clip, version="a", spec_path_in=sp)
+
+    def _row(self, **kw):
+        base = {"n": 1, "inicio": 3.1, "fim": 5.1, "palavra": "Canelo", "mostrar": "Canelo", "busca": "canelo boxing",
+                "arquivo": None, "src_start": None, "status": "pendente"}
+        base.update(kw)
+        return base
+
+    def test_slot_pendente_aponta_download_manual_como_proxima_acao(self):
+        d = self._diag([self._row(status="pendente")])
+        acao = d["slots"][0]["proxima_acao"]
+        self.assertIn("download-asset", acao)
+        self.assertNotIn("broll-discover", acao)
+        self.assertFalse(d["slots"][0]["confirmado"])
+        self.assertEqual(d["slots"][0]["candidatos"], [])
+
+    def test_slot_baixado_nao_confirmado_aponta_confirmacao(self):
+        item = _manifest_item(file="clip.mp4", read_by="claude 2026-01-01", ai_generated=False)
+        d = self._diag([self._row(status="ok", arquivo="clip.mp4", src_start=1.0)], items={"h1": item})
+        s = d["slots"][0]
+        self.assertEqual(s["classificacao"], "nao_confirmado")
+        self.assertFalse(s["confirmado"])
+        self.assertIn("confirmar", s["proxima_acao"])
+        self.assertTrue(any(cand["arquivo"] == "clip.mp4" for cand in s["candidatos"]))
+        md = broll_diag.render_md(d)
+        self.assertIn("proxima_acao", md)
+        self.assertNotIn("broll-discover", md)
+
+    def test_confirmado_pende_encaixe_e_ok_limpo_sai_com_ok(self):
+        hr = {"by": "op", "at": "2026-12-18"}
+        item = _manifest_item(file="clip.mp4", read_by="claude 2026-01-01", ai_generated=False, human_reviewed=hr)
+        d = self._diag([self._row(status="pendente")], items={"h1": item})
+        s = d["slots"][0]
+        self.assertTrue(s["confirmado"])
+        self.assertIn("encaixar", s["proxima_acao"])
+        d2 = self._diag([self._row(status="ok", arquivo="clip.mp4", src_start=1.0)], items={"h1": item})
+        self.assertEqual(d2["slots"][0]["classificacao"], "ok_limpo")
+        self.assertEqual(d2["slots"][0]["proxima_acao"], "ok")
 
 
 class IntegracaoPendencias(unittest.TestCase):
@@ -373,7 +445,7 @@ class IntegracaoPendencias(unittest.TestCase):
         self.assertIn("classificacao=pendente", md)
         self.assertIn("classificacao=nao_revisado", md)
 
-    def test_pendencias_lista_logo_nao_conferido(self):
+    def test_pendencias_lista_nao_confirmado(self):
         from factories.edit import pendencias
         rec = {"name": "fake/broll_camera", "broll": {"enabled": True}, "framing": {"default_cx": 960}, "tracking": {}}
         spec = _spec(episode="ep1")
@@ -389,9 +461,9 @@ class IntegracaoPendencias(unittest.TestCase):
         ])
         estado = pendencias.gerar(c=self.c, clip_folder=self.clip, version="a", spec_path_in=sp, recipe_obj=rec)
         diag = (estado.get("broll") or {}).get("diagnostico")
-        self.assertEqual(diag["slots"][0]["classificacao"], "logo_nao_conferido")
+        self.assertEqual(diag["slots"][0]["classificacao"], "nao_confirmado")
         md = pendencias.render_md(estado)
-        self.assertIn("logo_nao_conferido=1", md)
+        self.assertIn("nao_confirmado=1", md)
 
 
 if __name__ == "__main__":

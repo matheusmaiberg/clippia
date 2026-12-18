@@ -354,7 +354,8 @@ class PendenciasExecutorFase2(unittest.TestCase):
     def _recipe_simple(self):
         return {"name": "fake/simple", "broll": {"enabled": False}, "framing": {"default_cx": 960}, "tracking": {}}
 
-    def _manifest_item(self, *, file, read_by="claude 2026-01-01", ai_generated=False, sensitive="", duration_s=10.0, src_start=0.0):
+    def _manifest_item(self, *, file, read_by="claude 2026-01-01", ai_generated=False, sensitive="", duration_s=10.0, src_start=0.0,
+                       human_reviewed={"by": "op", "at": "2026-12-18"}):
         return {
             "file": file, "sha1": "abc123", "duration_s": duration_s, "width": 1920, "height": 1080,
             "frames": f"{file}.frames.jpg", "used_in": [], "downloaded_at": "2026-01-01T00:00:00",
@@ -363,6 +364,7 @@ class PendenciasExecutorFase2(unittest.TestCase):
             "clip": {"start_s": 0.0, "duration_s": duration_s},
             "technical": {"duration_s": duration_s, "width": 1920, "height": 1080, "sha1": "abc123"},
             "defaults": {"license": "unknown", "ai_generated": ai_generated},
+            "human_reviewed": human_reviewed,
             "credit": "fonte teste",
             "visual": {"description": "desc", "how_to_use": "", "do_not_use": "", "pairs_with": [], "hook_lines": [],
                        "objects": [], "tags": [], "scene": "", "framing": "", "people": [], "people_count": None,
@@ -418,7 +420,7 @@ class PendenciasExecutorFase2(unittest.TestCase):
         self.assertEqual(broll_acoes[0]["status"], "aplicavel")
         self.assertEqual(broll_acoes[0]["antes"]["status"], "pendente")
         self.assertEqual(broll_acoes[0]["depois"]["status"], "ok")
-        self.assertIn("gate automatico ok", broll_acoes[0]["motivo"])
+        self.assertIn("confirmacao humana ok", broll_acoes[0]["motivo"])
 
     def test_broll_apply_preenche_status_ok_quando_asset_localizado(self):
         rec = self._recipe_cam()

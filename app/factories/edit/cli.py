@@ -464,7 +464,7 @@ def cmd_broll_status(a) -> None:
             versao = Path(spec_path_in).parent.name
         diag = BD.diagnosticar(c=c, clip_folder=clip_folder, version=versao, spec_path_in=spec_path_in)
         r = diag.get("resumo") or {}
-        print(f"{clip_folder.name} v{diag.get('version')}: slots={r.get('total',0)} ok_limpo={r.get('ok_limpo',0)} logo_nao_conferido={r.get('logo_nao_conferido',0)} pendente={r.get('pendente',0)} asset_faltando={r.get('asset_faltando',0)} nao_revisado={r.get('nao_revisado',0)} ia={r.get('ia',0)} sensivel={r.get('sensivel',0)}")
+        print(f"{clip_folder.name} v{diag.get('version')}: slots={r.get('total',0)} ok_limpo={r.get('ok_limpo',0)} logo_nao_conferido={r.get('logo_nao_conferido',0)} pendente={r.get('pendente',0)} asset_faltando={r.get('asset_faltando',0)} nao_revisado={r.get('nao_revisado',0)} nao_confirmado={r.get('nao_confirmado',0)} ia={r.get('ia',0)} sensivel={r.get('sensivel',0)}")
         for s in diag.get("slots") or []:
             evid = s.get("evidencia") or {}
             frames = evid.get("frames_jpg") or "-"

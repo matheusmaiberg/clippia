@@ -165,6 +165,9 @@ def _broll_estado(spec: dict, recipe: dict, clip_folder: Path, broll_md: Path | 
             "classificacao": slot_diag.get("classificacao"),
             "motivo": slot_diag.get("motivo"),
             "evidencia": slot_diag.get("evidencia"),
+            "confirmado": slot_diag.get("confirmado"),
+            "candidatos": slot_diag.get("candidatos") or [],
+            "proxima_acao": slot_diag.get("proxima_acao"),
         }
         resumo.append(item)
         # "arquivo esperado": para pendente, o arquivo que falta/preencher (o declarado, ou -)
@@ -443,7 +446,7 @@ def render_md(estado: dict) -> str:
     if dres:
         linhas.append(
             "- diagnostico_slots: " + " ".join(
-                f"{k}={dres.get(k, 0)}" for k in ("ok_limpo", "logo_nao_conferido", "pendente", "asset_faltando", "nao_revisado", "ia", "sensivel", "total")
+                f"{k}={dres.get(k, 0)}" for k in ("ok_limpo", "logo_nao_conferido", "pendente", "asset_faltando", "nao_revisado", "nao_confirmado", "ia", "sensivel", "total")
             ) + " (fonte: broll.md+manifesto+preflight)"
         )
     if b.get("enabled") and not b.get("existe_plano"):
@@ -463,6 +466,8 @@ def render_md(estado: dict) -> str:
                 extra += f" frames={evid['frames_jpg']!r}"
             if evid.get("credit"):
                 extra += f" credit={evid['credit']!r}"
+            if r.get("proxima_acao"):
+                extra += f" proxima_acao={r['proxima_acao']!r}"
             linhas.append(
                 f"  - n={r.get('n')} status={r.get('status')} inicio={r.get('inicio')} fim={r.get('fim')} "
                 f"palavra=\"{r.get('palavra', '')}\" busca=\"{r.get('busca', '')}\" arquivo_esperado={arq}{extra} (fonte: broll.md)"
@@ -624,9 +629,10 @@ def planejar_execucao(*, c: Campaign, clip_folder: Path, version: str = "", spec
     """Planeja (dry-run) a 1 passada mecanica da Fase 2. Nao escreve nada.
 
     Acoes permitidas (whitelist):
-      - broll: preencher linha pendente quando arquivo+src_start ja existem e o gate automatico do
-        broll_diag passa (arquivo existe/localizado, manifesto/read_by/ai/sensitive/src coerentes).
-        Nao baixa, nao escolhe fonte nova, nao inventa visual/read_by.
+      - broll: preencher linha pendente quando arquivo+src_start ja existem e o gate do
+        broll_diag passa como ok_limpo (arquivo existe/localizado, manifesto/read_by/ai/sensitive/src
+        coerentes E confirmacao humana registrada). Nao baixa, nao escolhe fonte nova, nao inventa
+        visual/read_by nem confirmacao humana (Task 6: nao_confirmado fica pendente nomeado).
       - camera: normalizar camera_decision="no_camera" (+ no_camera/refs coerentes) no spec SOMENTE
         quando a decisao ja esta explicitamente tomada no proprio spec (no_camera==true ou
         camera_decision=="no_camera"). Nunca decide sozinho.
@@ -674,13 +680,13 @@ def planejar_execucao(*, c: Campaign, clip_folder: Path, version: str = "", spec
             diag = broll_diag.diagnosticar_slot(hipot, c=c, clip_folder=clip_folder, episode=episode,
                                                 preflight_achados=(estado.get("preflight", {}).get("erros", []) + estado.get("preflight", {}).get("avisos", [])))
             checks = diag.get("checks") or {}
-            gate_ok = diag.get("classificacao") in ("ok_limpo", "logo_nao_conferido")
+            gate_ok = diag.get("classificacao") == "ok_limpo"
             ev = {**base_ev, "classificacao_simulada": diag.get("classificacao"), "motivo_diag": diag.get("motivo"),
                   "checks": checks, "arquivo_resolvido": diag.get("arquivo_resolvido"),
                   "manifesto": (diag.get("evidencia") or {}).get("manifesto"),
                   "frames_jpg": (diag.get("evidencia") or {}).get("frames_jpg")}
             if gate_ok:
-                broll_acoes.append({"tipo": "broll", "status": "aplicavel", "motivo": "asset localizado e gate automatico ok; preencher status=ok",
+                broll_acoes.append({"tipo": "broll", "status": "aplicavel", "motivo": "asset localizado e gate automatico + confirmacao humana ok; preencher status=ok",
                                     "evidencia": ev, "antes": {"status": "pendente", "arquivo": arquivo, "src_start": src_start},
                                     "depois": {"status": "ok", "arquivo": arquivo, "src_start": float(src_start)}})
             else:
