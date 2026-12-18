@@ -1,7 +1,7 @@
 """Spike de handoff (docs/superpowers/plans/2026-12-18-handoff-spike-kdenlive.md):
 núcleo do pacote — segmentos origem→final (cold open), legenda SRT com jitter de
 borda, repasse de b-roll, degradação de spec legado e guardas da v1. Formatos
-OTIO/FCPXML via OpenTimelineIO tipada (round-trip real); .kdenlive manual legível."""
+OTIO/FCPXML via OpenTimelineIO tipada (round-trip real) e conteúdos em memória."""
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -11,8 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from factories.edit.handoff import montar_pacote, render_srt, roteiro_md, validar_v1  # noqa: E402
 from factories.edit.handoff_formats import (  # noqa: E402
+    conteudo_fcpxml,
+    conteudo_otio,
     escrever_fcpxml,
-    escrever_kdenlive,
     escrever_otio,
     montar_timeline_otio,
 )
@@ -174,60 +175,30 @@ class FormatosOtioTests(unittest.TestCase):
             self.assertEqual(round(relido_fx.duration().to_seconds(), 3), 20.0)
 
 
-MOLDE_MINIMO = """<mlt LC_NUMERIC="C" version="7.43.0" title="molde" producer="main" profile="custom">
-  <profile description="custom" width="1920" height="1080" progressive="1" sample_aspect_num="1" sample_aspect_den="1" display_aspect_num="16" display_aspect_den="9" frame_rate_num="30" frame_rate_den="1" colorspace="709"/>
-  <producer id="producer0" in="0" out="1349">
-    <property name="length">1350</property>
-    <property name="eof">pause</property>
-    <property name="resource">file:///C:/molde/test45.mp4</property>
-    <property name="mlt_service">avformat-novalidate</property>
-    <property name="seekable">1</property>
-  </producer>
-  <playlist id="playlist0">
-    <entry producer="producer0" in="0" out="299"/>
-  </playlist>
-  <tractor id="main" title="molde">
-    <property name="mlt_service">mix</property>
-    <track producer="playlist0"/>
-  </tractor>
-</mlt>
-"""
-
-
-class KdenliveTests(unittest.TestCase):
+class ConteudoMemoriaTests(unittest.TestCase):
     def setUp(self):
+        try:
+            import opentimelineio as otio  # noqa: F401
+        except ImportError:
+            self.skipTest("opentimelineio não instalado (extra handoff)")
         self.pacote = montar_pacote(SPEC, WORDS, RECIPE)
+        self.fonte = Path("C:/media/episódio um.mp4")
 
-    def _molde(self, td, texto=MOLDE_MINIMO):
-        p = Path(td) / "molde.kdenlive"
-        p.write_text(texto, encoding="utf-8")
-        return p
+    def test_conteudo_otio_sem_file_uri_e_releitura_ok(self):
+        import opentimelineio as otio
+        texto = conteudo_otio(self.pacote, self.fonte, broll_files=[Path("C:/media/b1.mp4")],
+                              source_duration_s=100.0, broll_durations_s=[10.0])
+        self.assertNotIn("file://", texto)
+        tl = otio.adapters.read_from_string(texto, adapter_name="otio_json")
+        self.assertEqual(round(tl.duration().to_seconds(), 3), 20.0)
 
-    def test_molde_invalido_recusa_nomeado(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as td:
-            with self.assertRaisesRegex(SystemExit, "molde"):
-                escrever_kdenlive(self.pacote, Path("C:/ep.mp4"), self._molde(td, "<mlt/>"),
-                                  Path(td) / "legendas.srt", Path(td) / "s.kdenlive")
-
-    def test_injeta_segmentos_e_gera_xml_parseavel(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as td:
-            fonte = Path("C:/media/ep um.mp4")
-            out = escrever_kdenlive(self.pacote, fonte, self._molde(td),
-                                    Path(td) / "legendas.srt", Path(td) / "s.kdenlive")
-            root = ET.parse(out).getroot()
-            av = [p for p in root.findall("producer")
-                  if any(pr.get("name") == "mlt_service" and pr.text == "avformat-novalidate"
-                         for pr in p.findall("property"))]
-            self.assertEqual(len(av), 2)
-            playlist = next(pl for pl in root.findall("playlist") if pl.get("id") == "playlist0")
-            entries = playlist.findall("entry")
-            self.assertEqual([e.get("producer") for e in entries], [p.get("id") for p in av])
-            self.assertEqual([(int(e.get("in")), int(e.get("out"))) for e in entries],
-                             [(0, 299), (0, 299)])
-            recurso = {pr.get("name"): pr.text for pr in av[0].findall("property")}
-            self.assertIn("%20", recurso["resource"])
+    def test_conteudo_fcpxml_valido_sem_broll(self):
+        import opentimelineio as otio
+        texto = conteudo_fcpxml(self.pacote, self.fonte, source_duration_s=100.0)
+        ET.fromstring(texto)
+        self.assertNotIn("b1.mp4", texto)
+        tl = otio.adapters.read_from_string(texto, adapter_name="fcpx_xml")
+        self.assertEqual(round(tl.duration().to_seconds(), 3), 20.0)
 
 
 class ResolucaoVersaoTests(unittest.TestCase):

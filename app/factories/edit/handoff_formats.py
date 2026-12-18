@@ -1,10 +1,8 @@
 """Writers do handoff: pacote normalizado (handoff.py) -> OTIO/FCPXML via
-OpenTimelineIO tipada (extra `handoff`). O `.kdenlive` manual segue como
-comparativo do spike; o caminho real no Kdenlive é importar o `.otio`."""
+OpenTimelineIO tipada (extra `handoff`); o caminho real no Kdenlive é importar
+o `.otio`."""
 from __future__ import annotations
 
-import copy
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from core.atomicio import write_text
@@ -120,111 +118,39 @@ def _timeline_so_v1a1(otio, pacote: dict, source_path: Path, source_duration_s: 
     return tl
 
 
-def escrever_otio(pacote: dict, source_path: Path, out: Path, broll_files=None,
-                  source_duration_s: float | None = None, broll_durations_s=None) -> Path:
+def conteudo_otio(pacote: dict, source_path: Path, broll_files=None,
+                  source_duration_s: float | None = None, broll_durations_s=None) -> str:
     tl = montar_timeline_otio(pacote, source_path, broll_files=broll_files,
                               source_duration_s=source_duration_s,
                               broll_durations_s=broll_durations_s)
-    out = Path(out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    write_text(out, _import_otio().adapters.write_to_string(tl, adapter_name="otio_json"))
-    return out
+    return _import_otio().adapters.write_to_string(tl, adapter_name="otio_json")
 
 
-def escrever_fcpxml(pacote: dict, source_path: Path, out: Path,
-                    source_duration_s: float | None = None) -> Path:
+def conteudo_fcpxml(pacote: dict, source_path: Path,
+                    source_duration_s: float | None = None) -> str:
     """FCPXML pelo adapter oficial, a partir da timeline enxuta V1/A1 (b-roll fica no .otio)."""
     otio = _import_otio()
     if "fcpx_xml" not in otio.adapters.available_adapter_names():
         raise SystemExit("adapter fcpx_xml não instalado: `pip install otio-fcpx-xml-adapter==1.0.0`")
     tl = _timeline_so_v1a1(otio, pacote, Path(source_path), source_duration_s)
+    return otio.adapters.write_to_string(tl, adapter_name="fcpx_xml")
+
+
+def escrever_otio(pacote: dict, source_path: Path, out: Path, broll_files=None,
+                  source_duration_s: float | None = None, broll_durations_s=None) -> Path:
+    texto = conteudo_otio(pacote, source_path, broll_files=broll_files,
+                          source_duration_s=source_duration_s,
+                          broll_durations_s=broll_durations_s)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    write_text(out, otio.adapters.write_to_string(tl, adapter_name="fcpx_xml"))
+    write_text(out, texto)
     return out
 
 
-def conteudo_kdenlive(pacote: dict, source_path: Path, molde_path: Path) -> str:
-    """Molde MLT -> conteúdo do projeto com um producer clonado por segmento (sem escrever).
-
-    Recusa molde ilegível/sem estrutura e avisa (via SystemExit nomeado) fps divergente
-    entre receita e <profile> do molde — os in/out em frames usam o fps do pacote.
-    """
-    try:
-        root = ET.parse(Path(molde_path)).getroot()
-    except (ET.ParseError, OSError) as e:
-        raise SystemExit(f"molde .kdenlive não reconhecido: {molde_path} ilegível ({e})") from e
-    profile = root.find("profile")
-    if profile is not None:
-        try:
-            fps_molde = float(profile.get("frame_rate_num") or 0) / float(profile.get("frame_rate_den") or 1)
-        except (TypeError, ValueError, ZeroDivisionError):
-            fps_molde = 0.0
-        if fps_molde and abs(fps_molde - float(pacote["fps"])) > 1e-6:
-            raise SystemExit(f"molde .kdenlive com fps {fps_molde:g} diverge da receita ({pacote['fps']:g}); "
-                             "salve o molde na configuração de fps do clipe")
-
-    def props(el):
-        return {p.get("name"): p.text for p in el.findall("property") if p.get("name")}
-
-    template = next((p for p in root.findall("producer")
-                     if props(p).get("mlt_service") == "avformat-novalidate"), None)
-    tractor = root.find("tractor[@id='main']")
-    if tractor is None:
-        tractor = root.find("tractor")
-    track = tractor.find("track") if tractor is not None else None
-    playlist_id = track.get("producer") if track is not None else None
-    playlist = (next((pl for pl in root.findall("playlist") if pl.get("id") == playlist_id), None)
-                if playlist_id else None)
-    if template is None or playlist is None:
-        raise SystemExit("molde .kdenlive não reconhecido: produtor avformat-novalidate ou "
-                         "playlist da primeira track do tractor main ausentes")
-
-    fps = float(pacote["fps"])
-    source_url = Path(source_path).resolve().as_uri()
-    try:
-        from core.media_probe import probe_duration
-        length = round(probe_duration(Path(source_path)) * fps)
-    except Exception:  # fonte de teste/ilegível: mantém o length do produtor-modelo
-        length = None
-
-    usados = {el.get("id") for el in root.iter() if el.get("id")}
-    idx = list(root).index(template)
-    root.remove(template)
-    clones = []
-    for i, seg in enumerate(pacote["segments"]):
-        a, b = seg["origem_s"]
-        a_f, b_f = round(a * fps), max(round(a * fps), round(b * fps) - 1)
-        clone = copy.deepcopy(template)
-        novo_id = f"producer{i}"
-        while novo_id in usados:
-            novo_id += "_h"
-        usados.add(novo_id)
-        clone.set("id", novo_id)
-        clone.set("in", str(a_f))
-        clone.set("out", str(b_f))
-        for p in clone.findall("property"):
-            if p.get("name") == "resource":
-                p.text = source_url
-            elif p.get("name") == "length" and length is not None:
-                p.text = str(length)
-        root.insert(idx + i, clone)
-        clones.append((novo_id, b_f - a_f))
-
-    for entry in playlist.findall("entry"):
-        playlist.remove(entry)
-    for prod_id, dur_f in clones:
-        ET.SubElement(playlist, "entry", {"producer": prod_id, "in": "0", "out": str(dur_f)})
-
-    ET.indent(root)
-    return '<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root, encoding="unicode")
-
-
-def escrever_kdenlive(pacote: dict, source_path: Path, molde_path: Path,
-                      srt_path: Path, out: Path) -> Path:
-    """Limitação do spike (inventário do molde): `srt_path` fica reservado — legenda vai
-    avulsa no SRT e título no roteiro."""
+def escrever_fcpxml(pacote: dict, source_path: Path, out: Path,
+                    source_duration_s: float | None = None) -> Path:
+    texto = conteudo_fcpxml(pacote, source_path, source_duration_s=source_duration_s)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    write_text(out, conteudo_kdenlive(pacote, source_path, molde_path))
+    write_text(out, texto)
     return out
