@@ -387,6 +387,62 @@ def cmd_pendencias(a) -> None:
     return {"clipes": out}
 
 
+
+def cmd_broll_status(a) -> None:
+    """Diagnostico deterministico por slot (PRD broll-integracao-fluxo Fase 1): cruza broll.md x manifesto/arquivo x preflight."""
+    from factories.edit.api import broll_diag as BD
+    from core.cliplayout import promoted_clip, sole_version_spec, spec_path as _spec_path, version_dir as _version_dir
+    c = Campaign.find(a.campaign)
+    targets = _post_targets(c, a)
+    out = []
+    for clip_folder in targets:
+        versao = getattr(a, "version", "") or ""
+        spec_path_in = None
+        if versao:
+            spec_path_in = _spec_path(_version_dir(clip_folder, versao))
+        else:
+            promovido = promoted_clip(clip_folder)
+            if promovido is not None:
+                spec_path_in = promovido[0]
+            else:
+                unica = sole_version_spec(clip_folder)
+                if unica is not None:
+                    spec_path_in = unica
+                else:
+                    fonts = clip_folder / settings().naming.clipes["metadados"]
+                    for nome in ("clip.yaml", "clip.json"):
+                        legado = fonts / nome
+                        if legado.is_file():
+                            spec_path_in = legado
+                            break
+                    if spec_path_in is None:
+                        versoes = sorted([p.name for p in fonts.iterdir() if p.is_dir() and ((p / "clip.yaml").is_file() or (p / "clip.json").is_file())]) if fonts.is_dir() else []
+                        if not versoes:
+                            raise SystemExit(f"{clip_folder.name}: sem spec em _fontes/ para diagnosticar broll")
+                        versao = versoes[-1]
+                        spec_path_in = _spec_path(_version_dir(clip_folder, versao))
+        fonts = clip_folder / settings().naming.clipes["metadados"]
+        if spec_path_in is not None and Path(spec_path_in).parent == fonts:
+            versao = ""
+        elif spec_path_in is not None and not versao:
+            versao = Path(spec_path_in).parent.name
+        diag = BD.diagnosticar(c=c, clip_folder=clip_folder, version=versao, spec_path_in=spec_path_in)
+        r = diag.get("resumo") or {}
+        print(f"{clip_folder.name} v{diag.get('version')}: slots={r.get('total',0)} ok_limpo={r.get('ok_limpo',0)} logo_nao_conferido={r.get('logo_nao_conferido',0)} pendente={r.get('pendente',0)} asset_faltando={r.get('asset_faltando',0)} nao_revisado={r.get('nao_revisado',0)} ia={r.get('ia',0)} sensivel={r.get('sensivel',0)}")
+        for s in diag.get("slots") or []:
+            evid = s.get("evidencia") or {}
+            frames = evid.get("frames_jpg") or "-"
+            credit = evid.get("credit") or "-"
+            print(f"  - n={s.get('n')} {s.get('inicio')}-{s.get('fim')}s palavra=\"{s.get('palavra','')}\" plano={s.get('status_plano')} => {s.get('classificacao')} | {s.get('motivo')}")
+            print(f"    arquivo={s.get('arquivo') or '-'} resolvido={s.get('arquivo_resolvido') or '-'} frames={frames} credit={credit}")
+        if diag.get("plano_invalido"):
+            inv = diag["plano_invalido"]
+            print(f"  - plano_invalido: {inv.get('msg')}")
+        if not diag.get("plano_existe"):
+            print("  - (sem broll.md)")
+        out.append(diag)
+    return {"clipes": out}
+
 def _post_ai_context(c, episode: str, provider: str, session_limit: int):
     """(client, catalog, run_dir) para geração IA; levanta se IA indisponível (catálogo/chave ausentes)."""
     from datetime import datetime as _dt
@@ -1190,6 +1246,9 @@ def register(sub) -> None:
     sp = sub.add_parser("clip-pendencias", help="gera/regenera _fontes/<v>/PENDENCIAS.md (derivado, deterministico) para um clipe")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_pendencias)
     sp.add_argument("--clip", default=""); sp.add_argument("--version", default="", help="versao do spec (padrão: promovida/única/última)"); sp.add_argument("--all", action="store_true")
+    sp = sub.add_parser("clip-broll-status", help="diagnostico deterministico por slot de B-roll (broll.md x manifesto/arquivo x preflight)")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_broll_status)
+    sp.add_argument("--clip", default=""); sp.add_argument("--version", default="", help="versao do spec (padrao: promovida/unica/ultima)"); sp.add_argument("--all", action="store_true")
     sp = sub.add_parser("clip-variants", help="gera spec+preflight por variante A/B (slots de teste; render/promoção explícitos)")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_variants)
     sp.add_argument("--clip", required=True, help="id do clipe (ex.: C009, 9, '009 Título')")

@@ -1,4 +1,4 @@
-﻿"""PENDENCIAS.md por versão (`_fontes/<v>/PENDENCIAS.md`): o que falta após o make para revisão humana.
+"""PENDENCIAS.md por versão (`_fontes/<v>/PENDENCIAS.md`): o que falta após o make para revisão humana.
 
 Determinístico, derivado (re-gerável) de: spec efetivo (clip.yaml + broll efetivo, mesma noção de
 broll_plan/spec_efetivo) + broll.md + achados do preflight.md + receita/campanha + post.yaml.
@@ -14,7 +14,7 @@ from core.cliplayout import read_spec, spec_path, version_dir
 from core.paths import Campaign
 from core.policy import FilePolicy
 
-from . import broll_plan, camera, recipe as recipe_mod
+from . import broll_diag, broll_plan, camera, recipe as recipe_mod
 from . import post as post_contract, post_io
 from .preflight import categoria as _categoria_preflight
 
@@ -108,7 +108,8 @@ def _camera_estado(spec: dict, recipe: dict, c: Campaign | None) -> dict:
     }
 
 
-def _broll_estado(spec: dict, recipe: dict, clip_folder: Path, broll_md: Path | None, c: Campaign | None) -> dict:
+def _broll_estado(spec: dict, recipe: dict, clip_folder: Path, broll_md: Path | None, c: Campaign | None,
+                  preflight_achados: list[dict] | None = None) -> dict:
     enabled = bool((recipe.get("broll") or {}).get("enabled"))
     episodio = str(spec.get("episode") or "")
     out = {
@@ -120,6 +121,7 @@ def _broll_estado(spec: dict, recipe: dict, clip_folder: Path, broll_md: Path | 
         "achados_plano": [],
         "arquivos_esperados_pendentes": [],
         "spec_tem_broll": bool(spec.get("broll")),
+        "diagnostico": None,
     }
     if not enabled:
         return out
@@ -130,11 +132,27 @@ def _broll_estado(spec: dict, recipe: dict, clip_folder: Path, broll_md: Path | 
     out["existe_plano"] = bool(plano.get("existe"))
     rows = list(plano.get("rows") or [])
     out["achados_plano"] = list(plano.get("achados") or [])
+
+    # Diagnostico por slot (PRD broll-integracao-fluxo Fase 1): cruza broll.md x manifesto/arquivo x preflight.
+    try:
+        diag = broll_diag.diagnosticar_slots(
+            c=c, clip_folder=clip_folder, spec=spec, rows=rows, preflight_achados=preflight_achados)
+        out["diagnostico"] = {
+            "schema": diag.get("schema"),
+            "resumo": diag.get("resumo"),
+            "slots": diag.get("slots"),
+        }
+    except Exception:
+        # diagnostico nao pode quebrar geracao de PENDENCIAS
+        out["diagnostico"] = None
+
+    diag_por_n = {s.get("n"): s for s in ((out.get("diagnostico") or {}).get("slots") or [])}
     resumo = []
     for r in rows:
         st = r.get("status")
         if st in out["contagem"]:
             out["contagem"][st] += 1
+        slot_diag = diag_por_n.get(r.get("n")) or {}
         item = {
             "n": r.get("n"),
             "status": st,
@@ -144,17 +162,19 @@ def _broll_estado(spec: dict, recipe: dict, clip_folder: Path, broll_md: Path | 
             "palavra": r.get("palavra"),
             "busca": r.get("busca"),
             "linha": r.get("linha"),
+            "classificacao": slot_diag.get("classificacao"),
+            "motivo": slot_diag.get("motivo"),
+            "evidencia": slot_diag.get("evidencia"),
         }
         resumo.append(item)
-        # "arquivo esperado": para pendente, o arquivo que falta/preencher (o declarado, ou —)
+        # "arquivo esperado": para pendente, o arquivo que falta/preencher (o declarado, ou -)
         if st == "pendente":
             out["arquivos_esperados_pendentes"].append(item)
         elif st == "ok" and r.get("arquivo") and existe is not None and not existe(str(r.get("arquivo"))):
-            # ok mas arquivo ausente: carregar() já acusa broll_pendente; refletir aqui também
+            # ok mas arquivo ausente: carregar() ja acusa broll_pendente; refletir aqui tambem
             out["arquivos_esperados_pendentes"].append({**item, "motivo": "ok_sem_arquivo"})
     out["rows"] = resumo
     return out
-
 
 def _post_estado(spec: dict, clip_folder: Path) -> dict:
     post = None
@@ -252,7 +272,7 @@ def gerar(*, c: Campaign, clip_folder: Path, version: str = "", spec_path_in: Pa
     erros = [a for a in achados_pf if a.get("nivel") == "ERRO"]
     avisos = [a for a in achados_pf if a.get("nivel") == "AVISO"]
 
-    broll = _broll_estado(spec, rec, clip_folder, broll_md, c)
+    broll = _broll_estado(spec, rec, clip_folder, broll_md, c, preflight_achados=achados_pf)
     # bloqueios de broll visíveis no preflight (códigos nomeados pelo PRD / trava)
     broll_block_codes = {"broll_pendente", "broll_obrigatorio", "broll_lacuna", "broll_plano_invalido"}
     broll["bloqueios_preflight"] = [a for a in erros if a.get("codigo") in broll_block_codes]
@@ -418,6 +438,14 @@ def render_md(estado: dict) -> str:
     linhas.append(f"- fonte: `{b.get('fonte') or 'broll.md (ausente)'}`")
     cont = b.get("contagem") or {}
     linhas.append(f"- contagem: ok={cont.get('ok', 0)} pendente={cont.get('pendente', 0)} sem_material={cont.get('sem_material', 0)}")
+    diag = b.get("diagnostico") or {}
+    dres = diag.get("resumo") or {}
+    if dres:
+        linhas.append(
+            "- diagnostico_slots: " + " ".join(
+                f"{k}={dres.get(k, 0)}" for k in ("ok_limpo", "logo_nao_conferido", "pendente", "asset_faltando", "nao_revisado", "ia", "sensivel", "total")
+            ) + " (fonte: broll.md+manifesto+preflight)"
+        )
     if b.get("enabled") and not b.get("existe_plano"):
         linhas.append("- (plano broll.md ausente)")
     rows = b.get("rows") or []
@@ -425,9 +453,19 @@ def render_md(estado: dict) -> str:
         linhas.append("- linhas:")
         for r in rows:
             arq = r.get("arquivo") or "—"
+            cls = r.get("classificacao") or "-"
+            motivo = r.get("motivo") or ""
+            evid = r.get("evidencia") or {}
+            extra = f" classificacao={cls}"
+            if motivo:
+                extra += f" motivo={motivo!r}"
+            if evid.get("frames_jpg"):
+                extra += f" frames={evid['frames_jpg']!r}"
+            if evid.get("credit"):
+                extra += f" credit={evid['credit']!r}"
             linhas.append(
                 f"  - n={r.get('n')} status={r.get('status')} inicio={r.get('inicio')} fim={r.get('fim')} "
-                f"palavra=\"{r.get('palavra', '')}\" busca=\"{r.get('busca', '')}\" arquivo_esperado={arq} (fonte: broll.md)"
+                f"palavra=\"{r.get('palavra', '')}\" busca=\"{r.get('busca', '')}\" arquivo_esperado={arq}{extra} (fonte: broll.md)"
             )
     bloqueios = b.get("bloqueios_preflight") or []
     if bloqueios:
