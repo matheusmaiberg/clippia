@@ -23,7 +23,7 @@ Manifesto da biblioteca — `manifesto.json` (`assets/2`): {schema, updated, ite
 
 Manifesto do episódio — `assets/<ep>/_manifest/manifesto.json` (`episode-assets/2`): {schema, episode, items{sha1: item}}
    item {file, sha1, duration_s, width, height, frames, used_in, downloaded_at, note, url, video_id, title,
-         source, clip, technical, defaults, credit, visual}
+         source, clip, technical, defaults, credit, visual, human_reviewed? {by, at}}
 
  Catálogo — `_catalogo/<sha1[:2]>/<sha1>.json` (`asset/1`, formato NOVO: só chaves em inglês, sem aliases v1):
    {schema, id, type, path, name, ext, bytes, s3_key, license, ai_generated, source, notes, added, missing,
@@ -139,6 +139,19 @@ def _number(value: Any, default: float = 0.5) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def normalize_human_reviewed(v: Any) -> dict | None:
+    """Marcador de confirmação humana (`{"by": str, "at": str}`) -> forma canônica, ou None.
+
+    Só dict com `by` ou `at` não-vazio conta como confirmação: marcador vazio/lixo não
+    confirma nada (a visão sozinha nunca promove — ver broll_reuse)."""
+    if not isinstance(v, dict):
+        return None
+    by, at = str(v.get("by") or ""), str(v.get("at") or "")
+    if not by.strip() and not at.strip():
+        return None
+    return {"by": by, "at": at}
 
 
 def _as_dict(value: Any) -> dict:
@@ -258,6 +271,11 @@ def normalize_episode_manifest(m: dict | None) -> dict:
             d = _remap(it.get("defaults"), {"licenca": "license", "ia_gerado": "ai_generated"})
             out["defaults"] = {"license": _enum(d.get("license"), LICENSE),
                                "ai_generated": d.get("ai_generated")}
+        hr = normalize_human_reviewed(it.get("human_reviewed"))   # sobrevive à normalização (round-trip)
+        if hr is not None:
+            out["human_reviewed"] = hr
+        else:
+            out.pop("human_reviewed", None)
         items[str(sha)] = out
     return {"schema": EPISODE_ASSETS, "episode": m.get("episode", ""), "items": items}
 
@@ -280,6 +298,11 @@ def normalize_asset(a: dict | None) -> dict:
            "used_in": _strings(a.get("used_in"))}
     if "visual" in a:
         out["visual"] = normalize_visual(a.get("visual"))
+    hr = normalize_human_reviewed(a.get("human_reviewed"))
+    if hr is not None:
+        out["human_reviewed"] = hr
+    else:
+        out.pop("human_reviewed", None)
     return out
 
 
@@ -299,6 +322,11 @@ def normalize_catalog_index(m: dict | None) -> dict:
                    "not_for": _strings(it.get("not_for")), "missing": bool(it.get("missing"))}
             if "visual" in it:
                 out["visual"] = normalize_visual(it.get("visual"))
+            hr = normalize_human_reviewed(it.get("human_reviewed"))
+            if hr is not None:
+                out["human_reviewed"] = hr
+            else:
+                out.pop("human_reviewed", None)
             items[str(sha)] = out
     return {**m, "schema": SCHEMA_CATALOG_INDEX, "updated": str(m.get("updated") or ""), "items": items}
 

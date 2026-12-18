@@ -55,28 +55,42 @@ def _termos_do_meta(meta: dict, extra: list[str]) -> dict[str, float]:
     return out
 
 
+def _revisado_humano(hr) -> bool:
+    """Confirmação humana registrada (`human_reviewed` {by, at}; `True` legado aceito à mão)."""
+    if hr is True:
+        return True
+    return AS.normalize_human_reviewed(hr) is not None
+
+
 def _flags(meta: dict) -> dict:
-    """Proveniência do item para o gate único de promoção (RF2/RF3): revisado = `visual.read_by`
-    preenchido; sensitive = `visual.sensitive` não-vazio; resto vem de `defaults`."""
+    """Proveniência do item para o gate único de promoção (RF2/RF3): `revisado_humano` =
+    confirmação humana (`human_reviewed`); `descrito_visao` = `visual.read_by` preenchido
+    (só evidência — a visão nunca promove sozinha); sensitive = `visual.sensitive` não-vazio."""
     norm = AS.normalize_video_meta(meta)
     df = norm.get("defaults") or {}
     v = norm.get("visual") or {}
-    return {"revisado": bool(str(v.get("read_by") or "").strip()),
+    hr = norm.get("human_reviewed", (meta or {}).get("human_reviewed"))
+    return {"revisado_humano": _revisado_humano(hr),
+            "descrito_visao": bool(str(v.get("read_by") or "").strip()),
             "sensitive": bool(str(v.get("sensitive") or "").strip()),
             "ai_generated": df.get("ai_generated"),
-            "licenca": df.get("license")}
+            "licenca": df.get("license"),
+            "duration_s": (norm.get("technical") or {}).get("duration_s")}
 
 
 def _promovivel(item: dict) -> bool:
     """RF3: só promove a `ok` quem passa em `usable()` (licença conhecida + não-IA confirmado)
-    E está revisado E não é sensitive. Item sem flags (montado à mão fora de `_item`) = não promove."""
+    E tem confirmação humana E não é sensitive. Item sem flags (montado à mão fora de `_item`) = não promove."""
     flags = item.get("flags") if isinstance(item, dict) else None
     if not flags:
         return False
     if api.usable({"license": flags.get("licenca"), "ai_generated": flags.get("ai_generated"),
                    "missing": False}):
         return False
-    return bool(flags.get("revisado")) and not flags.get("sensitive")
+    revisado = flags.get("revisado_humano")
+    if revisado is None:
+        revisado = True if flags.get("revisado") is True else False   # compat: fixture antiga à mão
+    return bool(revisado) and not flags.get("sensitive")
 
 
 def _item(arquivo: Path, sha1: str, dur, meta: dict, extra: list[str], origem: str) -> dict | None:
@@ -89,6 +103,8 @@ def _item(arquivo: Path, sha1: str, dur, meta: dict, extra: list[str], origem: s
     except (TypeError, ValueError):
         d = None
     flags = _flags(meta)
+    if d is not None:
+        flags["duration_s"] = d
     if d is None:
         flags["dur_desconhecida"] = True   # R1 do PRD: sem duração o rank aceita, mas sinalizado
     try:
@@ -151,11 +167,14 @@ def build_index(campaign_root: Path, domain: str | None = None, *, catalog_sourc
                 if (it or {}).get("visual") or (it or {}).get("defaults"):
                     meta = {"visual": (it or {}).get("visual") or {},
                             "defaults": (it or {}).get("defaults") or {},
+                            "human_reviewed": (it or {}).get("human_reviewed"),
                             "technical": {"duration_s": (it or {}).get("duration_s"),
                                           "width": (it or {}).get("width"), "height": (it or {}).get("height"),
                                           "sha1": str(sha)}}
                 else:
                     meta = _jl(mdir / f"{arq}.meta.json")
+                    if (it or {}).get("human_reviewed"):
+                        meta = {**meta, "human_reviewed": (it or {}).get("human_reviewed")}
                 if not AS.domain_ok({**(it or {}), "visual": AS.normalize_video_meta(meta).get("visual")}, domain):
                     continue
                 tech = AS.normalize_video_meta(meta).get("technical") or {}
@@ -210,6 +229,7 @@ def build_index(campaign_root: Path, domain: str | None = None, *, catalog_sourc
                 continue
             meta = {"visual": p.get("visual") or {},
                     "defaults": {"license": p.get("license"), "ai_generated": p.get("ai_generated")},
+                    "human_reviewed": p.get("human_reviewed"),
                     "technical": {"duration_s": p.get("duration_s"), "sha1": p.get("sha1")}}
             add(_item(p["caminho"], str(p["sha1"]), p.get("duration_s"), meta,
                       list(p.get("tags") or []) + [p.get("notes") or ""], p.get("origem") or "biblioteca"))
@@ -257,7 +277,7 @@ def preencher(rows: list[dict], indice: list[dict], limiar: float = LIMIAR) -> i
     """Preenche linhas `pendente` (sem arquivo) com o melhor candidato da biblioteca; devolve quantas PROMOVEU a `ok`.
     Linhas `ok`/`sem_material` não mudam, mas as `ok` contam como já usadas no clipe.
 
-    RF3 (gate único): só promove quem passa em `_promovivel` (usable() + revisado + não-sensitive),
+    RF3 (gate único): só promove quem passa em `_promovivel` (usable() + confirmação humana + não-sensitive),
     preferindo o melhor candidato promovível mesmo se um não-revisado pontuar mais. Sem promovível,
     a linha segue `pendente` e o melhor candidato vira `row["sugestao"]` (score/origem/flags no retorno,
     nunca gravado no `.md` — o `render` de broll_plan só conhece as colunas da tabela)."""

@@ -51,7 +51,7 @@ _ITEM_KEYS = ("type", "path", "name", "ext", "bytes", "s3_key", "license", "ai_g
               "notes", "added", "missing", "duration_s", "width", "height", "tags", "domains", "not_for")
 # Campos do índice (catalog-index/1) — os de filtro da busca + `visual` (para o find rodar lendo só o
 # índice, 0 aberturas de sidecar) + `base` (fonte do path: "assets_root" = biblioteca global, "saida" = campanha).
-_INDEX_KEYS = ("type", "path", "license", "ai_generated", "tags", "domains", "not_for", "missing", "base", "visual")
+_INDEX_KEYS = ("type", "path", "license", "ai_generated", "tags", "domains", "not_for", "missing", "base", "visual", "human_reviewed")
 
 
 def _uniq(v: Any) -> list[str]:
@@ -207,6 +207,9 @@ def _merge_item(a: dict, it: dict) -> None:
             a[k] = v
     if it.get("visual"):
         a["visual"] = S.normalize_visual(it["visual"])
+    hr = S.normalize_human_reviewed(it.get("human_reviewed"))
+    if hr is not None:
+        a["human_reviewed"] = hr
 
 
 def _merge_ep(a: dict, it: dict, base: Path, saida: Path) -> None:
@@ -235,6 +238,9 @@ def _merge_ep(a: dict, it: dict, base: Path, saida: Path) -> None:
         a["domains"] = _uniq((a.get("domains") or []) + v.get("domains", []))
         a["not_for"] = _uniq((a.get("not_for") or []) + v.get("not_for", []))
         a["tags"] = _uniq((a.get("tags") or []) + v.get("tags", []))
+    hr = S.normalize_human_reviewed(it.get("human_reviewed"))   # confirmação humana entra na projeção
+    if hr is not None:
+        a["human_reviewed"] = hr
     if it.get("url"):
         a.setdefault("source", str(it["url"]))
     if it.get("note"):
@@ -535,6 +541,7 @@ def projection(sources: dict | None = None) -> list[dict]:
         return {"sha1": str(sha), "nome": str(a.get("name") or caminho.name), "caminho": caminho,
                 "path": str(a.get("path") or ""), "duration_s": a.get("duration_s"),
                 "license": a.get("license"), "ai_generated": a.get("ai_generated"),
+                "human_reviewed": S.normalize_human_reviewed(a.get("human_reviewed")),
                 "visual": S.normalize_visual(a.get("visual")) if a.get("visual") else {},
                 "tags": list(a.get("tags") or []), "domains": list(a.get("domains") or []),
                 "not_for": list(a.get("not_for") or []), "notes": str(a.get("notes") or ""),
@@ -590,6 +597,9 @@ def _novo_manifesto(mfile: Path, entradas: dict, saida: Path, episode: str = "")
             for k in ("duration_s", "width", "height"):
                 if a.get(k) is not None:
                     novo[k] = a[k]
+            hr = S.normalize_human_reviewed(a.get("human_reviewed"))
+            if hr is not None and not novo.get("human_reviewed"):
+                novo["human_reviewed"] = hr
         items[sha] = novo
     ep = episode or str(m.get("episode") or "")
     return S.normalize_episode_manifest({"schema": S.EPISODE_ASSETS, "episode": ep, "items": items})

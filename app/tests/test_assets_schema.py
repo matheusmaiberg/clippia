@@ -262,6 +262,27 @@ class NormalizeCatalogIndexTests(unittest.TestCase):
         self.assertEqual(S.normalize_catalog_index({"items": "lixo"})["items"], {})
 
 
+class HumanReviewedTests(unittest.TestCase):
+    def test_human_reviewed_sobrevive_normalizacao(self):
+        sha = "a" * 40
+        m = {"schema": "episode-assets/2", "episode": "ep1", "items": {sha: {
+            "file": "x.mp4", "sha1": sha, "human_reviewed": {"by": "op", "at": "2026-12-18", "extra": "cai"},
+            "visual": {"description": "ring", "tags": [], "read_by": "visao 2026-12-18"}}}}
+        out = S.normalize_episode_manifest(m)
+        self.assertEqual(out["items"][sha]["human_reviewed"], {"by": "op", "at": "2026-12-18"})
+        self.assertEqual(S.normalize_episode_manifest(out), out)      # idempotente
+        # asset/1 e índice do catálogo também preservam (projeção nasce daí)
+        a = S.normalize_asset({"id": sha, "type": "video", "human_reviewed": {"by": "op", "at": "2026-12-18"}})
+        self.assertEqual(a["human_reviewed"], {"by": "op", "at": "2026-12-18"})
+        idx = S.normalize_catalog_index({"items": {sha: {"type": "video",
+                                                         "human_reviewed": {"by": "op", "at": "2026-12-18"}}}})
+        self.assertEqual(idx["items"][sha]["human_reviewed"], {"by": "op", "at": "2026-12-18"})
+
+    def test_sem_human_reviewed_nao_inventa_marcador(self):
+        out = S.normalize_episode_manifest({"items": {"b" * 40: {"file": "y.mp4", "visual": {"read_by": "visao"}}}})
+        self.assertNotIn("human_reviewed", out["items"]["b" * 40])
+
+
 VISUAL_BASE = {"description": "d", "tags": ["x"], "scene": "ring", "framing": "close-up",
                "focus": {"x": 0.5, "y": 0.5}, "energy": "high", "tone": ["intense"], "color": "color",
                "sensitive": "", "read_by": ""}

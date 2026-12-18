@@ -34,6 +34,7 @@ def _lib(root: Path):
             (br / nome).write_bytes(b"x")
         itens[sha] = {"arquivo": nome, "sha1": sha, "dur_s": dur, "note": acao}
         meta = {"schema": "video-meta/1", "tecnico": {"sha1": sha, "dur_s": dur},
+                "human_reviewed": {"by": "tester", "at": "2026-12-15"},
                 "defaults": {"licenca": "third-party", "ia_gerado": nome == "ia.mp4"},
                 "visual": {"acao": acao, "tags": tags, "lido_por": "tester 2026-12-15"}}
         (mf / f"{nome}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
@@ -164,16 +165,20 @@ class ReusoFiltroDominio(unittest.TestCase):
 
 
 def _lib_um(root: Path, nome="canelo.mp4", dur=6.0, *, ai=False, licenca="third-party",
-            read_by="tester 2026-12-15", sensitive="", tags=("canelo", "ring"), acao="Canelo entering the ring"):
+            read_by="tester 2026-12-15", sensitive="", tags=("canelo", "ring"), acao="Canelo entering the ring",
+            human_reviewed=None):
     """1 asset de episódio (manifesto + sidecar v2) com proveniência parametrizável (gate RF3/F1)."""
     br, mf = root / "assets" / "ep1" / "broll", root / "assets" / "ep1" / "_manifest"
     br.mkdir(parents=True, exist_ok=True)
     mf.mkdir(parents=True, exist_ok=True)
     sha = _sha(nome)
     (br / nome).write_bytes(b"x")
+    item_man = {"file": nome, "sha1": sha, "duration_s": dur, "note": acao}
+    if human_reviewed is not None:
+        item_man["human_reviewed"] = human_reviewed
     (mf / "manifesto.json").write_text(json.dumps({
         "schema": "episode-assets/2", "episode": "ep1",
-        "items": {sha: {"file": nome, "sha1": sha, "duration_s": dur, "note": acao}}}), encoding="utf-8")
+        "items": {sha: item_man}}), encoding="utf-8")
     (mf / f"{nome}.meta.json").write_text(json.dumps({
         "schema": "video-meta/2", "technical": {"duration_s": dur, "sha1": sha},
         "defaults": {"license": licenca, "ai_generated": ai},
@@ -188,7 +193,7 @@ def _linha(palavra="Canelo", busca="Canelo ring", a=3.0, b=5.0):
 
 class GatePromocao(unittest.TestCase):
     """PRD broll-biblioteca F1 (RF3/P3): `preencher` só promove `ok` com proveniência revisada
-    (usable() vazio + ai_generated False + read_by + sem sensitive); o resto vira sugestão na linha."""
+    (usable() vazio + ai_generated False + confirmação humana + sem sensitive); o resto vira sugestão na linha."""
 
     def _caso(self, nome_teste, **kw):
         with tempfile.TemporaryDirectory() as tmp:
@@ -214,7 +219,8 @@ class GatePromocao(unittest.TestCase):
         _, n, row, _ = self._caso("sem_read_by", read_by="")
         self.assertEqual((n, row["status"]), (0, "pendente"))
         self.assertIn("sugestao", row)
-        self.assertFalse(row["sugestao"]["flags"]["revisado"])
+        self.assertFalse(row["sugestao"]["flags"]["revisado_humano"])
+        self.assertFalse(row["sugestao"]["flags"]["descrito_visao"])
 
     def test_sensitive_nunca_vira_ok(self):
         _, n, row, _ = self._caso("sensitive", sensitive="logo de terceiro")
@@ -229,15 +235,15 @@ class GatePromocao(unittest.TestCase):
             self.assertIn("sugestao", row)
 
     def test_plenamente_revisado_promove_como_antes(self):
-        _, n, row, item = self._caso("ok")
+        _, n, row, item = self._caso("ok", human_reviewed={"by": "tester", "at": "2026-12-15"})
         self.assertEqual((n, row["status"]), (1, "ok"))
         self.assertEqual(row["arquivo"], item["arquivo"])
         self.assertEqual(row["src_start"], 0.0)
         self.assertNotIn("sugestao", row)
         topo = RU.rank(_linha(), [item])[0]
         self.assertEqual(row["arquivo"], topo["arquivo"])
-        self.assertEqual(item["flags"], {"revisado": True, "sensitive": False,
-                                         "ai_generated": False, "licenca": "third-party"})
+        self.assertEqual(item["flags"], {"revisado_humano": True, "descrito_visao": True, "sensitive": False,
+                                         "ai_generated": False, "licenca": "third-party", "duration_s": 6.0})
 
     def test_candidato_revisado_prefere_sobre_o_primeiro_nao_revisado(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -250,7 +256,8 @@ class GatePromocao(unittest.TestCase):
             (br / "revisado.mp4").write_bytes(b"x")
             (mf / "manifesto.json").write_text(json.dumps({
                 "schema": "episode-assets/2", "episode": "ep2",
-                "items": {sha: {"file": "revisado.mp4", "sha1": sha, "duration_s": 6.0, "note": ""}}}), encoding="utf-8")
+                "items": {sha: {"file": "revisado.mp4", "sha1": sha, "duration_s": 6.0, "note": "",
+                                "human_reviewed": {"by": "tester", "at": "2026-12-15"}}}}), encoding="utf-8")
             (mf / "revisado.mp4.meta.json").write_text(json.dumps({
                 "schema": "video-meta/2", "technical": {"duration_s": 6.0, "sha1": sha},
                 "defaults": {"license": "free", "ai_generated": False},
@@ -260,6 +267,54 @@ class GatePromocao(unittest.TestCase):
             self.assertEqual(RU.preencher([row], idx), 1)
             self.assertEqual(row["status"], "ok")
             self.assertTrue(row["arquivo"].endswith(_sha("revisado.mp4")[:12]))
+
+
+class ConfirmacaoHumana(unittest.TestCase):
+    """Task 2: `read_by` da visão é evidência, nunca revisão — promoção exige `human_reviewed`."""
+
+    def test_read_by_da_visao_sem_confirmacao_humana_nao_promove(self):
+        item = {"flags": {"revisado_humano": False, "descrito_visao": True, "sensitive": False,
+                          "ai_generated": False, "licenca": "third-party"}, "arquivo": Path("x.mp4")}
+        self.assertFalse(RU._promovivel(item))
+        ok = {"flags": {**item["flags"], "revisado_humano": True}, "arquivo": Path("x.mp4")}
+        self.assertTrue(RU._promovivel(ok))
+
+    def test_human_reviewed_sobrevive_normalizacao_e_projecao(self):
+        from core.hashing import sha1_file
+        from factories.assets import api, catalog
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            saida = root / "Cortes"
+            camp = saida / "podcast" / "show" / "camp"
+            br, mf = camp / "assets" / "ep1" / "broll", camp / "assets" / "ep1" / "_manifest"
+            br.mkdir(parents=True); mf.mkdir(parents=True)
+            (br / "x.mp4").write_bytes(b"video-x")
+            sha = sha1_file(br / "x.mp4")
+            item_ep = {"file": "x.mp4", "sha1": sha, "duration_s": 6.0,
+                       "human_reviewed": {"by": "op", "at": "2026-12-18"},
+                       "defaults": {"license": "third-party", "ai_generated": False},
+                       "visual": {"description": "Canelo ring", "tags": ["canelo", "ring"],
+                                  "read_by": "visao 2026-12-18", "sensitive": ""}}
+            # 1) normalização do manifesto (round-trip)
+            out = RU.AS.normalize_episode_manifest(
+                {"schema": "episode-assets/2", "episode": "ep1", "items": {sha: item_ep}})
+            self.assertEqual(out["items"][sha]["human_reviewed"], {"by": "op", "at": "2026-12-18"})
+            (mf / "manifesto.json").write_text(json.dumps(
+                {"schema": "episode-assets/2", "episode": "ep1", "items": {sha: item_ep}}), encoding="utf-8")
+            sources = {"assets_root": root / "biblioteca", "saida": saida,
+                       "catalogo": root / "biblioteca" / "_catalogo"}
+            catalog.build(sources)
+            # 2) projeção do catálogo (api.projection + índice persistido)
+            proj = {p["sha1"]: p for p in api.projection(sources)}
+            self.assertEqual(proj[sha]["human_reviewed"], {"by": "op", "at": "2026-12-18"})
+            idx_json = json.loads((sources["catalogo"] / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual(idx_json["items"][sha]["human_reviewed"], {"by": "op", "at": "2026-12-18"})
+            # 3) projeção consumida pelo reuso: build_index expõe flags dos dois sinais
+            idx = RU.build_index(camp, catalog_sources=sources)
+            self.assertEqual([i["nome"] for i in idx], ["x.mp4"])
+            self.assertTrue(idx[0]["flags"]["revisado_humano"])
+            self.assertTrue(idx[0]["flags"]["descrito_visao"])
+            self.assertTrue(RU._promovivel(idx[0]))
 
 
 class QueryScore(unittest.TestCase):
