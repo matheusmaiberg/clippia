@@ -27,13 +27,16 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from . import llm_cache
 from .hashing import sha1_bytes
 from .llm_budget import Budget, BudgetExceeded
 from .llm_catalog import is_free, text_only
 from core import log as clog
+
+if TYPE_CHECKING:
+    from .rate_limiter import RateLimiter
 
 DEFAULT_BASE = "https://openrouter.ai/api/v1"
 NVIDIA_BASE = "https://integrate.api.nvidia.com/v1"

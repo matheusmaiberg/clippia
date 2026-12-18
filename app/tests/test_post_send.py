@@ -186,8 +186,6 @@ class T(unittest.TestCase):
         self.assertFalse([n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ClassDef)])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TPostizV2(unittest.TestCase):
@@ -705,3 +703,94 @@ class ComandoWindows(unittest.TestCase):
             r = PS._comando(str(cmd))
             self.assertEqual(len(r), 2)
             self.assertTrue(r[1].endswith("index.js"))
+
+
+class TPostYaml(unittest.TestCase):
+    """post-send lê _fontes/post.yaml (fonte canônica) antes de legados/seed."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name) / "double-coverage" / "camp"
+        self.pasta = root / "cortes" / "020 Teste"
+        (self.pasta / "_fontes" / "a").mkdir(parents=True)
+        (self.pasta / "x-a.mp4").write_bytes(b"0")
+        (root / ".clippia").mkdir()
+        (root / ".clippia" / "campanha.json").write_text(json.dumps({"hashtags_base": ["DoubleCoverage"]}), encoding="utf-8")
+        # spec mínimo (usado para stale-check e fallback legado)
+        (self.pasta / "_fontes" / "a" / "clip.json").write_text(json.dumps({
+            "schema": "clip/1", "id": "C020", "title": "Spec title sem hashtag",
+            "segments": [[0, 5]], "cta_question": "Would you do this?",
+            "description_yt": "Desc do spec #DoubleCoverage", "caption_short": "Cap #DoubleCoverage",
+            "keywords": ["spec"], "hashtags": ["DoubleCoverage"],
+        }), encoding="utf-8")
+        (self.pasta / "_fontes" / "a" / "saida.json").write_text(json.dumps({"schema": "saida/1", "version": "a", "recipe": "x-a", "promoted_at": "2026-01-01T00:00:00"}), encoding="utf-8")
+        self.c = Campaign(root)
+        self._run, self._sleep = PS.RUN, PS.SLEEP
+        self._api_ligada, PS.API_LIGADA = PS.API_LIGADA, False
+        PS.RUN, PS.SLEEP = self.fake, lambda s: None
+        self._cmd, PS._comando = PS._comando, lambda exe: [exe]
+        self.canais = [{"id": "yt1", "identifier": "youtube", "disabled": False, "customer": {"id": "cust-1", "name": "Double Coverage"}}]
+        self.grupos = [{"id": "cust-1", "name": "Double Coverage"}]
+        self.chamadas = []
+
+    def tearDown(self):
+        PS.RUN, PS.SLEEP, PS._comando = self._run, self._sleep, self._cmd
+        PS.API_LIGADA = self._api_ligada
+        self.tmp.cleanup()
+
+    def fake(self, cmd, **kw):
+        self.chamadas.append(cmd[1:])
+        ok = lambda out, rc=0: SimpleNamespace(returncode=rc, stdout=out, stderr="")  # noqa: E731
+        if cmd[1] == "upload":
+            return ok('{"path": "https://m/x.mp4", "status": "ready"}')
+        if cmd[1] == "integrations:groups":
+            return ok(json.dumps(self.grupos))
+        if cmd[1] == "integrations:list":
+            return ok(json.dumps(self.canais))
+        return ok('{"id": "post1"}')
+
+    def args(self, **kw):
+        base = dict(campaign="x", clip="C20", episode="", platforms="youtube", integration="", when="+12m",
+                    public=False, private=False, confirm=False, again=False, ignore_preflight=False, via="cli", draft=False)
+        return Namespace(**{**base, **kw})
+
+    def roda(self, **kw):
+        with contextlib.redirect_stdout(io.StringIO()) as o:
+            PS.cmd_post_send(self.args(**kw), self.c)
+        return o.getvalue()
+
+    def _escreve_post_yaml(self, titulo):
+        from factories.edit import post as P, post_io
+        spec = json.loads((self.pasta / "_fontes" / "a" / "clip.json").read_text(encoding="utf-8"))
+        from core.policy import FilePolicy
+        pol = FilePolicy().load(self.c)
+        base = {"versao": "a", "clip_json": "clip.json", "clip_json_sha1": __import__('core.hashing', fromlist=['sha1_file']).sha1_file(self.pasta / "_fontes" / "a" / "clip.json")}
+        d = P.seed(spec, pol, words=[], creditos=[], base=base, agora="2026-01-01T00:00:00", recipe={}, gerado_por="usuario")
+        d["titulo"] = titulo
+        d["origem"]["gerado_por"] = "usuario"
+        d["origem"]["conteudo_sha1"] = P.conteudo_sha1(d)
+        post_io.save_post(self.pasta, d)
+        return d
+
+    def test_textos_preferem_post_yaml_canonico(self):
+        self._escreve_post_yaml("The belt never made Mike Tyson a champion #DoubleCoverage")
+        textos, pergunta, erros = PS._textos(self.c, self.pasta, ["youtube"], version_dir=self.pasta / "_fontes" / "a")
+        self.assertEqual(erros, [])
+        self.assertIn("#DoubleCoverage", textos["youtube"]["titulo"])
+        self.assertEqual(textos["youtube"]["titulo"], "The belt never made Mike Tyson a champion #DoubleCoverage")
+
+    def test_dry_run_usa_post_yaml_nao_spec(self):
+        # Título diferente do spec: post.yaml manda.
+        self._escreve_post_yaml("Titulo vindo do post yaml #DoubleCoverage")
+        out = self.roda()
+        self.assertIn("Titulo vindo do post yaml #DoubleCoverage", out)
+        self.assertNotIn("Spec title sem hashtag", out)
+
+    def test_post_yaml_stale_texto_bloqueia(self):
+        self._escreve_post_yaml("Titulo vindo do post yaml #DoubleCoverage")
+        # muda o spec (texto) para ficar stale
+        spec = json.loads((self.pasta / "_fontes" / "a" / "clip.json").read_text(encoding="utf-8"))
+        spec["title"] = "Spec mudou depois"
+        (self.pasta / "_fontes" / "a" / "clip.json").write_text(json.dumps(spec), encoding="utf-8")
+        _, _, erros = PS._textos(self.c, self.pasta, ["youtube"], version_dir=self.pasta / "_fontes" / "a")
+        self.assertTrue(any("post_stale" in e for e in erros), erros)

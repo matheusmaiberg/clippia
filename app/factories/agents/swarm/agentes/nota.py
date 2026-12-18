@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from core import compliance
+from core.viewer_promise import extract_contract_fields
 
 from .. import dimensionamento
 from . import episode_map, evidence, medidas
@@ -29,6 +30,7 @@ def preflight_risks(idx, m: dict, policy=None) -> list[dict]:
     """Mesmas regras do pré-voo (`edit/preflight.findings`) sobre o roteiro tocado: pronome sem dono, referente ambíguo, patrocínio.
     `policy` (CampaignPolicy): os nomes de `falantes` contam como pessoa nomeada, igual ao pré-voo/render. Falha = sem achado (nunca inventa)."""
     try:
+        from core.findings import from_preflight_dict, to_swarm_risk
         from factories.edit.api import people, preflight
         t, script = 0.0, []
         for k in played(idx, m):
@@ -40,7 +42,7 @@ def preflight_risks(idx, m: dict, policy=None) -> list[dict]:
         for f in fs:
             if f["codigo"] in PREFLIGHT_CODES and f["nivel"] == "ERRO" and f["codigo"] not in seen:
                 seen.add(f["codigo"])
-                out.append({"code": f["codigo"], "detail": f["msg"], "source": "codigo"})
+                out.append(to_swarm_risk(from_preflight_dict(f, domain="preflight")))
         return out
     except Exception:
         return []
@@ -48,8 +50,9 @@ def preflight_risks(idx, m: dict, policy=None) -> list[dict]:
 
 def code_risks(m: dict, idx=None, policy=None) -> list[dict]:
     """Riscos que o código detecta sozinho: IA/japonês/marca escrita na tela (compliance) + pronome/referente/patrocínio no roteiro (pré-voo)."""
+    from core.findings import from_preflight_dict, to_swarm_risk
     f = {"overlay": " / ".join(m.get("overlay") or []), "title": m.get("title", "")}
-    out = [{"code": x["codigo"], "detail": x["msg"], "source": "codigo"} for x in compliance.text_findings(f, {"overlay"})]
+    out = [to_swarm_risk(from_preflight_dict(x, domain="compliance")) for x in compliance.text_findings(f, {"overlay"})]
     return out + (preflight_risks(idx, m, policy=policy) if idx is not None else [])
 
 
@@ -104,8 +107,16 @@ def _chunks(xs: list, n: int) -> list[list]:
     return [xs[i:i + n] for i in range(0, len(xs), max(n, 1))]
 
 
+def _gate_reserva(c: dict) -> bool:
+    """Reserva quando o gate reprova ou não foi avaliado (sem gate = não promovido)."""
+    gate = ((c.get("viewer_promise") or {}).get("gate") or {})
+    if not gate:
+        return True
+    return gate.get("status") != "pass"
+
+
 def ordenar(cands: list[dict], desempate: list[str] | None = None) -> list[dict]:
-    """nota desc, nulos no fim; empate pelas chaves de `desempate` (retention, heat), desc; depois pelo id (estável)."""
+    """lote (gate pass) antes de reserva, depois nota desc, nulos no fim; empate pelas chaves de `desempate` (retention, heat), desc; id estável."""
     desempate = desempate or ["retention", "heat"]
 
     def val(c: dict, k: str) -> float:
@@ -114,7 +125,7 @@ def ordenar(cands: list[dict], desempate: list[str] | None = None) -> list[dict]
         v = c.get(k)
         return float(v) if isinstance(v, (int, float)) else 0.0
 
-    return sorted(cands, key=lambda c: (c.get("nota") is None, -(c.get("nota") or 0.0), *[-val(c, k) for k in desempate], str(c["id"])))
+    return sorted(cands, key=lambda c: (_gate_reserva(c), c.get("nota") is None, -(c.get("nota") or 0.0), *[-val(c, k) for k in desempate], str(c["id"])))
 
 
 def _check_budget(ctx: Ctx, n: int) -> None:
@@ -178,7 +189,17 @@ def run(ctx: Ctx) -> dict:
         have = {r["code"] for r in risks}
         risks += [dict(r, source="modelo") for r in _risks((rv or {}).get("riscos")) if r["code"] not in have]
         nota = round(float(rv["nota_viral"]), 2) if rv else None
-        item = {k: c[k] for k in ("id", "origem", "ch_id", "ch_title", "moment", "dur", "retention", "heat", "pregate", "variantes", "votes", "voters", "in_map", "heuristic") if k in c}
+        llm_contract = extract_contract_fields(rv) if isinstance(rv, dict) else {}
+        moment = dict(c["moment"])
+        vp = c.get("viewer_promise")
+        if llm_contract:
+            moment.update(llm_contract)
+            from . import pool as _pool
+            vp = _pool.viewer_promise(ctx.idx, moment, code_risks=cr_code[c["id"]])
+        item = {k: c[k] for k in ("id", "origem", "ch_id", "ch_title", "moment", "dur", "retention", "heat", "pregate", "variantes", "votes", "voters", "in_map", "heuristic", "sinais", "viewer_promise") if k in c}
+        item["moment"] = moment
+        if vp is not None:
+            item["viewer_promise"] = vp
         item.update(nota=nota, motivo=str((rv or {}).get("motivo", ""))[:140], risks=risks, code_risks=[r["code"] for r in cr_code[c["id"]]],
                     sem_nota_ia=rv is None)
         out.append(item)

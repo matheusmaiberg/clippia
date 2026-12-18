@@ -10,7 +10,7 @@ from pathlib import Path
 
 from core import cliargs, log as logevt
 from core.atomicio import read_json, write_json, write_text
-from core.cliplayout import artifact, clip_dir, parse_clip_ref, read_spec, recipe_snapshot_files, scan_clips
+from core.cliplayout import artifact, clip_dir, iter_clip_folders, parse_clip_ref, read_spec, recipe_snapshot_files, scan_clips
 from core.compliance import load_brands, text_findings
 from core.paths import Campaign
 from core.settings import load as settings
@@ -30,6 +30,7 @@ from factories.effects.core.triggers import (  # noqa: E402
 )
 from factories.effects.core.eval import (  # noqa: E402
     avaliar_com_faltou,
+    avaliar_linha_base_com_candidatos,
     carregar_conjunto_cego,
     extrair_rotulos,
     keep_rate_multi,

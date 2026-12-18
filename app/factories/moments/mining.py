@@ -359,7 +359,8 @@ def build_candidates(idx: UnitIndex, *, min_dur: float = DUR_MIN, max_dur: float
                      subjects: Sequence[str] = (), signals: dict[str, dict] | None = None,
                      used_ranges: Sequence[tuple[float, float]] = (), novelty: bool = False,
                      exclude_used: bool = False, vad: VAD | None = None,
-                     dur_alvo: float | None = None) -> list[dict]:
+                     dur_alvo: float | None = None,
+                     reacao_weight: float | None = None) -> list[dict]:
     us = idx.units
     W = WEIGHTS
     alvo, sweet = _alvo_sweet(dur_alvo, min_dur, max_dur)
@@ -403,7 +404,8 @@ def build_candidates(idx: UnitIndex, *, min_dur: float = DUR_MIN, max_dur: float
         exc = max((m.get("excitacao", 0.0) for m in marks), default=0.0)
         n_re = sum(1 for m in marks if m.get("reacao"))
         if marks and (exc > 0 or n_re):
-            sc += W["reacao"] * exc + W["reacao_cada"] * n_re
+            w_re = W["reacao"] if reacao_weight is None else reacao_weight
+            sc += w_re * exc + W["reacao_cada"] * n_re
         reaction = bool(n_re or exc >= 0.6)
         if novelty and used_ranges:
             # desconta proporcionalmente ao trecho já usado (não esconde o material: ranqueia abaixo)
@@ -607,7 +609,8 @@ def find_phrases(idx: UnitIndex, *, min_dur: float = DUR_MIN, max_dur: float = D
                  exclude_used: bool = False, max_per_beat: int = 3, max_per_beat_frac: float = 0.25,
                  max_outro_frac: float = 0.15, block_s: float = 0.0, cold_open: bool = False,
                  wav: Path | None = None, vad: VAD | None = None,
-                 dur_alvo: float | None = None) -> tuple[list[dict], dict]:
+                 dur_alvo: float | None = None,
+                 reacao_weight: float | None = None) -> tuple[list[dict], dict]:
     """Mina a live inteira e devolve (momentos, métricas). Nenhum modelo, nenhuma rede.
     `dur_alvo` = alvo da banda da campanha (pico do bônus de duração); sem ele, a forma de sempre."""
     if vad is None and wav is not None and Path(wav).exists():
@@ -617,7 +620,8 @@ def find_phrases(idx: UnitIndex, *, min_dur: float = DUR_MIN, max_dur: float = D
             vad = None
     cands = build_candidates(idx, min_dur=min_dur, max_dur=max_dur, t_min=t_min, exclude=exclude,
                              subjects=subjects, signals=signals, used_ranges=used_ranges,
-                             novelty=novelty, exclude_used=exclude_used, vad=vad, dur_alvo=dur_alvo)
+                             novelty=novelty, exclude_used=exclude_used, vad=vad, dur_alvo=dur_alvo,
+                             reacao_weight=reacao_weight)
     chosen = select(cands, top=top, min_score=min_score, max_per_beat=max_per_beat,
                     max_per_beat_frac=max_per_beat_frac, max_outro_frac=max_outro_frac, block_s=block_s)
     # R7: recalibra as flags no corpus ENTREGUE (não nos 8801 candidatos), senão uma flag

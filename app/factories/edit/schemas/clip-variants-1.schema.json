@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "clip-variants/1",
+  "type": "object",
+  "required": ["schema", "campaign", "episode", "clip_id", "name", "recipe", "defaults", "variants"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "clip-variants/1"},
+    "campaign": {"type": "string", "minLength": 1},
+    "episode": {"type": "string", "minLength": 1},
+    "clip_id": {"type": "string", "pattern": "^C\\d+$"},
+    "name": {"type": "string", "minLength": 1},
+    "moment": {"type": "string"},
+    "recipe": {"type": "string", "minLength": 1},
+    "defaults": {
+      "type": "object",
+      "required": ["title", "payoff_segments"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string", "minLength": 1},
+        "caption": {"type": "string"},
+        "payoff_segments": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^\\d+(?:\\.\\d+)?-\\d+(?:\\.\\d+)?$"}
+        }
+      }
+    },
+    "variants": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["id", "hook", "first_second"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^(?:[a-z][a-z0-9]*|v\\d+)$"},
+          "goal": {"type": "string"},
+          "hook": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "items": {"type": "string", "minLength": 1}
+          },
+          "first_second": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "pattern": "^\\d+(?:\\.\\d+)?-\\d+(?:\\.\\d+)?$"}
+          },
+          "notes": {"type": "string"},
+          "viewer_effect": {"type": "string", "enum": ["curiosidade", "tensao", "surpresa", "admiracao", "indignacao", "empatia", "alivio"]},
+          "promise_1s": {"type": "string", "minLength": 1},
+          "payoff_proof": {"type": "string", "minLength": 1},
+          "context_ok": {"type": ["boolean", "object"]},
+          "context_note": {"type": "string"}
+        }
+      }
+    },
+    "winner": {"type": "string", "pattern": "^(?:[a-z][a-z0-9]*|v\\d+)?$"}
+  }
+}

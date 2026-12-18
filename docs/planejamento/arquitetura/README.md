@@ -2,6 +2,13 @@
 
 Lar canônico da arquitetura do `app/`, um documento por tema (~22). Cada documento nasce aqui; a seção correspondente no monolito legado (`docs/planejamento/_legacy/ARCHITECTURE.md`, movido na F7) é ponteiro com o mesmo título. Mapa de migração e status: [`../00_contexto/mapa-arquitetura.md`](../00_contexto/mapa-arquitetura.md) · índice de linhas do monolito: [`../00_contexto/architecture.indice.md`](../00_contexto/architecture.indice.md) · PRD da Trilha B: [`../../prds/scraper-campanhas/prd.md`](../../prds/scraper-campanhas/prd.md) §7.11.
 
+## Como usar / quando atualizar
+
+- **Antes de explorar/mudar:** comece por este índice → abra o doc NN do tema. Para tarefa de planejamento/fluxo, veja [`../AGENTS.md`](../AGENTS.md). Para operação ponta a ponta, [`23-manual-operacional-agente.md`](23-manual-operacional-agente.md).
+- **Quando atualizar (no mesmo passo da mudança):** mudou comportamento, contrato (`x/1`), comando/flag, caminho, regra de pré-voo/render/post ou decisão reproduzível de campanha → edite o doc NN dono. Mudança só de código sem efeito externo observável não exige ICM.
+- **Como atualizar:** factual, curto, sem inventar; registre o que mudou, onde (arquivo/função/comando) e a evidência/data quando relevante. Se o tema não tem dono claro, estenda o NN mais próximo e atualize esta tabela + [`../00_contexto/mapa-arquitetura.md`](../00_contexto/mapa-arquitetura.md).
+- **Saúde:** `python docs/planejamento/_tools/links.py --graph` e `python -I docs/planejamento/_tools/indice_check.py` (quando mexer no legado/índice). `_legacy/ARCHITECTURE.md` é só ponteiro — nunca colocar fato novo lá.
+
 | # | Documento | Conteúdo (seções do índice atual) | Status |
 |---|---|---|---|
 | 01 | `01-factory-e-comandos.md` | Abertura + Convenção de factory | **movido (2026-12-14)** |

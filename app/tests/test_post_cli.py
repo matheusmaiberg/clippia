@@ -170,6 +170,77 @@ class TestPostBuild(PostCliBase):
         self.assertEqual(post["origem"]["gerado_por"], "render")
 
 
+    def test_regen_com_ia_indisponivel_faz_fallback_deterministico(self):
+        """--regen sem IA disponível (ambiente de teste sem chave/catálogo) cai no determinístico."""
+        self._run(edit_cli.cmd_post_build)
+        post = post_io.load_post(self.folder)
+        post["titulo"] = "Titulo manual"
+        post_io.save_post(self.folder, post)
+        # regen explícito sobrescreve conteúdo manual (IA indisponível => fallback determinístico)
+        _, out = self._run(edit_cli.cmd_post_build, regen=True)
+        depois = post_io.load_post(self.folder)
+        self.assertEqual(depois["origem"]["gerado_por"], "render")
+        self.assertEqual(depois["titulo"], self.spec["title"])
+        self.assertIn("fallback determin", out.lower())
+
+    def test_regen_sobrescreve_post_ia_quando_explicito(self):
+        """Sem --regen IA é preservada (teste existente); com --regen explícito pode regenerar (fallback determinístico aqui)."""
+        self._run(edit_cli.cmd_post_build)
+        post = post_io.load_post(self.folder)
+        post["origem"]["gerado_por"] = "ia"
+        post["origem"]["modelo"] = "nvidia/test-model"
+        post["origem"]["conteudo_sha1"] = post_io.post_contract.conteudo_sha1(post)
+        post_io.save_post(self.folder, post)
+        _, out = self._run(edit_cli.cmd_post_build, regen=True)
+        depois = post_io.load_post(self.folder)
+        self.assertEqual(depois["origem"]["gerado_por"], "render")
+        self.assertIn("fallback determin", out.lower())
+
+    def test_ai_erro_runtime_cai_no_fallback_deterministico(self):
+        """IA tenta primeiro; erro de runtime (ex.: indisponível) => fallback determinístico, sem travar."""
+        from factories.agents.swarm import postpack
+
+        def boom(*a, **k):
+            raise RuntimeError("nvidia indisponivel")
+
+        fake_ctx = (object(), object(), Path(self.tmp) / "run")
+        with mock.patch.object(edit_cli, "_post_ai_context", return_value=fake_ctx), \
+                mock.patch.object(postpack, "_ai_generate", boom):
+            result, out = self._run(edit_cli.cmd_post_build)
+        self.assertEqual(result["total"], 1)
+        post = post_io.load_post(self.folder)
+        self.assertEqual(post["origem"]["gerado_por"], "render")
+        self.assertEqual(post["titulo"], self.spec["title"])
+        self.assertIn("fallback determin", out.lower())
+
+    def test_ai_primeiro_quando_disponivel(self):
+        """IA disponível: post-build usa IA primeiro (origem=ia), não o determinístico."""
+        from factories.agents.swarm import postpack
+        from factories.edit import post as post_contract
+        from core.hashing import sha1_file
+        from core.policy import FilePolicy
+
+        policy = FilePolicy().load(self.campaign)
+        spec = json.loads(self.spec_path.read_text(encoding="utf-8"))
+        base = {"versao": "a", "clip_json": "clip.json", "clip_json_sha1": sha1_file(self.spec_path)}
+        post_ia = post_contract.seed(spec, policy, words=[], creditos=[], base=base,
+                                     agora="2026-01-01T00:00:00", recipe={}, gerado_por="ia")
+        post_ia["titulo"] = "Titulo gerado por IA"
+        post_ia["origem"] = {"gerado_por": "ia", "modelo": "nvidia/test-model", "prompt": "creator_v2",
+                             "em": "2026-01-01T00:00:00", "conteudo_sha1": post_contract.conteudo_sha1(post_ia)}
+
+        def fake_ai(*a, **k):
+            return post_ia, {"avisos": [], "descartes": [], "model": "nvidia/test-model", "prompt": "creator_v2", "via": "ia"}
+
+        fake_ctx = (object(), object(), Path(self.tmp) / "run")
+        with mock.patch.object(edit_cli, "_post_ai_context", return_value=fake_ctx), \
+                mock.patch.object(postpack, "_ai_generate", fake_ai):
+            result, out = self._run(edit_cli.cmd_post_build)
+        post = post_io.load_post(self.folder)
+        self.assertEqual(post["origem"]["gerado_por"], "ia")
+        self.assertEqual(post["titulo"], "Titulo gerado por IA")
+
+
 class TestPostCheck(PostCliBase):
     def test_clipe_consistente_exit_zero_e_somente_leitura(self):
         self._run(edit_cli.cmd_post_build)

@@ -14,8 +14,8 @@ from cli import main as climain  # noqa: E402
 from cli import registry  # noqa: E402
 
 COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind", "score", "assets-scan", "assets-check", "assets-describe", "assets-index", "clip", "render",
-                    "assets-find", "assets-fetch", "assets-migrate", "assets-migrate-schema", "assets-catalog", "seams", "align", "ref-add", "ref-analyze", "ref-style", "clip-score", "interlude-list", "interlude-proof", "test",
-                    "transcribe", "track", "validate", "recipe", "cutout", "words", "signals", "download-episode", "download-asset",
+                    "assets-find", "assets-fetch", "assets-migrate", "assets-migrate-schema", "assets-catalog", "seams", "align", "ref-add", "ref-analyze", "ref-style", "clip-score", "clip-variants", "interlude-list", "interlude-proof", "test",
+                    "transcribe", "context", "track", "validate", "recipe", "cutout", "words", "signals", "download-episode", "download-asset",
                     "llm-models-refresh", "llm-ping", "prompts-check", "llm-budget", "llm-task-smoke",
                     "doctor", "status", "runs", "clip-audit", "faces", "post-seo", "post-build", "post-check", "clip-rename", "cortes-migrate",
                     "campaign-init", "campaign-tracking", "post-send", "postiz-accounts", "contentrewards-links", "contentrewards", "swarm",

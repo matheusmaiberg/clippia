@@ -527,7 +527,7 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
     `ctx_for(ep, run)` devolve o Ctx do episódio (só é chamado quando o plano precisa da IA). Injetáveis (testes sem subprocesso/rede): `preflight_fn(c, spec, recipe)`, `render_fn(c, spec, recipe, versao, cid)`, `score_fn(c, cid, rn)`, `spec_fn(c, ns, momento)`, `indice` (biblioteca)."""
     from argparse import Namespace
     from core.cliplayout import artifact, clip_dir, parse_clip_ref, safe_title
-    from factories.edit.api import broll_plan as BP, montar as ecli, recipe as R, render as RD
+    from factories.edit.api import broll_plan as BP, montar as ecli, pendencias as PEND, recipe as R, render as RD
     recipe_nome = exigir_cheio_limpa(getattr(a, "recipe", ""))
     try:                                                  # TTL oportunista do cache efêmero de render (nunca em cortes/ nem cache/mp4)
         from core.cliplayout import limpar_cache_render as _limpar_make
@@ -643,6 +643,19 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
                                 res["motivos"] += [f"score: {x}" for x in sc["fora_da_meta"]]
                             st.update({"render": rd, "score": sc, "render_key": render_key})
                             write_json(stf, st, indent=1)
+            try:
+                pf_md = Path(pf["md"]) if isinstance(pf, dict) and pf.get("md") else None
+            except (Exception, SystemExit):
+                pf_md = None
+            try:
+                pend = PEND.gerar_e_gravar(c=c, clip_folder=folder, version=versao, spec_path_in=spec_p,
+                                           broll_md=md if md.is_file() else None,
+                                           preflight_md=pf_md if pf_md and pf_md.is_file() else None,
+                                           recipe_obj=recipe)
+                res["pendencias_md"] = pend.get("pendencias_md")
+                res["gate"] = pend.get("gate", {}).get("status")
+            except (Exception, SystemExit) as e:
+                res.setdefault("motivos", []).append(f"pendencias: {type(e).__name__}: {str(e)[:180]}")
         except SystemExit as e:
             res["status"], res["motivos"] = "falhou", res["motivos"] + [f"SystemExit: {str(e)[:300]}"]
         except Exception as e:

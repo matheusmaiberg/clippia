@@ -1,0 +1,16 @@
+{
+  "schema": "factory/1",
+  "nome": "context",
+  "camada": "dados",
+  "descricao": "Gera contexto pesquisavel do episodio (topicos, pessoas, hooks, termos) a partir da transcricao; roda automatico apos transcribe e tambem manualmente",
+  "entradas": [
+    "transcricao/<episodio>.txt (preferido) ou transcricao/<episodio>.json"
+  ],
+  "saidas": [
+    "documentos/contexto-<episodio>.md"
+  ],
+  "versao": "1",
+  "comandos": [
+    "context"
+  ]
+}

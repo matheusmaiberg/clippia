@@ -19,16 +19,23 @@
                     Inválido (min >= max, alvo fora da faixa, valor não numérico) = ERRO CLARO na leitura
                     (`banda_dur`): nunca um valor silencioso. Ver `banda_dur`.
   swarm             sobrescritas de params do swarm.json (p.ex. {"fit": {"stretch": false}}), mescladas em profundidade
-  sinais            motor de áudio (gritos/reações): {"ativado": true, "peso_reacao", "gs_db", "rc_db", ...}. FALSO por padrão
-                    (só a campanha que opta muda o `find`); streams ligam, podcast fica no texto. Ver factories/moments/signals.py
+  sinais            motor de áudio (gritos/reações): {"ativado": true, "usar_no_pool", "perfil", "peso_reacao", "gs_db", "rc_db", ...}.
+                    FALSO por padrão (só a campanha que opta muda o `find`); `usar_no_pool` (default false) só ativa desempate leve
+                    no pool. `perfil` aplica preset conservador (podcast/stream/shorts). Ver factories/moments/signals.py
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from core.atomicio import read_json
+
+if TYPE_CHECKING:
+    from core.policy import CampaignPolicy
 
 DEFAULTS = {"hashtags_base": [], "marcas_bloqueadas": [], "injetar_regras": False, "perfil": "", "episodio_url": "", "seo_foco": [],
             "t_min": None, "imagem_negativa_criterio": "", "speaker_aliases": {}, "exige_apresentador": False, "apresentador": "", "apresentador_min_share": 0.2,
-            "peso_60s": None, "swarm": {}, "marca_dagua": "arquivo", "handles": [], "checklist": [], "falantes": [], "fontes": {}, "fontes_offset_s": {}, "sinais": {}}
+            "peso_60s": None, "swarm": {}, "marca_dagua": "arquivo", "handles": [], "checklist": [], "falantes": [], "fontes": {}, "fontes_offset_s": {}, "sinais": {},
+            "defaults": {}}
 
 
 def load(c) -> dict:
@@ -67,6 +74,7 @@ def _policy_as_dict(policy: CampaignPolicy) -> dict:
         "fontes": dict(policy.fontes),
         "fontes_offset_s": dict(policy.fontes_offset_s),
         "fontes_sha1": list(policy.fontes_sha1),
+        "defaults": dict(policy.defaults),
     }
 
 

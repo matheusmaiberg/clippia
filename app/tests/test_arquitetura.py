@@ -173,7 +173,7 @@ class TestDependencias(unittest.TestCase):
         self.assertEqual(ruins, [])
 
     def test_vision_nao_importa_edit_camera(self):
-        """`vision` não importa `factories.edit.camera` (frame_rgb/scene_cuts moram em `core.frame`)."""
+        """`vision` n?o importa `factories.edit.camera` (frame_rgb/scene_cuts moram em `core.frame`)."""
         ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "vision") for m in imports_of(p, APP)
                  if m == "factories.edit.camera" or m.startswith("factories.edit.camera.")]
         self.assertEqual(ruins, [])

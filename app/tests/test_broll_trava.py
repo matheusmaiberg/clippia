@@ -37,6 +37,27 @@ class BrollTrava(unittest.TestCase):
         f = preflight.broll_findings({"broll": emenda}, ON, 20, seams=[10.0])
         self.assertEqual([(x["nivel"], x["codigo"]) for x in f], [("ERRO", "broll_na_emenda")])
 
+    def test_hook_persistente_nao_bloqueia_broll(self):
+        # headline/hook persistente (duration_s sentinela) ? overlay visual, n?o janela de abertura.
+        from factories.edit import broll_slots
+        rec_persist = {"hook": {"enabled": True, "start_s": 0.1, "duration_s": 9999, "fade_out_ms": 0}}
+        self.assertEqual(broll_slots.hook_guard_end(rec_persist), 0.0)
+        # hook real de abertura continua guardado
+        rec_abertura = {"hook": {"enabled": True, "start_s": 0.1, "duration_s": 2.8, "fade_out_ms": 300}}
+        self.assertAlmostEqual(broll_slots.hook_guard_end(rec_abertura), 3.2, places=3)
+        # persist expl?cito tamb?m zera a guarda
+        rec_flag = {"hook": {"enabled": True, "start_s": 0.0, "duration_s": 2.0, "persist": True}}
+        self.assertEqual(broll_slots.hook_guard_end(rec_flag), 0.0)
+        # planner/preflight: B-roll cedo ? ok quando hook ? persistente
+        from factories.edit import broll_planner as PL
+        from factories.edit.timeline import Timeline
+        ws = [{"w": (" word%02d" % i), "s": float(i), "e": float(i)+0.4, "p": 1.0} for i in range(40)]
+        tl = Timeline([(0, 40)])
+        pl = PL.planejar(ws, tl, {**rec_persist, "broll": {"enabled": True, "cada_s": 17.0, "max_s": 2.0, "spacing_s": 3.0, "gap_max_s": 17.0, "min_s": 1.2, "density_cap_s": 5.0, "tail_guard_s": 1.0, "seam_guard_s": 0.35, "lead_s": 0.2}}, {"broll": [{"start": 7.2, "end": 8.8}, {"start": 12.9, "end": 14.5}]})
+        self.assertEqual(pl["gancho_s"], 0.0)
+        fs = preflight.broll_findings({"broll": [{"start": 7.2, "end": 8.8}]}, {"broll": {"enabled": True, "max_s": 2.0, "cada_s": 17.0, "gap_max_s": 17.0, "spacing_s": 3.0, "min_s": 1.2}}, 20.0, hook_end=pl["gancho_s"])
+        self.assertNotIn("broll_no_gancho", [x["codigo"] for x in fs])
+
     def test_receita_sem_suporte_proximo_e_desalinhado(self):
         b = [{"start": 5, "end": 7}]
         f = preflight.broll_findings({"broll": b}, {"name": "podcasts/dividido", "broll": {"enabled": False}}, 20)

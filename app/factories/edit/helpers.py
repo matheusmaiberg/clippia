@@ -54,21 +54,29 @@ def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md:
 
 def _ids_referentes(refs: list[str], registro: dict[str, dict], policy=None) -> list[str] | None:
     """Nomes da ficha do momento (`spec.referents[].refers_to`) -> ids de pessoa do registro (o próprio id vale; `convidado` se for o nome do convidado).
-    Sem `referents` (ou nenhum reconhecido) devolve None: o pré-voo roda como antes."""
+    Sem `referents` (ou nenhum reconhecido) devolve None: o pré-voo roda como antes.
+    Se não resolver no registro, mantém o rótulo literal declarado (ex.: "the kid") para que o autor
+    possa desambiguar pronomes genéricos sem enfraquecer a regra global."""
     from factories.edit import people
     from factories.edit.scorecard import guest_names
     gnames, out = guest_names(policy), set()
     for r in refs:
         toks = set(people.tok(r))
+        matched = False
         exatos = {pid for pid, p in registro.items() if r == pid or any(toks and toks == set(people.tok(n)) for n in p["nomes"])}   # "Tyson Fury" não puxa o "Mike Tyson"
         if exatos:
             out |= exatos
+            matched = True
         else:
             for pid, p in registro.items():
                 if any(toks and (toks <= set(people.tok(n)) or set(people.tok(n)) <= toks) for n in p["nomes"] if people.tok(n)):
                     out.add(pid)
+                    matched = True
         if any(g in " ".join(people.tok(r)) for g in gnames):
             out.add("convidado")
+            matched = True
+        if not matched and str(r).strip():
+            out.add(str(r).strip())
     return sorted(out) or None
 
 
@@ -255,6 +263,16 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         fs += preflight.photo_findings(photos, pw)
     ws_final = scorecard.played_words(words, tl)
     fs += preflight.hook_findings(ws_final, screen_txt, reg_efetiva, policy)
+    # Sinal novo (AVISO por padrão): clareza/promessa da abertura no 1s (viewer_promise).
+    _vp = preflight.viewer_promise_findings(spec, script, hook_text=scorecard.hook_text(ws_final), nivel="AVISO")
+    _ja = {f.get("codigo") for f in fs}
+    _overlap = {"promessa_pronome_orfao": {"pronome_sem_referente"}, "promessa_deictico_sem_referente": {"pronome_sem_referente", "referente_ambiguo"}}
+    for _f in _vp:
+        if _f.get("codigo") in _ja:
+            continue
+        if _ja & _overlap.get(_f.get("codigo", ""), set()):
+            continue
+        fs.append(_f)
     for pid in people.famosos_nao_declarados(c, words, tl, spec.get("hook", [])):
         fs.append({"nivel": "ERRO", "codigo": "famoso_nao_declarado", "t": 0.0,
                    "msg": f"famoso '{pid}' é nomeado mas não está em documentos/gatilhos.yaml da campanha: sem foto/pop automático (declare-o ou ignore). Regra: famoso nomeado pela 1ª vez ganha foto."})
@@ -286,11 +304,70 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
         f.setdefault("categoria", preflight.categoria(f["codigo"]))
     from factories.edit import seams as _seams
     _da = recipe.get("dead_air") or {}
-    silences = []
-    for g in _seams.dead_air_gaps(words, segs_t, float(_da.get("min_gap_s", 0.45))):
-        f0, f1 = tl.to_final(g["de"]), tl.to_final(g["ate"])
-        if f0 is not None and f1 is not None:
-            silences.append({**g, "final_s": [round(f0, 3), round(f1, 3)]})
+    da_enabled = bool(_da.get("enabled"))
+    min_gap_s = float(_da.get("min_gap_s", 0.45))
+    keep_s = float(_da.get("keep_s", 0.25))
+    dead_air_report = spec.get("dead_air_report") or []
+
+    def _final(a: float, b: float):
+        f0, f1 = tl.to_final(a), tl.to_final(b)
+        if f0 is None or f1 is None:
+            return None
+        return [round(f0, 3), round(f1, 3)]
+
+    # gap_palavra (word timestamps, diagnostico): fonte fiel ao que foi detectado.
+    # Com corte ja aplicado, os segmentos atuais estao aparados; usar gap_de/gap_ate do report
+    # (enriquecido) ou recalcular sobre segmentos_origem.
+    gap_palavra: list[dict] = []
+    gap_palavra_indisponivel = False
+    if dead_air_report and any("gap_de" in r for r in dead_air_report):
+        for r in dead_air_report:
+            g = {"de": float(r.get("gap_de", r["de"])), "ate": float(r.get("gap_ate", r["ate"])),
+                 "dur_s": float(r.get("gap_dur_s", float(r.get("gap_ate", r["ate"])) - float(r.get("gap_de", r["de"]))))}
+            if "trecho" in r:
+                g["trecho"] = int(r["trecho"])
+            fins = _final(g["de"], g["ate"])
+            item = {**g}
+            if fins:
+                item["final_s"] = fins
+            gap_palavra.append(item)
+    else:
+        segs_gap = segs_t
+        if dead_air_report and spec.get("segments_origem"):
+            segs_gap = [tuple(s) for s in spec["segments_origem"]]
+        elif dead_air_report:
+            # Report legado (sem gap_*) e sem segments_origem: nao da para reconstruir
+            # o gap por palavra com fidelidade; evita fingir "nenhum gap".
+            gap_palavra_indisponivel = True
+        if not gap_palavra_indisponivel:
+            for g in _seams.dead_air_gaps(words, segs_gap, min_gap_s):
+                item = {**g}
+                fins = _final(g["de"], g["ate"])
+                if fins:
+                    item["final_s"] = fins
+                gap_palavra.append(item)
+
+    corte_aplicado: list[dict] = []
+    for r in dead_air_report:
+        item = dict(r)
+        fins = _final(float(r["de"]), float(r["ate"]))
+        if fins:
+            item["final_s"] = fins
+        gfs = _final(float(r["gap_de"]), float(r["gap_ate"])) if "gap_de" in r and "gap_ate" in r else None
+        if gfs:
+            item["gap_final_s"] = gfs
+        corte_aplicado.append(item)
+
+    # compat: `silences` mantem o nome usado pelo to_markdown/parts_map_markdown
+    silences = gap_palavra
+    dead_air_info = {
+        "enabled": da_enabled,
+        "min_gap_s": min_gap_s,
+        "keep_s": keep_s,
+        "gap_palavra": gap_palavra,
+        "gap_palavra_indisponivel": gap_palavra_indisponivel,
+        "corte_aplicado": corte_aplicado,
+    }
     meta = settings().naming.clipes["metadados"]
     # Durável por versão: `_fontes/<v>/preflight.md` (ao lado do clip.json persistido);
     # sem spec_dir (fluxos antigos) ou layout legado, fica o flat legado em `_fontes/`.
@@ -300,24 +377,40 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     else:
         pf_path = out_dir / meta / "preflight.md"
     pf_path.parent.mkdir(parents=True, exist_ok=True)
+    fs = fs or []
     write_text(pf_path, preflight.to_markdown(spec, script, fs, spec.get("people_pops", []), tl.final_dur, photos, changes, vclips, cs, regras=policy.regras_text,
                                                                           nao_verificado=None if cams.exists() else preflight.NAO_VERIFICADO_SEM_CAMERAS,
-                                                                          silences=silences))
+                                                                          silences=silences, dead_air=dead_air_info))
+    fs = fs or []
     for f in fs:
         print(f"  pré-voo {f['nivel']} [{f['codigo']}] {f['t']:.1f}s: {f['msg']}")
     print(f"  roteiro e perguntas para a revisão: {pf_path}")
-    erros = [f for f in fs if f["nivel"] == "ERRO"]
+    # Política de bloqueio central (Fase 2, no-op): decide() é a fonte da decisão; mensagens/exit codes preservados.
+    from core.findings import decide as _decide
+    _overrides: set[str] = set()
+    if getattr(a, "ignore_preflight", False):
+        _overrides.add("ignore_preflight")
+    if getattr(a, "ignore_broll", False):
+        _overrides.add("ignore_broll")
+    _mode = "preflight_only" if getattr(a, "preflight_only", False) else "render"
+    _dec = _decide(fs, mode=_mode, overrides=_overrides, camera_bloqueada=camera_bloqueada,
+                   camera_refs_faltantes=falt_cam, strict=bool(getattr(a, "strict", False)), domain="preflight")
+    _pf_json = pf_path.with_suffix(".json")
+    try:
+        write_json(_pf_json, _dec.to_preflight_dict(), indent=1)
+    except Exception:
+        pass  # espelho estruturado é best-effort; preflight.md já foi gravado (não pode impedir a decisão)
     if getattr(a, "preflight_only", False):
-        if erros and getattr(a, "strict", False):
+        if _dec.blocked:
             raise SystemExit(1)
         raise SystemExit(0)
-    if camera_bloqueada:                            # AVISO estrutural não libera render: sem refs, só --no-camera no spec
+    if _dec.camera_bloqueada:                            # AVISO estrutural não libera render: sem refs, só --no-camera no spec
         raise SystemExit("render bloqueado: camera_refs_faltantes [" + ", ".join(falt_cam) + "] — forneça as referências de câmera "
                          f"em {c.cameras} ou remonte o spec com --no-camera (decisão gravada no spec); o pré-voo acima continua valendo")
     # `--ignore-preflight` NÃO libera a trava de B-roll (só `--ignore-broll`, decisão explícita do usuário); `--ignore-broll` só libera a trava
-    bloqueia = [f for f in erros if not (getattr(a, "ignore_broll", False) if f["codigo"] in preflight.BROLL_TRAVA else getattr(a, "ignore_preflight", False))]
+    bloqueia = _dec.blocking_findings
     if bloqueia:
-        trava = any(f["codigo"] in preflight.BROLL_TRAVA for f in bloqueia)
+        trava = any(f.code in preflight.BROLL_TRAVA for f in bloqueia)
         raise SystemExit("pré-voo reprovou (ERRO acima): corrija o corte ou rode com --ignore-preflight se aceitar o risco"
                          + ("; a trava de B-roll só cai com --ignore-broll (decisão do usuário)" if trava else ""))
 

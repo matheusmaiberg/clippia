@@ -97,7 +97,13 @@ class NotaTests(unittest.TestCase):
         self.assertEqual(doc["status"], "parcial")
         self.assertEqual(doc["metrics"]["janelas_falhas"], 1)
         nulos = [c["nota"] is None for c in doc["candidates"]]
-        self.assertEqual(nulos, sorted(nulos))                              # nulos todos no fim
+        # nulos no fim dentro de cada bucket de gate (ordenacao: lote/reserva antes, depois nota/nulos)
+        buckets = {}
+        for c in doc["candidates"]:
+            k = ((c.get("viewer_promise") or {}).get("gate") or {}).get("status")
+            buckets.setdefault(k, []).append(c["nota"] is None)
+        for k, vals in buckets.items():
+            self.assertEqual(vals, sorted(vals), k)
 
     def test_nota_omitida_pelo_modelo_vira_sem_nota(self):
         alvo = self.pool["candidates"][0]["id"]

@@ -9,7 +9,7 @@ broll:
   blur_sigma: 28
   cada_s: 17.0
   density_cap_s: 5.0
-  enabled: false
+  enabled: true
   fit: fit
   in_curve: 3
   in_s: 0.12
@@ -28,7 +28,7 @@ canvas:
   source_w: 1920
   w: 1080
 captions:
-  align: 5
+  align: 2
   case: lower
   color_cycle:
   - FFFFFF
@@ -39,7 +39,7 @@ captions:
   font: Impact
   highlight: false
   hold_after_s: 0.35
-  margin_v: 0
+  margin_v: 700
   max_chars: 24
   min_event_s: 0.08
   outline: 5
@@ -77,20 +77,20 @@ cut_rules:
   lead_trim_words:
   - so
   - well
-  max_total_s: 60
-  min_total_s: 25
+  max_total_s: 25
+  min_total_s: 15
   neighbor_gap_s: 0.02
   pad_end_s: 0.15
   pad_start_s: 0.08
 dead_air:
   enabled: true
-  keep_s: 0.25
-  min_gap_s: 0.45
-descricao: 'Dark Motivation / High-Retention Short — fundo preto, janela 4:5 com cantos arredondados (r=90, 1000 px de largura) e abertura 16:9->4:5 em 0,5 s, Ken Burns 100->108%, grade Dark Teal & Orange dentro da janela, voz tratada (HPF/EQ/compressor), legenda Impact MAIÚSCULA branca com contorno preto, no centro da janela, marca a 75%, riser, fade para o preto, loudnorm -14 LUFS em 2 passadas (TP -1,5/LRA 11; sem a chave audio.loudnorm a cadeia pula o filtro e o clipe sai ~-24 LUFS). B-roll opcional por spec (overrides.broll.enabled): inserts curtos espaçados (broll.cada_s=17 cobre 2 inserts num clipe <=25s; sem nenhum broll o pré-voo cobra broll_obrigatorio; gancho/emendas seguem guardados) recortados dentro da janela em modo fit (asset inteiro centrado sobre preto, sem crop lateral).'
+  keep_s: 0.10
+  min_gap_s: 0.25
+descricao: 'Dark Motivation / High-Retention Short — fundo preto, janela 4:5 com cantos arredondados (r=90, 1000 px de largura) e abertura 16:9->4:5 em 0,5 s, Ken Burns 100->108%, grade Dark Teal & Orange dentro da janela, voz tratada (HPF/EQ/compressor), legenda Impact MAIÚSCULA branca com contorno preto, embaixo no centro (align 2, margin_v 700 — fora do rosto), marca a 75%, riser, fade para o preto, loudnorm -14 LUFS em 2 passadas (TP -1,5/LRA 11; sem a chave audio.loudnorm a cadeia pula o filtro e o clipe sai ~-24 LUFS), encode crf 18/medium, duração-alvo 15-25 s (cut_rules). B-roll ligado por default (spec pode desligar via overrides.broll.enabled): inserts curtos espaçados (broll.cada_s=17 cobre 2 inserts num clipe <=25s; sem nenhum broll o pré-voo cobra broll_obrigatorio; gancho/emendas seguem guardados) recortados dentro da janela em modo fit (asset inteiro centrado sobre preto, sem crop lateral).'
 encode:
   audio_bitrate: 160k
-  crf: 20
-  preset: fast
+  crf: 18
+  preset: medium
 end_fade:
   audio_s: 0.6
   video_s: 0.6
@@ -121,7 +121,7 @@ layers:
     type: standard
 - id: broll
   params:
-    enabled: false
+    enabled: true
 - id: grade
   params:
     enabled: true
@@ -137,8 +137,8 @@ layers:
     loudnorm: true
 - id: encode
   params:
-    crf: 20
-    preset: fast
+    crf: 18
+    preset: medium
 layout:
   type: standard
 music:
@@ -166,7 +166,7 @@ speed: 1.0
 tracking:
   enabled: true
   preset: agil
-version: 7
+version: 9
 voice_process:
   compressor_attack_ms: 10
   compressor_makeup_db: 2

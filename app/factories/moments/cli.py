@@ -176,11 +176,12 @@ def cmd_find(a) -> None:
         used = []
         if getattr(a, "exclude_used", False) or getattr(a, "novelty", False):
             used = _clip_used_ranges(c) + _run_used_ranges(c)
+        re_w = _S.config(c).get("peso_reacao")
         params |= {"min_score": a.min_score, "max_per_beat": a.max_per_beat,
                    "max_per_beat_frac": a.max_per_beat_frac, "max_outro_frac": a.max_outro_frac,
                    "block_s": a.coverage, "exclude_used": a.exclude_used, "novelty": a.novelty,
                    "cold_open": a.cold_open, "min_dur": p_lo, "max_dur": p_hi,
-                   "used_ranges": len(used), "weights": mining.WEIGHTS}
+                   "used_ranges": len(used), "weights": mining.WEIGHTS, "reacao_weight": re_w}
         if tem_banda:
             params["dur_alvo"] = p_alvo
         moments, met = mining.find_phrases(
@@ -189,7 +190,8 @@ def cmd_find(a) -> None:
             used_ranges=used, novelty=a.novelty, exclude_used=a.exclude_used,
             max_per_beat=a.max_per_beat, max_per_beat_frac=a.max_per_beat_frac,
             max_outro_frac=a.max_outro_frac, block_s=a.coverage, cold_open=a.cold_open,
-            wav=_S.wav_for(c, a.episode) if hasattr(_S, "wav_for") else None)
+            wav=_S.wav_for(c, a.episode) if hasattr(_S, "wav_for") else None,
+            reacao_weight=re_w)
         ver, script = mining.VERSION if hasattr(mining, "VERSION") else "1", Path(mining.__file__)
         method = {"name": "phrases", "version": ver, "executor": "codigo", "prompt_sha1": None,
                   "params": params}

@@ -132,7 +132,8 @@ def montar_spec(c, a, momento: dict | None = None):
     from factories.edit import camera, recipe as R, render as RD, resolve as RS
     src = sources.caminho(c, a.episode)          # fonte única: --episode é obrigatório com 2+ lives
     _, idx = units_for(c, a.episode)
-    recipe = R.load(a.recipe)
+    from core.policy import campaign_defaults
+    recipe = R.load(a.recipe, campaign_defaults(c))
     words = RS.load_words(c, a.episode)
     m = momento
     if a.segs:

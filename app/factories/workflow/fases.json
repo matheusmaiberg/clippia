@@ -17,6 +17,6 @@
     {"nome": "render", "comando": ["swarm", "make", "--campaign", "{campaign}", "--episode", "{episode}", "--ids", "{ids}", "--render"], "precisa": ["cortes/**/preflight.md"], "gera": ["cortes/**/*.mp4"], "manual": true, "motivo": "render so com `workflow make --render`, depois do OK do usuario no pre-voo"},
     {"nome": "review", "comando": ["clip-review", "--campaign", "{campaign}"], "precisa": ["cortes/**/*.mp4"], "gera": [], "manual": true, "motivo": "clip-review e decisao do usuario (a IA nunca roda clip-review)"},
     {"nome": "post", "comando": ["swarm", "post", "--campaign", "{campaign}", "--clip", "<C##>"], "precisa": ["cortes/**/*.mp4"], "gera": [], "manual": true, "motivo": "postagem e decisao do usuario"},
-    {"nome": "post_send", "comando": ["post-send", "--campaign", "{campaign}", "--clip", "<C##>"], "precisa": ["cortes/**/*.mp4"], "gera": [], "manual": true, "motivo": "postagem publica: so com --confirm do usuario"}
+    {"nome": "post_send", "comando": ["post-upload", "--campaign", "{campaign}", "--clip", "<C##>"], "precisa": ["cortes/**/*.mp4"], "gera": [], "manual": true, "motivo": "postagem publica: so com --confirm do usuario"}
   ]
 }

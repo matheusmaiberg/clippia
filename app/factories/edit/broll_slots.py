@@ -43,9 +43,26 @@ def params(recipe: dict | None) -> dict:
     return p
 
 
-def hook_end(recipe: dict | None) -> float:
+def hook_guard_end(recipe: dict | None) -> float:
+    """Fim da janela de guarda do hook de ABERTURA (s), para bloquear B-roll.
+
+    Hook persistente/headline (overlay que fica o clipe todo) NÃO é janela de abertura:
+    `persist`/`persistent` verdadeiro, ou `duration_s` sentinela (>= 600s, ex. 9999)
+    => retorna 0.0. Hooks curtos reais (ex. 2.8s) continuam guardados."""
     h = (recipe or {}).get("hook") or {}
-    return float(h.get("start_s", 0)) + float(h.get("duration_s", 0)) + float(h.get("fade_out_ms", 0)) / 1000 if h.get("enabled") else 0.0
+    if not h.get("enabled"):
+        return 0.0
+    if h.get("persist") or h.get("persistent"):
+        return 0.0
+    dur = float(h.get("duration_s", 0))
+    if dur >= 600:  # sentinela de headline persistente (receitas usam 9999)
+        return 0.0
+    return float(h.get("start_s", 0)) + dur + float(h.get("fade_out_ms", 0)) / 1000
+
+
+def hook_end(recipe: dict | None) -> float:
+    """Compat: guarda do hook de abertura (não o fim visual de headline persistente)."""
+    return hook_guard_end(recipe)
 
 
 def played_words(words: list[dict], tl) -> list[dict]:

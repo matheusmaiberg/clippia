@@ -155,7 +155,8 @@ def cmd_render(a) -> None:
     except ValueError:
         raise SystemExit(f"saída {out_dir} fora de {c.cortes}: --spec deve estar em cortes/<id>/{metadados}/")
     from factories.edit import recipe as R
-    rec = R.load(a.recipe or spec["recipe"], spec.get("overrides"))
+    from core.policy import campaign_defaults, merge_recipe_overrides
+    rec = R.load(a.recipe or spec["recipe"], merge_recipe_overrides(campaign_defaults(c), spec.get("overrides")))
     from core.atomicio import read_json as _rj
     words = RS.load_words(c, spec.get("episode", ""))
     wav = c.audio(spec.get("episode", ""))
@@ -305,8 +306,9 @@ def _post_achado(nivel: str, codigo: str, caminho: str, msg: str) -> dict:
 
 
 def _post_erros_str(achados: list[dict]) -> str:
-    return "\n".join(f"  {f.get('codigo', 'post')}: {f.get('msg', '')}"
-                     for f in achados if f.get("nivel") == "ERRO")
+    from core.findings import decide as _decide
+    dec = _decide(achados or [], mode="post_build", domain="post")
+    return "\n".join(f"  {f.code or 'post'}: {f.message}" for f in dec.errors)
 
 
 def _post_recipe(spec: dict) -> dict:
@@ -331,24 +333,237 @@ def _post_stale(post_contract, existente: dict, spec: dict, nome: str) -> list[d
                          f"{type(e).__name__}: {e}") from e
 
 
+def cmd_pendencias(a) -> None:
+    """Gera/regenera `_fontes/<v>/PENDENCIAS.md` (deterministico) para um clipe. Fonte: spec efetivo + broll.md + preflight.md + receita/campanha + post.yaml.
+    Com --dry-run/--apply: executa a 1 passada mecanica (Fase 2) com relatorio antes/depois (whitelist: broll/camera/hook_payoff)."""
+    from factories.edit.api import pendencias as PEND
+    from core.cliplayout import promoted_clip, sole_version_spec, spec_path as _spec_path, version_dir as _version_dir
+    c = Campaign.find(a.campaign)
+    targets = _post_targets(c, a)
+    dry_run = bool(getattr(a, "dry_run", False))
+    aplicar = bool(getattr(a, "apply", False))
+    out = []
+    for clip_folder in targets:
+        versao = getattr(a, "version", "") or ""
+        spec_path_in = None
+        # resolve versao/spec: explicita, promovida, versao unica, ou ultima com spec
+        if versao:
+            spec_path_in = _spec_path(_version_dir(clip_folder, versao))
+        else:
+            promovido = promoted_clip(clip_folder)
+            if promovido is not None:
+                spec_path_in = promovido[0]
+            else:
+                unica = sole_version_spec(clip_folder)
+                if unica is not None:
+                    spec_path_in = unica
+                else:
+                    # legado: spec direto em _fontes/
+                    fonts = clip_folder / settings().naming.clipes["metadados"]
+                    for nome in ("clip.yaml", "clip.json"):
+                        legado = fonts / nome
+                        if legado.is_file():
+                            spec_path_in = legado
+                            break
+                    if spec_path_in is None:
+                        # pega a ultima versao com spec
+                        versoes = sorted([p.name for p in fonts.iterdir() if p.is_dir() and ((p / "clip.yaml").is_file() or (p / "clip.json").is_file())]) if fonts.is_dir() else []
+                        if not versoes:
+                            raise SystemExit(f"{clip_folder.name}: sem spec em _fontes/ para gerar PENDENCIAS.md")
+                        versao = versoes[-1]
+                        spec_path_in = _spec_path(_version_dir(clip_folder, versao))
+        # version label: se spec esta no flat _fontes/ (legado), nao inventar "a"
+        fonts = clip_folder / settings().naming.clipes["metadados"]
+        if spec_path_in is not None and Path(spec_path_in).parent == fonts:
+            versao = ""
+        elif spec_path_in is not None and not versao:
+            versao = Path(spec_path_in).parent.name
+
+        if dry_run or aplicar:
+            antes_estado = PEND.gerar(c=c, clip_folder=clip_folder, version=versao, spec_path_in=spec_path_in)
+            print(f"== {clip_folder.name} v{antes_estado.get('version')} ==")
+            print(f"antes: {antes_estado.get('status')} | pronto_para_revisao_humana={'sim' if (antes_estado.get('gate') or {}).get('pronto_para_revisao_humana') else 'nao'} | proxima_acao={antes_estado.get('proxima_acao')}")
+            res = PEND.aplicar_execucao(c=c, clip_folder=clip_folder, version=versao, spec_path_in=spec_path_in, dry_run=dry_run)
+            plano = res.get("plano") or {}
+            print(f"plano ({'dry-run' if dry_run else 'apply'}): aplicaveis={plano.get('resumo', {}).get('aplicaveis', 0)} pendentes={plano.get('resumo', {}).get('pendentes', 0)} ignoradas={plano.get('resumo', {}).get('ignoradas', 0)}")
+            for ac in (plano.get("acoes") or []):
+                ev = ac.get("evidencia") or {}
+                alvo = ev.get("n") if ac.get("tipo") == "broll" else ac.get("tipo")
+                print(f"  - [{ac.get('status')}] {ac.get('tipo')} {alvo}: {ac.get('motivo')}")
+                if ac.get("antes") is not None or ac.get("depois") is not None:
+                    print(f"      antes={ac.get('antes')} depois={ac.get('depois')}")
+            if dry_run:
+                print("execucao: dry-run (nenhuma escrita)")
+                estado = antes_estado
+            else:
+                estado = res.get("estado_depois") or antes_estado
+                aplicadas = [x for x in (res.get("aplicadas") or []) if x.get("execucao") == "aplicado"]
+                erros = res.get("erros") or []
+                print(f"depois: {estado.get('status')} | pronto_para_revisao_humana={'sim' if (estado.get('gate') or {}).get('pronto_para_revisao_humana') else 'nao'} | proxima_acao={estado.get('proxima_acao')}")
+                print(f"aplicadas={len(aplicadas)} erros={len(erros)} pendencias_md={res.get('pendencias_md')}")
+                for ap in aplicadas:
+                    print(f"  * aplicado {ap.get('tipo')}: {ap.get('motivo')} -> {ap.get('arquivo_alvo')}")
+                for er in erros:
+                    print(f"  ! erro {er.get('tipo')}: {er.get('erro')}")
+            out.append({"clip": clip_folder.name, "version": (estado or {}).get("version"), "status": (estado or {}).get("status"),
+                        "pronto_para_revisao_humana": bool(((estado or {}).get("gate") or {}).get("pronto_para_revisao_humana")),
+                        "proxima_acao": (estado or {}).get("proxima_acao"), "dry_run": dry_run, "apply": aplicar,
+                        "pendencias_md": (res.get("pendencias_md") if (dry_run or aplicar) else (estado or {}).get("pendencias_md")),
+                        "execucao": res.get("resumo") if (dry_run or aplicar) else None})
+            continue
+
+        estado = PEND.gerar_e_gravar(c=c, clip_folder=clip_folder, version=versao, spec_path_in=spec_path_in)
+        pmd = estado.get("pendencias_md")
+        gate = estado.get("gate", {})
+        print(f"{clip_folder.name} v{estado.get('version')}: {estado.get('status')} | pronto_para_revisao_humana={'sim' if gate.get('pronto_para_revisao_humana') else 'nao'} | proxima_acao={estado.get('proxima_acao')} -> {pmd}")
+        for ch in gate.get("checks", []):
+            if not ch.get("ok"):
+                print(f"  - {ch['id']}: {ch.get('motivo')} (fonte: {ch.get('fonte')})")
+        out.append({"clip": clip_folder.name, "version": estado.get("version"), "status": estado.get("status"),
+                    "pronto_para_revisao_humana": bool(gate.get("pronto_para_revisao_humana")), "proxima_acao": estado.get("proxima_acao"),
+                    "pendencias_md": pmd, "gate": gate})
+    return {"clipes": out}
+
+def cmd_broll_status(a) -> None:
+    """Diagnostico deterministico por slot (PRD broll-integracao-fluxo Fase 1): cruza broll.md x manifesto/arquivo x preflight."""
+    from factories.edit.api import broll_diag as BD
+    from core.cliplayout import promoted_clip, sole_version_spec, spec_path as _spec_path, version_dir as _version_dir
+    c = Campaign.find(a.campaign)
+    targets = _post_targets(c, a)
+    out = []
+    for clip_folder in targets:
+        versao = getattr(a, "version", "") or ""
+        spec_path_in = None
+        if versao:
+            spec_path_in = _spec_path(_version_dir(clip_folder, versao))
+        else:
+            promovido = promoted_clip(clip_folder)
+            if promovido is not None:
+                spec_path_in = promovido[0]
+            else:
+                unica = sole_version_spec(clip_folder)
+                if unica is not None:
+                    spec_path_in = unica
+                else:
+                    fonts = clip_folder / settings().naming.clipes["metadados"]
+                    for nome in ("clip.yaml", "clip.json"):
+                        legado = fonts / nome
+                        if legado.is_file():
+                            spec_path_in = legado
+                            break
+                    if spec_path_in is None:
+                        versoes = sorted([p.name for p in fonts.iterdir() if p.is_dir() and ((p / "clip.yaml").is_file() or (p / "clip.json").is_file())]) if fonts.is_dir() else []
+                        if not versoes:
+                            raise SystemExit(f"{clip_folder.name}: sem spec em _fontes/ para diagnosticar broll")
+                        versao = versoes[-1]
+                        spec_path_in = _spec_path(_version_dir(clip_folder, versao))
+        fonts = clip_folder / settings().naming.clipes["metadados"]
+        if spec_path_in is not None and Path(spec_path_in).parent == fonts:
+            versao = ""
+        elif spec_path_in is not None and not versao:
+            versao = Path(spec_path_in).parent.name
+        diag = BD.diagnosticar(c=c, clip_folder=clip_folder, version=versao, spec_path_in=spec_path_in)
+        r = diag.get("resumo") or {}
+        print(f"{clip_folder.name} v{diag.get('version')}: slots={r.get('total',0)} ok_limpo={r.get('ok_limpo',0)} logo_nao_conferido={r.get('logo_nao_conferido',0)} pendente={r.get('pendente',0)} asset_faltando={r.get('asset_faltando',0)} nao_revisado={r.get('nao_revisado',0)} ia={r.get('ia',0)} sensivel={r.get('sensivel',0)}")
+        for s in diag.get("slots") or []:
+            evid = s.get("evidencia") or {}
+            frames = evid.get("frames_jpg") or "-"
+            credit = evid.get("credit") or "-"
+            print(f"  - n={s.get('n')} {s.get('inicio')}-{s.get('fim')}s palavra=\"{s.get('palavra','')}\" plano={s.get('status_plano')} => {s.get('classificacao')} | {s.get('motivo')}")
+            print(f"    arquivo={s.get('arquivo') or '-'} resolvido={s.get('arquivo_resolvido') or '-'} frames={frames} credit={credit}")
+        if diag.get("plano_invalido"):
+            inv = diag["plano_invalido"]
+            print(f"  - plano_invalido: {inv.get('msg')}")
+        if not diag.get("plano_existe"):
+            print("  - (sem broll.md)")
+        out.append(diag)
+    return {"clipes": out}
+
+def _post_ai_context(c, episode: str, provider: str, session_limit: int):
+    """(client, catalog, run_dir) para geração IA; levanta se IA indisponível (catálogo/chave ausentes)."""
+    from datetime import datetime as _dt
+    from core.llm_setup import make_client
+    client, catalog, key = make_client(c, session_limit=int(session_limit or 30), provider=provider or "nvidia")
+    if not key:
+        raise RuntimeError("chave de IA ausente")
+    run_dir = c.runs / f"_postbuild_{_dt.now().strftime('%Y%m%d')}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    return client, catalog, run_dir
+
+
+def _post_gerar_conteudo(c, d: Path, nome: str, spec: dict, spec_path: Path, versao: str, words: list,
+                         existente: dict | None, episode: str, provider: str, session_limit: int) -> tuple[dict | None, list[dict], str]:
+    """Tenta IA primeiro; em indisponibilidade/erro de runtime cai para determinístico.
+    Retorna (post, achados, via) onde via='ia'|'deterministico'."""
+    from datetime import datetime as _dt
+    from core.hashing import sha1_file
+    from core.policy import FilePolicy
+    from . import post as post_contract, post_io
+    policy = FilePolicy().load(c)
+
+    ai_erro = None
+    try:
+        from factories.agents.swarm import postpack
+        client, catalog, run_dir = _post_ai_context(c, episode, provider, session_limit)
+        novo, _info = postpack._ai_generate(c, nome, spec, spec_path, d, spec.get("episode") or episode,
+                                             client, catalog, run_dir, print, existente)
+        return novo, [], "ia"
+    except SystemExit as e:
+        if "reprovado pelo código" in str(e) and "após 1 reparo" in str(e):
+            raise
+        ai_erro = e
+    except Exception as e:
+        ai_erro = e
+    if ai_erro is not None:
+        print(f"  [{nome}] IA indisponível ({type(ai_erro).__name__}: {ai_erro}); fallback determinístico")
+
+    from factories.edit import recipe as _recipe_mod
+    recipe = {}
+    rname = spec.get("recipe")
+    if isinstance(rname, str) and rname.strip():
+        try:
+            recipe = _recipe_mod.load(rname, spec.get("overrides"))
+        except Exception:
+            recipe = {}
+    base = {"versao": versao, "clip_json": spec_path.name, "clip_json_sha1": sha1_file(spec_path)}
+    semeado = post_contract.seed(spec, policy, words=list(words or []),
+                                 creditos=list((existente or {}).get("creditos") or []), base=base,
+                                 agora=_dt.now().isoformat(timespec="seconds"), recipe=recipe, gerado_por="render")
+    achados = post_contract.validate(semeado, policy)
+    return semeado, achados, "deterministico"
+
+
 def cmd_post_build(a) -> None:
     """Cria/atualiza `_fontes/post.yaml` + `post.md` derivado (contrato post/1) a partir do spec vigente.
 
-    Sem post: semeia via `post_io.ensure` (créditos `[]` — aqui não há contexto de pops/fotos/b-roll;
-    o caminho normal com créditos é o do render). Com post: origem `ia` nunca é tocada (use
-    `swarm post --regen`); edição manual (`conteudo_sha1` divergente) valida e roda `refresh_base`
-    preservando o conteúdo. `--refresh` só re-semeia origem `render` stale (nunca `ia`/`usuario`).
+    Motor: IA primeiro (creator/postpack, NVIDIA), fallback determinístico (seed/seo.compose) quando a IA
+    estiver indisponível/der erro (chave ausente, catálogo ausente, timeout, budget, rede, etc.). Fallback nunca
+    trava o fluxo por erro recuperável de IA.
+
+    Sem post: gera conteúdo (IA primeiro, fallback determinístico). Com post existente:
+    - `origem=usuario` ou edição manual (conteudo_sha1 diverge): nunca sobrescreve conteúdo sem `--regen`;
+      sem `--regen` só atualiza a base (`refresh_base`) preservando o texto.
+    - `origem=ia`: preserva sem `--regen` (re-deriva só `.md` quando necessário; para texto novo use `--regen`).
+    - `origem=render`: `--refresh` re-semeia stale (IA primeiro, fallback determinístico); sem `--refresh`
+      atualiza base se editado/manual ou reporta stale.
+    - `--regen` (explícito): regenera conteúdo (IA primeiro, fallback determinístico) para qualquer origem.
+
     Validate com ERRO recusa listando `codigo: msg` e não grava nada.
     """
     from datetime import datetime as _dt
     from core.hashing import sha1_file
     from core.policy import FilePolicy
+    from core.findings import decide as _decide_post
     from core.cliplayout import read_spec as _rs_post
     from . import post as post_contract, post_io, resolve as RS
 
     c = Campaign.find(a.campaign)
     policy = FilePolicy().load(c)
     refresh = bool(getattr(a, "refresh", False))
+    regen = bool(getattr(a, "regen", False))
+    provider = str(getattr(a, "provider", "nvidia") or "nvidia")
+    session_limit = int(getattr(a, "session_limit", 30) or 30)
+    episode = str(getattr(a, "episode", "episodio") or "episodio")
     done = []
     for d in _post_targets(c, a):
         nome = d.name
@@ -358,33 +573,49 @@ def cmd_post_build(a) -> None:
         versao, spec_path = vig
         spec = _rs_post(spec_path)
         try:
-            words = RS.load_words(c, spec.get("episode", "episodio"))
+            words = RS.load_words(c, spec.get("episode", episode))
         except (OSError, KeyError, ValueError, TypeError):
             words = []  # sem transcript utilizável: a semente usa os campos SEO do spec quando presentes
         ppath = post_io.post_path(d)
         if not ppath.is_file():
-            post_, _criado, achados = post_io.ensure(c, d, spec, versao, spec_path, policy, words, [])
-            erros = [f for f in (achados or []) if f.get("nivel") == "ERRO"]
-            if post_ is None or erros:
+            post_, achados, via = _post_gerar_conteudo(c, d, nome, spec, spec_path, versao, words, None, episode, provider, session_limit)
+            dec_post = _decide_post(achados or [], mode="post_build", domain="post")
+            if post_ is None or dec_post.errors:
                 detalhe = _post_erros_str(achados or []) or "  post_invalido: semente recusada pela validação"
                 raise SystemExit(f"{nome}: post invalido, nada gravado:\n{detalhe}")
-            for f in achados or []:
-                print(f"  aviso: [{f.get('codigo', 'post')}] {f.get('caminho', '')}: {f.get('msg', '')}")
+            post_io.save_post(d, post_)
+            for f in dec_post.warnings:
+                print(f"  aviso: [{f.code or 'post'}] {f.path or ''}: {f.message}")
             r = post_io.write_md(d, post_)
             if not r.get("escrito") and r.get("motivo") == "post_md_manual":
                 print(f"  aviso: [post_md_manual] post.md manual (sem cabecalho valido) nao foi tocado: {d / 'post.md'}")
             done.append({"clip": nome, "acao": "criado", "post": str(ppath),
-                         "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito"))})
-            print(f"{nome}: {ppath} + post.md derivado")
+                         "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito")), "via": via})
+            print(f"{nome}: {ppath} + post.md derivado ({via})")
             continue
         existente = post_io.load_post(d)
         origem = existente.get("origem") or {}
         gerado = origem.get("gerado_por", "")
+        divergente = post_contract.conteudo_sha1(existente) != origem.get("conteudo_sha1")
+        if regen:
+            # Regen explícito: permitido para qualquer origem (IA primeiro, fallback determinístico).
+            post_, achados, via = _post_gerar_conteudo(c, d, nome, spec, spec_path, versao, words, existente, episode, provider, session_limit)
+            dec_post = _decide_post(achados or [], mode="post_build", domain="post")
+            if post_ is None or dec_post.errors:
+                detalhe = _post_erros_str(achados or []) or "  post_invalido: semente recusada pela validação"
+                raise SystemExit(f"{nome}: post invalido, nada gravado:\n{detalhe}")
+            post_io.save_post(d, post_)
+            r = post_io.write_md(d, post_)
+            if not r.get("escrito") and r.get("motivo") == "post_md_manual":
+                print(f"  aviso: [post_md_manual] post.md manual (sem cabecalho valido) nao foi tocado: {d / 'post.md'}")
+            done.append({"clip": nome, "acao": "regen", "post": str(ppath),
+                         "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito")), "via": via})
+            print(f"{nome}: {ppath} regenerado ({via}) + post.md derivado")
+            continue
         if gerado == "ia":
             raise SystemExit(f"{nome}: post de origem ia nao e tocado pelo post-build; "
                              "se so falta o .md, rode `swarm post` (sem `--regen` re-deriva so o `.md` do cache); "
-                             "para gerar texto novo, use `swarm post --regen`")
-        divergente = post_contract.conteudo_sha1(existente) != origem.get("conteudo_sha1")
+                             "para gerar texto novo, use `swarm post --regen` ou `post-build --regen`")
         if refresh:
             if gerado != "render":
                 raise SystemExit(f"{nome}: --refresh so em origem render (atual: {gerado or 'ausente'}); nada alterado")
@@ -400,35 +631,36 @@ def cmd_post_build(a) -> None:
                 done.append({"clip": nome, "acao": "nada_a_fazer", "post": str(ppath),
                              "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito"))})
                 continue
-            base = {"versao": versao, "clip_json": spec_path.name, "clip_json_sha1": sha1_file(spec_path)}
-            semeado = post_contract.seed(spec, policy, words=list(words or []),
-                                         creditos=list(existente.get("creditos") or []), base=base,
-                                         agora=_dt.now().isoformat(timespec="seconds"),
-                                         recipe=_post_recipe(spec), gerado_por="render")
-            ach = post_contract.validate(semeado, policy)
-            if any(f.get("nivel") == "ERRO" for f in ach):
-                raise SystemExit(f"{nome}: post invalido, nada gravado:\n{_post_erros_str(ach)}")
-            post_io.save_post(d, semeado)
-            r = post_io.write_md(d, semeado)
+            # stale de origem render: re-gera conteúdo (IA primeiro, fallback determinístico)
+            post_, achados, via = _post_gerar_conteudo(c, d, nome, spec, spec_path, versao, words, existente, episode, provider, session_limit)
+            dec_post = _decide_post(achados or [], mode="post_build", domain="post")
+            if post_ is None or dec_post.errors:
+                detalhe = _post_erros_str(achados or []) or "  post_invalido: semente recusada pela validação"
+                raise SystemExit(f"{nome}: post invalido, nada gravado:\n{detalhe}")
+            post_io.save_post(d, post_)
+            r = post_io.write_md(d, post_)
             if not r.get("escrito") and r.get("motivo") == "post_md_manual":
                 print(f"  aviso: [post_md_manual] post.md manual (sem cabecalho valido) nao foi tocado: {d / 'post.md'}")
             done.append({"clip": nome, "acao": "resemeado", "post": str(ppath),
-                         "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito"))})
-            print(f"{nome}: {ppath} re-semeado do spec vigente + post.md derivado")
+                         "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito")), "via": via})
+            print(f"{nome}: {ppath} re-semeado do spec vigente + post.md derivado ({via})")
             continue
-        # Sem --refresh: valida o existente; edição manual preserva conteúdo via refresh_base.
+        # Sem --refresh/--regen: valida o existente; edição manual preserva conteúdo via refresh_base.
         try:
             ach_val = post_contract.validate(existente, policy)
         except Exception as e:
             raise SystemExit(f"{nome}: post invalido, nada gravado:\n  post_invalido: {type(e).__name__}: {e}") from e
-        if any(f.get("nivel") == "ERRO" for f in ach_val):
+        dec_val = _decide_post(ach_val, mode="post_build", domain="post")
+        if dec_val.errors:
             raise SystemExit(f"{nome}: post invalido, nada gravado:\n{_post_erros_str(ach_val)}")
         ach_stale = _post_stale(post_contract, existente, spec, nome)
-        stale_erros = [f for f in ach_stale if f.get("nivel") == "ERRO"]
+        dec_stale = _decide_post(ach_stale, mode="post_build", domain="post")
+        stale_erros = dec_stale.errors
         if divergente or (gerado == "usuario" and stale_erros):
             novo = post_io.refresh_base(existente, spec, versao, spec_path)
             ach_novo = post_contract.validate(novo, policy)
-            if any(f.get("nivel") == "ERRO" for f in ach_novo):
+            dec_novo = _decide_post(ach_novo, mode="post_build", domain="post")
+            if dec_novo.errors:
                 raise SystemExit(f"{nome}: post invalido, nada gravado:\n{_post_erros_str(ach_novo)}")
             post_io.save_post(d, novo)
             r = post_io.write_md(d, novo)
@@ -454,75 +686,28 @@ def cmd_post_check(a) -> None:
     `conteudo_sha1` divergente ⇒ AVISO `post_json_editado`. Qualquer ERRO ⇒ `SystemExit` com o resumo.
     """
     from core.policy import FilePolicy
-    from core.cliplayout import read_spec as _rs_check
-    from . import post as post_contract, post_io
+    from core.findings import decide as _decide
+    from . import post_io
 
     c = Campaign.find(a.campaign)
     policy = FilePolicy().load(c)
     resultados = []
     for d in _post_targets(c, a):
         nome = d.name
-        achados: list[dict] = []
-        ppath = post_io.post_path(d)
-        if not ppath.is_file():
-            achados.append(_post_achado("ERRO", "post_ausente", "$",
-                                        f"{ppath}: post.yaml ausente; gere com post-build"))
-        else:
-            try:
-                existente = post_io.load_post(d)
-            except SystemExit as e:
-                achados.append(_post_achado("ERRO", "post_invalido", "$", str(e)))
-                existente = None
-            if existente is not None:
-                try:
-                    achados += list(post_contract.validate(existente, policy))
-                except Exception as e:
-                    achados.append(_post_achado("ERRO", "post_invalido", "$",
-                                                f"post_invalido: {type(e).__name__}: {e}"))
-                vig = post_io.vigente(d)
-                if vig is None:
-                    achados.append(_post_achado("ERRO", "sem_versao_vigente", "$",
-                                                "sem versao vigente (nenhum clip.yaml/clip.json promovido ou único em _fontes/)"))
-                else:
-                    spec = _rs_check(vig[1])
-                    try:
-                        achados += list(post_contract.stale(existente, spec))
-                    except Exception as e:
-                        achados.append(_post_achado("ERRO", "post_invalido", "$.base",
-                                                    f"post_invalido: {type(e).__name__}: {e}"))
-                try:
-                    esperado = post_contract.render_md(existente).encode("utf-8")
-                except Exception as e:
-                    achados.append(_post_achado("ERRO", "post_invalido", "$",
-                                                f"post_invalido: {type(e).__name__}: {e}"))
-                else:
-                    md_path = d / "post.md"
-                    atual = md_path.read_bytes() if md_path.is_file() else None
-                    if atual != esperado:
-                        if (existente.get("origem") or {}).get("gerado_por", "") == "ia":
-                            msg_md = ("post.md divergente de _fontes/post.yaml; para `post.yaml` de origem ia, "
-                                      "rode `swarm post` (sem `--regen` re-deriva so o `.md`)")
-                        else:
-                            msg_md = "post.md divergente de _fontes/post.yaml; regenere com post-build"
-                        achados.append(_post_achado("ERRO", "post_md_divergente", "$", msg_md))
-                origem = existente.get("origem") or {}
-                if post_contract.conteudo_sha1(existente) != origem.get("conteudo_sha1"):
-                    achados.append(_post_achado("AVISO", "post_json_editado", "$.origem.conteudo_sha1",
-                                                "conteudo_sha1 divergente do registrado (edicao manual do post)"))
+        achados = post_io.check_post(d, policy)
+        dec = _decide(achados, mode="post_check", domain="post")
         for f in achados:
             print(f"  {f.get('nivel', ''):5} {nome}: [{f.get('codigo', 'post')}] {f.get('msg', '')}")
         resultados.append({"clip": nome,
                            "achados": achados,
-                           "erros": sum(1 for f in achados if f.get("nivel") == "ERRO"),
-                           "avisos": sum(1 for f in achados if f.get("nivel") == "AVISO")})
+                           "erros": len(dec.errors),
+                           "avisos": len(dec.warnings)})
     total_erros = sum(r["erros"] for r in resultados)
     if total_erros:
         linhas = "\n".join(f"  {r['clip']}: {f.get('codigo', 'post')}: {f.get('msg', '')}"
                              for r in resultados for f in r["achados"] if f.get("nivel") == "ERRO")
         raise SystemExit(f"post-check: {total_erros} ERRO(s):\n{linhas}")
     return {"clipes": resultados, "total": len(resultados)}
-
-
 def cmd_post_seo(a) -> None:
     """DEPRECADO: alias de `post-build` (não gera mais `seo.md`)."""
     print("DEPRECADO: use post-build")
@@ -904,6 +1089,136 @@ def cmd_cortes_migrate(a) -> None:
     return {"dry_run": True, "plan_sha1": plan.plan_sha1, "plan_file": str(plan_file)}
 
 
+def cmd_clip_variants(a) -> None:
+    """Valida variants.yaml e gera spec+preflight por variante em slot de teste (_fontes/_tests/<id>/).
+    --render <id>: render explícito do slot (não promovido). --promote <id>: promove vencedor como versão canônica nova.
+    """
+    from factories.edit import variants as VAR
+    c = Campaign.find(a.campaign)
+    clip_id = _normalizar_id(c, a.clip)
+    cr = parse_clip_ref(c.root, clip_id)
+    clip_folder = cr.folder
+    if not clip_folder.is_dir():
+        raise SystemExit(f"pasta do clipe não encontrada: {clip_folder} (clip={clip_id})")
+    if a.file:
+        variants_path = Path(a.file)
+        if not variants_path.is_absolute():
+            variants_path = (Path.cwd() / variants_path).resolve()
+    else:
+        meta = settings().naming.clipes["metadados"]
+        variants_path = clip_folder / meta / "variants.yaml"
+
+    init = bool(getattr(a, "init", False))
+    render_id = str(getattr(a, "render_variant", "") or "").strip()
+    promote_id = str(getattr(a, "promote", "") or "").strip()
+    if render_id and promote_id:
+        raise SystemExit("use --render ou --promote (um por vez; ações explícitas)")
+    if init and (render_id or promote_id):
+        raise SystemExit("--init não combina com --render/--promote (init só gera o variants.yaml template)")
+    if (getattr(a, "ignore_preflight", False) or getattr(a, "ignore_broll", False)) and not promote_id:
+        raise SystemExit("--ignore-preflight/--ignore-broll só valem com --promote")
+
+    if init:
+        from core.cliplayout import read_spec as _read_spec
+        from factories.edit import post_io as _post_io
+        vig = _post_io.vigente(clip_folder)
+        if vig is None:
+            raise SystemExit(f"sem spec vigente para {clip_folder.name}: rode `clippia clip ...` antes (--init precisa de um spec vigente como base)")
+        _versao, spec_path = vig
+        spec = _read_spec(spec_path)
+        post = _post_io.load_post(clip_folder) or {}
+        caption = str((post.get("conteudo") or {}).get("caption") or post.get("caption") or "")
+        episode = c.episode_id(str(spec.get("episode") or getattr(a, "episode", "") or ""))
+        doc = VAR.bootstrap_from_spec(
+            spec,
+            campaign=c.name,
+            episode=episode,
+            clip_id=clip_id,
+            name=str(spec.get("name") or spec.get("nome") or clip_folder.name),
+            moment=str(spec.get("moment_id") or spec.get("moment") or ""),
+            post_caption=caption,
+            split_first=int(getattr(a, "split_first", 1) or 1),
+        )
+        if variants_path.exists() and not bool(getattr(a, "force", False)):
+            raise SystemExit(f"variants.yaml já existe: {variants_path} (use --force para sobrescrever)")
+        variants_path.parent.mkdir(parents=True, exist_ok=True)
+        from core.yamlstrict import write_canonical as _write_canonical
+        _write_canonical(variants_path, doc)
+        print(f"variants template: {variants_path}")
+        print("  origem: spec vigente", spec_path)
+        print("  payoff (defaults):", ", ".join(doc["defaults"]["payoff_segments"]))
+        print("  first_second (A/B inicial):", ", ".join(doc["variants"][0]["first_second"]))
+        print("  PREENCHER antes de usar como teste real: promise_1s/payoff_proof/context_ok e diferenciar hook/first_second da variante B.")
+        print("  próximo passo: edite o arquivo e rode `clippia clip-variants --campaign {} --clip {}` para gerar specs+preflight.".format(c.name, clip_id))
+        return {"clip": clip_folder.name, "variants": str(variants_path), "init": True, "spec_origem": str(spec_path)}
+
+    if not variants_path.is_file():
+        raise SystemExit(f"variants.yaml não encontrado: {variants_path}")
+    doc = VAR.load(variants_path)
+
+    if render_id:
+        info = VAR.render_test_variant(c, doc, variants_path, clip_folder=clip_folder, variant_id=render_id)
+        print(f"variant {render_id}: render de teste (não promovido)")
+        print(f"  slot: {info.get('slot')}")
+        print(f"  mp4: {info.get('mp4')}")
+        print(f"  sha1: {info.get('mp4_sha1', '')}")
+        for item in (info.get("mp4_cache") or []):
+            print(f"  cache anterior: {item.get('sha1')} -> {item.get('cache')}")
+        for w in info.get("warnings", []) or []:
+            print("  aviso:", w)
+        return {"clip": clip_folder.name, "variant": render_id, "slot": info.get("slot"), "mp4": str(info.get("mp4")), "mp4_sha1": info.get("mp4_sha1"), "promoted": False}
+
+    if promote_id:
+        info = VAR.promover_vencedor(c, doc, variants_path, clip_folder=clip_folder, variant_id=promote_id,
+                                     ignore_preflight=bool(getattr(a, "ignore_preflight", False)),
+                                     ignore_broll=bool(getattr(a, "ignore_broll", False)))
+        print(f"variant {promote_id}: promovida como versão canônica {info.get('version_canonica')} (nova letra, sem sobrescrever entregue)")
+        print(f"  spec: {info.get('spec_path')}")
+        print(f"  mp4: {info.get('mp4')}")
+        print(f"  sha1: {info.get('mp4_sha1', '')}")
+        for w in info.get("warnings", []) or []:
+            print("  aviso:", w)
+        return {"clip": clip_folder.name, "variant": promote_id, "version_canonica": info.get("version_canonica"), "mp4": str(info.get("mp4")), "mp4_sha1": info.get("mp4_sha1"), "promoted": True}
+
+    trace = VAR.gerar_specs_preflight(c, doc, variants_path, clip_folder=clip_folder)
+    print(f"variants: {variants_path}")
+    print(f"clip: {clip_folder.name}  receita={trace.get('recipe')}  episodio={trace.get('episode')}")
+    print(f"trace: {trace.get('trace_path')}")
+    for r in trace.get("resultados", []):
+        pf = r.get("preflight", {})
+        status = pf.get("status", "?")
+        promo = r.get("promocao") or {}
+        test = r.get("test_render") or {}
+        extra = ""
+        if promo.get("version_canonica"):
+            extra += f" promovida={promo['version_canonica']}"
+        if test.get("mp4_sha1"):
+            extra += f" test_sha1={str(test['mp4_sha1'])[:12]}"
+        if r.get("viewer_effect") or r.get("promise_1s"):
+            extra += f" viewer_effect={r.get('viewer_effect','')} promise_1s={r.get('promise_1s','')!r}"
+        print(f"  - {r['id']}: spec={r.get('spec_path','')} preflight={r.get('preflight_path','')} [{status}]{extra}")
+        for msg in (r.get("broll_avisos") or []):
+            print(f"    AVISO broll: {msg}")
+        if r.get("erro"):
+            print(f"    ERRO: {r['erro']}")
+    return {
+        "clip": clip_folder.name,
+        "trace": trace.get("trace_path"),
+        "variantes": [
+            {
+                "id": r["id"],
+                "spec": r.get("spec_path"),
+                "preflight": r.get("preflight_path"),
+                "status": r.get("preflight", {}).get("status"),
+                "test_render": (r.get("test_render") or {}).get("mp4_sha1", ""),
+                "promovida": (r.get("promocao") or {}).get("version_canonica", ""),
+                **({"viewer_effect": r.get("viewer_effect", ""), "promise_1s": r.get("promise_1s", "")} if (r.get("viewer_effect") or r.get("promise_1s")) else {}),
+            }
+            for r in trace.get("resultados", [])
+        ],
+    }
+
+
 def register(sub) -> None:
     sp = sub.add_parser("recipe", help="lista receitas ou mostra uma resolvida")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_recipe, campaign=None)
@@ -918,11 +1233,17 @@ def register(sub) -> None:
     sp.add_argument("--clip", default="", help="id do clipe, ex.: C01")
     sp.add_argument("--all", action="store_true", help="todos os clipes com clip.json")
     sp.add_argument("--refresh", action="store_true", help="(alias) só origem render stale; padrão: como post-build")
+    sp.add_argument("--regen", action="store_true", help="(alias) regenera conteúdo (IA primeiro, fallback determinístico)")
+    sp.add_argument("--provider", default="nvidia", choices=("nvidia", "openrouter"), help="(alias) provedor de IA; indisponível => fallback determinístico")
+    sp.add_argument("--session-limit", type=int, default=30, help="(alias) limite de requisições de IA")
     sp = sub.add_parser("post-build", help="gera/atualiza _fontes/post.yaml + post.md derivado dos clipes")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_post_build)
     sp.add_argument("--clip", default="", help="id do clipe, ex.: C08")
     sp.add_argument("--all", action="store_true", help="todos os clipes com versão vigente")
     sp.add_argument("--refresh", action="store_true", help="só origem render stale: re-semeia do spec vigente (ia/usuario recusados)")
+    sp.add_argument("--regen", action="store_true", help="regenera conteúdo (IA primeiro, fallback determinístico); com post de origem ia/usuario exige esta flag explícita para sobrescrever")
+    sp.add_argument("--provider", default="nvidia", choices=("nvidia", "openrouter"), help="provedor de IA (padrão nvidia); indisponível/erro => fallback determinístico")
+    sp.add_argument("--session-limit", type=int, default=30, help="limite de requisições de IA nesta sessão (padrão 30)")
     sp = sub.add_parser("post-check", help="só leitura: confere _fontes/post.yaml + post.md contra política e spec vigente")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_post_check)
     sp.add_argument("--clip", default="", help="id do clipe, ex.: C08")
@@ -964,6 +1285,26 @@ def register(sub) -> None:
     sp.add_argument("--clip", required=True, help="id do clipe, ex.: C01"); sp.add_argument("--version", default="", help="versão da variante A/B (padrão: próxima letra livre; use v1, a, b...)")
     sp = sub.add_parser("clip-score"); add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_score)
     sp.add_argument("--clip", default=""); sp.add_argument("--recipe", default="", help="nome do arquivo sem .mp4 (ex.: split-video-a)"); sp.add_argument("--all", action="store_true")
+    sp = sub.add_parser("clip-pendencias", help="gera/regenera _fontes/<v>/PENDENCIAS.md (derivado, deterministico) para um clipe")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_pendencias)
+    sp.add_argument("--clip", default=""); sp.add_argument("--version", default="", help="versao do spec (padrão: promovida/única/última)"); sp.add_argument("--all", action="store_true")
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--dry-run", action="store_true", help="lista a 1 passada mecanica (Fase 2) sem escrever nada")
+    g.add_argument("--apply", action="store_true", help="aplica a 1 passada mecanica (Fase 2, whitelist) e regenera PENDENCIAS.md")
+    sp = sub.add_parser("clip-broll-status", help="diagnostico deterministico por slot de B-roll (broll.md x manifesto/arquivo x preflight)")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_broll_status)
+    sp.add_argument("--clip", default=""); sp.add_argument("--version", default="", help="versao do spec (padrao: promovida/unica/ultima)"); sp.add_argument("--all", action="store_true")
+    sp = sub.add_parser("clip-variants", help="gera spec+preflight por variante A/B (slots de teste; render/promoção explícitos)")
+    add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_variants)
+    sp.add_argument("--clip", required=True, help="id do clipe (ex.: C009, 9, '009 Título')")
+    sp.add_argument("--file", default="", help="caminho do variants.yaml (padrão: <clipe>/_fontes/variants.yaml)")
+    sp.add_argument("--init", action="store_true", help="gera variants.yaml (template) a partir do spec vigente; não sobrescreve sem --force")
+    sp.add_argument("--force", action="store_true", help="com --init: sobrescreve variants.yaml existente")
+    sp.add_argument("--split-first", type=int, default=1, metavar="N", help="com --init: quantos segmentos iniciais viram first_second (padrão 1); resto = payoff")
+    sp.add_argument("--render", dest="render_variant", default="", metavar="VARIANT_ID", help="render explícito de UMA variante no slot de teste (não promovido)")
+    sp.add_argument("--promote", default="", metavar="VARIANT_ID", help="promove vencedor como versão canônica nova (sem sobrescrever entregue)")
+    sp.add_argument("--ignore-preflight", action="store_true", help="só com --promote: ignora ERRO de preflight (não libera trava de B-roll)")
+    sp.add_argument("--ignore-broll", action="store_true", help="só com --promote: libera só trava de B-roll")
     sp = sub.add_parser("clip-rename", help="renomeia a pasta do clipe (layout novo: NNN Título)")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_clip_rename)
     sp.add_argument("--clip", required=True, help="id do clipe (ex.: C01, 1, 001, '001 Título')")

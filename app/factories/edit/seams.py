@@ -56,14 +56,16 @@ def _inside_word(words: list[dict], c: float, eps: float = 0.02) -> bool:
 
 
 def snap(au: Audio, words: list[dict], t: float, side: str, window_s: float = 0.12, margin_db: float = 10.0,
-         step_s: float = 0.005) -> tuple[float, bool, float]:
+         step_s: float = 0.005, prefer_expand: bool = True,
+         lo_bound: float | None = None, hi_bound: float | None = None) -> tuple[float, bool, float]:
     """-> (borda nova, lado mantido ficou em silêncio?, energia do lado mantido). Sem vale a borda NÃO se move.
 
     Nunca pousa no interior de uma palavra: se `t` está dentro de uma palavra (ex.:
     `--segs` manual no meio dela), a busca EXPANDE até cobrir a palavra inteira e o
     silêncio seguinte, ou recua ao silêncio anterior — cortar no meio ("swimming."
     virando "for", final truncado) vira palavra inteira mantida ou palavra inteira fora.
-    Em empate de vale, prefere EXPANDIR (manter a palavra) a recuar (descartá-la)."""
+    Em empate de vale, prefere EXPANDIR (manter a palavra) a recuar (descartá-la).
+    `lo_bound`/`hi_bound`, quando dados, limitam a busca (ex.: não aproximar da fala além da margem)."""
     thr = au.threshold(margin_db)
     orig = kept_db(au, t, side)
     lo, hi = t - window_s, t + window_s
@@ -71,6 +73,10 @@ def snap(au: Audio, words: list[dict], t: float, side: str, window_s: float = 0.
         if w["s"] + 0.02 < t < w["e"] - 0.02:
             lo = min(lo, w["s"] - 0.05)
             hi = max(hi, w["e"] + 0.05)
+    if lo_bound is not None:
+        lo = max(lo, lo_bound)
+    if hi_bound is not None:
+        hi = min(hi, hi_bound)
     cands = []                                    # (c, db, expandir) — nunca dentro de palavra
     c = lo
     while c <= hi + 1e-9:
@@ -80,9 +86,9 @@ def snap(au: Audio, words: list[dict], t: float, side: str, window_s: float = 0.
     quietos = [x for x in cands if x[1] <= thr]
     if not quietos:
         return round(t, 3), False, orig
-    # Entre os vales (<= limiar), EXPANDIR (manter mais fala) vence o vale mais fundo:
-    # ruído entre dois silêncios não decide manter ou descartar a palavra da borda.
-    best_t, best_db, _ = max(quietos, key=lambda x: (x[2], -x[1]))
+    # Entre os vales (<= limiar): preferir expandir (manter fala) ou contrair (cortar silêncio).
+    sign = 1 if prefer_expand else -1
+    best_t, best_db, _ = max(quietos, key=lambda x: (sign * x[2], -x[1]))
     return round(best_t, 3), True, best_db
 
 
@@ -138,39 +144,54 @@ def trim_dead_air(words: list[dict], segs: list[tuple[float, float]], au: Audio 
                   keep_s: float = 0.25, min_gap_s: float = 0.45) -> tuple[list[list[float]], list[dict]]:
     """Corte seco do tempo morto DENTRO dos trechos: cada silêncio maior que `min_gap_s` entre falas
     (e nas cabeças/caudas do trecho) encolhe para `keep_s` no total, meio a meio dos dois lados.
-    Com `au` (wav do episódio), cada borda nova é levada ao vale de silêncio com `snap`; sem vale, o
-    silêncio fica inteiro (nunca corta palavra no escuro). -> (novos trechos, relatório do que saiu)."""
+    Com `au` (wav do episódio), cada borda nova é levada ao vale de silêncio com `snap` (dentro da
+    faixa segura [palavra+keep_s/2, ...]); sem vale seguro, mantém a margem por palavra (`keep_s/2`)
+    em vez de pular o gap. Nunca corta o interior de palavra. -> (novos trechos, relatório do que saiu)."""
     out: list[list[float]] = []
     report: list[dict] = []
     for (a, b) in segs:
         gaps = dead_air_gaps(words, [(a, b)], min_gap_s)
-        cuts = []          # (fim da peça mantida, início da próxima)
+        cuts = []          # (fim da peça mantida, início da próxima, metadados do gap)
         for g in gaps:
             lo, hi = g["de"], g["ate"]
             left = lo + keep_s / 2 if lo > a else lo
             right = hi - keep_s / 2 if hi < b else hi
+            origem_inicio = "borda_segmento" if lo <= a else "margem_palavra"
+            origem_fim = "borda_segmento" if hi >= b else "margem_palavra"
             if au is not None:
                 win = max(0.05, (hi - lo - keep_s) / 2)
+                floor = lo + keep_s / 2
+                ceil = hi - keep_s / 2
                 if lo > a:
-                    nt, found, _ = snap(au, words, left, "end", window_s=win)
-                    if not found:
-                        continue
-                    left = nt
+                    nt, found, _ = snap(au, words, left, "end", window_s=win, prefer_expand=False,
+                                        lo_bound=floor, hi_bound=ceil)
+                    if found and floor <= nt <= ceil:
+                        left = nt
+                        origem_inicio = "snap"
+                    else:
+                        origem_inicio = "margem_palavra"  # sem vale seguro no intervalo: mantém margem (não corta fala)
                 if hi < b:
-                    nt, found, _ = snap(au, words, right, "start", window_s=win)
-                    if not found:
-                        continue
-                    right = nt
+                    nt, found, _ = snap(au, words, right, "start", window_s=win, prefer_expand=False,
+                                        lo_bound=max(floor, left), hi_bound=ceil)
+                    if found and max(floor, left) <= nt <= ceil:
+                        right = nt
+                        origem_fim = "snap"
+                    else:
+                        origem_fim = "margem_palavra"  # sem vale seguro no intervalo: mantém margem (não corta fala)
             if right - left <= 0.05:
                 continue
-            cuts.append((left, right))
+            cuts.append((left, right, g, origem_inicio, origem_fim))
         cur = a
         pieces = []
-        for left, right in cuts:
+        for left, right, g, origem_inicio, origem_fim in cuts:
             if left > cur:
                 pieces.append([round(cur, 3), round(left, 3)])
             report.append({"de": round(float(left), 3), "ate": round(float(right), 3),
-                           "removido_s": round(float(right - left), 3)})
+                           "removido_s": round(float(right - left), 3),
+                           "trecho": int(g.get("trecho", 0)),
+                           "gap_de": round(float(g["de"]), 3), "gap_ate": round(float(g["ate"]), 3),
+                           "gap_dur_s": round(float(g["dur_s"]), 3),
+                           "origem_inicio": origem_inicio, "origem_fim": origem_fim})
             cur = right
         if b > cur:
             pieces.append([round(cur, 3), round(float(b), 3)])

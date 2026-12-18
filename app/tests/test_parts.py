@@ -332,6 +332,23 @@ class Preflight(unittest.TestCase):
         self.assertTrue({"palavrao", "patrocinio", "comeca_no_meio"} <= codes)
         self.assertIn("ERRO", {f["nivel"] for f in fs if f["codigo"] == "patrocinio"})
 
+    def test_dead_air_markdown_mostra_gap_palavra_e_corte_aplicado_com_origem(self):
+        md = self.pf.dead_air_markdown({
+            "enabled": True, "min_gap_s": 0.45, "keep_s": 0.25,
+            "gap_palavra": [{"de": 1.0, "ate": 2.0, "dur_s": 1.0}],
+            "corte_aplicado": [{"de": 1.125, "ate": 1.875, "removido_s": 0.75,
+                                "gap_de": 1.0, "gap_ate": 2.0, "gap_dur_s": 1.0,
+                                "origem_inicio": "margem_palavra", "origem_fim": "margem_palavra"}],
+        })
+        self.assertIn("gap_palavra (word timestamps", md)
+        self.assertIn("corte_aplicado", md)
+        self.assertIn("margem_palavra", md)
+        # dois valores nomeados: gap por palavra (diagnostico) vs corte aplicado
+        self.assertIn("origem 1.00-2.00s", md)   # gap_palavra
+        self.assertIn("origem 1.12-1.88s", md)   # corte aplicado
+        self.assertIn("removido ~0.75s", md)
+        self.assertIn("origem=margem_palavra", md)
+
     def test_sem_janela_camera_avisa_quando_camera_plan_nao_foi_aplicado(self):
         fs = self.pf.camera_findings([(10.0, 14.0)], [[10.0, 12.0, 0.5]], True)
         self.assertTrue(any(f["codigo"] == "sem_janela_camera" for f in fs))
@@ -402,6 +419,58 @@ class Seams(unittest.TestCase):
         t2, found2, _ = seams.snap(au2, [{"w": " x", "s": 0.0, "e": 2.0, "p": 1}], 1.0, "end")
         self.assertTrue(found2)
         self.assertGreaterEqual(t2, 1.98)
+
+    def test_trim_dead_air_fallback_margem_quando_sem_vale(self):
+        from factories.edit import seams
+        # gap por palavra (1.0s) mas audio alto continuo: snap nao acha vale => fallback por margem de palavra.
+        words = [{"w": " a", "s": 0.0, "e": 1.0, "p": 1}, {"w": " b", "s": 2.0, "e": 3.0, "p": 1}]
+        segs = [(0.0, 3.2)]  # cauda 0.2s (< min_gap_s): apenas o gap interno conta
+        au = self.make_audio([(4.0, 1.0), (1.0, 0.0005)])  # fala continua 0-4s; silencio 4-5s define o piso
+        out, rep = seams.trim_dead_air(words, segs, au=au, keep_s=0.25, min_gap_s=0.45)
+        self.assertEqual(len(rep), 1)
+        r = rep[0]
+        # gap por palavra detectado (diagnostico)
+        self.assertAlmostEqual(r["gap_de"], 1.0, places=2)
+        self.assertAlmostEqual(r["gap_ate"], 2.0, places=2)
+        self.assertAlmostEqual(r["gap_dur_s"], 1.0, places=2)
+        # corte aplicado: fallback por margem de palavra (sem vale) - nao pula o gap
+        self.assertEqual(r["origem_inicio"], "margem_palavra")
+        self.assertEqual(r["origem_fim"], "margem_palavra")
+        self.assertAlmostEqual(r["de"], 1.125, places=2)
+        self.assertAlmostEqual(r["ate"], 1.875, places=2)
+        # de fato removeu o tempo morto (nao engoliu fala; manteve margem)
+        self.assertGreater(r["removido_s"], 0.5)
+        self.assertEqual(len(out), 2)
+        self.assertAlmostEqual(out[0][1], 1.125, places=2)
+        self.assertAlmostEqual(out[1][0], 1.875, places=2)
+
+    def test_trim_dead_air_snap_quando_ha_vale(self):
+        from factories.edit import seams
+        # gap por palavra (1.0s) e silencio real no audio: snap encontra vale => origem snap.
+        words = [{"w": " a", "s": 0.0, "e": 1.0, "p": 1}, {"w": " b", "s": 2.0, "e": 3.0, "p": 1}]
+        segs = [(0.0, 3.2)]  # cauda 0.2s (< min_gap_s): apenas o gap interno conta
+        au = self.make_audio([(1.0, 1.0), (1.0, 0.0005), (2.0, 1.0)])  # fala | vale 1.0-2.0s | fala
+        out, rep = seams.trim_dead_air(words, segs, au=au, keep_s=0.25, min_gap_s=0.45)
+        self.assertEqual(len(rep), 1)
+        r = rep[0]
+        self.assertEqual(r["origem_inicio"], "snap")
+        self.assertEqual(r["origem_fim"], "snap")
+        self.assertAlmostEqual(r["gap_de"], 1.0, places=2)
+        self.assertAlmostEqual(r["gap_ate"], 2.0, places=2)
+        # corte ficou dentro do vale (nao invadiu palavra)
+        self.assertGreaterEqual(r["de"], 1.0)
+        self.assertLessEqual(r["ate"], 2.0)
+        self.assertEqual(len(out), 2)
+
+    def test_trim_dead_air_sem_audio_usa_margem_palavra(self):
+        from factories.edit import seams
+        words = [{"w": " a", "s": 0.0, "e": 1.0, "p": 1}, {"w": " b", "s": 2.0, "e": 3.0, "p": 1}]
+        out, rep = seams.trim_dead_air(words, [(0.0, 3.2)], au=None, keep_s=0.25, min_gap_s=0.45)
+        self.assertEqual(len(rep), 1)
+        self.assertEqual(rep[0]["origem_inicio"], "margem_palavra")
+        self.assertEqual(rep[0]["origem_fim"], "margem_palavra")
+        self.assertAlmostEqual(rep[0]["de"], 1.125, places=2)
+        self.assertAlmostEqual(rep[0]["ate"], 1.875, places=2)
 
     def test_seam_levels_and_findings(self):
         from factories.edit import preflight, seams

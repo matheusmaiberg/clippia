@@ -126,10 +126,15 @@ class SchemaPost(unittest.TestCase):
         p["cta"]["markdown"] = "x"
         self.assertEqual(codigos(validar.validate_post(p)), ["schema_campo_desconhecido"])
 
-    def test_modelo_sem_free_reprova(self):
+    def test_modelo_fora_da_politica_reprova(self):
         p = exemplo()
         p["origem"]["modelo"] = "openai/gpt-4o"
         self.assertEqual(codigos(validar.validate_post(p)), ["schema_valor"])
+
+    def test_modelo_nvidia_aceito(self):
+        p = exemplo()
+        p["origem"]["modelo"] = "nvidia/nemotron-3-super-120b-a12b"
+        self.assertEqual(validar.validate_post(p), [])
 
     def test_titulo_de_140_caracteres_reprova(self):
         p = exemplo()

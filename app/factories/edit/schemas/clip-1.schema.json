@@ -250,7 +250,11 @@
       "x-tempo": "final"
      },
      "tipo": {
-      "enum": ["pessoa", "evento", "generico"]
+      "enum": [
+       "pessoa",
+       "evento",
+       "generico"
+      ]
      },
      "consulta": {
       "type": "string"
@@ -362,9 +366,9 @@
    "additionalProperties": false
   },
   "preroll": {
-    "type": "object",
-    "description": "Pré-roll opcional: vídeo de fundo + voz que toca ANTES do conteúdo do episódio (opcional no simple-plus). `says` pode ser composto a partir de `guest` + `topic`.",
-    "additionalProperties": true
+   "type": "object",
+   "description": "Pré-roll opcional: vídeo de fundo + voz que toca ANTES do conteúdo do episódio (opcional no simple-plus). `says` pode ser composto a partir de `guest` + `topic`.",
+   "additionalProperties": true
   },
   "interludes": {
    "type": "object",
@@ -386,13 +390,49 @@
   "snap_report": {},
   "dead_air_report": {
    "type": "array",
-   "description": "Silêncios removidos na montagem (seams.trim_dead_air): [{de, ate, removido_s}] em segundos da origem; os trechos tocados reais são `segments` (parts_map é calculado depois do corte).",
+   "description": "Silencios removidos na montagem (seams.trim_dead_air): [{de,ate,removido_s,trecho,gap_de,gap_ate,gap_dur_s,origem_inicio,origem_fim}] em segundos da origem. gap_*=gap por palavra (pre-snap/diagnostico); de/ate=corte aplicado. origem_*=snap|margem_palavra|borda_segmento. Trechos tocados reais=segments (parts_map calculado depois do corte).",
    "items": {
     "type": "object",
     "properties": {
-     "de": {"type": "number"},
-     "ate": {"type": "number"},
-     "removido_s": {"type": "number"}
+     "de": {
+      "type": "number"
+     },
+     "ate": {
+      "type": "number"
+     },
+     "removido_s": {
+      "type": "number"
+     },
+     "trecho": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "?ndice do trecho de origem (segments) onde o gap foi detectado."
+     },
+     "gap_de": {
+      "type": "number"
+     },
+     "gap_ate": {
+      "type": "number"
+     },
+     "gap_dur_s": {
+      "type": "number"
+     },
+     "origem_inicio": {
+      "type": "string",
+      "enum": [
+       "snap",
+       "margem_palavra",
+       "borda_segmento"
+      ]
+     },
+     "origem_fim": {
+      "type": "string",
+      "enum": [
+       "snap",
+       "margem_palavra",
+       "borda_segmento"
+      ]
+     }
     },
     "additionalProperties": false
    }
@@ -422,7 +462,9 @@
   "camera_decision": {
    "type": "string",
    "description": "Decisão explícita de câmera gravada no spec ('no_camera' quando montado com --no-camera). Sem ela (e sem refs), o render fica bloqueado.",
-   "enum": ["no_camera"]
+   "enum": [
+    "no_camera"
+   ]
   },
   "no_camera": {
    "type": "boolean",
