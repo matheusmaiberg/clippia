@@ -1,6 +1,7 @@
 """Spike de handoff (docs/superpowers/plans/2026-12-18-handoff-spike-kdenlive.md):
 núcleo do pacote — segmentos origem→final (cold open), legenda SRT com jitter de
-borda, repasse de b-roll, degradação de spec legado e guardas da v1."""
+borda, repasse de b-roll, degradação de spec legado e guardas da v1. Formatos
+OTIO/FCPXML via OpenTimelineIO tipada (round-trip real); .kdenlive manual legível."""
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -9,7 +10,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from factories.edit.handoff import montar_pacote, render_srt, roteiro_md, validar_v1  # noqa: E402
-from factories.edit.handoff_formats import escrever_kdenlive, montar_fcpxml, montar_otio  # noqa: E402
+from factories.edit.handoff_formats import (  # noqa: E402
+    escrever_fcpxml,
+    escrever_kdenlive,
+    escrever_otio,
+    montar_timeline_otio,
+)
 
 
 def W(spec):
@@ -66,25 +72,76 @@ class PacoteTests(unittest.TestCase):
             validar_v1({**SPEC, "interludes": [{"tipo": "stat-counter"}]}, RECIPE)
 
 
-class FormatosTests(unittest.TestCase):
+class FormatosOtioTests(unittest.TestCase):
+    """Round-trip contra a lib tipada: relê o arquivo gerado, nunca a estrutura manual."""
+
     def setUp(self):
+        try:
+            import opentimelineio as otio  # noqa: F401
+        except ImportError:
+            self.skipTest("opentimelineio não instalado (extra handoff)")
         self.pacote = montar_pacote(SPEC, WORDS, RECIPE)
-        self.url = Path("C:/media/episódio um.mp4").resolve().as_uri()
+        self.fonte = Path("C:/media/episódio um.mp4")
+        self.broll = Path("C:/media/b1.mp4")
 
-    def test_otio_ordem_e_ranges_da_origem(self):
-        d = montar_otio(self.pacote, self.url)
-        self.assertEqual(d["OTIO_SCHEMA"], "Timeline.1")
-        clips = d["tracks"]["children"][0]["children"]
-        self.assertEqual([c["source_range"]["start_time"]["value"] for c in clips], [30.0, 10.0])
-        self.assertEqual([c["source_range"]["duration"]["value"] for c in clips], [10.0, 10.0])
-        self.assertIn("%20", clips[0]["media_reference"]["target_url"])
+    def test_timeline_tipada_v1_a1_v2_e_ranges(self):
+        tl = montar_timeline_otio(self.pacote, self.fonte, broll_files=[self.broll],
+                                  source_duration_s=100.0, broll_durations_s=[10.0])
+        tracks = {t.name: t for t in tl.tracks}
+        self.assertEqual(set(tracks), {"V1", "A1", "V2"})
+        v1 = [c for c in tracks["V1"] if c.name]
+        self.assertEqual([c.name for c in v1], [s["nome"] for s in self.pacote["segments"]])
+        self.assertEqual([round(c.source_range.start_time.to_seconds(), 3) for c in v1], [30.0, 10.0])
+        self.assertEqual([round(c.source_range.duration.to_seconds(), 3) for c in v1], [10.0, 10.0])
+        # available_range cobre a mídia inteira (trim manual posterior não é truncado)
+        ref = v1[0].media_reference
+        self.assertEqual(round(ref.available_range.duration.to_seconds(), 3), 100.0)
+        self.assertIn("%20", ref.target_url)
+        # A1 espelha V1 (mesmos ranges)
+        a1 = [c for c in tracks["A1"] if c.name]
+        self.assertEqual([c.source_range.start_time.to_seconds() for c in a1],
+                         [c.source_range.start_time.to_seconds() for c in v1])
+        # V2 = Gap + clip + Gap cobrindo a timeline inteira (20s)
+        v2 = list(tracks["V2"])
+        self.assertEqual([type(c).__name__ for c in v2], ["Gap", "Clip", "Gap"])
+        self.assertEqual(round(v2[1].source_range.duration.to_seconds(), 3), 2.0)
+        self.assertEqual(round(tl.duration().to_seconds(), 3), 20.0)
 
-    def test_fcpxml_offsets_acumulados(self):
-        root = ET.fromstring(montar_fcpxml(self.pacote, self.url))
-        clips = root.findall(".//asset-clip")
-        self.assertEqual(len(clips), 2)
-        self.assertEqual([c.get("offset") for c in clips], ["0s", "300/30s"])
-        self.assertEqual([c.get("duration") for c in clips], ["300/30s", "300/30s"])
+    def test_erros_nomeados_sem_lib(self):
+        import builtins
+        import factories.edit.handoff_formats as hf
+        real_import = builtins.__import__
+
+        def sem_otio(name, *args, **kwargs):
+            if name == "opentimelineio":
+                raise ImportError("sem otio")
+            return real_import(name, *args, **kwargs)
+
+        builtins.__import__ = sem_otio
+        try:
+            with self.assertRaisesRegex(SystemExit, "OpenTimelineIO"):
+                hf.montar_timeline_otio(self.pacote, self.fonte)
+        finally:
+            builtins.__import__ = real_import
+
+    def test_roundtrip_otio_e_fcpxml_pela_lib(self):
+        import tempfile
+        import opentimelineio as otio
+        with tempfile.TemporaryDirectory() as td:
+            out_otio = escrever_otio(self.pacote, self.fonte, Path(td) / "x.otio",
+                                     broll_files=[self.broll], source_duration_s=100.0,
+                                     broll_durations_s=[10.0])
+            relido = otio.adapters.read_from_file(str(out_otio))
+            clips = relido.find_clips()
+            self.assertEqual(len(clips), 5)  # V1(2) + A1(2) + V2(1)
+            self.assertEqual(round(relido.duration().to_seconds(), 3), 20.0)
+            out_fx = escrever_fcpxml(self.pacote, self.fonte, Path(td) / "x.fcpxml",
+                                     source_duration_s=100.0)
+            texto = out_fx.read_text(encoding="utf-8")
+            ET.fromstring(texto)
+            self.assertIn(self.fonte.resolve().as_uri(), texto)
+            relido_fx = otio.adapters.read_from_file(str(out_fx), adapter_name="fcpx_xml")
+            self.assertEqual(round(relido_fx.duration().to_seconds(), 3), 20.0)
 
 
 MOLDE_MINIMO = """<mlt LC_NUMERIC="C" version="7.43.0" title="molde" producer="main" profile="custom">

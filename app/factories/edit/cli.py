@@ -475,9 +475,11 @@ def cmd_handoff_spike(a) -> None:
     avisos = []
     if getattr(a, "kdenlive_version", ""):
         avisos.append(f"Kdenlive de referência: {a.kdenlive_version} (molde: {Path(a.template).name})")
-    avisos.append("Spike .kdenlive: só os cortes V1 — legenda no legendas.srt avulso e título "
-                  "neste roteiro (sem trilha de legenda/título no projeto; ver inventário do molde)")
+    avisos.append("Caminho principal no Kdenlive: importar o .otio (suporte nativo >= 25.04) — "
+                  "o .kdenlive manual é só comparativo do spike e traz só os cortes")
+    avisos.append("B-roll entra na V2 do .otio; no .fcpxml fica fora (adapter FCPX achata lanes)")
 
+    broll_files: list[Path] = []
     if spec.get("broll"):
         from factories.edit.broll_resolve import resolve_broll_file
         resolvidos = []
@@ -486,6 +488,7 @@ def cmd_handoff_spike(a) -> None:
             if not Path(f).is_file():
                 raise SystemExit(f"B-roll ausente: {f}")
             resolvidos.append({**b, "file": str(f)})
+            broll_files.append(Path(f))
         spec = {**spec, "broll": resolvidos}
 
     music_file = None
@@ -503,8 +506,11 @@ def cmd_handoff_spike(a) -> None:
     outdir.mkdir(parents=True, exist_ok=True)
     srt_path = outdir / "legendas.srt"
     write_text(srt_path, HO.render_srt(pacote["captions"]))
-    HF.escrever_otio(pacote, source, outdir / f"{clip_id}.otio")
-    HF.escrever_fcpxml(pacote, source, outdir / f"{clip_id}.fcpxml")
+    dur_fonte = HF._duracao(Path(source), 0.0) or None
+    durs_broll = [HF._duracao(p, 0.0) or None for p in broll_files]
+    HF.escrever_otio(pacote, source, outdir / f"{clip_id}.otio", broll_files=broll_files,
+                     source_duration_s=dur_fonte, broll_durations_s=durs_broll)
+    HF.escrever_fcpxml(pacote, source, outdir / f"{clip_id}.fcpxml", source_duration_s=dur_fonte)
     HF.escrever_kdenlive(pacote, source, Path(a.template), srt_path, outdir / f"{clip_id}.kdenlive")
     nomes = [f"{clip_id}.otio", f"{clip_id}.fcpxml", f"{clip_id}.kdenlive", "legendas.srt"]
     write_text(outdir / "roteiro-kdenlive.md", HO.roteiro_md(pacote, nomes))

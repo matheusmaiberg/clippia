@@ -1,99 +1,141 @@
-"""Writers do spike de handoff: pacote normalizado (handoff.py) -> OTIO/FCPXML.
-OTIO é JSON montado à mão (sem dependência nova); .kdenlive entra via molde do usuário."""
+"""Writers do handoff: pacote normalizado (handoff.py) -> OTIO/FCPXML via
+OpenTimelineIO tipada (extra `handoff`). O `.kdenlive` manual segue como
+comparativo do spike; o caminho real no Kdenlive é importar o `.otio`."""
 from __future__ import annotations
 
 import copy
-import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from core.atomicio import write_text
 
 
-def _rt(value: float, fps: float) -> dict:
-    return {"OTIO_SCHEMA": "RationalTime.1", "value": float(value), "rate": float(fps)}
+def _import_otio():
+    """Import lazy: sem o extra, o erro nomeia a dependência em vez de quebrar o import do módulo."""
+    try:
+        import opentimelineio as otio
+    except ImportError as e:
+        raise SystemExit("OpenTimelineIO não instalado: instale o extra com "
+                         "`pip install OpenTimelineIO==0.18.1 otio-fcpx-xml-adapter==1.0.0` "
+                         "(ou `pip install -e .[handoff]`)") from e
+    return otio
 
 
-def _range(start: float, duration: float, fps: float) -> dict:
-    return {"OTIO_SCHEMA": "TimeRange.1",
-            "start_time": _rt(start, fps), "duration": _rt(duration, fps)}
+def _duracao(path: Path, fallback: float) -> float:
+    try:
+        from core.media_probe import probe_duration
+        dur = float(probe_duration(Path(path)))
+        return dur if dur > 0 else fallback
+    except Exception:
+        return fallback
 
 
-def montar_otio(pacote: dict, source_url: str) -> dict:
-    """Timeline OTIO mínima: uma track V1 com um ExternalReference por segmento."""
+def _track_v1a1(otio, pacote: dict, source_path: Path, source_duration_s: float | None):
+    """V1+A1 do episódio: um ExternalReference único (mídia inteira), um Clip por trecho."""
+    opentime = otio.opentime
     fps = float(pacote["fps"])
-    clips = []
+    dur_src = float(source_duration_s) if source_duration_s else _duracao(
+        Path(source_path), max((b for _, b in (s["origem_s"] for s in pacote["segments"])), default=0.0))
+    ref = otio.schema.ExternalReference(
+        target_url=Path(source_path).resolve().as_uri(),
+        available_range=opentime.TimeRange(
+            opentime.RationalTime.from_seconds(0.0, fps),
+            opentime.RationalTime.from_seconds(dur_src, fps)))
+    v1 = otio.schema.Track(name="V1", kind=otio.schema.TrackKind.Video)
+    a1 = otio.schema.Track(name="A1", kind=otio.schema.TrackKind.Audio)
     for seg in pacote["segments"]:
-        a, b = seg["origem_s"]
-        rng = _range(a, b - a, fps)
-        clips.append({
-            "OTIO_SCHEMA": "Clip.2",
-            "name": seg["nome"],
-            "source_range": rng,
-            "media_reference": {
-                "OTIO_SCHEMA": "ExternalReference.1",
-                "target_url": source_url,
-                "available_range": rng,
-            },
-        })
-    track = {"OTIO_SCHEMA": "Track.1", "name": "V1", "kind": "Video", "children": clips}
-    return {"OTIO_SCHEMA": "Timeline.1", "name": pacote["clip_id"],
-            "tracks": {"OTIO_SCHEMA": "Stack.1", "children": [track]}}
+        a, b = (float(seg["origem_s"][0]), float(seg["origem_s"][1]))
+        rng = opentime.TimeRange(opentime.RationalTime.from_seconds(a, fps),
+                                 opentime.RationalTime.from_seconds(b - a, fps))
+        v1.append(otio.schema.Clip(name=seg["nome"], media_reference=ref, source_range=rng))
+        a1.append(otio.schema.Clip(name=seg["nome"], media_reference=ref, source_range=rng))
+    return v1, a1
 
 
-def _fcpx_time(s: float, fps: float) -> str:
-    frames = float(s) * float(fps)
-    if abs(frames - round(frames)) < 1e-6:
-        f = round(frames)
-        if f == 0:
-            return "0s"
-        rate = int(fps) if float(fps) == int(fps) else f"{fps:g}"
-        return f"{f}/{rate}s"
-    return f"{float(s):.3f}".rstrip("0").rstrip(".") + "s"
-
-
-def montar_fcpxml(pacote: dict, source_url: str) -> str:
-    """FCPXML mínimo: um asset da fonte e um asset-clip por segmento, offsets acumulados."""
+def _track_v2(otio, pacote: dict, broll_files: list[Path], broll_durations_s):
+    """V2 contígua (Gap/clip/Gap...) com os b-rolls do pacote nos tempos finais."""
+    if not pacote.get("broll"):
+        return None
+    opentime = otio.opentime
     fps = float(pacote["fps"])
-    root = ET.Element("fcpxml", {"version": "1.10"})
-    resources = ET.SubElement(root, "resources")
-    rate = int(fps) if fps == int(fps) else f"{fps:g}"
-    ET.SubElement(resources, "format", {
-        "id": "r1", "name": "FFVideo1920x1080p", "frameDuration": f"1/{rate}s",
-        "width": "1920", "height": "1080"})
-    ET.SubElement(resources, "asset", {
-        "id": "a1", "name": "source", "src": source_url, "format": "r1",
-        "hasAudio": "1", "hasVideo": "1"})
-    library = ET.SubElement(root, "library")
-    event = ET.SubElement(library, "event", {"name": pacote["clip_id"]})
-    project = ET.SubElement(event, "project", {"name": pacote["clip_id"]})
-    total = pacote["segments"][-1]["final_s"][1] if pacote["segments"] else 0.0
-    sequence = ET.SubElement(project, "sequence", {
-        "format": "r1", "duration": _fcpx_time(total, fps), "tcStart": "0s"})
-    spine = ET.SubElement(sequence, "spine")
-    for seg in pacote["segments"]:
-        a, b = seg["origem_s"]
-        ET.SubElement(spine, "asset-clip", {
-            "name": seg["nome"], "ref": "a1",
-            "offset": _fcpx_time(seg["final_s"][0], fps),
-            "duration": _fcpx_time(b - a, fps),
-            "start": _fcpx_time(a, fps)})
-    body = ET.tostring(root, encoding="unicode")
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + body
+    total = float(pacote["segments"][-1]["final_s"][1]) if pacote["segments"] else 0.0
+    arquivos = list(broll_files or [])
+    durs = list(broll_durations_s or [])
+    v2 = otio.schema.Track(name="V2", kind=otio.schema.TrackKind.Video)
+    cursor = 0.0
+    for i, b in enumerate(pacote["broll"]):
+        start, end = float(b["start"]), float(b["end"])
+        if start > cursor:
+            v2.append(otio.schema.Gap(source_range=opentime.TimeRange(
+                opentime.RationalTime.from_seconds(0.0, fps),
+                opentime.RationalTime.from_seconds(start - cursor, fps))))
+        path = Path(b["file"]) if i >= len(arquivos) else Path(arquivos[i])
+        dur = float(durs[i]) if i < len(durs) else _duracao(path, float(b.get("src_start", 0)) + (end - start))
+        ref = otio.schema.ExternalReference(
+            target_url=path.resolve().as_uri(),
+            available_range=opentime.TimeRange(
+                opentime.RationalTime.from_seconds(0.0, fps),
+                opentime.RationalTime.from_seconds(dur, fps)))
+        v2.append(otio.schema.Clip(
+            name=path.name,
+            media_reference=ref,
+            source_range=opentime.TimeRange(
+                opentime.RationalTime.from_seconds(float(b.get("src_start", 0)), fps),
+                opentime.RationalTime.from_seconds(end - start, fps))))
+        cursor = end
+    if total > cursor:
+        v2.append(otio.schema.Gap(source_range=opentime.TimeRange(
+            opentime.RationalTime.from_seconds(0.0, fps),
+            opentime.RationalTime.from_seconds(total - cursor, fps))))
+    return v2
 
 
-def escrever_otio(pacote: dict, source_path: Path, out: Path) -> Path:
+def montar_timeline_otio(pacote: dict, source_path: Path, broll_files=None,
+                         source_duration_s: float | None = None, broll_durations_s=None):
+    """Pacote -> `otio.schema.Timeline` (V2/V1/A1; título só no roteiro, legenda em SRT avulso)."""
+    otio = _import_otio()
+    v1, a1 = _track_v1a1(otio, pacote, Path(source_path), source_duration_s)
+    tl = otio.schema.Timeline(name=pacote["clip_id"] or "handoff")
+    v2 = _track_v2(otio, pacote, list(broll_files or []), broll_durations_s)
+    if v2 is not None:
+        tl.tracks.append(v2)
+    tl.tracks.append(v1)
+    tl.tracks.append(a1)
+    return tl
+
+
+def _timeline_so_v1a1(otio, pacote: dict, source_path: Path, source_duration_s: float | None):
+    """Timeline enxuta para o adapter FCPX (o modelo storyline achata V2/lanes)."""
+    v1, a1 = _track_v1a1(otio, pacote, Path(source_path), source_duration_s)
+    tl = otio.schema.Timeline(name=pacote["clip_id"] or "handoff")
+    tl.tracks.append(v1)
+    tl.tracks.append(a1)
+    return tl
+
+
+def escrever_otio(pacote: dict, source_path: Path, out: Path, broll_files=None,
+                  source_duration_s: float | None = None, broll_durations_s=None) -> Path:
+    otio = _import_otio()
+    _ = otio  # import já validado aqui; montar_timeline_otio reimporta (barato, cacheado)
+    tl = montar_timeline_otio(pacote, source_path, broll_files=broll_files,
+                              source_duration_s=source_duration_s,
+                              broll_durations_s=broll_durations_s)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    data = montar_otio(pacote, Path(source_path).resolve().as_uri())
-    write_text(out, json.dumps(data, ensure_ascii=False, indent=2))
+    write_text(out, otio.adapters.write_to_string(tl, adapter_name="otio_json"))
     return out
 
 
-def escrever_fcpxml(pacote: dict, source_path: Path, out: Path) -> Path:
+def escrever_fcpxml(pacote: dict, source_path: Path, out: Path,
+                    source_duration_s: float | None = None) -> Path:
+    """FCPXML pelo adapter oficial, a partir da timeline enxuta V1/A1 (b-roll fica no .otio)."""
+    otio = _import_otio()
+    if "fcpx_xml" not in otio.adapters.available_adapter_names():
+        raise SystemExit("adapter fcpx_xml não instalado: `pip install otio-fcpx-xml-adapter==1.0.0`")
+    tl = _timeline_so_v1a1(otio, pacote, Path(source_path), source_duration_s)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    write_text(out, montar_fcpxml(pacote, Path(source_path).resolve().as_uri()))
+    write_text(out, otio.adapters.write_to_string(tl, adapter_name="fcpx_xml"))
     return out
 
 
