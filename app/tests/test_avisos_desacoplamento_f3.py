@@ -11,6 +11,7 @@ antes E depois do refactor no-op da Fase 3.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -311,6 +312,67 @@ class EvidenceExclusoes(_TmpCampaign):
             with self.subTest(start=start, end=end):
                 self.assertEqual(evidence.blocked(u, 0.0, list(pol.exclusoes)) == "faixa_excluida",
                                  pol.bloqueia(start, end))
+
+
+class InvalidChapterPatterns(_TmpCampaign):
+    """No-op em config inválida: `chapter_patterns` ruim no exclusoes.json tinha
+    semântica por consumidor ANTES da Fase 3 — a FilePolicy/campaign_cfg o
+    ignoravam por completo; o evidence só o iterava preguiçosamente por capítulo
+    (zero capítulos = nunca tocava o valor; patterns ruins estouram ANTES de
+    ranges ruins). Estes pins travam essa ordem/exceções antigas."""
+
+    CHAPTERS = [
+        {"title": "Intro", "start_time": 0},
+        {"title": "Sponsor Block", "start_time": 100},
+        {"title": "Main", "start_time": 200},
+    ]
+
+    def test_filepolicy_e_campaign_cfg_ignoram_patterns_invalidos(self):
+        self.write_exclusoes({"chapter_patterns": None, "ranges": [{"start": 50, "end": 60}]})
+        for pat in (None, 5, True):
+            with self.subTest(pat=pat):
+                self.write_exclusoes({"chapter_patterns": pat, "ranges": [{"start": 50, "end": 60}]})
+                self.assertEqual(FilePolicy().load(self.c).exclusoes, ((50.0, 60.0),))
+                self.assertEqual(campaign_cfg.load(self.c)["exclusoes"], [[50.0, 60.0]])
+
+    def test_filepolicy_range_ruim_levanta_valueerror_mesmo_com_patterns_nulos(self):
+        self.write_exclusoes({"chapter_patterns": None, "ranges": [{"start": "ruim", "end": 60}]})
+        with self.assertRaises(ValueError):
+            FilePolicy().load(self.c)
+
+    def test_evidence_patterns_nao_iteravel_sem_capitulos_nao_levanta(self):
+        # Sem yt_meta: chapter_list é [] e o valor de chapter_patterns nunca é iterado.
+        for pat in (None, 5):
+            with self.subTest(pat=pat):
+                self.write_exclusoes({
+                    "chapter_patterns": pat,
+                    "ranges": [{"start": 300, "end": 310}, {"start": 50, "end": 60}],
+                })
+                self.assertEqual(evidence.exclude_ranges(self.c), [(50.0, 60.0), (300.0, 310.0)])
+
+    def test_evidence_patterns_nulos_com_capitulos_levanta_typeerror_antigo(self):
+        self.write_yt_meta(self.CHAPTERS)
+        # Range ruim NÃO vence: o loop de patterns (None não iterável) estoura primeiro.
+        self.write_exclusoes({"chapter_patterns": None, "ranges": [{"start": "ruim", "end": 60}]})
+        with self.assertRaises(TypeError):
+            evidence.exclude_ranges(self.c)
+        # Com range válido, o erro antigo continua sendo o TypeError do loop.
+        self.write_exclusoes({"chapter_patterns": None, "ranges": [{"start": 50, "end": 60}]})
+        with self.assertRaises(TypeError):
+            evidence.exclude_ranges(self.c)
+
+    def test_evidence_regex_invalido_vence_range_invalido(self):
+        self.write_yt_meta(self.CHAPTERS)
+        self.write_exclusoes({"chapter_patterns": ["["], "ranges": [{"start": "ruim", "end": 60}]})
+        with self.assertRaises(re.error):
+            evidence.exclude_ranges(self.c)
+
+    def test_evidence_patterns_string_itera_caracteres(self):
+        # Legado: string em chapter_patterns é iterada caractere a caractere como regexes.
+        self.write_yt_meta(self.CHAPTERS)
+        self.write_exclusoes({"chapter_patterns": "main", "ranges": []})
+        self.assertEqual(evidence.exclude_ranges(self.c),
+                         [(0.0, 100.0), (100.0, 200.0), (200.0, 1e9)])
 
 
 class ComplianceUnico(_TmpCampaign):
