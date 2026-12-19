@@ -284,6 +284,76 @@ class Submit(unittest.TestCase):
         self.assertEqual(cm.exception.code, 1)
         self.assertEqual(cm.exception.dados["erro_submissao"], "login_necessario")
 
+    def test_plano_cr_automatico_apos_coleta_sem_submit_nomeia_pendencia(self):
+        # Fase 3 (PRD postagem §5): após a coleta, o plano CR é montado automaticamente
+        # (somente leitura); sem confirmação explícita (--submit) NADA é submetido
+        # (CR_SUBMIT=_proibido no setUp) e fica pendência nomeada + próximo passo único.
+        with contextlib.redirect_stdout(io.StringIO()) as o:
+            dados = PS.cmd_contentrewards(
+                self.args(tiktok_url="https://www.tiktok.com/@casts/video/123"), self.c)
+        self.assertEqual({i["plataforma"] for i in dados["plano_cr"]},
+                         {"youtube", "instagram", "facebook", "tiktok"})
+        self.assertTrue(all(i["acao"] == "submeter" for i in dados["plano_cr"]))
+        self.assertEqual(dados["cr_status"], "PENDENTE")
+        self.assertEqual(dados["cr_motivo"], "cr_nao_submetido")
+        self.assertIn("contentrewards-links", dados["cr_proximo_passo"])
+        self.assertIn("--submit", dados["cr_proximo_passo"])
+        self.assertIn("cr_nao_submetido", o.getvalue())
+        reg = json.loads(self.reg_p.read_text(encoding="utf-8"))
+        self.assertNotIn("contentrewards_submissoes", reg)          # nenhum comprovante sem confirmar
+
+    def test_submit_parcial_preserva_evidencia_e_nomeia_proximo_passo(self):
+        # Falha parcial: ok vira comprovante no registro; a falha também fica gravada
+        # (plataforma/url/http/erro) — nunca só em stdout/dados em memória.
+        def fake_submit(cid, itens, **kw):
+            plano = [{"plataforma": p, "url": u, "acao": "submeter", "motivo": "", "corpo": {}} for p, u in itens]
+            resultados = []
+            for p, u in itens:
+                if p == "instagram":
+                    resultados.append({"plataforma": p, "url": u, "acao": "submeter", "ok": False,
+                                       "http": 500, "submission_id": "", "erro": "HTTP 500 boom"})
+                else:
+                    resultados.append({"plataforma": p, "url": u, "acao": "submeter", "ok": True,
+                                       "http": 201, "submission_id": f"sub-{p}", "erro": ""})
+            return {"plano": plano, "resultados": resultados}
+
+        PS.CR_SUBMIT = fake_submit
+        with contextlib.redirect_stdout(io.StringIO()) as o, self.assertRaises(SystemExit) as cm:
+            PS.cmd_contentrewards(self.args(submit=True, tiktok_url="https://www.tiktok.com/@casts/video/123"), self.c)
+        self.assertEqual(cm.exception.code, 1)
+        out = o.getvalue()
+        self.assertIn("proximo passo:", out)                        # próximo passo único nomeado
+        self.assertIn("--submit", out)
+        self.assertEqual(cm.exception.dados["cr_status"], "ERRO")
+        reg = json.loads(self.reg_p.read_text(encoding="utf-8"))
+        self.assertEqual({x["plataforma"] for x in reg["contentrewards_submissoes"]},
+                         {"youtube", "facebook", "tiktok"})         # comprovantes ok preservados
+        self.assertEqual(len(reg["contentrewards_falhas"]), 1)      # evidência da falha gravada
+        falha = reg["contentrewards_falhas"][0]
+        self.assertEqual(falha["plataforma"], "instagram")
+        self.assertFalse(falha["ok"])
+        self.assertIn("500", falha["erro"])
+        # Re-rodada NÃO reenvia cego: ok pula pelo ledger; o que falhou volta a "submeter".
+        with contextlib.redirect_stdout(io.StringIO()) as o2:
+            dados2 = PS.cmd_contentrewards(
+                self.args(dry_run=True, tiktok_url="https://www.tiktok.com/@casts/video/123"), self.c)
+        self.assertIn("PULAR ja_cadastrado youtube", o2.getvalue())
+        acao = {s["plataforma"]: s["acao"] for s in dados2["submissoes"]}
+        self.assertEqual(acao["youtube"], "pular")
+        self.assertEqual(acao["instagram"], "submeter")
+
+    def test_dry_run_nao_grava_comprovante_nem_falha(self):
+        antes = self.reg_p.read_bytes()
+        with contextlib.redirect_stdout(io.StringIO()):
+            dados = PS.cmd_contentrewards(
+                self.args(dry_run=True, tiktok_url="https://www.tiktok.com/@casts/video/123"), self.c)
+        self.assertEqual(self.reg_p.read_bytes(), antes)            # dry-run é read-only no registro
+        self.assertEqual(dados["cr_status"], "PENDENTE")
+        self.assertEqual(dados["cr_motivo"], "cr_dry_run")
+        self.assertIn("--submit", dados["cr_proximo_passo"])
+        self.assertEqual({i["plataforma"] for i in dados["plano_cr"]},
+                         {"youtube", "instagram", "facebook", "tiktok"})
+
     def test_login_ok_e_falha(self):
         PS.CR_LOGIN = lambda cid, **kw: True
         with contextlib.redirect_stdout(io.StringIO()):
