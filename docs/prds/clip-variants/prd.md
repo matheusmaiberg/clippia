@@ -1,6 +1,6 @@
 # PRD — Variantes/testes de clipe (A/B de hook / 1º segundo, mesmo payoff)
 
-Status: proposta (PRD). Fase 1 implementada. Fase 2 implementada em código (render explícito de slot de teste + promoção explícita do vencedor + rastreio em `trace.json`). Fase 3 prática implementada em código (contrato viewer/promessa alinhado + `--init` template do spec vigente; falta validação operacional em campanha real e integração swarm/comparação empacotada).
+Status: em andamento. Fase 1 implementada. Fase 2 implementada em código (render explícito de slot de teste + promoção explícita do vencedor + rastreio em `trace.json`). Fase 3 implementada em código (contrato viewer/promessa alinhado + `--init` template do spec vigente). Validação operacional automatizada feita em fixture (branch feat/prd2-clipvariants-validacao), incl. fix de rollback do órfão de promoção (promoção reprovada no preflight remove o dir canônico recém-criado por ela); falta validação em campanha real + OK humano do usuário. Débitos: integração swarm, comparação A/B empacotada, winner em `variants.yaml`.
 Data: 2026-12-17.
 Autor do contexto: decisão registrada nesta conversa + evidência do código atual.
 
