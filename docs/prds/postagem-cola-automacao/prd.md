@@ -1,6 +1,6 @@
 # PRD - Postagem como cola ?nica (IA-first)
 
-- **Status:** em andamento (Fase 1 implementada em 2026-12-18; Fase 2-3 pendentes)
+- **Status:** em andamento (Fases 1-3 implementadas em 2026-12-18; Fase 3 CR assistido testada com runners falsos — sessão real no Content Rewards pendente do usuário)
 - **Data:** 2026-12-18
 - **Prioridade:** alta (reduzir fric??o/erro operacional na postagem)
 - **Escopo:** orquestra??o do fluxo de postagem j? existente. N?o muda gera??o de conte?do SEO, n?o muda Postiz/Content Rewards.
@@ -69,6 +69,7 @@ Passos:
 - **Aceite:** envio confirmado termina com link ou pend?ncia nomeada + deadline CR.
 
 ### Fase 3 - CR assistido
+- **Status (2026-12-18):** implementada — plano CR automatico apos a coleta (`dados.plano_cr`, dedupe pelo ledger local, sem rede); sem `--submit` nada e submetido e fica pendencia nomeada (`cr_status=PENDENTE`, `cr_motivo=cr_nao_submetido|cr_dry_run`, `cr_proximo_passo`); com `--submit`, comprovantes ok vao para `contentrewards_submissoes` e falhas para `contentrewards_falhas` no registro `.clippia/postiz/C##.json` (escrita atomica), com proximo passo unico na falha parcial. Cobertura: `app/tests/test_contentrewards.py` (Submit) com runners falsos, zero rede. Pendente do usuario: sessao real no Content Rewards (login + primeira submissao real confirmada).
 - Plano CR autom?tico ap?s coleta; submiss?o s? com confirma??o expl?cita.
 - **Aceite:** comprovante gravado; falha parcial preserva evid?ncia.
 
