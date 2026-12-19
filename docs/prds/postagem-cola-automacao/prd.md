@@ -1,6 +1,6 @@
 # PRD - Postagem como cola ?nica (IA-first)
 
-- **Status:** em andamento (Fase 1 implementada em 2026-12-18; Fase 2-3 pendentes)
+- **Status:** em andamento (Fase 1-2 implementadas em 2026-12-18; Fase 3 pendente)
 - **Data:** 2026-12-18
 - **Prioridade:** alta (reduzir fric??o/erro operacional na postagem)
 - **Escopo:** orquestra??o do fluxo de postagem j? existente. N?o muda gera??o de conte?do SEO, n?o muda Postiz/Content Rewards.
@@ -81,6 +81,15 @@ Passos:
 | M?ltiplas contas/plataformas | enviar na errada | resumo mostra integra??o/conta por plataforma |
 | releaseURL demora | perder janela CR 30min | coleta com wait limitado + deadline + link manual |
 | Falha ap?s envio | estado inconsistente | registro postiz como fonte; pr?ximo passo ?nico; n?o reenviar cego |
+
+
+## 8. Aprendizados (C009 guillaume-dulude ep1)
+
+- `post-send`/Postiz pode devolver "agendado" mas falhar na plataforma (TikTok app n?o aprovado; IG/FB permiss?es/reconex?o). S? YouTube publicou; repost exigiu deletar/repostar (risco duplicata YT).
+- Janela CR 30 min perdida no 1? envio; repost manual necess?rio. CR submit via perfil dedicado falhou por login; browser real foi inst?vel (tabs/paste/dialog stale).
+- `swarm post` pegou spec de `_fontes/a` (find_draft/layout novo) enquanto vigente/promovido era `k` ? `post_stale`. Risco alto de postar metadado do spec errado (foi rebaseado manualmente).
+- Post/SEO stale por edi??o de spec p?s-render exige `post-build --refresh` + `post-check` antes de postar.
+- Falta feedback de polling/estado por plataforma no console (logs s? em `.cache/clippia/ultimas-1000.log`).
 
 ## 7. Rela??o com outros PRDs
 

@@ -21,3 +21,4 @@ wav + parâmetros + fronteiras das unidades).
   inspeciona; `clippia find ... [--signals|--no-signals]` (padrão: o que a campanha define).
   O `frame_features` (db/ZCR/tempo por janela) agora mora em `core/audio.py` e é reusado por `core/transcript_health.py`
   (core não pode importar factories).
+- **PRD ativo relacionado:** `docs/prds/signals-swarm/prd.md` (sinais acústicos no swarm para seleção de momentos; status no AGENTS raiz / PRD).

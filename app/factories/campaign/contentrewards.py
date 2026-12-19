@@ -303,27 +303,30 @@ def _normalizar_itens(itens) -> list:
 
 def submeter(campaign_id: str, itens, *, transporte=None, perfil=None, **kw) -> dict:
     """Submete os itens publicáveis. Transporte default = `crsubmit.submeter` (import lazy,
-    como sempre foi); injetável p/ teste/app. `**kw` (perfil/headless/ledger_norm/...)
-    vai direto ao transporte; sem `perfil`, o default é `perfil_padrao()` quando o
-    transporte é o real. Itens dict ou tupla viram `[(plataforma, url)]` no transporte."""
+    como sempre foi); injetável p/ teste/app. `**kw` (perfil/headless/ledger_norm/sessao_factory/...)
+    vai direto ao transporte; sem `perfil`/`sessao_factory`, o default é `perfil_padrao()`.
+    Itens dict ou tupla viram `[(plataforma, url)]` no transporte."""
     if perfil is not None:
         kw["perfil"] = perfil
     if transporte is None:
         from factories.campaign import crsubmit
         transporte = crsubmit.submeter
-        kw.setdefault("perfil", perfil_padrao())
+        if "sessao_factory" not in kw:
+            kw.setdefault("perfil", perfil_padrao())
     return transporte(campaign_id, _normalizar_itens(itens), **kw)
 
 
 def login(campaign_id: str, *, transporte=None, perfil=None, **kw) -> bool:
-    """Login único manual no perfil dedicado. Transporte default = `crsubmit.garantir_login`
-    (import lazy); injetável p/ teste/app. `**kw` (timeout_s...) vai direto ao transporte."""
+    """Login único manual no perfil dedicado (ou sessão injetada). Transporte default =
+    `crsubmit.garantir_login` (import lazy); injetável p/ teste/app. `**kw` (timeout_s/
+    sessao_factory/...) vai direto ao transporte."""
     if perfil is not None:
         kw["perfil"] = perfil
     if transporte is None:
         from factories.campaign import crsubmit
         transporte = crsubmit.garantir_login
-        kw.setdefault("perfil", perfil_padrao())
+        if "sessao_factory" not in kw:
+            kw.setdefault("perfil", perfil_padrao())
     return transporte(campaign_id, **kw)
 
 
