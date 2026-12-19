@@ -8,6 +8,10 @@ def cmd_download_episode(a) -> None:
     from .episode import download_episode
     r = download_episode(Campaign.find(a.campaign), a.url, a.arquivo, max_res=a.max_res)
     print(f"episódio baixado: {r['arquivo']}\n  título: {r['titulo']} | canal: {r['canal']} | id: {r['id']}")
+    if r.get("meta"):
+        print(f"  meta: {r['meta']} | capítulos: {r['capitulos']}")
+    elif r.get("meta_erro"):
+        print(f"  AVISO: yt_meta.json não gravado: {r['meta_erro']}")
     print(f"  declare em documentos/fontes.yaml:  fontes:\n    <id>:\n      arquivo: {r['arquivo'].name}\n      offset_s: 0\n      tipo: download")
 
 

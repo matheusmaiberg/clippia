@@ -55,9 +55,10 @@ Conferir/editar em `.clippia/campanha.json` da campanha (template pronto e testa
 ### 1.3 Alias, download, transcrição, momentos
 
 - [ ] Alias à mão em `settings/campaigns.yaml` (nenhuma CLI cria apelido): `aliases:` (apelido → caminho **com `<tipo>`**, ex. `guillaume-dulude: "podcast/guillaume-dulude/dr-guillaume-dulude"` — corrigir o nome real ao gravar), `domains:` (assets-find/smart) e `postiz_groups:` quando `campanha.json` não declarar `postiz.group` (o do `campanha.json` tem precedência).
-- [ ] Download dos episódios: caminho scraper = `clippia scraper download --campaign <apelido>` (plano → `--confirm <plan_sha1>`; `--snapshot` obrigatório exceto com `--rollback`). Caminho avulso: `clippia download-episode --campaign <c> --url <link> [--arquivo <nome>] [--max-res <px>]` → `bruto/` (só por pedido explícito do usuário). `bruto/` e `.llc` são **somente leitura** — nunca escrever/mover/apagar.
+- [ ] Download dos episódios: caminho scraper = `clippia scraper download --campaign <apelido>` (plano → `--confirm <plan_sha1>`; `--snapshot` obrigatório exceto com `--rollback`). Caminho avulso: `clippia download-episode --campaign <c> --url <link> [--arquivo <nome>] [--max-res <px>]` → `bruto/` (só por pedido explícito do usuário). `bruto/` e `.llc` são **somente leitura** — nunca escrever/mover/apagar. Desde 2026-12-19 o download também persiste `transcricao/yt_meta.json` com os capítulos do YouTube (vieram no info do yt-dlp; antes eram descartados) — `episode_map`/`pool`/`metrics` os consomem sem custo extra; falha ao gravar a meta é só `AVISO`, não derruba o download (detalhe em `arquitetura/05`).
 - [ ] **Antes do transcribe**: `clippia doctor --fix` (dry-run: lista daemons órfãos do fsmonitor). Com órfãos ≥1 h/pai morto, `--fix --apply` encerra só os listados. Sem isso o transcribe morre de `mkl_malloc` (incidente guillaume: 1.045 daemons, 43,6 GB).
 - [ ] Transcrever: `clippia transcribe --campaign <c> [--episode <e>]`. Default **NÃO-batched** — e não trocar sem OK: `--batched` é ~26% mais rápido no slice, mas funde segmentos e perde palavra (muda o artefato-fonte). Defaults confirmados no código (`app/factories/transcribe/cli.py:90-103`): `--model medium.en`, `--threads 4`, `--block 300`. ⚠️ **VERIFICAR/bug**: `clippia transcribe --help` hoje **quebra** (`ValueError: unsupported format character` no help do `--batched`) — flags conferidas lendo o parser, não a help. Pós-transcrição/reparo aplicado: hook best-effort gera `contexto-<ep>.md` (`pos-transcricao`/`pos-repair-gaps`); falha só avisa, nunca derruba.
+- [ ] (Opcional, corrida de publicação) Legenda automática do YouTube: `clippia captions --campaign <c> [--episode <e>] [--force]` → `transcricao/<ep>.yt.json` + `<ep>.yt.txt` **provisórios** no schema do Whisper. Exige `url:` declarada em `fontes.yaml`; sem legenda publicada ainda sai ≠ 0 (repetir depois ou seguir com o `transcribe`). **Não** substitui o Whisper nem entra nas fases automáticas do workflow — é o texto aproximado para antecipar a descoberta de moments; o corte final continua no Whisper + `align` (detalhe em `arquitetura/05`).
 - [ ] Unidades: `clippia units --campaign <c> [--episode <e>] [--force]`. Palavras por trecho: `clippia words INI FIM --campaign <c> [--episode <e>] [--file <json>]`.
 - [ ] Momentos (swarm): `clippia swarm run --campaign <c> [--episode <e>|all]` → gera `documentos/moments.md` (só nota, sem portão). Ler o ranking como **leitor frio**: gancho na 1ª fala, promessa cumprida dentro do trecho, banda-alvo **25–60 s** de edição. Momento fora da banda: montar cortando (início no hook, fim na frase do payoff) via `--segs`/`--units` — não esticar enchendo silêncio. A faixa genérica 20–45 s do scorecard é **aviso**, nunca gate (decisão PRD §9.1#6; elegante é desenhada para ~45 s).
 
@@ -158,6 +159,7 @@ Medidos dos `.cache/clippia/*.jsonl` do dia (todas as campanhas operadas no dia 
 | Download ep1 (557,7 MB) | **160,1 s** (~3,5 MB/s) | serial ep1→ep2, sem sobreposição c/ transcribe |
 | Transcribe ep1 (`medium.en`, ~117 min de áudio) | **3.583 s (~60 min/ep, 1,97x)** | **TETO do pipeline** (~80% do relógio URL→postável) |
 | Units | ~0,2–1 s | 1.463 unidades |
+| Captions YouTube (`captions`, 2026-12-19) | segundos (download+conversão; json3 do sean-omalley = 869 KB) | disponibilidade do ASR é externa/variável: ep do Jake Paul sem legenda nem em T+20 min do upload (checagens 15:47/15:51/16:02 -03, 2026-12-19); capítulos do `-j` saem completos no ato (12 cap., 0–2132 s) |
 | Swarm run (105 momentos) | **382 s** | run `20261215-043330_swarm`, ~49 chamadas LLM — por campanha, amortiza |
 | Build `clip` (dia, n=22) | mediana **16,6 s** (máx 47,5 s) | inclui autocam+template; C006 = 43,0 s |
 | Render (dia, n=46 c/ dry/provas) | mediana 21,1 s; renders reais ~25–45 s | C01 real 24,6 s; C006 43,3 s (encode 26,5 s) |
@@ -172,7 +174,7 @@ Medidos dos `.cache/clippia/*.jsonl` do dia (todas as campanhas operadas no dia 
 
 Verificados via `<comando> --help` (ou `--version`) executando de verdade — 31:
 
-`clippia --help` · `clippia --version` · `workflow status|run|phase|make` · `scraper tick|collect|decide|promote|project|download|submit` · `campaign-init` · `download-episode` · `doctor` · `units` · `words` · `align` · `swarm run` · `swarm make` · `clip` · `render` · `clip-score` · `post-build` · `post-check` · `post-send` · `postiz-accounts` · `faces` · `track` · `postiz posts:list` (CLI externo Postiz, não `clippia`).
+`clippia --help` · `clippia --version` · `workflow status|run|phase|make` · `scraper tick|collect|decide|promote|project|download|submit` · `campaign-init` · `download-episode` · `doctor` · `units` · `words` · `align` · `captions` · `swarm run` · `swarm make` · `clip` · `render` · `clip-score` · `post-build` · `post-check` · `post-send` · `postiz-accounts` · `faces` · `track` · `postiz posts:list` (CLI externo Postiz, não `clippia`).
 
 **VERIFICAR** (não confirmado por help executado):
 
@@ -187,7 +189,7 @@ Verificados via `<comando> --help` (ou `--version`) executando de verdade — 31
 
 A skill `clippia` (`.claude/skills/clippia/SKILL.md`) ficou só com regra de ouro + fluxo essencial + regras duras curtas. O mapa detalhado mora aqui e nos docs NN de `arquitetura/`:
 
-- **Fluxo**: `workflow status|run|phase|make` (comece sempre por `status`); comandos fora da `--help` principal mas funcionais: `download-episode`, `transcribe`, `units`, `align`, `clip`, `render` (todos com `--help` próprio — exceto o bug do `transcribe`, §Apêndice A).
+- **Fluxo**: `workflow status|run|phase|make` (comece sempre por `status`); comandos fora da `--help` principal mas funcionais: `download-episode`, `transcribe`, `units`, `align`, `captions`, `clip`, `render` (todos com `--help` próprio — exceto o bug do `transcribe`, §Apêndice A).
 - **Momentos sem swarm**: `clippia find --method heuristic --campaign <c> --episode <ep> --top 10` (lê `runs/erros.jsonl`); sinais de áudio: `clippia signals --campaign <c> --episode <ep> [--top 20] [--force]` (liga via `campanha.json.sinais`).
 - **Auditoria de clipe**: `clippia clip-audit --campaign <c> --clip C## [--refresh-preflight]` → `_fontes/erros.json` + `runs/erros.jsonl`; emendas: `clippia seams --campaign <c> --clip C##`.
 - **IA preparo/avaliação** (NVIDIA direto; nunca ler/imprimir chave): `clippia llm-ping` · `llm-models-refresh` · `llm-prepare [--batch-min 20]` → `llm-ingest --run <id>` · `swarm metrics` (gera `moments.md`) · `eval`/`blind`/`score --blind <pasta>` (comparação/julgamento cego).

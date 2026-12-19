@@ -2,18 +2,22 @@
   "schema": "factory/1",
   "nome": "stages",
   "camada": "dados",
-  "descricao": "Estágios cacheados sobre a transcrição: units (frases com ID) e alinhamento forçado das palavras (wav2vec2)",
+  "descricao": "Estágios cacheados sobre a transcrição: units (frases com ID), alinhamento forçado das palavras (wav2vec2) e legenda automática do YouTube provisória (captions)",
   "entradas": [
     "transcricao/<episodio>.json",
-    "transcricao/audio/<episodio>.wav"
+    "transcricao/audio/<episodio>.wav",
+    "documentos/fontes.yaml (url do episódio, para captions)"
   ],
   "saidas": [
     ".cache/stages/units",
-    "transcricao/<episodio>.aligned.json"
+    "transcricao/<episodio>.aligned.json",
+    "transcricao/<episodio>.yt.json",
+    "transcricao/<episodio>.yt.txt"
   ],
   "versao": "1",
   "comandos": [
     "units",
-    "align"
+    "align",
+    "captions"
   ]
 }

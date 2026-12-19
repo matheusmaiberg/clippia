@@ -36,7 +36,8 @@ class FakeCampaign:
         self.cortes = root / "cortes"
         self.bruto = root / "bruto"
         self.documentos = root / "documentos"
-        self.cortes.mkdir(); self.bruto.mkdir(); self.documentos.mkdir()
+        self.transcricao = root / "transcricao"
+        self.cortes.mkdir(); self.bruto.mkdir(); self.documentos.mkdir(); self.transcricao.mkdir()
         # fontes.yaml com um episódio
         (self.documentos / "fontes.yaml").write_text("fontes:\n  ep1:\n    arquivo: raw.mp4\n    offset_s: 0\n    tipo: download\n")
         # assets folder at campaign root (para download-asset por episódio)
@@ -181,6 +182,20 @@ class Episodio(unittest.TestCase):
         c = FakeCampaign(Path(tempfile.mkdtemp()))
         r = episode.download_episode(c, "u", "live2.mp4", dl=ytdlp.YtDlp(fake_runner([])))
         self.assertEqual(r["arquivo"], c.bruto / "live2.mp4")
+
+    def test_episodio_persiste_yt_meta_com_capitulos(self):
+        c = FakeCampaign(Path(tempfile.mkdtemp()))
+        info = {"title": "Cejudo Sparring!", "id": "abc123", "channel": "Canal", "duration": 2132,
+                "chapters": [{"title": "Intro", "start_time": 0, "end_time": 121, "extra": "x"},
+                             {"title": "Retirement", "start_time": 385, "end_time": 423}]}
+        r = episode.download_episode(c, "u", "live2.mp4", dl=ytdlp.YtDlp(fake_runner([], info=info)))
+        self.assertEqual(r["capitulos"], 2)
+        self.assertEqual(r["meta"], c.transcricao / "yt_meta.json")
+        self.assertIsNone(r["meta_erro"])
+        meta = json.loads((c.transcricao / "yt_meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["duration"], 2132)
+        self.assertEqual(meta["chapters"][0], {"title": "Intro", "start_time": 0, "end_time": 121})
+        self.assertEqual(meta["heatmap"], [])
 
 
 FOLHA = b"\xff\xd8\xff" + b"\x33" * 64
