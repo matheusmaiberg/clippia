@@ -27,10 +27,14 @@ Exports fazem fila com os do usuário no modo `window` — job “parado” pode
 
 O MP4 **nasce no destino final de publicação**, nunca solto no Desktop:
 
-1. Pasta do clipe: `<campanha>/cortes/00# <Título>/` (numeração seguinte da campanha; caminho via `enderecos.md`/`settings`).
+1. **Confira as pastas existentes** em `<campanha>/cortes/` e use a numeração seguinte livre (layout `{num:03d} {titulo}` onde aplicável; caminho via `enderecos.md`/`settings`). Nunca sobrescreva clipe/versão entregue — crie a letra seguinte (`-a`, `-b`…).
 2. MP4 na raiz dessa pasta com o nome da timeline (ex.: `C7 Titanium.mp4`).
-3. Texto do post em `_fontes/post.yaml` (schema `post/1` **completo**: título, descrição, legenda curta, hashtags/tags, `cta`, `creditos`, `checklist`, `plataformas`, `origem{em, gerado_por, conteudo_sha1}`, `base{versao, clip_json, clip_json_sha1, texto_sha1, campos_sha1, trechos}`). Regras de marca/hashtags da campanha: `documentos/REGRAS.md` da campanha (ex.: `#DoubleCoverage` obrigatório em toda legenda — jake-paul). Schema e gerador moram na skill `clippia`/código dela — **ponteiro, não cópia**: leia lá antes de montar.
-4. Daí em diante, **skill `clippia`**: `post-send` (Postiz) e `contentrewards-links` em 30 min. A skill `concat` não duplica esse schema — só garante o destino.
+3. Texto do post: fonte canônica `_fontes/post.yaml` (`post/1`), gerada por `clippia post-build` quando houver spec; sem spec (MP4 manual), autoral completo validado por `post-check`. **Dono único do schema `post/1` = esta skill** (campos obrigatórios em `references/export.md` §schema abaixo); a skill `clippia` só aponta para cá. Regras de marca/hashtags: `documentos/REGRAS.md` da campanha (ex.: `#DoubleCoverage` obrigatório — jake-paul).
+4. **Sequência com readback (skill `clippia`):** `post-check` limpo → `post-send` dry-run → OK do usuário → `--confirm --platforms <explícitas>` → `contentrewards-links` (coletar + `--submit`) em ≤30 min. Sem `--platforms`, vale “todas conectadas” — **nunca** poste às cegas; `--public` é o default desde 2026-12-10.
+
+### Schema `post/1` (campos obrigatórios — dono único)
+
+`schema, clip, campanha, titulo, legenda_curta, descricao_yt, tags_yt, hashtags, cta{pergunta, fixar}, creditos, plataformas, checklist, origem{em, gerado_por, conteudo_sha1}, base{versao, clip_json, clip_json_sha1, texto_sha1, campos_sha1, trechos}`. `post.md` é derivado — nunca edite o `.md`. `*.post.json` é legado (fallback).
 
 ## Salvar antes, fechar depois
 

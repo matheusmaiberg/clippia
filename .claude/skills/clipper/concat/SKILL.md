@@ -7,6 +7,8 @@ description: Use SEMPRE que for montar, revisar, legendar, aplicar efeitos ou ex
 
 Trabalhe no Concat **pelo MCP** (`tools.concat.*`, via `execute`/`search` na namespace `concat`). Regras curtas aqui; o detalhe de cada área mora num arquivo em `references/` — **leia só o arquivo do passo atual**.
 
+**Sync da skill:** esta pasta no repo (`.claude/skills/clipper/concat/`) é a fonte; a cópia global sincroniza com `install.ps1 -Apply` + `-Check` verde após editar. A sessão global só recarrega na próxima sessão.
+
 **Preferências têm dono único:** valores de gosto (tamanho/altura/espaçamento de legenda, cores, manchetes) moram em `references/preferencias.md` — **leia-o antes de qualquer legenda/título/efeito** e aplique o perfil ativo (default `matheus-brainrot`). Pedido de ajuste (“menor”, “mais junto”) = atualizar `preferencias.md` na mesma tarefa, com motivo no histórico do arquivo. Técnica (como o Concat funciona) fica nos outros arquivos; gosto (o que mostrar) fica lá.
 
 **Endereços têm dono único:** onde as coisas moram (raízes, campanha, projeto Concat, assets/efeitos, logs, skills) moram em `references/enderecos.md` — **endereço não se chuta**: confira lá e na fonte dona (`settings/*.yaml`) antes de abrir/escrever qualquer caminho. Aquele arquivo guarda só ponteiros (nunca cópia congelada de caminho/catálogo); se houver conflito marcado, pare e confirme a fonte antes de gravar.
@@ -19,15 +21,15 @@ Trabalhe no Concat **pelo MCP** (`tools.concat.*`, via `execute`/`search` na nam
 
 ## Fluxo em camadas (fases isoladas 0–6)
 
-Trabalho no Concat é **em fases** — cada uma com entrada = snapshot da anterior e saída = projeto salvo+fechado. Detalhe, contrato de freeze e regra de invalidação (mexeu na fase N, refaz N+1…): ler `references/fases.md` **antes** de qualquer edição.
+Trabalho no Concat é **em fases** — freeze por fase = snapshot legível + save (fechar é só no fim/handoff/gate humano). Detalhe, contrato de freeze e regra de invalidação (mexeu na fase N, refaz N+1…): ler `references/fases.md` **antes** de qualquer edição.
 
 ```
 0 brief/lock → 1 cuts → 2 legendas → 3 b-roll → 4 títulos/cards → 5 efeitos → 6 QA/export
 ```
 
-Por fase: `open/selecionar timeline → ler (timeline_read) → editar só a camada da fase → conferir frames (preview_frame) → salvar → FECHAR`. **Freeze por fase = snapshot legível + save** (close no meio é cerimônia que multiplica risco de cache/undo morto — feche de verdade só no fim da tarefa, em handoff ou gate humano; ver `fases.md`).
+Por fase: `open/selecionar timeline → ler (timeline_read) → editar só a camada da fase → conferir frames (preview_frame) → salvar` (snapshot+save = freeze; **não** feche entre fases — feche só no fim da tarefa/handoff/gate humano; ver `fases.md`).
 
-**Fechar é parte do trabalho, não favor.** Ao terminar cada fase (e o trabalho inteiro):
+**Fechar é parte do trabalho, não favor.** Ao terminar a tarefa (não cada fase — fase = snapshot+save, ver `fases.md`):
 
 1. `project_save` (se editou) → `project_close` com `save:true`.
 2. Verifique: `project_get` deve dar `notOpen`, ou `project_list` sem o projeto.

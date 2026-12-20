@@ -27,15 +27,16 @@ Por que legendas antes de b-roll: o slot certo do b-roll vem da palavra falada �
 
 ## Contrato entre fases (freeze)
 
-Cada fase termina **obrigatoriamente** com:
+Cada fase termina **obrigatoriamente** com **freeze leve intra-sessão**:
 
-1. `timeline_read` de conferência (snapshot legível: trilhas, ids, timings) — a próxima fase começa dele, não da memória.
-2. `project_save`.
-3. Relatório curto: o que mudou (ids), o que travou, pendências para a próxima fase.
+1. `project_save`.
+2. Lista curta de ids mudados + pendências (a fase seguinte é o mesmo agente — snapshot completo só em handoff/gate/nova sessão, quando vira `timeline_read` legível).
+
+Snapshot completo (`timeline_read` agrupado) é para handoff entre sessões/agentes, não dump por fase num Short de 15–20s.
 
 **Fechar (`project_close`) é só no fim da tarefa, em handoff ou em gate humano.** Fechar/reabrir a cada fase multiplica os riscos de cache/undo morto/reseleção de timeline sem liberar o editor para ninguém (a fase seguinte reabre em seguida). O freeze que importa é snapshot + save + conferência.
 
-A próxima fase **começa do snapshot**, não da memória da conversa. Se o snapshot não bate com o documento, a fase anterior não congelou — volte e congele antes de seguir.
+A próxima fase **começa do estado salvo** (não da memória da conversa). Em handoff, o snapshot completo é a entrada — se não bate com o documento, a fase anterior não congelou: volte e congele antes de seguir.
 
 ## Regra de invalidação
 

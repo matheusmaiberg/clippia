@@ -36,7 +36,7 @@
 | Bloco | 1–3 palavras, keyword abre bloco novo | ritmo brainrot; frase cortada fecha com reticências |
 | Lane | muda (sem áudio) quando os cortes já carregam o áudio do podcast | `estilo-edicao.md` §Legendas (“não desmutar”) |
 
-> Nota de conflito resolvido: `estilo-edicao.md` diz “legenda embaixo tudo branca, destaque só na manchete”. Na C7 o Matheus aprovou a evolução **palavra falada amarela + keyword vermelha** — é o valor vigente acima. Manchete mantém 1–2 palavras em amarelo (ver Títulos).
+> Nota de conflito resolvido (datado 20/12/2026): `estilo-edicao.md` diz “legenda embaixo tudo branca, destaque só na manchete”. **Neste ponto, a evolução aprovada na C7 vence a doc antiga**: palavra falada amarela + keyword vermelha é o valor vigente acima. Manchete mantém 1–2 palavras em amarelo (ver Títulos).
 
 ### Títulos / manchetes (caixa do topo)
 

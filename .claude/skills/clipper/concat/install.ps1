@@ -34,22 +34,32 @@ $srcGlob  = Join-Path $env:USERPROFILE '.claude\skills\concat'
 if ($FromGlobal) { $from = $srcGlob; $to = $srcRepo; $de = 'global'; $para = 'repo (fonte)' }
 else             { $from = $srcRepo; $to = $srcGlob; $de = 'repo (fonte)'; $para = 'global' }
 
-$files = @('SKILL.md') + (Get-ChildItem -LiteralPath (Join-Path $from 'references') -Filter '*.md' -File |
-  ForEach-Object { "references\$($_.Name)" })
+function ListFiles($root) {
+  $out = @('SKILL.md')
+  $ref = Join-Path $root 'references'
+  if (Test-Path -LiteralPath $ref) {
+    $out += (Get-ChildItem -LiteralPath $ref -Filter '*.md' -File | ForEach-Object { "references\$($_.Name)" })
+  }
+  return $out
+}
+$files = @((ListFiles $from)) + @((ListFiles $to)) | Sort-Object -Unique
 
 function HashOf($p) { if (Test-Path -LiteralPath $p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash } else { $null } }
 
 $diffs = @()
+$extras = @()
 foreach ($rel in $files) {
   $h1 = HashOf (Join-Path $from $rel)
   $h2 = HashOf (Join-Path $to $rel)
   if ($h1 -ne $h2) { $diffs += $rel }
+  if ($h1 -eq $null -and $h2 -ne $null) { $extras += $rel }
 }
 
 if ($Check) {
-  if ($diffs.Count -eq 0) { Write-Host "OK: repo e global idênticos ($($files.Count) arquivos)."; exit 0 }
-  Write-Host "DIVERGENTE ($($diffs.Count)/$($files.Count)):"; $diffs | ForEach-Object { "  $_" }
-  Write-Host "Rode com -Apply (repo->global) ou -FromGlobal -Apply (global->repo)."
+  if ($diffs.Count -eq 0 -and $extras.Count -eq 0) { Write-Host "OK: repo e global identicos ($($files.Count) arquivos)."; exit 0 }
+  if ($diffs.Count -gt 0) { Write-Host "DIVERGENTE ($($diffs.Count)/$($files.Count)):"; $diffs | ForEach-Object { "  $_" } }
+  if ($extras.Count -gt 0) { Write-Host "Extras no destino (fantasmas de rename):"; $extras | ForEach-Object { "  $_" } }
+  Write-Host "Rode com -Apply (repo->global) ou -FromGlobal -Apply (global->repo). Extras NAO sao apagados automaticamente."
   exit 1
 }
 

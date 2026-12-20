@@ -31,7 +31,7 @@ await tools.concat.clip_update({ path:P, clipId:id, patch:{ text:{
   strokeColor:"#000000", strokeWidth:/* idem (hoje 0,004) */, shadow:true, align:"center",
   wordLooks:{
     spoken:{ color:"#ffd60a", fontWeight:900 },
-    said:{ opacity:0.5 }, upcoming:{ opacity:0.9 },
+    said:{ opacity:/* de preferencias.md (hoje 0,55) */ }, upcoming:{ opacity:/* idem (hoje 0,92) */ },
     keyword:{ color:"#ff2a2a", fontWeight:900 },
     motion:{ kind:"pop", seconds:0.12 },
   },
