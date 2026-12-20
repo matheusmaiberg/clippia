@@ -43,6 +43,29 @@ class TestQualidade(unittest.TestCase):
         self.assertIn("pausas_demais", q["flags"])
 
 
+class TestDesenvolvimento(unittest.TestCase):
+    def test_miolo_entre_gancho_e_payoff(self):
+        q = heuristic.window_quality(idx(), 0, 5, ["EMIRU"])
+        self.assertGreaterEqual(q["desenvolvimento_s"], 3.0)
+        self.assertGreater(q["desenvolvimento"], 0)
+        self.assertNotIn("sem_desenvolvimento", q["flags"])
+        self.assertEqual(q["payoff_uid"], "u0005")
+
+    def test_sem_miolo_marca_sem_desenvolvimento(self):
+        q = heuristic.window_quality(idx(), 0, 1, ["EMIRU"])
+        self.assertEqual(q["desenvolvimento_s"], 0.0)
+        self.assertIn("sem_desenvolvimento", q["flags"])
+
+    def test_momento_top_tem_as_tres_partes(self):
+        ms = heuristic.find_moments(idx(), min_dur=15, max_dur=25, dur_alvo=20, top=3, subjects=["EMIRU"])
+        self.assertTrue(ms)
+        for m in ms:
+            self.assertTrue(15 <= m["dur"] <= 25)
+            q = m["flags"]["qualidade"]
+            self.assertGreaterEqual(q["desenvolvimento_s"], 3.0)
+            self.assertNotIn("sem_desenvolvimento", q["flags"])
+
+
 class TestFeedback(unittest.TestCase):
     def test_normaliza_jsonl(self):
         rows = [{"feedback": {"bloqueio": True, "bloquear_uids": ["u0000"],

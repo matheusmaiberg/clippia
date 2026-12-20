@@ -9,6 +9,10 @@ reprovou por gancho sem sujeito, palavrão e pausas. Agora a janela também é p
 (gancho literal <= 3,5 s, sujeito da campanha nos 3 s iniciais, payoff no fim, sem palavrão/pausas longas)
 e por FEEDBACK dos erros já medidos (`runs/erros.jsonl`, escrito por `clippia clip-audit`). Tudo determinístico:
 nenhum modelo, nenhum segredo, nenhuma chamada de rede. IDs de unidade entram; segundos saem do código.
+
+v4 (2026-12-19): DESENVOLVIMENTO entre gancho e payoff vira traço pontuado — bônus por segundos de miolo
+entre a unidade do gancho e a última (payoff), penalidade quando não há miolo (`sem_desenvolvimento`).
+Momento bom = ideia abre (gancho <=3,5s), é falada um pouco (desenvolvimento) e fecha (payoff).
 """
 from __future__ import annotations
 
@@ -19,11 +23,11 @@ from typing import Any, Sequence
 from core.contracts import HOOK_MAX_S, UnitIndex, dur_pref, make_moment
 from .windows import Range, iter_windows, pick_non_overlapping
 
-VERSION = "3"
+VERSION = "4"
 WEIGHTS = {"excl": 1.2, "digit": 0.5, "story": 1.0, "intense": 0.8, "laugh": 1.0, "name": 0.15,
            "filler": -0.6, "after_question": 1.0, "continuation_start": -1.5, "sentence_end": 0.5,
            "open_end": -0.5, "dur_bonus": 1.5,                 # dur_bonus: 0 no mínimo da banda, +1.5 no ALVO (sem banda: 25 s → 60 s)
-           "hook": 3.0, "payoff": 2.0, "subject": 2.5,
+           "hook": 3.0, "payoff": 2.0, "subject": 2.5, "desenvolvimento": 2.5,
            "profanity": -2.0, "pause": -1.2, "low_wpm": -1.0, "feedback": -2.0,
            "reacao": 3.0, "reacao_cada": 0.6}                  # motor de áudio: pico forte + nº de reações
 REACAO_CAT = 0.6               # excitação mínima para a janela virar categoria "reacao"
@@ -119,6 +123,9 @@ def window_quality(idx: UnitIndex, i: int, j: int, subjects: Sequence[str] = ())
     names = [s.lower() for s in subjects if s and s.strip()]
     subject_ok = any(n in early.lower() for n in names) if names else bool(RE_NAME.search(early))
     payoff_val = min(max(features.payoff_score(idx, j) / 5.0, 0.0), 1.0)
+    hk_idx = max(cands)[1] if cands else i
+    dev_s = (idx.units[j - 1].end - idx.units[hk_idx + 1].start) if j - 1 > hk_idx else 0.0   # miolo entre gancho e payoff
+    dev_val = min(max(dev_s / 8.0, 0.0), 1.0)
     prof = min(len(RE_PROFANITY.findall(text)), 3) / 3.0
     gaps = [us[k].start - us[k - 1].end for k in range(1, len(us))]
     pauses = min(sum(1 for g in gaps if g >= PAUSE_S), 3) / 3.0
@@ -132,15 +139,18 @@ def window_quality(idx: UnitIndex, i: int, j: int, subjects: Sequence[str] = ())
         flags.add("gancho_sem_sujeito")
     if payoff_val < 0.4:
         flags.add("payoff_fraco")
+    if dev_s < 3.0:
+        flags.add("sem_desenvolvimento")
     if prof:
         flags.add("palavrao")
     if pauses > 0.3:
         flags.add("pausas_demais")
     if low_wpm > 0.5:
         flags.add("wpm_baixo")
-    return {"hook": hook, "hook_uid": idx.units[max(cands)[1]].uid if cands else us[0].uid,
+    return {"hook": hook, "hook_uid": idx.units[hk_idx].uid,
             "hook_val": round(hook_val, 3), "subject_ok": bool(subject_ok),
             "payoff": round(payoff_val, 3), "payoff_uid": us[-1].uid,
+            "desenvolvimento": round(dev_val, 3), "desenvolvimento_s": round(dev_s, 1),
             "profanity": round(prof, 3), "pauses": round(pauses, 3), "wpm": round(wpm, 1),
             "low_wpm": round(low_wpm, 3), "flags": sorted(flags)}
 
@@ -196,8 +206,11 @@ def find_moments(idx: UnitIndex, *, min_dur: float = 25.0, max_dur: float = 60.0
         if q:
             s += (W["hook"] * q["hook_val"] + W["payoff"] * q["payoff"]
                   + W["subject"] * (1 if q["subject_ok"] else -1)
+                  + W["desenvolvimento"] * q.get("desenvolvimento", 0.0)
                   + W["profanity"] * q["profanity"] + W["pause"] * q["pauses"]
                   + W["low_wpm"] * q["low_wpm"])
+            if q.get("desenvolvimento_s", 0.0) < 3.0:
+                s -= 2.0                                       # ideia abre e fecha sem ser falada: não é momento
             if fb and fb["n"]:
                 uids = {u.uid for u in us[i:j + 1]}
                 blocked = bool(uids & fb["bloquear_uids"]) or any(
