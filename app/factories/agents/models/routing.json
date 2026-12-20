@@ -84,7 +84,7 @@
     "google/gemma-4-31b-it:free"
    ],
    "temperature": 0.3,
-   "max_tokens": 1500,
+   "max_tokens": 3000,
    "ensemble": 1,
    "reasoning": {"budget": 256},
    "nota": "Estagio 2 do episode_map: 1 chamada por janela de capitulos (~4-6 min), 2 a 4 fichas de historia; em paralelo (3)."

@@ -142,7 +142,7 @@ class Efeitos(unittest.TestCase):
                 ctxn = Ctx(ctxp.c, ctxp.idx, "replay", replay.EPISODE, c2, ctxp.catalog, ctxp.routing, pn, inputs={"episode_map": fx["episode_map"], "pool": fin})
                 out = nota.run(ctxn)
                 res[nome] = (len(c2.users), c2.users[0].count("\n## ") + c2.users[0].count("## m") if False else max(sum(1 for ln in u.splitlines() if ln.startswith("## m")) for u in c2.users), out["metrics"]["sem_nota_ia"])
-        self.assertEqual(n, 23)
+        self.assertEqual(n, 24)   # era 23: guarda de spoiler (RF7) muda 1 montagem para contígua e o funil lista +1
         self.assertEqual(res["10"][0], math.ceil(n / 10))
         self.assertEqual(res["5"][0], math.ceil(n / 5))
         self.assertEqual(res["teto4"][0], math.ceil(n / 4))          # o excedente vai em lotes extras: ninguém é descartado

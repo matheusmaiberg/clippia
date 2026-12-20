@@ -67,14 +67,14 @@ class MetricsGoldenTests(unittest.TestCase):
 
     def test_funil_do_pool(self):
         m = self.doc["funnel"]["pool"]
-        self.assertEqual((m["gerados"], m["listados"], m["fundidos"], m["removidos"]), (41, 23, 18, 0))
-        self.assertEqual(len(m["durs"]), 23)
+        self.assertEqual((m["gerados"], m["listados"], m["fundidos"], m["removidos"]), (41, 24, 17, 0))   # era 23/18: RF7 (spoiler -> contíguo) muda 1 conjunto tocado e o funil lista +1
+        self.assertEqual(len(m["durs"]), 24)
 
     def test_metrics_removidos(self):
         n = self.doc["funnel"]["nota"]
         self.assertEqual(n["removidos"], 0)
-        self.assertEqual(n["listados"], 23)
-        self.assertEqual(n["com_nota"] + n["sem_nota_ia"], 23)
+        self.assertEqual(n["listados"], 24)
+        self.assertEqual(n["com_nota"] + n["sem_nota_ia"], 24)
         self.assertIn("janelas_falhas", self.doc["funnel"]["pool"])
 
     def test_cobertura(self):
@@ -95,7 +95,7 @@ class MetricsGoldenTests(unittest.TestCase):
 
     def test_report_mostra_os_numeros(self):
         md = metrics.report_md(self.doc)
-        self.assertIn("momentos listados: 23 de 41 gerados", md)
+        self.assertIn("momentos listados: 24 de 41 gerados", md)
         self.assertIn("/20", md)
 
 

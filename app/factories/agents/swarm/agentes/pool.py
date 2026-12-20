@@ -1,14 +1,16 @@
 ﻿"""Agente pool: lista de momentos por CÓDIGO, a 0 requisição (substitui o `candidate_pool` por janelas de LLM).
 Fontes: (a) fichas `stories[]` do episode_map -> momento montado (gancho `hook.fit_hook`, payoff `payoff_uid`, `fit` ajusta a duração, `pregate.Gate` conserta); (b) heurístico `find_moments(top=K)`.
-Fusão por sobreposição >= 50 %: fica a de maior retenção, as outras vão para `variantes[]`. NUNCA remove: falha objetiva vira risco (`duracao_fora`, `nao_renderizavel`) e o momento segue na lista
+Fusão por sobreposição >= 50 %: fica a de maior retenção — ficha vence heurístico sobreposto dentro de `FICHA_FUSE_EPS` —, as outras vão para `variantes[]` completas. NUNCA remove: falha objetiva vira risco (`duracao_fora`, `nao_renderizavel`) e o momento segue na lista
 (`listados + fundidos == gerados`; `removidos == 0`). IDs `m###` estáveis (sha1 das unidades), persistidos em `runs/<run>/moment_ids.json`.
 LACUNAS: capítulo com fala >= 20 s e SEM momento -> 1 chamada `moments_window` com o texto do capítulo (<= 4 000 tokens; acima, 2 metades), 4 em paralelo. Falha -> `lacunas_sem_ia[]`;
 sem lacuna = 0 requisição; o plano de pedidos é conferido contra o orçamento ANTES da 1ª chamada. Saída `pool/1`: candidates[], lacunas[], lacunas_sem_ia[], metrics.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import math
+import re
 import time
 from collections import Counter
 from datetime import datetime
@@ -28,13 +30,16 @@ from .. import dimensionamento
 from . import episode_map, nota, evidence, fit, hook, pregate, retention, transcricao
 from .common import Ctx, played
 
-VERSION = "1"
+VERSION = "3"
 SCHEMA = "pool/1"
 PROMPTS: list[str] = []
 
 MIN_FALA_LACUNA_S = 20.0   # capítulo com menos fala que isso não vira lacuna
 MAX_INPUT_TOKENS = 4000    # teto de entrada por chamada (~4 caracteres por token); acima disso o capítulo vai em 2 metades
 OVERLAP_MIN = 0.5      # fração das unidades tocadas (do menor) em comum para dois momentos serem o mesmo
+FICHA_FUSE_EPS = 0.03  # vantagem da ficha na fusão, SÓ intra-sobreposição: Δret <= ε entre ficha e
+                       # heurístico sobrepostos fica com a ficha (calibre: Δret=0,026 perdido nos runs
+                       # 20261219-185538/194832); sem sobreposição a retenção pura manda, nunca global
 HOOK_TOKEN_MIN = 0.8   # fração dos tokens do gancho menor que precisam aparecer no outro NA MESMA ORDEM
 HOOK_TOKEN_MINIMO = 3  # gancho com menos de 3 tokens ("Yes", "Right") é ruído, não duplicata: fica fora da regra
 
@@ -58,8 +63,91 @@ def story_alts(idx, stories: list[dict], raw: dict) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------------ (a) fichas
+_MONTAGEM_ROLES = ("setup", "tension", "payoff")
+_PRON_RE = re.compile(r"\b(?:he|him|his|she|her|hers)\b", re.I)
+_SPOILER_UNIDADES = 3          # espelha medidas/loop.SPOILER_UNIDADES (sem importar o pacote de medidas aqui)
+
+
+def _montagem_valida(idx, s: dict, i: int, j: int) -> list[dict] | None:
+    """Ranges do corpo propostos pela IA na ficha -> cópias normalizadas ou None (sem montagem válida = comportamento atual).
+
+    Estrutural: lista não vazia, roles setup/tension/payoff, IDs existentes e dentro do span, ordenados e sem
+    sobreposição, exatamente um payoff no fim começando no `payoff_uid` com ≤ STORY_TAIL+1 unidades (payoff estreito).
+    A duração NÃO é critério aqui (ajuste de escopo: montagem longa segue longa; `duracao_fora` é risco informativo)."""
+    mont = s.get("montagem")
+    pay = s.get("payoff_uid")
+    pk = idx.pos.get(pay) if isinstance(pay, str) else None
+    if not isinstance(mont, list) or not mont or pk is None or not i <= pk <= j:
+        return None
+    rank = {role: n for n, role in enumerate(_MONTAGEM_ROLES)}
+    out, prev_end, prev_rank, payoffs = [], -1, -1, []
+    for r in mont:
+        if not isinstance(r, dict) or r.get("role") not in rank:
+            return None
+        us, ue = r.get("u_start"), r.get("u_end")
+        if us not in idx.pos or ue not in idx.pos:
+            return None
+        a_, b_ = idx.pos[us], idx.pos[ue]
+        if a_ > b_ or a_ < i or b_ > j or a_ <= prev_end or rank[r["role"]] < prev_rank:
+            return None
+        out.append({"role": r["role"], "u_start": us, "u_end": ue})
+        prev_end, prev_rank = b_, rank[r["role"]]
+        if r["role"] == "payoff":
+            payoffs.append((a_, b_))
+    if len(payoffs) != 1 or out[-1]["role"] != "payoff" or payoffs[0][0] != pk or payoffs[0][1] - payoffs[0][0] + 1 > episode_map.STORY_TAIL + 1:
+        return None
+    return out
+
+
+def _nao_cortar_valido(idx, s: dict, montagem: list[dict] | None) -> list[str]:
+    """`nao_cortar` da ficha conferido pelo código: só uids existentes DENTRO dos ranges da montagem válida,
+    sem repetição, no máximo 5. Sem montagem válida, o conjunto permitido cai para o span da ficha
+    [u_start, u_end] (mesmo fallback do episode_map): uid dentro do span sobrevive para o fit proteger."""
+    raw = s.get("nao_cortar")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    dentro: set[int] = set()
+    for r in montagem or []:
+        if r.get("u_start") in idx.pos and r.get("u_end") in idx.pos:
+            dentro.update(range(idx.pos[r["u_start"]], idx.pos[r["u_end"]] + 1))
+    if not dentro and not montagem:
+        us, ue = s.get("u_start"), s.get("u_end")
+        if us in idx.pos and ue in idx.pos and idx.pos[us] <= idx.pos[ue]:
+            dentro = set(range(idx.pos[us], idx.pos[ue] + 1))
+    out: list[str] = []
+    for u in raw:
+        if isinstance(u, str) and u in idx.pos and idx.pos[u] in dentro and u not in out:
+            out.append(u)
+    return out[:5]
+
+
+def _payoff_faixa(idx, s: dict, i: int, j: int, montagem: list[dict] | None) -> tuple[int, int] | None:
+    """Faixa (1ª, última unidade) do payoff para o guarda de spoiler; None sem payoff próprio (história sem payoff_uid
+    segue no comportamento atual: o payoff é a história inteira e todo gancho estaria 'dentro' dele)."""
+    if montagem:
+        p = next(r for r in montagem if r["role"] == "payoff")
+        return idx.pos[p["u_start"]], idx.pos[p["u_end"]]
+    pay = s.get("payoff_uid")
+    pk = idx.pos.get(pay) if isinstance(pay, str) else None
+    if pk is not None and i <= pk <= j and pk > i:
+        return pk, j
+    return None
+
+
+def _eh_spoiler(k: int | None, payoff_range: tuple[int, int] | None) -> bool:
+    """Gancho que já entrega a resposta: dentro da faixa do payoff ou a ≤3 unidades do início dela (medida `loop`)."""
+    if payoff_range is None or k is None:
+        return False
+    lo, hi = payoff_range
+    return lo <= k <= hi or abs(k - lo) <= _SPOILER_UNIDADES
+
+
 def _story_raw(idx, s: dict) -> dict | None:
-    """Ficha -> momento cru montado (partes hook / setup / payoff). None se a ficha não tem IDs válidos."""
+    """Ficha -> momento cru montado (partes hook / setup / payoff). None se a ficha não tem IDs válidos.
+    Com `montagem` estruturalmente válida, o corpo são os ranges dela; sem montagem (ou payoff inválido), o
+    comportamento de sempre. Guarda de spoiler (RF7): 1ª opção de gancho que não entrega o payoff; nenhuma
+    opção boa marca `hook_spoiler` para o `_from_story` seguir contíguo sem cold-open. `nao_cortar` conferido
+    viaja no cru para o fit proteger (RF4)."""
     us, ue = s.get("u_start"), s.get("u_end")
     if us not in idx.pos or ue not in idx.pos:
         return None
@@ -67,37 +155,318 @@ def _story_raw(idx, s: dict) -> dict | None:
     if j < i:
         return None
     opts = [u for u in (s.get("hook_options") or []) if u in idx.pos and i <= idx.pos[u] <= j]
-    hk = opts[0] if opts else us
+    montagem = _montagem_valida(idx, s, i, j)
+    payoff_range = _payoff_faixa(idx, s, i, j, montagem)
+    hk, hook_spoiler = us, False
+    if opts:
+        escolhida = next((u for u in opts if not _eh_spoiler(idx.pos[u], payoff_range)), None)
+        if escolhida is not None:
+            hk = escolhida
+        else:
+            hk, hook_spoiler = opts[0], True
     pay = s.get("payoff_uid")
     pk = idx.pos.get(pay) if isinstance(pay, str) else None
     parts = [{"role": "hook", "u_start": hk, "u_end": hk}]
-    if pk is not None and i <= pk <= j and pk > i:
+    if montagem:
+        parts += [dict(r) for r in montagem]
+    elif pk is not None and i <= pk <= j and pk > i:
         parts.append({"role": "setup", "u_start": us, "u_end": idx.units[pk - 1].uid})
         parts.append({"role": "payoff", "u_start": idx.units[pk].uid, "u_end": ue})
     else:
         parts.append({"role": "payoff", "u_start": us, "u_end": ue})
     return {"parts": parts, "hook_uid": hk, "hook": idx.units[idx.pos[hk]].text.strip(),
-            "reason": str(s.get("why") or "")[:300], "category": str(s.get("kind") or "historia")}
+            "reason": str(s.get("why") or "")[:300], "category": str(s.get("kind") or "historia"),
+            "montagem": montagem, "nao_cortar": _nao_cortar_valido(idx, s, montagem),
+            "hook_spoiler": hook_spoiler, "_payoff_range": payoff_range}
+
+
+def _banda_params(params: dict) -> tuple[float, float, float]:
+    bruto = (params or {}).get("dur_band")
+    try:
+        lo, hi, alvo = (float(x) for x in bruto)
+    except (TypeError, ValueError):
+        return (DUR_MIN, DUR_MAX, DUR_ALVO_PADRAO)
+    return (lo, hi, alvo)
+
+
+def _retencao_momento(idx, m: dict, words, params: dict) -> float | None:
+    try:
+        rcfg = {**retention.DEFAULT_CFG, **(params.get("retention") or {})}
+        return float(retention.retention(idx, m, words, rcfg)["score"])
+    except Exception:                                    # telemetria nunca derruba o pool
+        return None
+
+
+def _costuras_limpas(idx, parts: list[dict]) -> bool:
+    """Cada salto entre ranges do corpo cai em frase completa dos dois lados (`fit._clean`); hook→corpo é cold-open, não é costura."""
+    try:
+        body = [k for p in parts[1:] for k in part_indices(idx, p)]
+    except (KeyError, ValueError, TypeError, IndexError):
+        return False
+    played_body = set(body)
+    return all(k == prev + 1 or fit._clean(idx, k, played_body) for prev, k in zip(body, body[1:]))
+
+
+def _pronome_orfao(idx, ks: list[int], names: list[str], caps=()) -> bool:
+    """Espelho simples do `pronome_sem_dono` do pregate (o pool monta antes de o pregate rodar): pronome nos primeiros
+    ~12 s tocados sem pessoa nomeada antes na fala tocada. `caps` = nomes capitalizados detectados nas unidades que a
+    montagem dropou (conferidos com caixa, para detritos como 'The' não virarem nome)."""
+    lowers = [str(n).lower() for n in names or [] if n]
+    cap_list = [str(c) for c in caps or [] if c]
+    t, before, seen = 0.0, "", False
+    for k in ks:
+        u = idx.units[k]
+        mm = _PRON_RE.search(u.text)
+        if mm and t <= 12.0 and not seen:
+            antes = before + " " + u.text[:mm.start()]
+            txt = antes.lower()
+            nomeado = (any(re.search(r"\b" + re.escape(n) + r"\b", txt) for n in lowers)
+                       or any(re.search(r"\b" + re.escape(c) + r"\b", antes) for c in cap_list))
+            if not nomeado:
+                return True
+            seen = True
+        elif mm:
+            seen = True
+        before += " " + u.text
+        t += u.dur
+    return False
+
+
+_CAP_STOP = {"The", "A", "An", "And", "But", "So", "Then", "When", "While", "It", "He", "She", "They", "We", "You",
+             "This", "That", "These", "Those", "There", "What", "Why", "How", "Yes", "Yeah", "Well", "Oh", "No",
+             "Not", "If", "In", "On", "At", "For", "To", "From", "After", "Before", "Now", "Just", "My", "His", "Her"}
+
+
+def _caps_dropados(idx, ks) -> list[str]:
+    """Tokens capitalizados (potenciais nomes de pessoa) nas unidades dropadas — ex.: a unidade que apresentava
+    'Maria' saiu na montagem; sem isto o original tambem pareceria orfao (Maria fora dos nomes do mapa) e o
+    pronome NOVO da montagem passaria batido."""
+    out: list[str] = []
+    for k in ks or []:
+        if 0 <= k < len(idx.units):
+            for tok in re.findall(r"\b[A-Z][a-z]{2,}\b", idx.units[k].text):
+                if tok not in _CAP_STOP and tok not in out:
+                    out.append(tok)
+    return out
+
+
+def _nomes_da_ficha(s: dict) -> list[str]:
+    """Fallback de nomes alem dos do mapa (>=4 letras): `narrator` + `referents[].refers_to` da propria ficha."""
+    vals = [str(s.get("narrator") or "")]
+    for r in s.get("referents") or []:
+        if isinstance(r, dict):
+            vals.append(str(r.get("refers_to") or ""))
+    out: list[str] = []
+    for v in vals:
+        for tok in re.findall(r"[A-Za-z']{3,}", v):
+            if tok.lower() not in ("the", "and", "who") and tok.lower() not in [x.lower() for x in out]:
+                out.append(tok)
+    return out
+
+
+def _orfao_de_momento(idx, m: dict, names: list[str], caps=()) -> bool:
+    """Pronome sem dono no roteiro tocado, na régua do pregate (`pronome_sem_dono`, que a nota expõe como
+    `pronome_sem_referente`): pessoa nomeada = nomes do mapa + ficha (`names`) ou capitalizado dropado (`caps`),
+    não o registro de assets do pré-voo — usar o registro marcaria os dois lados (montagem e original) e
+    esconderia o órfão NOVO da montagem."""
+    try:
+        return _pronome_orfao(idx, played(idx, m), names, caps)
+    except Exception:
+        return False
+
+
+def _telemetria_montagem(fonte: str, aceita: bool, dur_antes, dur_depois, ret_antes, ret_depois, montagem_longa: bool = False,
+                         banda=None, motivo_rejeicao: str | None = None) -> dict:
+    """Espelho das `acoes` do fit para a decisão montagem: fonte, duração e retenção antes (original) / depois (final).
+    `montagem_longa`: aceite parcial — encurtou, mas o resultado segue acima do teto da banda da campanha (`banda`)."""
+    def _r(v, nd=3):
+        return round(float(v), nd) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    delta = round(ret_depois - ret_antes, 3) if isinstance(ret_antes, (int, float)) and isinstance(ret_depois, (int, float)) else None
+    na_banda = False
+    if banda and isinstance(dur_depois, (int, float)):
+        try:
+            lo_b, hi_b = float(banda[0]), float(banda[1])
+            na_banda = lo_b <= dur_depois <= hi_b
+        except (TypeError, ValueError, IndexError):
+            na_banda = False
+    return {"fonte": fonte, "aceita": bool(aceita), "montagem_longa": bool(montagem_longa),
+            "motivo": "montagem_longa" if montagem_longa else None, "motivo_rejeicao": motivo_rejeicao,
+            "na_banda": bool(na_banda),
+            "dur_antes": _r(dur_antes, 1), "dur_depois": _r(dur_depois, 1),
+            "retencao_antes": _r(ret_antes), "retencao_depois": _r(ret_depois), "delta_retencao": delta}
+
+
+def _sem_cold_open(idx, raw: dict) -> dict | None:
+    """Hook imprestável (todos spoiler ou hook_longo) com CORPO aproveitável: mantem o corpo como parts SEM
+    cold-open — o hook vira a primeira unidade do corpo (e sai do range dela), preservando setup/tension/payoff
+    e a telemetria da montagem. Corpo = montagem válida; sem montagem (referência `m_fb` do aceite), as
+    `parts[1:]` do cru original (setup+payoff). None se o corpo degenera (ex.: montagem de uma unidade so de
+    payoff): ai o chamador cai no contiguo."""
+    mont = raw.get("montagem") or [p for p in (raw.get("parts") or [])[1:] if isinstance(p, dict)]
+    if not mont:
+        return None
+    f_uid = mont[0].get("u_start")
+    if f_uid not in idx.pos:
+        return None
+    f = idx.pos[f_uid]
+    rest: list[dict] = []
+    for n, r in enumerate(mont):
+        a_, b_ = idx.pos[r["u_start"]], idx.pos[r["u_end"]]
+        if n == 0:
+            if a_ < b_:
+                rest.append({"role": r["role"], "u_start": idx.units[a_ + 1].uid, "u_end": r["u_end"]})
+        else:
+            rest.append(dict(r))
+    if not rest or rest[-1].get("role") != "payoff":
+        return None
+    out = dict(raw)
+    out.update(parts=[{"role": "hook", "u_start": f_uid, "u_end": f_uid}] + rest,
+               hook_uid=f_uid, hook=idx.units[f].text.strip(), hook_spoiler=False, _sem_cold_open=True)
+    return out
 
 
 def _from_story(idx, s: dict, stories: list[dict], words, params: dict, names: list[str]) -> dict | None:
     raw = _story_raw(idx, s)
     if raw is None:
         return None
-    fixed, info = hook.fit_hook(idx, raw, story_alts(idx, stories, raw))
+    i, j = idx.pos[s["u_start"]], idx.pos[s["u_end"]]
+
+    def _contiguo(info_gancho: dict) -> dict:              # fallback existente: contíguo sem partes (nada some)
+        return make_moment(idx, "m000", 0, s["u_start"], s["u_end"], 0.0, idx.units[i].text.strip(), raw["reason"], raw["category"],
+                           flags={"gancho": info_gancho})
+
+    if raw.get("hook_spoiler"):
+        # B2: com montagem válida o corpo fica como parts sem cold-open (hook = 1ª unidade do corpo);
+        # so sem montagem (ou corpo degenerado) o spoiler cai no contiguo sem partes, como antes.
+        detached = _sem_cold_open(idx, raw) if raw.get("montagem") else None
+        if detached is None:
+            return _contiguo({"acao": "descartado", "motivo": "hook_spoiler", "hook_uid": raw["hook_uid"],
+                              "hook_s": round(idx.units[idx.pos[raw["hook_uid"]]].dur, 2),
+                              "aviso": "gancho da ficha entrega o payoff (spoiler); momento contíguo"})
+        raw = detached
+    alts = story_alts(idx, stories, raw)
+    if raw.get("_payoff_range") is not None:               # o fit_hook também não troca para um spoiler
+        alts = [u for u in alts if u in idx.pos and not _eh_spoiler(idx.pos[u], raw["_payoff_range"])]
+    era_spoiler_detached = bool(raw.get("_sem_cold_open"))   # destacado pelo guarda de spoiler logo acima
+    fixed, info = hook.fit_hook(idx, raw, alts)
+    if (fixed is None and info.get("motivo") == "hook_longo" and raw.get("montagem")
+            and not raw.get("_sem_cold_open")):
+        # Forma 2: gancho longo NÃO derruba montagem válida (Dana, run 20261219-185538) — sem cold-open
+        # (hook = 1ª unidade do corpo) e o fluxo normal (aceite RF5 + rechecagem pós-fit) decide.
+        detached = _sem_cold_open(idx, raw)
+        if detached is not None:
+            alts2 = story_alts(idx, stories, detached)
+            if detached.get("_payoff_range") is not None:
+                alts2 = [u for u in alts2 if u in idx.pos and not _eh_spoiler(idx.pos[u], detached["_payoff_range"])]
+            fixed2, info2 = hook.fit_hook(idx, detached, alts2)
+            if fixed2 is not None:
+                raw, fixed = detached, fixed2
+                info = {**info2, "aviso": "gancho da ficha não coube (hook_longo); sem cold-open (hook = primeira unidade do corpo)"}
+    if fixed is not None and era_spoiler_detached:
+        info = {**info, "aviso": "gancho da ficha era spoiler; sem cold-open (hook = primeira unidade do corpo)"}
     if fixed is None:                                      # gancho consumiu a parte / longo demais: segue contíguo, sem partes (nada some)
-        i, j = idx.pos[s["u_start"]], idx.pos[s["u_end"]]
-        m = make_moment(idx, "m000", 0, s["u_start"], s["u_end"], 0.0, idx.units[i].text.strip(), raw["reason"], raw["category"],
-                        flags={"gancho": {**info, "aviso": "gancho da ficha não coube; momento contíguo"}})
-        return m
-    m = make_moment(idx, "m000", 0, fixed["parts"][0]["u_start"], fixed["parts"][-1]["u_end"], 0.0, fixed["hook"], raw["reason"], raw["category"],
-                    flags={"gancho": info}, parts=fixed["parts"])
-    if params.get("fit_enabled", True):
+        return _contiguo({**info, "aviso": "gancho da ficha não coube; momento contíguo"})
+    nc = list(raw.get("nao_cortar") or [])
+    extra_flags = {"nao_cortar": nc} if nc else {}         # viaja no momento cru: o fit (e o refit do pregate) protege via flags
+
+    def _momento(fx: dict, inf: dict) -> dict:
+        return make_moment(idx, "m000", 0, fx["parts"][0]["u_start"], fx["parts"][-1]["u_end"], 0.0, fx["hook"], raw["reason"], raw["category"],
+                           flags={"gancho": inf, **extra_flags}, parts=fx["parts"])
+
+    m = _momento(fixed, info)
+
+    def _fit(m_in: dict) -> tuple[dict, dict]:
+        if not params.get("fit_enabled", True):
+            return m_in, {"estado": "desligado"}
         # banda da campanha (min, max, alvo): vem dos params da fase (`dur_band`; o mesmo que `pool.banda(ctx)` lê)
-        fm, finfo = fit.fit_parts(idx, m, words, params.get("fit"), params.get("retention"), names, params.get("t_min", 0.0), banda=params.get("dur_band"))
+        fm, finfo = fit.fit_parts(idx, m_in, words, params.get("fit"), params.get("retention"), names, params.get("t_min", 0.0), banda=params.get("dur_band"))
         if fm is not None and finfo.get("estado") == "ajustado":
-            m = dict(fm, flags={**(m.get("flags") or {}), "fit": {k: v for k, v in finfo.items() if k != "estado"}})
-    return m
+            return dict(fm, flags={**(m_in.get("flags") or {}), "fit": {k: v for k, v in finfo.items() if k != "estado"}}), finfo
+        return m_in, finfo
+
+    if not raw.get("montagem"):
+        m2, _finfo = _fit(m)
+        return m2
+    # ---- montagem da IA presente: aceite = válida + ESTRITAMENTE mais curta que o original (decisão do usuário:
+    # banda é meta no prompt, não gate; acima do teto da campanha segue fonte "montagem", mas sinaliza
+    # `montagem_longa` (aceite parcial) e o fit fino decide o resto aparando — rechecado depois do fit (B1).
+    _lo, hi_b, _alvo = _banda_params(params)
+    banda_tupla = (_lo, hi_b, _alvo)     # banda da campanha normalizada (params dur_band ou contrato global)
+    raw_fb = _story_raw(idx, {k: v for k, v in s.items() if k != "montagem"})   # o original de hoje, como referência
+    m_fb = None
+    if raw_fb is not None and not raw_fb.get("hook_spoiler"):
+        alts_fb = story_alts(idx, stories, raw_fb)
+        if raw_fb.get("_payoff_range") is not None:
+            alts_fb = [u for u in alts_fb if u in idx.pos and not _eh_spoiler(idx.pos[u], raw_fb["_payoff_range"])]
+        fixed_fb, info_fb = hook.fit_hook(idx, raw_fb, alts_fb)
+        if fixed_fb is not None:
+            m_fb = make_moment(idx, "m000", 0, fixed_fb["parts"][0]["u_start"], fixed_fb["parts"][-1]["u_end"], 0.0, fixed_fb["hook"],
+                               raw_fb["reason"], raw_fb["category"], flags={"gancho": info_fb, **extra_flags}, parts=fixed_fb["parts"])
+    if m_fb is None and raw_fb is not None:
+        # original também sem hook que caiba (hook_longo/spoiler): referência COM parts (setup+payoff do
+        # original, sem cold-open) — rejeição da montagem cai nela, não no contíguo do span inteiro.
+        detached_fb = _sem_cold_open(idx, raw_fb)
+        if detached_fb is not None:
+            alts_fb2 = story_alts(idx, stories, detached_fb)
+            if detached_fb.get("_payoff_range") is not None:
+                alts_fb2 = [u for u in alts_fb2 if u in idx.pos and not _eh_spoiler(idx.pos[u], detached_fb["_payoff_range"])]
+            fixed_fb2, info_fb2 = hook.fit_hook(idx, detached_fb, alts_fb2)
+            if fixed_fb2 is not None:
+                m_fb = make_moment(idx, "m000", 0, fixed_fb2["parts"][0]["u_start"], fixed_fb2["parts"][-1]["u_end"], 0.0, fixed_fb2["hook"],
+                                   raw_fb["reason"], raw_fb["category"], flags={"gancho": info_fb2, **extra_flags}, parts=fixed_fb2["parts"])
+    if m_fb is None:                                       # fallback sem partes: referência é o contíguo do span
+        m_fb = make_moment(idx, "m000", 0, s["u_start"], s["u_end"], 0.0, idx.units[i].text.strip(), raw["reason"], raw["category"],
+                           flags=dict(extra_flags) or None)
+    dur_antes = m_fb.get("dur")
+    ret_antes = _retencao_momento(idx, m_fb, words, params)
+    try:
+        erros = validate_moment(m, idx, 0.0, 1e9, HOOK_MAX_S + HOOK_TOL_S)   # sem banda: papéis/ordem/duplicatas/hook/história
+    except Exception as e:                                 # noqa: BLE001 - aceite vira recusa, nada some
+        erros = [str(e)]
+    # B1(a): nomes alem dos do mapa — narrator/referents da ficha + capitalizados das unidades que a montagem dropou
+    # (sem isto, antecedente fora do mapa marcava os dois lados como orfaos e o orfao NOVO passava).
+    try:
+        ks_cand = played(idx, m)
+        ks_fb = played(idx, m_fb)
+    except Exception:                                      # noqa: BLE001 - sem como comparar: recusa a montagem
+        ks_cand, ks_fb = [], []
+    nomes_todos = list(names or []) + _nomes_da_ficha(s)
+    caps_drop = _caps_dropados(idx, sorted(set(ks_fb) - set(ks_cand)))
+    encurtou = isinstance(dur_antes, (int, float)) and (m.get("dur") or 1e9) < dur_antes - 1e-9   # estritamente mais curta
+    costuras_ok = _costuras_limpas(idx, m.get("parts") or [])
+    pronome_novo = _orfao_de_momento(idx, m, nomes_todos, caps_drop) and not _orfao_de_momento(idx, m_fb, nomes_todos, caps_drop)
+    motivo_rejeicao: str | None = ("validacao" if erros else None) or (None if costuras_ok else "costura_suja") \
+        or (None if encurtou else "nao_encurtou") or ("pronome_orfao_novo" if pronome_novo else None)
+    if motivo_rejeicao is None:                            # aceite pre-fit: fit fino apara, e o resultado é RECHECADO (B1b)
+        final = m
+        finfo_fit: dict = {}
+        if (final.get("dur") or 0.0) > hi_b:               # fit fino sobre a montagem: só apara longa; curta NÃO é esticada à força
+            final, finfo_fit = _fit(final)
+        if finfo_fit.get("estado") == "ajustado":          # o fit mexeu nas partes: pronome/costura do RESULTADO contam
+            try:
+                ks_final = played(idx, final)
+            except Exception:                              # noqa: BLE001
+                ks_final = []
+            caps_pos = list(dict.fromkeys([*caps_drop, *_caps_dropados(idx, sorted(set(ks_cand) - set(ks_final)))]))
+            if not _costuras_limpas(idx, final.get("parts") or []):
+                motivo_rejeicao = "costura_suja_pos_fit"
+            elif _orfao_de_momento(idx, final, nomes_todos, caps_pos) and not _orfao_de_momento(idx, m_fb, nomes_todos, caps_pos):
+                motivo_rejeicao = "pronome_orfao_novo_pos_fit"
+        if motivo_rejeicao is None:
+            ret_depois = _retencao_momento(idx, final, words, params)
+            longa = (final.get("dur") or 0.0) > hi_b       # B3: parcial = acima do TETO da banda da campanha (sem limiar fixo)
+            flags = {**(final.get("flags") or {}),
+                     "montagem": _telemetria_montagem("montagem", True, dur_antes, final.get("dur"), ret_antes, ret_depois,
+                                                      montagem_longa=longa, banda=banda_tupla)}
+            if longa:
+                flags["montagem_longa"] = True
+            return dict(final, flags=flags)
+    final, finfo = _fit(m_fb)                              # rejeitou (pre ou pos-fit): cascata de hoje sobre o original
+    fonte = "fit" if finfo.get("estado") == "ajustado" else "original"
+    ret_depois = finfo.get("retencao_depois") if fonte == "fit" else _retencao_momento(idx, final, words, params)
+    return dict(final, flags={**(final.get("flags") or {}),
+                              "montagem": _telemetria_montagem(fonte, False, dur_antes, final.get("dur"), ret_antes, ret_depois,
+                                                               banda=banda_tupla, motivo_rejeicao=motivo_rejeicao)})
 
 
 # ------------------------------------------------------------------------------------------------ riscos objetivos
@@ -433,7 +802,9 @@ def _played_set(idx, m: dict) -> set[int]:
 
 
 def fuse(idx, items: list[dict], *, sig_marks: dict[str, dict] | None = None, usar_no_pool: bool = False) -> tuple[list[dict], int]:
-    """Guloso por retenção: sobreposição >= OVERLAP_MIN vira variante do que já ficou. -> (mantidos, fundidos)."""
+    """Guloso por retenção: sobreposição >= OVERLAP_MIN vira variante do que já ficou. -> (mantidos, fundidos).
+    Forma 1: ficha atrás de heurístico SOBREPOSTO com Δret <= FICHA_FUSE_EPS sobe para antes dele na ordem
+    (empate dentro de ε fica com a ficha) — só intra-sobreposição; fora dela (ou Δret > ε) nada muda."""
     def _k(it):
         ret = -it["retention"]["score"]
         if not usar_no_pool or not sig_marks:
@@ -441,15 +812,30 @@ def fuse(idx, items: list[dict], *, sig_marks: dict[str, dict] | None = None, us
         exc, n = _reaction_priority(it, idx, sig_marks, usar_no_pool)
         return (ret, -exc, -n, it["origem"] != "ficha")
 
+    def _sobrepoe(a, b):
+        return bool(a["_set"] and b["_set"]) and len(a["_set"] & b["_set"]) / max(min(len(a["_set"]), len(b["_set"])), 1) >= OVERLAP_MIN
+
     order = sorted(items, key=_k)
+    for it in list(order):                                   # ε intra-sobreposição: ajuste local na ordem gulosa
+        if it["origem"] != "ficha":
+            continue
+        pos = next(n for n, x in enumerate(order) if x is it)
+        alvo = next((n for n, x in enumerate(order[:pos])
+                     if x["origem"] == "heuristico" and _sobrepoe(x, it)
+                     and 0.0 <= float(x["retention"]["score"]) - float(it["retention"]["score"]) <= FICHA_FUSE_EPS + 1e-9), None)
+        if alvo is not None:
+            order.pop(pos)
+            order.insert(alvo, it)
     kept: list[dict] = []
     fundidos = 0
     for it in order:
-        s = it["_set"]
         for k in kept:
-            if s and k["_set"] and len(s & k["_set"]) / max(min(len(s), len(k["_set"])), 1) >= OVERLAP_MIN:
-                k["variantes"].append({"origem": it["origem"], "u_start": it["moment"]["u_start"], "u_end": it["moment"]["u_end"],
-                                       "hook": it["moment"].get("hook", ""), "retention": it["retention"]["score"]})
+            if _sobrepoe(it, k):
+                mom_v = it["moment"]                         # variante completa: parts + telemetria da montagem
+                k["variantes"].append({"origem": it["origem"], "u_start": mom_v["u_start"], "u_end": mom_v["u_end"],
+                                       "hook": mom_v.get("hook", ""), "retention": it["retention"]["score"],
+                                       "parts": copy.deepcopy(mom_v.get("parts")),
+                                       "flags": {"montagem": copy.deepcopy((mom_v.get("flags") or {}).get("montagem"))}})
                 fundidos += 1
                 break
         else:

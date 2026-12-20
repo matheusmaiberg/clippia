@@ -6,6 +6,7 @@ import io
 import re
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -14,6 +15,7 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
 from core.contracts import UnitIndex  # noqa: E402
+from core.llm_budget import BudgetExceeded  # noqa: E402
 from core.llm_client import LLMResult  # noqa: E402
 from factories.agents.models import router  # noqa: E402
 from factories.agents.swarm import replay, runner  # noqa: E402
@@ -41,6 +43,36 @@ class TransporteNota:
             raise RuntimeError("modelo caiu")
         revs = [{"id": i, "nota_viral": float((sum(map(ord, i)) % 100) / 10), "motivo": "m", "riscos": [{"code": "contexto_faltando", "detail": "x"}]}
                 for i in ids if i not in self.omitir]
+        return LLMResult("{}", {"reviews": revs}, models[0], "fake"), []
+
+
+class TransportePorIds(TransporteNota):
+    """Falha por CONTEÚDO do lote (tupla de ids), não por ordem de chamada — determinístico sob concorrência.
+    `falhar`: RuntimeError; `budget_em`: BudgetExceeded; `invalidar`: devolve nota_viral não numérica nesses ids;
+    `responder_estranho`: lotes (tuplas de ids) respondidos só com ids inventados."""
+
+    def __init__(self, falhar=(), budget_em=(), invalidar=(), responder_estranho=()):
+        super().__init__()
+        self.falhar = {tuple(x) for x in falhar}
+        self.budget_em = {tuple(x) for x in budget_em}
+        self.invalidar = set(invalidar)
+        self.responder_estranho = {tuple(x) for x in responder_estranho}
+        self._lock = threading.Lock()
+
+    def complete_chain(self, models, **kw):
+        ids = RE_ID.findall(kw["user"])
+        with self._lock:
+            self.n += 1
+            self.batches.append(ids)
+        if tuple(ids) in self.budget_em:
+            raise BudgetExceeded("orçamento estourou")
+        if tuple(ids) in self.falhar:
+            raise RuntimeError("modelo caiu")
+        if tuple(ids) in self.responder_estranho:
+            revs = [{"id": f"estranho{k}", "nota_viral": 5.0, "motivo": "m", "riscos": []} for k in range(len(ids))]
+            return LLMResult("{}", {"reviews": revs}, models[0], "fake"), []
+        revs = [{"id": i, "nota_viral": ("oito" if i in self.invalidar else float((sum(map(ord, i)) % 100) / 10)),
+                 "motivo": "m", "riscos": [{"code": "contexto_faltando", "detail": "x"}]} for i in ids]
         return LLMResult("{}", {"reviews": revs}, models[0], "fake"), []
 
 
@@ -87,23 +119,125 @@ class NotaTests(unittest.TestCase):
                     achados.append(str(p.relative_to(base)))
         self.assertEqual(achados, [])
 
-    def test_nota_lote_falha_mantem_momentos(self):
+    def _lotes(self):
+        ids = [c["id"] for c in self.pool["candidates"]]
+        return [tuple(ids[i:i + 10]) for i in range(0, len(ids), 10)]
+
+    def test_nota_lote_falha_uma_vez_recupera_no_bisect(self):
         t = TransporteNota(falha_lotes=(2,))
         doc = _rodar_nota(self.pool, t)
         self.assertEqual(len(doc["candidates"]), len(self.pool["candidates"]))
-        sem = [c for c in doc["candidates"] if c["nota"] is None]
-        self.assertTrue(sem)
-        self.assertTrue(all(c["sem_nota_ia"] for c in sem))
+        self.assertEqual(len(t.batches), 5)                # 3 lotes + 2 sub-lotes do que falhou
+        self.assertTrue(all(c["nota"] is not None and not c["sem_nota_ia"] for c in doc["candidates"]))
+        self.assertEqual(doc["status"], "ok")
+        self.assertEqual(doc["lotes_falhos"], [])
+        self.assertEqual(doc["metrics"]["janelas_falhas"], 0)
+
+    def test_nota_bisect_recupera_lote_de_10(self):
+        lote1 = self._lotes()[0]
+        self.assertEqual(len(lote1), 10)
+        t = TransportePorIds(falhar=(lote1,))
+        doc = _rodar_nota(self.pool, t)
+        self.assertEqual({tuple(b) for b in t.batches}, {*self._lotes(), lote1[:5], lote1[5:]})
+        por_id = {c["id"]: c for c in doc["candidates"]}
+        self.assertTrue(all(por_id[i]["nota"] is not None and not por_id[i]["sem_nota_ia"] for i in lote1))
+        self.assertEqual(doc["status"], "ok")
+        self.assertEqual(doc["lotes_falhos"], [])
+
+    def test_nota_sub_lote_falha_de_novo_mantem_sem_nota(self):
+        lote1 = self._lotes()[0]
+        t = TransportePorIds(falhar=(lote1, lote1[:5]))
+        doc = _rodar_nota(self.pool, t)
+        self.assertEqual(len(doc["candidates"]), len(self.pool["candidates"]))   # ninguém é removido
+        por_id = {c["id"]: c for c in doc["candidates"]}
+        sem = [i for i in lote1[:5] if por_id[i]["nota"] is None]
+        self.assertEqual(set(sem), set(lote1[:5]))                                # só o sub-lote que falhou de novo
+        self.assertTrue(all(por_id[i]["sem_nota_ia"] for i in lote1[:5]))
+        self.assertTrue(all(por_id[i]["nota"] is not None for i in lote1[5:]))
         self.assertEqual(doc["status"], "parcial")
+        self.assertEqual(doc["metrics"]["sem_nota_ia"], 5)
         self.assertEqual(doc["metrics"]["janelas_falhas"], 1)
-        nulos = [c["nota"] is None for c in doc["candidates"]]
-        # nulos no fim dentro de cada bucket de gate (ordenacao: lote/reserva antes, depois nota/nulos)
+        self.assertEqual(len(doc["lotes_falhos"]), 1)
+        self.assertEqual(doc["lotes_falhos"][0]["lote"], 1)
+        self.assertEqual(doc["lotes_falhos"][0]["ids"], list(lote1[:5]))
+        self.assertTrue(doc["lotes_falhos"][0]["motivo"].startswith("RuntimeError"))
+        # nulos no fim dentro de cada bucket (gate x duracao_fora): ordenacao = gate, camada duracao_fora, nota/nulos
         buckets = {}
         for c in doc["candidates"]:
-            k = ((c.get("viewer_promise") or {}).get("gate") or {}).get("status")
+            k = (((c.get("viewer_promise") or {}).get("gate") or {}).get("status"), nota._duracao_fora(c))
             buckets.setdefault(k, []).append(c["nota"] is None)
         for k, vals in buckets.items():
             self.assertEqual(vals, sorted(vals), k)
+
+    def test_nota_bissect_nao_engole_budget_exceeded(self):
+        lote1 = self._lotes()[0]
+        t = TransportePorIds(budget_em=(lote1,))                       # estoura já na 1ª passada: nenhum sub-lote é perguntado
+        with self.assertRaises(BudgetExceeded):
+            _rodar_nota(self.pool, t)
+        self.assertEqual({tuple(b) for b in t.batches}, set(self._lotes()))
+        t2 = TransportePorIds(falhar=(lote1,), budget_em=(lote1[:5],))  # estoura no sub-lote: sobe do mesmo jeito
+        with self.assertRaises(BudgetExceeded):
+            _rodar_nota(self.pool, t2)
+        self.assertEqual({tuple(b) for b in t2.batches}, {*self._lotes(), lote1[:5], lote1[5:]})
+
+    def test_nota_caminho_feliz_mesmas_chamadas(self):
+        t = TransportePorIds()
+        doc = _rodar_nota(self.pool, t)
+        self.assertEqual({tuple(b) for b in t.batches}, set(self._lotes()))
+        self.assertEqual(len(t.batches), len(self._lotes()))
+        self.assertTrue(all(c["nota"] is not None and not c["sem_nota_ia"] for c in doc["candidates"]))
+        self.assertEqual(doc["status"], "ok")
+
+    # validação frouxa: >= 1 review válido aceita o lote; inválido descartado vira sem_nota_ia (não derruba o lote)
+    def test_validacao_frouxa_item_a_item(self):
+        bom = {"id": "a", "nota_viral": 7}
+        ruins = [{"id": "b", "nota_viral": "oito"}, "lixo", {"id": "c", "nota_viral": True}, {"id": "d", "nota_viral": 99}]
+        self.assertIsNone(nota._validate_reviews({"reviews": [bom, *ruins]}))
+        self.assertIsNotNone(nota._validate_reviews({"reviews": ruins}))
+        self.assertIsNotNone(nota._validate_reviews({"reviews": []}))
+        self.assertIsNotNone(nota._validate_reviews({}))
+        self.assertIsNotNone(nota._validate_reviews("não é dict"))
+        self.assertTrue(nota._review_valido({"nota_viral": 0}))
+        self.assertTrue(nota._review_valido({"nota_viral": 10}))
+        self.assertFalse(nota._review_valido({"nota_viral": -0.1}))
+        self.assertFalse(nota._review_valido({"nota_viral": float("nan")}))
+
+    def test_nota_item_invalido_vira_sem_nota_sem_derrubar_lote(self):
+        alvo = self.pool["candidates"][0]["id"]
+        t = TransportePorIds(invalidar=(alvo,))
+        doc = _rodar_nota(self.pool, t)
+        por_id = {c["id"]: c for c in doc["candidates"]}
+        self.assertIsNone(por_id[alvo]["nota"])
+        self.assertTrue(por_id[alvo]["sem_nota_ia"])
+        self.assertEqual(doc["metrics"]["sem_nota_ia"], 1)
+        self.assertEqual(len(t.batches), len(self._lotes()))           # sem bisect: não houve exceção
+        self.assertEqual(doc["lotes_falhos"], [])
+
+    # lote todo com ids estranhos: pós-filtro vazio é falha da chamada — bisecta (nunca ok silencioso com 0 notas)
+    def test_nota_ids_estranhos_disparam_bisect_e_recuperam(self):
+        lote1 = self._lotes()[0]
+        t = TransportePorIds(responder_estranho=(lote1,))
+        doc = _rodar_nota(self.pool, t)
+        self.assertEqual({tuple(b) for b in t.batches}, {*self._lotes(), lote1[:5], lote1[5:]})   # bisect acionado
+        por_id = {c["id"]: c for c in doc["candidates"]}
+        self.assertTrue(all(por_id[i]["nota"] is not None and not por_id[i]["sem_nota_ia"] for i in lote1))
+        self.assertEqual(doc["status"], "ok")
+
+    def test_nota_ids_estranhos_persistentes_viram_sem_nota_com_registro(self):
+        lote1 = self._lotes()[0]
+        t = TransportePorIds(responder_estranho=(lote1, lote1[:5], lote1[5:]))
+        doc = _rodar_nota(self.pool, t)
+        self.assertEqual(len(doc["candidates"]), len(self.pool["candidates"]))
+        por_id = {c["id"]: c for c in doc["candidates"]}
+        self.assertTrue(all(por_id[i]["nota"] is None and por_id[i]["sem_nota_ia"] for i in lote1))
+        self.assertEqual(doc["status"], "parcial")                      # nunca ok silencioso com 0 notas do lote
+        self.assertEqual(doc["metrics"]["sem_nota_ia"], 10)
+        self.assertEqual(doc["metrics"]["janelas_falhas"], 2)
+        self.assertEqual([f["ids"] for f in doc["lotes_falhos"]], [list(lote1[:5]), list(lote1[5:])])
+        self.assertTrue(all(f["lote"] == 1 and f["motivo"].startswith("ValueError") for f in doc["lotes_falhos"]))
+
+    def test_versao_da_fase_bumpada(self):
+        self.assertEqual(nota.VERSION, "5")                             # entra no fingerprint do runner: run reusado não pode repetir o comportamento v4
 
     def test_nota_omitida_pelo_modelo_vira_sem_nota(self):
         alvo = self.pool["candidates"][0]["id"]

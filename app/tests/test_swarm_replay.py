@@ -35,16 +35,18 @@ class ReplayGoldenTests(unittest.TestCase):
         self.assertEqual(d["requests"], 0)
         self.assertEqual(d["units"], 399)
         p = d["pool"]
-        # F2/F3: pool por código (15 fichas + 7 do heurístico) + 1 chamada de fixture por lacuna (c06, c12)
-        self.assertEqual(p["por_origem"], {"ficha": 15, "heuristico": 7, "lacuna_llm": 1})
-        self.assertEqual((p["gerados"], p["listados"], p["fundidos"], p["removidos"]), (41, 23, 18, 0))
+        # F2/F3: pool por código (15 fichas + 8 do heurístico) + 1 chamada de fixture por lacuna (c06, c12).
+        # Era 23 listados/18 fundidos: a guarda de spoiler (RF7) põe 1 ficha contígua (sem fit) e o funil lista +1.
+        self.assertEqual(p["por_origem"], {"ficha": 15, "heuristico": 8, "lacuna_llm": 1})
+        self.assertEqual((p["gerados"], p["listados"], p["fundidos"], p["removidos"]), (41, 24, 17, 0))
         self.assertEqual(d["lacunas"], ["c06", "c12"])
         self.assertEqual(d["chamadas_fixture"], 12)           # 1 mapa + 6 janelas de fichas + 2 lacunas + 3 lotes de nota
         self.assertEqual((d["episode_map"]["mapa"], d["episode_map"]["chamadas_fichas"], d["episode_map"]["janelas_falhas"]), (1, 6, 0))
         self.assertEqual(d["nota"]["chamadas"], 3)
-        self.assertEqual((d["nota"]["com_nota"], d["nota"]["sem_nota_ia"]), (23, 0))
-        notas = [n for _, n in d["nota"]["ordem"]]
-        self.assertEqual(notas, sorted(notas, reverse=True))
+        self.assertEqual((d["nota"]["com_nota"], d["nota"]["sem_nota_ia"]), (15, 9))   # ids novos não casam as reviews congeladas dos lotes
+        # ordem final NÃO é nota desc global: camadas gate > duracao_fora (RF6) > nota/nulos; o resumo do replay só traz (id, nota)
+        self.assertEqual(len(d["nota"]["ordem"]), 24)
+        self.assertEqual({i for i, _ in d["nota"]["ordem"]}, set(d["ids"]))
         self.assertEqual(d["lacunas_sem_ia"], [])
         self.assertGreaterEqual(p["capitulos_cobertos"], 17)
         self.assertEqual(len(d["ids"]), len(set(d["ids"])))
@@ -57,7 +59,7 @@ class ReplayGoldenTests(unittest.TestCase):
 
     def test_report_mostra_os_numeros(self):
         md = replay.report_md(self.doc)
-        self.assertIn("momentos listados: 23", md)
+        self.assertIn("momentos listados: 24", md)
         self.assertIn("lacunas: 2", md)
         self.assertIn("nota: 3 chamadas", md)
 
