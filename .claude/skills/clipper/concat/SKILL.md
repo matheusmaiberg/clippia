@@ -15,7 +15,7 @@ Trabalhe no Concat **pelo MCP** (`tools.concat.*`, via `execute`/`search` na nam
 
 ## Antes de qualquer coisa
 
-0. **Referência primeiro:** se o projeto já tem timelines entregues, leia 1–2 delas (`timeline_read`) e copie o padrão (scale dos crus — padrão **1,8 centralizado**, efeitos, card Editor). Não invente enquadramento/grade nova.
+0. **Referência primeiro — a maioria vence:** se o projeto já tem timelines entregues, confira **todas elas** (`timeline_read` filtrado, `leitura-timeline.md`) e copie o padrão da maioria — no DC 002, C1–C6 **sem efeito/grade contínuo nos crus** (scale **1,8 centralizado**, sem efeito). Exceção só com pedido explícito: grade `concat.adjust` da C7; scales 1,9–2,13 da C6 só quando o rosto sai do centro. Não invente enquadramento/grade nova. Antes de editar montagem nova, backup datado (`project.concat.bak-AAAA-MM-DD-HHmm`) — `projeto-e-lock.md` item 0.
 1. `concat_version` — confirma modo (`window` 127.0.0.1:7420 vs `headless`) e versão. Se `window`, o projeto aberto na tela está **protegido**: agente não abre o mesmo projeto por cima.
 2. **Lock é real:** projeto aberto = `concat.lock`. Enquanto o MCP estiver com o projeto aberto, **você não consegue usar o editor nele**. Por isso a skill FECHA sempre ao terminar (abaixo).
 3. Descubra as tools com `search({namespace:"concat"})` — não chute nome/assinatura. `timeline_read` primeiro, edição depois.

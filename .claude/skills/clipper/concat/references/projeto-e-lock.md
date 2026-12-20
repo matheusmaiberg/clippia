@@ -28,12 +28,17 @@ Sem projeto existente, o caminho é `project_create` → `media_import` → cort
 
 ## Ciclo de vida
 
-0. **Frame de referência primeiro:** antes de montar timeline nova, leia **1–2 timelines já entregues do mesmo projeto** (`timeline_read` com `selectTimeline`) e copie o padrão delas (scale dos crus, efeitos, offset do card Editor, música). Não invente enquadramento/grade. Foi o erro nº1 da C8 (20/12/2026): montei do zero sem olhar C1–C6.
-1. `project_open({path})` — abre (ou confirma aberto).
-2. `edit_apply({op:"selectTimeline", timelineId})` — seleciona a timeline de trabalho. Sem isso, leituras/edições podem cair na timeline errada.
-3. Edições ficam **em memória** até `project_save`. Nada está no disco antes disso.
-4. `project_save({path})` — grava o documento.
-5. `project_close({path, save:true})` — fecha **e libera o lock**. `save:false` só quando você quer **descartar** edições ruins de propósito (ver recuperação abaixo).
+0. **Backup datado primeiro (montagem nova, antes de abrir/editar):** com o projeto fechado, copie o documento salvo antes de tocar em qualquer coisa:
+   ```powershell
+   Copy-Item .\project.concat .\project.concat.bak-AAAA-MM-DD-HHmm
+   ```
+   (na pasta do projeto; um `.bak-…` por montagem — se esse nome já existir, ajuste o `HHmm`, nunca sobrescreva um backup anterior). É a rede contra “salvei lixo 2× seguidas”: restaurar = voltar esse arquivo, não reconstruir do zero.
+1. **Frame de referência primeiro — a maioria vence:** antes de montar timeline nova, confira **as timelines já entregues do mesmo projeto** (`timeline_read` filtrado com `selectTimeline` — ver `leitura-timeline.md`) e copie o padrão **da maioria**, não de 1–2 quaisquer: no DC 002, C1–C6 entregues **sem efeito/grade contínuo nos crus** (scale **1,8 centralizado**, sem efeito) são o padrão; copiar a exceção como hábito foi o erro da C8 (20/12/2026). Exceção documentada só com **pedido explícito**: a grade `concat.adjust` da C7; scales **1,9–2,13** da C6 só quando o rosto sai do centro. Sem pedido explícito, vale a maioria.
+2. `project_open({path})` — abre (ou confirma aberto).
+3. `edit_apply({op:"selectTimeline", timelineId})` — seleciona a timeline de trabalho. Sem isso, leituras/edições podem cair na timeline errada.
+4. Edições ficam **em memória** até `project_save`. Nada está no disco antes disso.
+5. `project_save({path})` — grava o documento.
+6. `project_close({path, save:true})` — fecha **e libera o lock**. `save:false` só quando você quer **descartar** edições ruins de propósito (ver recuperação abaixo).
 
 ## Fechar SEMPRE — e verificar
 
@@ -59,4 +64,4 @@ Se já salvou por engano: não invente undo em massa. Apague os clipes ruins (`c
 
 ## Checkpoint antes de lote arriscado
 
-Antes do primeiro save de um lote grande (efeitos em lote, restyle de legenda, grade em vários clipes), copie a pasta do projeto (ou renomeie o `project.concat` para backup datado). Com o backup, “salvei lixo” vira **restauração**, não reconstrução do zero — e o undo que morre ao fechar/reabrir deixa de ser a única rede.
+O backup datado do item 0 (`project.concat.bak-AAAA-MM-DD-HHmm`) é o checkpoint padrão. Antes do primeiro save de um lote grande adicional (efeitos em lote, restyle de legenda, grade em vários clipes) sobre um projeto já aberto/editado, copie a pasta do projeto (ou renomeie o `project.concat` para um **novo** backup datado, sem sobrescrever o do item 0). Com o backup, “salvei lixo” vira **restauração**, não reconstrução do zero — e o undo que morre ao fechar/reabrir deixa de ser a única rede.

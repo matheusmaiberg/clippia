@@ -7,7 +7,16 @@
 
 ## Fluxo
 
-1. **Afirme a timeline ativa** (`timeline_read`: id + nome) — o runtime exporta a **timeline ativa**; exportar a errada com tudo “ok” é o erro silencioso clássico com várias timelines no projeto. Selecione a certa antes (`selectTimeline`).
+1. **Assert pré-export — nome + id + duração da ativa conferidos:** o runtime exporta a **timeline ativa**; exportar a errada com tudo “ok” é o erro silencioso clássico com várias timelines no projeto (DC 002 tem 8). Antes de `export_start`, releia a ativa e pare se qualquer campo divergir do esperado (duração com tolerância de 0,1 s); divergiu ⇒ `selectTimeline` na certa, releia e só então prossiga:
+   ```js
+   const tl = await tools.concat.timeline_read({ path: P });
+   const ativa = tl.timeline;
+   const esperado = { id: "<id>", nome: "<nome>", dur: 0 }; // dur = duração esperada (s)
+   if (!(ativa.id === esperado.id && ativa.name === esperado.nome &&
+         Math.abs(ativa.duration - esperado.dur) < 0.1)) {
+     throw new Error(`timeline errada: ${ativa.id} "${ativa.name}" ${ativa.duration}s (esperado ${esperado.id} "${esperado.nome}" ${esperado.dur}s)`);
+   }
+   ```
 2. `project_save` **antes** de exportar (export lê o documento salvo/em memória conforme o modo — salve para não exportar versão velha).
 3. `export_start` com `output` = **destino final no Clippia** (ver §Destino do MP4) — inicia o job; guarde o `job` retornado.
 4. `export_wait` (com `timeoutSeconds`) ou `export_status` em polling curto — acompanhe até concluir/falhar. `export_cancel` só se travar de verdade.

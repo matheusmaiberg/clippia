@@ -2,7 +2,7 @@
 
 ## Índice
 - Fonte da verdade: timeline_read x project_get
-- O que extrair (e o formato compacto)
+- Leitura enxuta (helper de projeção filtrada)
 - Mapear fala → corte (sourceStart, speed, scale)
 - Conferir estado antes de editar
 
@@ -13,18 +13,84 @@
 
 Regra: leia com `timeline_read` para estrutura; confirme com `project_get` só o item que você vai tocar. Não despeje o documento inteiro sem recorte — custa tokens e esconde o problema.
 
-## O que extrair numa leitura útil
+## Leitura enxuta (helper de projeção filtrada)
 
-Para cada trilha: id da trilha, nº de itens, e por item: `id`, `kind`, `start`, `end`, `duration`, mídia (nome via mapa de `media`), `sourceStart`, `scale`, `speed`, `volume`, `text/name`.
+`timeline_read` cru devolve a timeline ativa **e o binário inteiro de mídias do projeto** (~200 itens no DC 002) — isso nunca volta ao contexto. Rode sempre a projeção abaixo **dentro do `execute`** e retorne só o objeto projetado: clips da timeline ativa, agrupados por lane, mídia resolvida **só para os clips incluídos** pelos filtros.
+
+| Chamada | Campo em `F` | Efeito |
+|---|---|---|
+| `--lane <trackId>` | `lane` | só clips dessa lane |
+| `--kind <kind>` | `kind` | só clips desse kind (`video`/`audio`/`title`…) |
+| `--janela <ini> <fim>` | `janela: [ini, fim]` | só clips que sobrepõem a janela (s) |
+| `--refs <id1,id2,…>` | `refs: [...]` | só os clip ids listados |
+
+Filtros combinam com `AND`. Sem filtro, a projeção devolve a ativa inteira — use só quando ela for curta; retorno grande ⇒ estreite (`--lane`/`--janela`/`--refs`) em vez de aceitar o dump. Alvo: ≤3 leituras filtradas e 0 reaberturas por montagem (1 `project_open` + 1 `selectTimeline`).
 
 ```js
+// Projeção filtrada: devolve SÓ isto — nunca retorne `tl` nem `tl.media`.
+const P = "C:\\Users\\mathe\\Desktop\\Concat\\DC 002"; // path absoluto (enderecos.md/settings)
+const F = { lane: null, kind: null, janela: null, refs: null }; // --lane/--kind/--janela/--refs
+
 const tl = await tools.concat.timeline_read({ path: P });
-const clips = tl.timeline.clips;
-const mediaById = {}; for (const m of tl.media||[]) mediaById[m.id]=m.name;
-// agrupar por track, ordenar por start, resumir cada clip (campos acima)
+const T = tl.timeline || {};
+const tracks = T.tracks || tl.tracks || [];
+const allClips = T.clips || tl.clips || [];
+const refs = F.refs ? new Set(F.refs) : null;
+const passa = (c) =>
+  (!F.lane || c.track === F.lane) &&
+  (!F.kind || c.kind === F.kind) &&
+  (!F.janela || (c.start < F.janela[1] && c.end > F.janela[0])) &&
+  (!refs || refs.has(c.id));
+const incluidos = allClips.filter(passa);
+// Mídia: resolvida só agora, só para os ids dos clips incluídos.
+const mediaName = (id) => (tl.media || []).find((m) => m.id === id)?.name ?? null;
+const r3 = (n) => (typeof n === "number" ? Math.round(n * 1000) / 1000 : null);
+const efeitosDe = (c) =>
+  [...(c.effects || c.videoEffects || []), ...(c.audioFilters || [])]
+    .map((e) => (typeof e === "string" ? e : e.package || e.id || e.name))
+    .filter(Boolean);
+const projClip = (c) => {
+  const mid = typeof c.media === "string" ? c.media : c.media?.id;
+  const textoBruto = c.text ?? c.content?.title?.content ?? null;
+  return {
+    id: c.id, kind: c.kind, start: r3(c.start), end: r3(c.end), dur: r3(c.duration ?? c.dur),
+    media: (typeof c.media === "object" ? c.media?.name : null) || (mid ? mediaName(mid) : null) || c.name || null,
+    ...(c.sourceStart != null ? { sourceStart: r3(c.sourceStart) } : {}),
+    ...(c.speed != null ? { speed: r3(c.speed) } : {}),
+    ...((c.scale ?? c.transform?.scale ?? c.picture?.scale) != null
+      ? { scale: r3(c.scale ?? c.transform?.scale ?? c.picture?.scale) } : {}),
+    ...(c.volume != null ? { volume: r3(c.volume) } : {}),
+    ...(textoBruto ? { texto: String(textoBruto).replace(/\s+/g, " ").slice(0, 80) } : {}),
+    effects: efeitosDe(c),
+  };
+};
+const laneIds = [...new Set(included.map((c) => c.track))]
+  .sort((a, b) => ((tracks.find((t) => t.id === a)?.index ?? 999) - (tracks.find((t) => t.id === b)?.index ?? 999)));
+const lanes = laneIds.map((id) => {
+  const clips = included.filter((c) => c.track === id).sort((a, b) => a.start - b.start).map(projClip);
+  const tr = tracks.find((t) => t.id === id) || {};
+  // timeline_read não traz kind na lane: usa o kind predominante dos clips retornados.
+  const kinds = [...new Set(clips.map((c) => c.kind))];
+  return { id, kind: tr.kind || tr.type || (kinds.length === 1 ? kinds[0] : null), clips };
+});
+const mediaResolvidas = new Set(included.map((c) => (typeof c.media === "string" ? c.media : c.media?.id)).filter(Boolean)).size;
+const avisos = [];
+if (refs) for (const id of refs) if (!allClips.some((c) => c.id === id)) avisos.push(`ref não encontrada na ativa: ${id}`);
+if (included.length < allClips.length) avisos.push(`${allClips.length - included.length} clips omitidos pelos filtros`);
+return {
+  timeline: { id: T.id, nome: T.name, dur: r3(T.duration) },
+  lanes,
+  contagens: {
+    clipsNaAtiva: allClips.length, clipsRetornados: included.length,
+    lanesRetornadas: lanes.length, midiasResolvidas: mediaResolvidas, midiasForaDosClips: 0,
+  },
+  avisos,
+};
 ```
 
-Saída boa = frases faladas por segmento + onde cada efeito/card mora. Saída ruim = dump bruto sem agrupamento.
+Leitura do retorno: `timeline{id,nome,dur}` da ativa · `lanes[{id,kind,clips[{id,kind,start,end,dur,media,sourceStart,speed,scale,volume,texto≤80c,effects[]}]}]` (campos opcionais ausentes = default do Concat, ex.: `speed`/`scale` fora do retorno são 1) · `contagens` prova o enxugamento (`midiasForaDosClips: 0` sempre — o binário nunca é retornado) · `avisos` lista refs não encontradas e clips omitidos.
+
+Saída boa = frases faladas por segmento + onde cada efeito/card mora. Saída ruim = dump bruto sem agrupamento. Para copiar padrão visual de referência, vale a regra da **maioria** (`projeto-e-lock.md` item 1 / `SKILL.md` passo 0) — a projeção acima é como você confere as timelines entregues sem despejar mídia.
 
 ## Mapear fala → corte (para legenda fiel)
 
