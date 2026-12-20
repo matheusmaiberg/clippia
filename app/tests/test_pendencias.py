@@ -1,4 +1,4 @@
-﻿"""PENDENCIAS.md (Fase 1 PRD workflow-pendencias-pos-make): gerador deterministico, sem LLM."""
+"""PENDENCIAS.md (Fase 1 PRD workflow-pendencias-pos-make): gerador deterministico, sem LLM."""
 from __future__ import annotations
 
 import json
