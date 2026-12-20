@@ -25,14 +25,27 @@ Ordene por potencial de comentário. Marque fato confirmado vs rumor. Sem fonte,
 
 ## Revisão por subagente (obrigatória antes de entregar)
 
-Depois de montar/editar um clipe, rode **um subagente revisor independente** (não o mesmo que executou) com a timeline aberta em modo leitura. Ele confere, com evidência:
+Depois de montar/editar um clipe, quem encomendou a montagem dispara **um subagente revisor independente** (sessão separada da que executou — neste sistema, ferramenta `subagent`, agent `general`). **Quem executou não dispara o próprio revisor nem se auto-revisa:** entrega as evidências ao controlador, e o controlador dispara a revisão. O revisor é **read-only: nunca edita** (lock único do projeto) — devolve veredito por item; quem corrige é o executor, com reexport de conferência e nova evidência dos itens FAIL.
 
-1. **Padrão das referências:** scale dos crus = 1,8 centralizado (só muda com reenquadramento justificado); sem efeito/grade inventada que as outras timelines não têm.
-2. **Texto de tela:** card Editor não cobre a punchline; legenda não estoura a largura nem cobre a logo; inglês, sem marca.
-3. **Áudio:** música sob a fala audível; sem gap de silêncio no corte.
-4. **Arquivo, não preview:** se o `preview_frame` vier preto, exige export + frame extraído com ffmpeg — preview preto não reprova nem aprova sozinho.
+Evidência mínima que o executor entrega ao revisor (sem reabrir o projeto): projeção filtrada pós-save (`leitura-timeline.md`), os 3 frames extraídos do MP4 de conferência/instantes-chave, saída do `ffprobe` mínimo (`export.md`) e, havendo legendas por script, os metadados do plano (fallback/`cortada` declarados). Se o revisor precisar abrir o projeto, só em modo leitura, e fecha sem salvar.
 
-O revisor devolve só a lista de desvios (campo, valor esperado × valor achado). Se houver desvio, corrige e reexporta; se não houver, entrega. Registrado em 20/12/2026 após a C8 (escala 3,16 + grade copiada da C7 + preview preto tratado como erro de vídeo).
+### Checklist do revisor — 6 itens binários (PASS/FAIL, sem “quase”)
+
+| # | Item (binário) | PASS = | FAIL = | Evidência exigida por item |
+|---|---|---|---|---|
+| 1 | **Enquadramento** | crus com **scale 1,8** centralizado; scale diferente (1,9–2,13) só com reenquadramento justificado registrado (rosto do falante fora do centro) | scale inventado (ex.: 3,16), `clip_frame fill` em cru, rosto cortado sem justificativa | projeção (`scale`/`picture.scale` por cru) **e** frame do MP4 em instante de cada cru reenquadrado |
+| 2 | **Efeito fora do padrão** | `videoEffects` **vazio** nos crus (maioria C1–C6); grade `concat.adjust` só com pedido explícito registrado (exceção C7); layer curta de beat/transição ok | grade/efeito contínuo inventado, efeito duplicado por layer | projeção `effects[]` por cru **e** frames do MP4 (visual bate com o declarado) |
+| 3 | **Legenda acendendo** | `words` + `wordLooks` juntos no estilo; palavra falada **amarela**, keyword **vermelha** quando falada; bloco 1–3 palavras, keyword abre bloco, fallback declarado no plano | tudo branco, “Your text”, bloco estourando a largura | frame do MP4 em instante de palavra comum **e** (havendo keyword falada) em instante de keyword; metadados do plano se gerado por script |
+| 4 | **Card × legenda sem colisão** | card Editor legível no topo sem cobrir a punchline; legenda embaixo (`offsetY` do perfil), sem disputar a faixa do card nem cobrir a logo; texto de tela em inglês, sem marca | card sobre punchline, legenda sobre o card/logo, legenda estourada | frame(s) do MP4 nos instantes do card (com legenda ativa no mesmo instante, se houver) |
+| 5 | **Áudio presente sem gap** | stream de áudio no arquivo; crus colados na timeline sem buraco de silêncio no corte; música sob a fala audível | sem stream de áudio, gap entre crus, silêncio no corte | `ffprobe` (stream `codec_type=audio`) **e** projeção (start/end dos crus/audio sem lacuna) |
+| 6 | **Formato, duração, fim seco** | **1080×1920**, fps da timeline, codec/duração do arquivo conferidos no `ffprobe`; duração ≈ timeline (±0,5 s); **fim seco**, sem cauda de silêncio | horizontal, fps errado, duração divergente, cauda silenciosa | saída do `ffprobe` mínimo **e** frame do MP4 no instante final |
+
+Regras do revisor:
+
+- **Arquivo, não preview:** veredito sai dos frames do **MP4** (conferência ou final). `preview_frame` preto/cache/hash igual **não aprova nem reprova** — item sem frame do MP4 = FAIL por falta de evidência (ver árvore em `export.md`).
+- Saída = tabela `item | PASS/FAIL | esperado × achado (com a evidência: frame/instante, campo da projeção, linha do ffprobe)`. Só a lista de desvios; sem sugestão de edição passo a passo.
+- Havendo FAIL: executor corrige → novo export de conferência → revisor re-julga **só os itens FAIL** com a nova evidência. Sem FAIL nos 6, entrega.
+- Registrado em 20/12/2026 após a C8 (escala 3,16 + grade copiada da C7 + preview preto tratado como erro de vídeo).
 
 ## Regras
 

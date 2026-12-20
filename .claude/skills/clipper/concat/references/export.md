@@ -1,8 +1,9 @@
 # Export
 
 ## Índice
-- Fluxo: start → status/wait → verificar
-- Verificar o arquivo (não confiar só no "done")
+- Fluxo: assert → start → status/wait → verificar
+- Conferir frame: árvore de decisão do preview (preto/cache/hash igual ⇒ export de conferência)
+- Verificar o arquivo: ffprobe mínimo (não confiar só no "done")
 - Salvar antes, fechar depois
 
 ## Fluxo
@@ -17,21 +18,45 @@
      throw new Error(`timeline errada: ${ativa.id} "${ativa.name}" ${ativa.duration}s (esperado ${esperado.id} "${esperado.nome}" ${esperado.dur}s)`);
    }
    ```
-2. `project_save` **antes** de exportar (export lê o documento salvo/em memória conforme o modo — salve para não exportar versão velha).
-3. `export_start` com `output` = **destino final no Clippia** (ver §Destino do MP4) — inicia o job; guarde o `job` retornado.
+2. `project_save` **antes** de exportar (export lê o documento salvo/em memória conforme o modo — salve para não exportar versão velha). Antes da montagem nova, o backup datado (`project.concat.bak-AAAA-MM-DD-HHmm`, `projeto-e-lock.md` item 0) já é o checkpoint — export de conferência **não** substitui backup.
+3. `export_start` com `output` = **destino final no Clippia** (ver §Destino do MP4) — inicia o job; guarde o `job` retornado. **Exceção conferência:** para conferir frame (ver árvore abaixo), `output` = arquivo **temporário** (ex.: `%TEMP%\opencode\<tarefa>-conf.mp4`) — esse MP4 não é publicação, não se registra nem se posta; o assert do passo 1 vale igual (exporta a timeline **ativa**).
 4. `export_wait` (com `timeoutSeconds`) ou `export_status` em polling curto — acompanhe até concluir/falhar. `export_cancel` só se travar de verdade.
 5. Verifique o arquivo (§Verificar) e só então feche o projeto (ver `projeto-e-lock.md`).
 
 Exports fazem fila com os do usuário no modo `window` — job “parado” pode ser fila, não erro. Espere o status antes de cancelar.
 
+## Conferir frame: árvore de decisão do preview
+
+**Arquivo exportado é a verdade visual; `preview_frame` é só atalho, nunca veredito.**
+
+1. Rode `preview_frame` em 3 instantes espalhados (início/meio/fim), incluindo um com legenda/card e um com keyword falada.
+2. **Preview plausível e novo** (mudou após edição que devia mudar a imagem) ⇒ segue, mas a entrega ainda exige frame **do MP4** (§Verificar) — preview não aprova sozinho.
+3. **Sinais de preview mentiroso** — qualquer um dispara o passo 4:
+   - quadro **preto** em **2 instantes** (inclusive em timeline de referência entregue — ocorreu na C7 original, t=1,0s);
+   - frame **idêntico ao anterior** depois de edição visual (scale/efeito/legenda): confira o hash — `Get-FileHash <frame.png>` igual ao de antes da edição = **cache da janela**, não prova de que a edição falhou;
+   - quadro “do topo da tela”/cortado sem relação com o instante pedido.
+4. **PROIBIDO mexer em scale/efeito/grade por causa de preview preto/cache/hash igual.** Em vez de iterar `scale`/`clip_frame` às cegas: `project_save` → assert do passo 1 → `export_start` de **conferência** p/ temporário → `ffmpeg -ss` nos 3 instantes (§Verificar). Julgue **só** pelos frames do MP4:
+   - frame do MP4 ok ⇒ o problema era o preview/cache; registre e siga sem tocar no vídeo;
+   - frame do MP4 errado ⇒ aí sim diagnostique o clipe (scale/efeito/legenda) com a evidência do arquivo na mão.
+
 ## Verificar o arquivo
 
 “Export done” não basta. Confira o arquivo gerado:
 
-- Existe, tamanho > 0, duração ≈ duração da timeline (são segundos, sem arredondamento estranho).
-- Streams/resolução/fps/duração conferidos **no arquivo** (ex.: `ffprobe`): codec, 1080×1920, fps da timeline, áudio presente. Não confie só no `preview_frame`.
-- `preview_frame` em instantes-chave do **projeto** para conferir legenda/efeito **e** 1 frame extraído **do MP4** — o frame do editor é a mesma composição, mas só o arquivo prova o que foi escrito no destino.
-- **Armadilha do `preview_frame` (headless):** em timelines novas/complexas ele pode devolver quadro preto ou do topo da tela — **inclusive na C7 original** (t=1,0s). Se o preview vier preto, **exporte um MP4 de conferência** (`export_start` p/ arquivo temporário) e extraia o frame com `ffmpeg -ss <t>` antes de concluir que o vídeo está errado. Não fique iterando `clip_frame`/`scale` às cegas por causa de preview preto.
+- Existe, tamanho > 0, duração ≈ duração da timeline (tolerância curta: diferença > 0,5 s = investigar antes de entregar).
+- `ffprobe` mínimo, sempre (§ abaixo): codec, 1080×1920, fps da timeline, **áudio presente** (stream de áudio), duração do formato ≈ duração da timeline.
+- **3 frames extraídos do MP4** (nunca só `preview_frame`): `ffmpeg -ss <t>` em início/meio/fim — um com legenda+card, um com palavra falada/keyword. Só o arquivo prova o que foi escrito no destino.
+
+```powershell
+# ffprobe mínimo do MP4 (conferência ou final)
+ffprobe -v error -show_entries stream=codec_type,codec_name,width,height,avg_frame_rate `
+  -show_entries format=duration,size -of default=noprint_wrappers=1 <arquivo.mp4>
+
+# 3 instantes do MP4 de conferência (troque <t1>/<t2>/<t3> pelos instantes-chave)
+ffmpeg -ss <t1> -i <conf.mp4> -frames:v 1 conf-t1.png
+ffmpeg -ss <t2> -i <conf.mp4> -frames:v 1 conf-t2.png
+ffmpeg -ss <t3> -i <conf.mp4> -frames:v 1 conf-t3.png
+```
 
 ## Destino do MP4 (nasce já no Clippia)
 

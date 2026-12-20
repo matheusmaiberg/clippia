@@ -41,7 +41,7 @@ const passa = (c) =>
   (!F.kind || c.kind === F.kind) &&
   (!F.janela || (c.start < F.janela[1] && c.end > F.janela[0])) &&
   (!refs || refs.has(c.id));
-const incluidos = allClips.filter(passa);
+const included = allClips.filter(passa);
 // Mídia: resolvida só agora, só para os ids dos clips incluídos.
 const mediaName = (id) => (tl.media || []).find((m) => m.id === id)?.name ?? null;
 const r3 = (n) => (typeof n === "number" ? Math.round(n * 1000) / 1000 : null);
@@ -51,7 +51,7 @@ const efeitosDe = (c) =>
     .filter(Boolean);
 const projClip = (c) => {
   const mid = typeof c.media === "string" ? c.media : c.media?.id;
-  const textoBruto = c.text ?? c.content?.title?.content ?? null;
+  const textoBruto = typeof c.text === "string" ? c.text : (c.text?.content ?? c.content?.title?.content ?? null);
   return {
     id: c.id, kind: c.kind, start: r3(c.start), end: r3(c.end), dur: r3(c.duration ?? c.dur),
     media: (typeof c.media === "object" ? c.media?.name : null) || (mid ? mediaName(mid) : null) || c.name || null,
