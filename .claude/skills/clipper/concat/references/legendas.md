@@ -5,6 +5,7 @@
 ## Índice
 - A armadilha (por que fica tudo branco)
 - Receita que funciona (captions_add + words + wordLooks)
+- Lote pelo script (`gerador_legenda.py`) — preferido p/ montar do zero
 - Timings: blocos, keywords, frases cortadas
 - Corrigir sem virar "Your text"
 - Conferir no frame
@@ -41,10 +42,35 @@ await tools.concat.clip_update({ path:P, clipId:id, patch:{ text:{
 
 Valores de tamanho/contorno/altura moram em `preferencias.md` (perfil ativo) — o exemplo acima é só forma. (Histórico: 0,095 estourava a largura e cobria o logo; o aprovado hoje é 0,026.) `maxWidth:0.95` no estilo ajuda.
 
+## Lote pelo script (`gerador_legenda.py`)
+
+Montagem do zero = script, não chamada a chamada. O script (`.claude/skills/clipper/concat/scripts/gerador_legenda.py`, Python stdlib, dry-run) lê o words JSON + plano de clips e emite o plano validado; a edição no Concat consome o plano. Nenhum valor de perfil mora no script — `perfil.json` é montado a partir de `preferencias.md` a cada uso, e chave obrigatória faltando = exit 2.
+
+Entradas:
+
+- `--words <words.json>` — schema `{segments:[{words:[{w,s,e}]}]}` (o `<ep>.json` da transcrição). Recorte p/ a união dos intervalos dos clips antes (modo estrito: palavra fora de qualquer clip = **erro**, exit ≠ 0; `--ignorar-fora` só com declaração no plano).
+- `--clips clips.json` — `{"clips":[{id, sourceStart, speed, start, duration}]}` (speed ausente = 1; `end` na timeline vale no lugar de `duration`; `sourceEnd` opcional). Sai da projeção filtrada de `leitura-timeline.md`.
+- `--keywords "jaw,iron,joshua"` — keyword abre bloco novo e ganha `keyword:true`.
+- `--perfil perfil.json` — chaves: `fontSize, fontWeight, color, textCase, strokeColor, strokeWidth, shadow, offsetY, spokenColor, spokenWeight, keywordColor, keywordWeight, saidOpacity, upcomingOpacity, popSeconds` (+ opcionais `tracking`, `maxWidth`).
+
+```powershell
+py -3.12 .claude\skills\clipper\concat\scripts\gerador_legenda.py `
+  --words <words.json> --clips <clips.json> --keywords "jaw,iron,joshua" `
+  --perfil <perfil.json> --out <plano.json>
+```
+
+O script valida antes de emitir: cobertura exata (toda palavra 1×, sem duplicar), palavra cruzando fronteira de clip = erro, ≤3 palavras/bloco, sem `\n`, `start<end` monotônico na timeline. Tempos por palavra: `(s − sourceStart)/speed` com `s/e` reais do ASR; palavra sem tempo válido cai em fallback por caracteres **declarado** (`tempo_fallback` na palavra + `fallback_caracteres` nos metadados — confira antes de aplicar).
+
+Aplicar o plano no Concat (nesta ordem, 1 projeto aberto):
+
+1. **Idempotência:** projeção filtrada (`kind: title` na lane alvo) — se **já houver lane de legenda**, ABORTE e liste os ids. Substituir só com decisão explícita: `clips_remove` dos ids listados **antes** do passo 2. Nunca `captions_add` por cima (clona a lane inteira).
+2. **1× `captions_add`** com `plano.captions_add` inteiro (`captions` + `offsetY` + `style.wordLooks`).
+3. **`clip_update` por bloco** com `plano.blocos[i].clip_update_patch` completo (`content` + `words` + `wordLooks` juntos — patch parcial vira "Your text"). O id de cada bloco = ordem de retorno do `captions_add` (mesma ordem de `captions`/`blocos`); se a ordem divergir, case por `(start, end, text)` antes de atualizar.
+
 ## Timings
 
 - **Por bloco, não por frase:** divida a fala em blocos de 1–3 palavras; keyword (jaw, titanium, manifested, broken, balls, joshua, return, iron…) **abre bloco novo** e ganha `keyword:true` + vermelho.
-- **Dentro do bloco:** reparta a duração do bloco proporcional ao nº de caracteres de cada palavra (speed do clipe já está embutido na duração da timeline).
+- **Dentro do bloco:** tempo real do ASR por palavra — `(s − sourceStart)/speed` p/ `start` na timeline e `(s − s_da_primeira)/speed` p/ os tempos relativos `words` (o script faz isso; repartir por caracteres só quando a palavra não tem `s/e` válido, e mesmo assim declarado no plano).
 - **Sem `\n` no texto:** quebra de linha manual dentro do bloco faz palavras de linhas diferentes sobreporem. Deixe o renderer quebrar; bloco curto já resolve.
 - **Frase cortada** no fim do corte: feche com reticências (“Joshua and...”, “broken so...”) em vez de completar a frase que não foi dita.
 - **ASR duvidoso** (“turn” vs “return”): escreva o sentido (“return”) na legenda, mas saiba que é interpretação — se o usuário preferir literal, troque e avise.
