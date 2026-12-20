@@ -14,7 +14,7 @@ Legenda: **[V]** verificado no repositório (arquivo:linha ou comando) · **[H]*
 
 O Clippia cresceu tentando ser **editor completo**: `clip.json` + `recipe.json` → grafo ffmpeg → render próprio, com camadas, tracking, grade e moldura dentro do motor. Na prática, a edição que retém (legendas brainrot palavra a palavra, cards do Editor, B-roll no beat, lookup escurecido) acontece **à mão no Concat via MCP** — e o caminho da fábrica ficou como segunda via que ninguém quer manter: cada melhoria nova nasce no editor manual e precisa ser reimplementada (ou não) no render.
 
-Resultado: dois editores para manter, PRDs acumulados de frentes que não avançam (35 pastas + 8 arquivos soltos em `docs/prds/`, ~1,9 MB) **[V]** (`docs/prds/prds.resumo.md:1`), e **18 worktrees** abertos — 3 já podados neste PRD (prunable) e 15 restantes com branch, vários por PRD antigo **[V]** (`git worktree list`, 2026-12-20).
+Resultado: dois editores para manter, PRDs acumulados de frentes que não avançam (contagem de 15/12/2026: ~1,9 MB, 90 arquivos .md em `docs/prds/prds.resumo.md:1`; recálculo na F2) **[V]**, e **18 worktrees** abertos — 3 já podados neste PRD (prunable) e 15 restantes com branch, vários por PRD antigo **[V]** (`git worktree list`, 2026-12-20).
 
 **O que o usuário quer:** o projeto vira **apoio ao editor** — o Clippia cuida de coleta, transcrição, momentos, assets, pré-voo, registro do clipe, postagem e Content Rewards; a edição fina mora no **Concat** (skill global `concat`). O render próprio vira legado opcional (stealth), não caminho principal.
 
@@ -27,8 +27,9 @@ Resultado: dois editores para manter, PRDs acumulados de frentes que não avanç
 | Edição manual (caminho real) | Concat via MCP, skill global `~/.claude/skills/concat/` (fases 0–6, preferências `matheus-brainrot`, endereços em `references/enderecos.md`) | skill `concat`; C7 Titanium editada 20/12/2026 |
 | Registro do clipe manual | MP4 exportado no Concat → pasta `cortes/00# titulo/` + `_fontes/post.yaml` (`post/1`) → `post-send`/`contentrewards-links` | fluxo executado no C007 (20/12/2026) |
 | Pós-envio | Postiz (grupo por campanha) + Content Rewards em 30 min | skill `clippia` §Content Rewards |
-| PRDs | 35 pastas + 8 arquivos soltos; parte `proposto, aguardando OK` sem fase iniciada | `docs/prds/prds.resumo.md` |
+| PRDs | 32 pastas + 11 arquivos soltos (contagem de 20/12/2026: 108 .md, ~2,1 MB); parte `proposto, aguardando OK` sem fase iniciada | `docs/prds/prds.resumo.md`; `git ls-files docs/prds` |
 | Worktrees | 18 registros (3 prunable podados; 15 com branch, incl. `main` em `clipping-cr-nucleo` e 10 por PRD) | `git worktree list --porcelain` (2026-12-20) |
+| Skills do editor (fonte) | `.claude/skills/clipper/{clippia,concat}/` no repo; instalação em `~/.claude/skills/<nome>/` via `install.ps1` (dry-run default, `-Check` por hash) | `ls .claude/skills/clipper/`; `-Check` verde (concat 11 arq., clippia 2 arq.) 2026-12-20 |
 
 ### 1.2 Defeitos
 
@@ -138,9 +139,13 @@ Critério: PRD **superado** por outro, **implementado e fechado** (fato já mora
 | `post-json/` | `post/1` já é o contrato vivo (skill clippia) | `_archive/` |
 | `workflow-desacoplado/` | implementado F0–F9 | `_archive/` |
 | `scraper-campanhas/` | bootstrap aprovado; fato novo mora em `arquitetura/22` (+ `23` manual) | `_archive/` |
-| `effects-library/` | plano/gates de biblioteca de efeitos: consumo hoje é via skill `concat`/`efeitos.md`; manter só se houver fase P ativa | `_archive/` (salvo decisão contrária do usuário) |
-| `swarm-simplificacao/` | F0–F9 feitas; F10/F11 são medição/bugfix, não PRD novo | `_archive/` após F10 |
-| Demais `proposto, aguardando OK` sem fase (broll-*, campaign-*, studio-frontend, icm-economia, qualidade-clipes, face-tracking v2…) | sem consumidor no desenho apoio-ao-editor | `_archive/` um a um, com motivo |
+| `effects-library/` | plano/gates de biblioteca de efeitos: consumo hoje é via skill `concat`/`efeitos.md` **[H]** (status declarado: proposto rev. 3) | `_archive/` (salvo decisão contrária do usuário) |
+| `swarm-simplificacao/` | em execução: F0–F9 feitas, **F11.1–F11.5 implementadas, F11.6 em curso**; F10 pendente `[V]` (`prds.resumo.md:13`) | manter vivo até F11.6/F10, depois `_archive/` |
+| `broll-biblioteca/`, `broll-planejador/`, `broll-integracao/`, `broll-momentos-prd.md` | família broll proposta 2026-12-15, sem fase iniciada declarada **[V]** (cabeçalhos) | `_archive/` um a um, com motivo |
+| `campaign-metrics/`, `mascarar-rostos/`, `qualidade-clipes-algoritmo-prd.md`, `swarm-candidatos-v3/` | **livres (0 citações vivas fora de docs/prds/)** **[V]**; swarm-candidatos superado por swarm-simplificacao | `_archive/` primeiro (ordem da F2) |
+| `cameras-desacopladas/`, `icm-economia-tokens-prd.md`, `opensource-token-programs/`, `face-tracking-99-plano.md` | propostos sem fase declarada **[V]** (cabeçalhos) | `_archive/` com motivo, após redirecionar citações nomeadas |
+| `receitas-yaml-camadas/`, `signals-swarm/` | implementados (PR #24; Fases 1–5) **[V]** (cabeçalhos) | `_archive/` após redirecionar citações |
+| `campaign-context/`, `campaign-tracking-prd.md` (+parecer), `face-tracking-prd.md` (v2), `guillaume-dulude-fluxo-01/`, `momentos-emocao-feedback/`, `montagem-ia-momentos/`, `scraper-campanhas/`, `desacoplamento-fundacoes/` | **DECIDIR** (worktree vivo, código existente, plano incompleto ou sem status claro) — não arquivar sem decisão do usuário | manter vivo até decidir |
 
 **Ficam vivos** (não arquivar): os que sustentam o caminho de apoio — `workflow-eficiencia/` (minutos humanos por vídeo), `postagem-cola-automacao/` se ainda for o caminho de postagem, e qualquer PRD com fase em execução declarada pelo usuário na fatia. `_template/` e `_archive/` atuais não se movem.
 
@@ -162,11 +167,11 @@ Critério: PRD **superado** por outro, **implementado e fechado** (fato já mora
 
 | # | Risco | S | P | S×P | Mitigação | Status (V/H) |
 |---|---|---|---|---|---|---|
-| R1 | Arquivar PRD ainda usado como contrato por agente/código | 4 | 3 | 12 | busca de citações antes do move; ponteiro de 1 linha fica no resumo | [H] |
+| R1 | Arquivar PRD ainda usado como contrato por agente/código | 4 | 3 | 12 | busca de citações antes do move; redirecionar citações nomeadas antes (roteador ICM, `AGENTS.md:23`, arquitetura); gate = links vivos resolvem, menções históricas aceitas — não “zero citações” | [V] |
 | R2 | Deletar worktree com trabalho não mergeado | 5 | 2 | 10 | regra: só prunable automático; demais com confirmação item a item | [V] |
 | R3 | Congelar fábrica quebra campanha viva em `swarm make --render` | 3 | 2 | 6 | stealth: nada apagado; bugfix que destrave continua permitido | [V] |
-| R4 | Ponte manual (post.yaml à mão) virar fonte de erro de schema | 3 | 3 | 9 | `post-check` obrigatório antes do `post-send`; schema mora na skill clippia | [V] |
-| R5 | Divergência continuar entre as 3 cópias de regras duras | 2 | 4 | 8 | um lar por fato: regras no `AGENTS.md` raiz; skills só apontam | [V] |
+| R4 | Ponte manual (post.yaml à mão) virar fonte de erro de schema | 3 | 3 | 9 | `post-check` obrigatório antes do `post-send`; dono único do schema `post/1` = skill `concat` §Destino do MP4 (`references/export.md`), com ponteiro de lá para a skill `clippia` (não o inverso) | [V] |
+| R5 | Divergência continuar entre as 3 cópias de regras duras | 2 | 4 | 8 | P5 **descopado deste PRD** (follow-up declarado): um lar por fato = `AGENTS.md` raiz; skills só apontam — não bloqueia F1–F4 | [V] |
 
 ## 10. Decisões e alternativas descartadas
 
@@ -184,6 +189,6 @@ Decisões D1–D5 tomadas pelo usuário em 20/12/2026 (abordagem stealth; worktr
 
 | # | Pergunta | Por que importa | Default proposto |
 |---|---|---|---|
-| Q1 | `effects-library/` e `swarm-simplificacao/` (F10 pendente) entram no arquivamento agora ou ficam vivos? | decide a lista final de §7.5 | arquivar `effects-library`; `swarm-simplificacao` só após F10 |
+| Q1 | `effects-library/` e `swarm-simplificacao/` (F11.6 em curso, F10 pendente) entram no arquivamento agora ou ficam vivos? | decide a lista final de §7.5 | arquivar `effects-library`; `swarm-simplificacao` só após F11.6/F10 |
 | Q2 | Os 15 worktrees restantes: quais estão vivos? | sem isso, F3 não anda | examinar um a um com o usuário |
 | Q3 | `swarm make --render` ganha aviso de legado no `--help`/docs, ou fica silencioso? | visibilidade da virada | nota no roteador ICM (RF1), sem mudar comando |
