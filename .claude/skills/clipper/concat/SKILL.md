@@ -15,6 +15,7 @@ Trabalhe no Concat **pelo MCP** (`tools.concat.*`, via `execute`/`search` na nam
 
 ## Antes de qualquer coisa
 
+0. **Referência primeiro:** se o projeto já tem timelines entregues, leia 1–2 delas (`timeline_read`) e copie o padrão (scale dos crus — padrão **1,8 centralizado**, efeitos, card Editor). Não invente enquadramento/grade nova.
 1. `concat_version` — confirma modo (`window` 127.0.0.1:7420 vs `headless`) e versão. Se `window`, o projeto aberto na tela está **protegido**: agente não abre o mesmo projeto por cima.
 2. **Lock é real:** projeto aberto = `concat.lock`. Enquanto o MCP estiver com o projeto aberto, **você não consegue usar o editor nele**. Por isso a skill FECHA sempre ao terminar (abaixo).
 3. Descubra as tools com `search({namespace:"concat"})` — não chute nome/assinatura. `timeline_read` primeiro, edição depois.
@@ -58,7 +59,8 @@ Detalhe do ciclo abrir/lock/fechar: `references/projeto-e-lock.md`. Gates humano
 - **Nunca restyleie legenda com `clip_update` “só trocando a cor”.** Patch parcial de título pode apagar `content`/`words` e virar “Your text”. Para corrigir: apague e recrie, ou envie `content` + `words` + `wordLooks` **juntos** na mesma chamada.
 - **Efeito contínuo/zoom/pulse = no clipe, não em layer.** Layer solta = clip extra pra posicionar, cortar e desalinhar. Keyframe de `scale` faz o zoom sem trilha nova. Layer só quando o efeito precisa cobrir **vários cortes** num pedacinho só — ver `references/efeitos.md`.
 - **Imagem vai em `videoEffects`; `filters` é áudio.** E `videoEffects`/`filters` são a **lista inteira**: leia a cadeia atual e **mescle**, nunca substitua às cegas. “Ok” sem readback não prova nada — releia `timeline_read` e compare o hash do `preview_frame` antes/depois (ver `references/armadilhas.md`).
-- **Salve antes de conferir frame final; feche antes de liberar pro usuário.** `preview_frame` pode servir cache da janela — se o quadro não muda após edição, feche/reabra o projeto (sem salvar lixo) e gere quadro novo.
+- **Cru padrão: scale 1,8 centralizado, sem efeito.** Só reenquadra (1,9–2,13) se o rosto sair do centro. Grade contínua é exceção com pedido explícito — C1–C6 não têm.
+- **Salve antes de conferir frame final; feche antes de liberar pro usuário.** `preview_frame` pode servir cache da janela **ou voltar preto** (inclusive na timeline de referência): se vier preto, exporte MP4 de conferência e extraia frame com ffmpeg antes de mexer no enquadramento.
 - **Uma chamada `captions_add` = uma lane.** Não repita a mesma lista em chamadas separadas: cada repetição clona as legendas e empilha camadas na mesma posição.
 
 ## Saída esperada

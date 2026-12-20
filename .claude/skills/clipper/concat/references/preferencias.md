@@ -46,6 +46,11 @@
 - **6ª manchete = frase final grande**, parada nos últimos ~3s, sem palavra amarela (ou só o fecho) — frase compartilhável, não CTA.
 - Posição: topo; nunca sobre a punchline falada (checar colisão na fase 4).
 
+### Enquadramento dos crus (padrão verificado nas timelines do projeto)
+
+- **Scale 1,8 (180%) centralizado é o padrão** dos crus (C2, C4, C7). Só muda quando o rosto do falante está fora do centro — aí reenquadra **1,9–2,13** (C6) ou ajusta `offsetX/offsetY`. Nunca `clip_frame fill` sobre crus nem scale inventado (3,16 esticou o rosto na C8).
+- Sem grade/efeito contínuo nos crus por hábito: C1–C6 têm `videoEffects` **vazio** nos crus; só a C7 tem `concat.adjust` (exceção documentada abaixo). Padrão = cru limpo.
+
 ### Cortes / ritmo
 
 - Sem respiro pra Short de corte. Corte apertado por jump cuts, cada segundo entregando algo.
@@ -93,3 +98,4 @@ Template de perfil (copie e preencha):
 - 20/12/2026 — Criado `preferencias.md` desacoplado. Legenda C7: fonte 0,095→0,042→0,028→**0,026** (“muito grande”→“ainda grande”→“perfeito”); tracking 0,01→**0** (“muito separada”); altura 0,34→0,18→**0,10** (“fora da altura certa”). Fonte: `docs/clipper/estilo-edicao.md` + `retencao-brainrot.md`.
 - 20/12/2026 — Look escurecido (`concat.adjust` −20/−20/+10) aplicado na C7 e registrado como preferência do perfil `matheus-brainrot`: era a única coisa que faltava no vídeo (“cores mais escuras, ~20% diferente”).
 - 20/12/2026 — Correção de escopo do look: grade **só no clipe original**, removida dos B-rolls da C7 (5 clipes) — B-roll limpo/vivo = quebra de padrão visual deliberada.
+- 20/12/2026 — Enquadramento confirmado nas timelines C1–C7 do DC 002: padrão **scale 1,8 centralizado** nos crus; reenquadro 1,9–2,13 só quando o rosto sai do centro (C6). Grade `concat.adjust` é **exceção da C7**, não padrão de projeto (C1–C6 sem efeitos). Erro que motivou: C8 com `clip_frame fill` + scale 3,16 e grade copiada da C7.

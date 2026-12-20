@@ -65,6 +65,7 @@ Confirme sempre com `effects_list` (kind `effect`/`filter`/`transition`) antes d
 
 ## Quando NÃO adicionar efeito
 
+- **Cru podcast sem pedido:** o padrão das timelines do projeto (C1–C6) é **sem efeito nenhum** nos crus. Efeito contínuo/grade só entra com pedido explícito do usuário ou caso a caso documentado (ex.: look da C7). Copiar grade de uma timeline de referência para outra sem o usuário pedir foi o erro da C8 (20/12/2026).
 - **Sobre a punchline já marcada:** se a palavra já tem zoom + caption amarela + card, mais shake só suja. Um destaque por vez.
 - **Shake + pulse juntos no mesmo instante** sem respiro: testar um de cada vez (1 variável por versão, como no resto da edição).
 - **Efeito contínuo em todo o vídeo** por hábito (Flicker full-duration): só se for grade intencional do projeto; senão, tire.

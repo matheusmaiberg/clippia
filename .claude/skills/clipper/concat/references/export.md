@@ -22,6 +22,7 @@ Exports fazem fila com os do usuário no modo `window` — job “parado” pode
 - Existe, tamanho > 0, duração ≈ duração da timeline (são segundos, sem arredondamento estranho).
 - Streams/resolução/fps/duração conferidos **no arquivo** (ex.: `ffprobe`): codec, 1080×1920, fps da timeline, áudio presente. Não confie só no `preview_frame`.
 - `preview_frame` em instantes-chave do **projeto** para conferir legenda/efeito **e** 1 frame extraído **do MP4** — o frame do editor é a mesma composição, mas só o arquivo prova o que foi escrito no destino.
+- **Armadilha do `preview_frame` (headless):** em timelines novas/complexas ele pode devolver quadro preto ou do topo da tela — **inclusive na C7 original** (t=1,0s). Se o preview vier preto, **exporte um MP4 de conferência** (`export_start` p/ arquivo temporário) e extraia o frame com `ffmpeg -ss <t>` antes de concluir que o vídeo está errado. Não fique iterando `clip_frame`/`scale` às cegas por causa de preview preto.
 
 ## Destino do MP4 (nasce já no Clippia)
 

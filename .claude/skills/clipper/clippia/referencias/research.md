@@ -23,6 +23,17 @@ Foque em micro-momentos de 3 a 5 segundos sobre <PALAVRA> nos episódios Double 
 Ordene por potencial de comentário. Marque fato confirmado vs rumor. Sem fonte, diga "não encontrado" — nunca invente timestamp.
 ```
 
+## Revisão por subagente (obrigatória antes de entregar)
+
+Depois de montar/editar um clipe, rode **um subagente revisor independente** (não o mesmo que executou) com a timeline aberta em modo leitura. Ele confere, com evidência:
+
+1. **Padrão das referências:** scale dos crus = 1,8 centralizado (só muda com reenquadramento justificado); sem efeito/grade inventada que as outras timelines não têm.
+2. **Texto de tela:** card Editor não cobre a punchline; legenda não estoura a largura nem cobre a logo; inglês, sem marca.
+3. **Áudio:** música sob a fala audível; sem gap de silêncio no corte.
+4. **Arquivo, não preview:** se o `preview_frame` vier preto, exige export + frame extraído com ffmpeg — preview preto não reprova nem aprova sozinho.
+
+O revisor devolve só a lista de desvios (campo, valor esperado × valor achado). Se houver desvio, corrige e reexporta; se não houver, entrega. Registrado em 20/12/2026 após a C8 (escala 3,16 + grade copiada da C7 + preview preto tratado como erro de vídeo).
+
 ## Regras
 
 - Externo nunca inventa timestamp; sem link, é “não encontrado”.

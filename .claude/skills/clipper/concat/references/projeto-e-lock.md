@@ -28,6 +28,7 @@ Sem projeto existente, o caminho é `project_create` → `media_import` → cort
 
 ## Ciclo de vida
 
+0. **Frame de referência primeiro:** antes de montar timeline nova, leia **1–2 timelines já entregues do mesmo projeto** (`timeline_read` com `selectTimeline`) e copie o padrão delas (scale dos crus, efeitos, offset do card Editor, música). Não invente enquadramento/grade. Foi o erro nº1 da C8 (20/12/2026): montei do zero sem olhar C1–C6.
 1. `project_open({path})` — abre (ou confirma aberto).
 2. `edit_apply({op:"selectTimeline", timelineId})` — seleciona a timeline de trabalho. Sem isso, leituras/edições podem cair na timeline errada.
 3. Edições ficam **em memória** até `project_save`. Nada está no disco antes disso.
