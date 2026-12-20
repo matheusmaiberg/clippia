@@ -22,6 +22,8 @@
     "assets-index",
     "assets-migrate",
     "assets-migrate-schema",
-    "assets-catalog"
+    "assets-catalog",
+    "assets-stage",
+    "assets-adopt"
   ]
 }

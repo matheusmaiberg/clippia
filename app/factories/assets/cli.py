@@ -1,6 +1,7 @@
-"""Comandos da factory assets: assets-scan, assets-check, assets-find, assets-fetch, assets-index, assets-migrate, assets-migrate-schema, assets-catalog."""
+"""Comandos da factory assets: assets-scan, assets-check, assets-find, assets-fetch, assets-index, assets-migrate, assets-migrate-schema, assets-catalog, assets-stage, assets-adopt."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from core.asset_schema import DOMAINS
@@ -101,12 +102,56 @@ def cmd_assets_check(a) -> None:
         print(f"  SEM MANIFESTO VISUAL (ler a imagem e preencher 'visual'): {rel}")
 
 
+def _caminho_abs(it: dict) -> str:
+    cam = it.get("caminho")
+    if isinstance(cam, Path):
+        return cam.as_posix()
+    return str(cam or it.get("path") or "")
+
+
 def cmd_assets_find(a) -> None:
     """Busca determinística por palavra-chave nos manifestos visuais (só imagens liberadas, a menos que --blocked).
 
     Lê `_catalogo/index.json` quando presente e válido (0 aberturas de sidecar); senão, manifesto + sidecars.
     Filtro de domínio (Q5): --domain X filtra; com --campaign usa o domínio da campanha (campaigns.yaml);
-    sem os dois = general = sem filtro; --all-domains ignora o filtro."""
+    sem os dois = general = sem filtro; --all-domains ignora o filtro.
+
+    Com --video (RF5): busca sobre a projeção do catálogo (vídeos com arquivo existente),
+    saída com caminho absoluto; --json imprime SOMENTE um array JSON. Sem --video, o
+    comportamento de imagem acima fica intocado."""
+    if getattr(a, "video", False):
+        dom = _dominio_ativo(a)
+        res = assets_catalog.buscar_videos(
+            assets_catalog.projection(), assets_meta.terms(" ".join(a.q)),
+            dominio=dom, caminho_contem=(a.campaign or ""), folder=a.folder, limit=a.limit)
+        if getattr(a, "json", False):
+            out = [{"sha1": str(it.get("sha1") or ""), "name": str(it.get("name") or it.get("nome") or ""),
+                    "path_abs": _caminho_abs(it), "duration_s": it.get("duration_s"),
+                    "orientation": it.get("orientation") or "", "tags": list(it.get("tags") or []),
+                    "license": it.get("license"), "ai_generated": it.get("ai_generated")}
+                   for _sc, it in res]
+            print(json.dumps(out, ensure_ascii=False))
+            return
+        for sc, it in res:
+            extras: list[str] = []
+            dur = it.get("duration_s")
+            if isinstance(dur, (int, float)):
+                extras.append(f"{float(dur):.1f}s")
+            if it.get("orientation"):
+                extras.append(str(it["orientation"]))
+            tags = it.get("tags") or []
+            if tags:
+                extras.append(", ".join(str(t) for t in tags))
+            linha = f"  {sc:4.1f}  {it.get('name') or it.get('nome') or ''}  {_caminho_abs(it)}"
+            if extras:
+                linha += f"  ({' | '.join(extras)})"
+            print(linha)
+        rotulo_v = f" | domínio {dom}" if dom and dom != "general" else ""
+        if res:
+            print(f"{len(res)} resultado(s){rotulo_v}")
+        else:
+            print(f"0 resultado(s): nenhum vídeo encontrado{rotulo_v}")
+        return
     itens = assets_manifest.load(ASSETS_ROOT)
     dom = _dominio_ativo(a)
     res = assets_meta.find(ASSETS_ROOT, itens, assets_meta.terms(" ".join(a.q)), folder=a.folder, allow_blocked=a.blocked, limit=a.limit, domain=dom)
@@ -338,13 +383,37 @@ def cmd_assets_catalog_build(a) -> None:
 def cmd_assets_catalog_check(a) -> None:
     """Valida o catálogo contra o disco: entradas, sha1, órfãos, sidecars pendentes de domains."""
     problemas = assets_catalog.check()
-    for p in problemas:
-        print(f"  {p}")
     erros = [p for p in problemas if p.startswith("ERRO")]
+    pend_sem = [p for p in problemas if p.startswith("PENDENTE sem manifesto")]
+    outros = [p for p in problemas if not p.startswith("ERRO") and not p.startswith("PENDENTE sem manifesto")]
+    for p in erros + outros:
+        print(f"  {p}")
+    if pend_sem:                                    # RF8: seção própria, não erro nem invisível
+        print("Pendentes (sem manifesto):")
+        for p in pend_sem:
+            print(f"  {p}")
     pend = len(problemas) - len(erros)
     print(f"{len(problemas)} problema(s): {len(erros)} erro(s), {pend} pendente(s)")
     if erros:
         raise SystemExit(1)
+
+
+def cmd_assets_stage(a) -> dict:
+    """RF6: copia mp4 (+ folha e sidecar de proveniência) do catálogo para a pasta do editor."""
+    r = assets_catalog.stage(a.to, sha=getattr(a, "sha", ""), query=getattr(a, "query", ""))
+    for p in r["copiados"]:
+        print(f"  copiado: {p}")
+    print(f"  {r['asset_id']} -> {r['destino']}")
+    return r
+
+
+def cmd_assets_adopt(a) -> dict:
+    """RF7: registra arquivo fora de assets/ por sha1 (sem mover/copiar) e refresca o catálogo."""
+    r = assets_catalog.adopt(a.arquivo, note=getattr(a, "note", "") or "")
+    assets_catalog.build()
+    print(f"  {r['sha1']}  {r['asset_id']}  {r['path_abs']}")
+    print(f"  registro: {r['registro']}")
+    return r
 
 
 def cmd_assets_catalog_export(a) -> None:
@@ -438,6 +507,18 @@ def register(sub) -> None:
     sp.add_argument("--campaign", default="", help="apelido da campanha (settings/campaigns.yaml): usa o domínio declarado em domains: por padrão")
     sp.add_argument("--domain", default="", choices=DOMAINS, help="domínio ativo do filtro (enum DOMAINS); default = domínio da campanha com --campaign, senão general (sem filtro)")
     sp.add_argument("--all-domains", action="store_true", help="ignora o filtro de domínio (mostra assets de todos os domínios)")
+    sp.add_argument("--video", action="store_true", help="busca vídeos na projeção do catálogo (nome/nota/tags/descrição, caminho absoluto) em vez de imagens")
+    sp.add_argument("--json", action="store_true", help="com --video: imprime somente um array JSON no stdout")
+    sp = sub.add_parser("assets-stage", help="copia mp4 (+folha+sidecar) do catálogo para a pasta de projeto do editor; nunca sobrescreve")
+    sp.add_argument("--to", required=True, help="pasta de destino do projeto (criada se não existir)")
+    grupo_stage = sp.add_mutually_exclusive_group(required=True)
+    grupo_stage.add_argument("--sha", default="", help="prefixo hex (>=8 chars) do sha1 do asset")
+    grupo_stage.add_argument("--query", default="", help="texto livre (mesma busca de assets-find --video; empate no topo pede --sha)")
+    sp.set_defaults(fn=cmd_assets_stage)
+    sp = sub.add_parser("assets-adopt", help="registra arquivo fora de assets/ na biblioteca por sha1 (sem mover/copiar), como pendente sem manifesto")
+    sp.add_argument("arquivo", help="arquivo de vídeo/imagem a registrar")
+    sp.add_argument("--note", default="", help="nota livre do registro")
+    sp.set_defaults(fn=cmd_assets_adopt)
     sp = sub.add_parser("assets-fetch"); sp.set_defaults(fn=cmd_assets_fetch)
     sp.add_argument("--q", action="append", required=True, help="busca no Commons (repetível)")
     sp.add_argument("--dest", required=True, help="pasta relativa a content/assets/, ex.: imagens/pessoas/mike-tyson")
