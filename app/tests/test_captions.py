@@ -92,6 +92,49 @@ class CaptionsTests(unittest.TestCase):
                              runner=fake_runner_sem_legenda([]))
             self.assertIn("sem legendas automáticas", str(cm.exception))
 
+    def test_units_for_plataforma_primeiro_whisper_reserva(self):
+        from core.units_index import platform_transcript_path, units_for
+        import factories.stages  # noqa: F401  (registra o estágio units)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            c = Campaign(root=root)
+            tr = c.transcricao
+            tr.mkdir(parents=True, exist_ok=True)
+            conv = captions.converter(DOC, video_id="abc123", lang="en-orig")
+            (tr / "ep001.yt.json").write_text(json.dumps(conv), encoding="utf-8")
+            (tr / "ep001.json").write_text(json.dumps(conv), encoding="utf-8")
+            # plataforma vence mesmo com a oficial presente (velocidade)
+            self.assertEqual(platform_transcript_path(c, "ep001").name, "ep001.yt.json")
+            _, idx = units_for(c, "ep001")
+            self.assertTrue(any(u.text == "Peter Yan is best fighter." for u in idx.units))
+            (tr / "ep001.yt.json").unlink()
+            self.assertEqual(platform_transcript_path(c, "ep001").name, "ep001.json")
+
+    def test_srt_vira_palavras_no_schema(self):
+        srt = ("1\n00:00:00,000 --> 00:00:02,000\nHe was eleven years old\n\n"
+               "2\n00:00:03,000 --> 00:00:05,500\nsparring <i>Henry</i> Cejudo.\n")
+        conv = captions.converter_srt(srt, video_id="2962393040", lang="en")
+        words = [w for s in conv["segments"] for w in s["words"]]
+        self.assertEqual([w["w"] for w in words],
+                         ["He", "was", "eleven", "years", "old", "sparring", "Henry", "Cejudo."])
+        self.assertTrue(all(w["e"] > w["s"] for w in words))
+        self.assertEqual(conv["source"], "twitch-srt")
+        self.assertEqual(conv["duration"], 5.5)
+
+    def test_run_twitch_baixa_srt_e_grava_tw(self):
+        def fake_runner_srt(cmd, **kw):
+            out = Path(str(cmd[cmd.index("-o") + 1]).replace("%(ext)s", "en.srt"))
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text("1\n00:00:01,000 --> 00:00:03,000\nHello Twitch world\n", encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            c = SimpleNamespace(transcricao=root / "transcricao", cache_dir=root / "cache")
+            r = captions.run(c, "ep009", "https://www.twitch.tv/videos/2962393040", runner=fake_runner_srt)
+            self.assertEqual(Path(r["arquivo"]).name, "ep009.tw.json")
+            self.assertEqual(r["plataforma"], "twitch")
+            self.assertEqual(r["palavras"], 3)
+
     def test_fontes_carrega_url(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

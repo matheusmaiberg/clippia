@@ -2,7 +2,7 @@
   "schema": "factory/1",
   "nome": "stages",
   "camada": "dados",
-  "descricao": "Estágios cacheados sobre a transcrição: units (frases com ID), alinhamento forçado das palavras (wav2vec2) e legenda automática do YouTube provisória (captions)",
+  "descricao": "Estágios cacheados sobre a transcrição: units (frases com ID), alinhamento forçado das palavras (wav2vec2) e transcrição de plataforma provisória (captions: YouTube/Twitch; Whisper é só reserva)",
   "entradas": [
     "transcricao/<episodio>.json",
     "transcricao/audio/<episodio>.wav",
@@ -12,7 +12,9 @@
     ".cache/stages/units",
     "transcricao/<episodio>.aligned.json",
     "transcricao/<episodio>.yt.json",
-    "transcricao/<episodio>.yt.txt"
+    "transcricao/<episodio>.yt.txt",
+    "transcricao/<episodio>.tw.json",
+    "transcricao/<episodio>.tw.txt"
   ],
   "versao": "1",
   "comandos": [
