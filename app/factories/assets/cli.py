@@ -101,6 +101,11 @@ def cmd_assets_check(a) -> None:
     print(f"{ok}/{len(itens)} liberados para uso" + ("  [via _catalogo/index.json]" if idx is not None else ""))
     for rel in assets_meta.pending(root, itens, index=idx):
         print(f"  SEM MANIFESTO VISUAL (ler a imagem e preencher 'visual'): {rel}")
+    # P8: % ricos por episódio (manifesto de episódio) + divergência manifesto×catálogo
+    for r in assets_catalog.resumo_episodios():
+        print(f"  episódio {r['episode']}: {r['ricos']}/{r['total']} ricos ({r['pct_ricos']:.1f}%), "
+              f"{r['magros']} pendente(s)/magro(s), {r['divergencias']} divergência(s) "
+              f"manifesto-magro×catálogo-rico")
 
 
 def _caminho_abs(it: dict) -> str:
@@ -235,7 +240,7 @@ def cmd_assets_describe_episode(a) -> None:
             marcados = 0
             for it in (man.get("items") or {}).values():
                 if _bf_magro(it):
-                    _bf_pendente(it)
+                    _bf_pendente(it, "marcado pendente sem redescrição (--mark-pending-only)")
                     marcados += 1
             if marcados:
                 bak = _bf_backup(mdir / "manifesto.json")

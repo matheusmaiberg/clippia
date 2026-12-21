@@ -283,5 +283,73 @@ class ExtraOrdenacaoVersao(unittest.TestCase):
             self.assertEqual(_episode_do_clip(base, fontes), "ep10")
 
 
+class Observabilidade(unittest.TestCase):
+    def _ep(self, td):
+        root = Path(td) / "camp"
+        broll = root / "assets" / "ep1" / "broll"
+        mdir = root / "assets" / "ep1" / "_manifest"
+        broll.mkdir(parents=True)
+        mdir.mkdir(parents=True)
+        return root, broll, mdir
+
+    def test_p8_falha_de_visao_grava_describe_error_no_item(self):
+        from factories.assets import backfill
+        with tempfile.TemporaryDirectory() as td:
+            root, broll, mdir = self._ep(td)
+            (broll / "m.mp4").write_bytes(b"video-m")
+            (mdir / "m.mp4.frames.jpg").write_bytes(b"folha")
+            sha = "c" * 40
+            man = {"schema": "episode-assets/2", "episode": "ep1",
+                   "items": {sha: {"file": "m.mp4", "sha1": sha, "note": "nota",
+                                   "visual": {"description": "nota", "read_by": "campanha"},
+                                   "frames": "m.mp4.frames.jpg"}}}
+            (mdir / "manifesto.json").write_text(json.dumps(man), encoding="utf-8")
+
+            def boom(_f):
+                raise RuntimeError("HTTP 503 content safety screening unavailable")
+
+            backfill.backfill_episode(root, "ep1", describer=boom, log=lambda *x: None)
+            depois = json.loads((mdir / "manifesto.json").read_text(encoding="utf-8"))
+            item = depois["items"][sha]
+            self.assertEqual(item["describe_status"], "pending")
+            self.assertIn("503", item["describe_error"])   # motivo gravado, não só no log
+
+    def test_p8_resumo_episodios_pct_ricos_e_divergencia(self):
+        from factories.assets import catalog
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            saida = base / "saida"
+            camp = saida / "camp"
+            broll = camp / "assets" / "ep1" / "broll"
+            mdir = camp / "assets" / "ep1" / "_manifest"
+            broll.mkdir(parents=True)
+            mdir.mkdir(parents=True)
+            (base / "lib").mkdir()
+            itens = {}
+            for nome, visual, extra in (
+                ("rico.mp4", dict(VISUAL8), {}),
+                ("magro.mp4", {"description": "", "tags": [], "read_by": ""}, {}),
+                ("div.mp4", {"description": "", "tags": [], "read_by": ""},
+                 {"sidecar": "div.mp4.meta.json"}),
+            ):
+                (broll / nome).write_bytes(("video-" + nome).encode())
+                import hashlib
+                sha = hashlib.sha1(("video-" + nome).encode()).hexdigest()
+                itens[sha] = {"file": nome, "sha1": sha, "duration_s": 2.0,
+                              "visual": visual, **extra}
+            (mdir / "manifesto.json").write_text(json.dumps(
+                {"schema": "episode-assets/2", "episode": "ep1", "items": itens}), encoding="utf-8")
+            (mdir / "div.mp4.meta.json").write_text(json.dumps(
+                {"visual": dict(VISUAL8)}), encoding="utf-8")   # sidecar rico: catálogo mescla
+            sources = {"assets_root": base / "lib", "saida": saida, "catalogo": base / "catalogo"}
+            catalog.build(sources)   # persiste o visual mesclado (asset/1) que o resumo consulta
+            res = catalog.resumo_episodios(sources)
+            self.assertEqual(len(res), 1, res)
+            r = res[0]
+            self.assertEqual((r["total"], r["ricos"], r["magros"]), (3, 1, 2))
+            self.assertAlmostEqual(r["pct_ricos"], 33.3)
+            self.assertEqual(r["divergencias"], 1)   # div.mp4: manifesto magro × catálogo rico
+
+
 if __name__ == "__main__":
     unittest.main()

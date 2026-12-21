@@ -239,11 +239,13 @@ def _merge_visual(a: dict, visual: Any, *, substituir: bool = True) -> None:
     """Bloco visual -> asset/1: normaliza, (re)define `visual` e une domains/not_for/tags (uniq).
 
     `substituir=False` (sidecar quando o item já tem visual): mantém o bloco do item e só une as listas.
-    FIX3 (review final): visual normalizado sem conteúdo nunca substitui bloco já existente."""
+    FIX3 (review final): visual normalizado sem conteúdo nunca substitui bloco já existente.
+    P1/P8: bloco existente SEM conteúdo também não sombreia visual rico — substitui (mesmo
+    princípio do merge do broll_reuse; manifesto vazio × sidecar rico é o caso David)."""
     v = S.normalize_visual(visual)
     if a.get("visual") and _visual_sem_conteudo(v):
         return
-    if substituir or not a.get("visual"):
+    if substituir or not a.get("visual") or _visual_sem_conteudo(a["visual"]):
         a["visual"] = v
     a["domains"] = _uniq((a.get("domains") or []) + v.get("domains", []))
     a["not_for"] = _uniq((a.get("not_for") or []) + v.get("not_for", []))
@@ -744,6 +746,44 @@ def check(sources: dict | None = None) -> list[str]:
         if "sem manifesto" in str(a.get("notes") or ""):
             problemas.append(f"PENDENTE sem manifesto: {a.get('path')} (sha1 {sha[:12]}; sem manifesto de episódio)")
     return problemas
+
+
+def resumo_episodios(sources: dict | None = None) -> list[dict]:
+    """P8: observabilidade por manifesto de episódio — total, ricos (`visual_erros` vazio),
+    % ricos, pendentes/magros e DIVERGÊNCIAS manifesto-magro × catálogo-rico (item magro no
+    manifesto mas com visual válido já mesclado no catálogo via sidecar/fonte — o caso David).
+    -> [{episode, manifesto, total, ricos, pct_ricos, magros, divergencias}]. Só leitura."""
+    from . import describe as _desc
+    f = _fontes_padrao() | (sources or {})
+    saida, catalogo = Path(f["saida"]), Path(f["catalogo"])
+    # "Catálogo-rico" = visual persistido no catálogo (entradas asset/1 em disco): NÃO
+    # re-coleta as fontes — o assets-check mantém o gate de 0 aberturas de sidecar (G3).
+    cat_visual: dict[str, dict] = {}
+    if catalogo.is_dir():
+        cat_visual = {str(sha): (a.get("visual") or {}) for sha, a in _le_catalogo(catalogo).items()}
+    out: list[dict] = []
+    for mfile in _manifestos_episodio(saida):
+        try:
+            m = S.normalize_episode_manifest(read_json(mfile))
+        except (OSError, ValueError):
+            continue
+        itens = m.get("items") or {}
+        ricos = magros = diverg = 0
+        for sha, it in itens.items():
+            if it.get("visual") and not _desc.visual_erros(it["visual"]):
+                ricos += 1
+                continue
+            magros += 1
+            cvis = cat_visual.get(str(sha)) or {}
+            if cvis and not _desc.visual_erros(cvis):
+                diverg += 1
+        total = len(itens)
+        out.append({"episode": str(m.get("episode") or mfile.parent.parent.name),
+                    "manifesto": mfile.as_posix(), "total": total, "ricos": ricos,
+                    "pct_ricos": round(100.0 * ricos / total, 1) if total else 0.0,
+                    "magros": magros, "divergencias": diverg})
+    out.sort(key=lambda r: r["manifesto"])
+    return out
 
 
 def _updated_fontes(assets_root: Path, saida: Path) -> list[str]:

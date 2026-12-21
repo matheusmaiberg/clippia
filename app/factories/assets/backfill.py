@@ -118,10 +118,13 @@ def _backup(manifest_path: Path) -> Path | None:
     return dest
 
 
-def _marca_pendente(item: dict) -> None:
+def _marca_pendente(item: dict, motivo: str = "") -> None:
     """Falha de visão: pendente EXPLÍCITO e honesto — visual vazio (sem read_by/tags) em vez do
-    lixo anterior (nota digitada como description / read_by='campanha'). Nunca parece descrito."""
+    lixo anterior (nota digitada como description / read_by='campanha'). Nunca parece descrito.
+    P8: o motivo (mascarado/truncado, sem segredo) fica em `describe_error` no próprio item —
+    ninguém precisava responder 'por que falhou?' lendo log de sessão."""
     item["describe_status"] = "pending"
+    item["describe_error"] = mask(str(motivo or ""))[:200]
     item["visual"] = assets_meta.normalize_visual({"description": "", "tags": [], "read_by": ""})
 
 
@@ -205,7 +208,7 @@ def backfill_episode(campaign_root: Path, episode: str, *, describer: Callable |
             video = _video_do_item(broll_dir, ep_dir, item)
             if video is None or not _folha(video, folha, sheet_fn):
                 res["erros"].append((arquivo, f"folha ausente e geração falhou: {folha}"))
-                _marca_pendente(item)
+                _marca_pendente(item, f"folha ausente e geração falhou: {folha}")
                 mudou = True
                 continue
         res["chamadas"] += 1
@@ -214,14 +217,14 @@ def backfill_episode(campaign_root: Path, episode: str, *, describer: Callable |
         except Exception as e:                      # rede/cliente/quota (ex.: 503): PARA, não boucle
             res["erros"].append((arquivo, f"{type(e).__name__}: {mask(str(e))[:200]}"))
             res["parou_em_erro"] = True
-            _marca_pendente(item)                   # falha explícita e rastreável, nunca sucesso
+            _marca_pendente(item, f"{type(e).__name__}: {e}")   # falha explícita e rastreável, nunca sucesso
             mudou = True
             _salvar()
             break
         if err or not bloco:
             res["erros"].append((arquivo, str(err or "describer não devolveu bloco visual")))
             res["parou_em_erro"] = True
-            _marca_pendente(item)
+            _marca_pendente(item, str(err or "describer não devolveu bloco visual"))
             mudou = True
             _salvar()
             break
@@ -230,12 +233,13 @@ def backfill_episode(campaign_root: Path, episode: str, *, describer: Callable |
         if erros_v:                                 # inválido: PARA sem sobrescrever com lixo
             res["erros"].append((arquivo, "visual inválido: " + "; ".join(erros_v)))
             res["parou_em_erro"] = True
-            _marca_pendente(item)
+            _marca_pendente(item, "visual inválido: " + "; ".join(erros_v))
             mudou = True
             _salvar()
             break
         item["visual"] = bloco
         item["describe_status"] = "described"
+        item["describe_error"] = ""
         res["descritas"] += 1
         mudou = True
         _salvar()
@@ -407,6 +411,7 @@ def adotar_orfaos_episodio(campaign_root: Path, episode: str, fonte_dir: Path, *
                               f"arquivo mantido no lugar: {rel_camp}"),
             "origem_path": rel_camp,
             "describe_status": "described" if visual else "pending",
+            "describe_error": "" if visual else mask(falha)[:200],
         }
         itens[sha] = item
         manifesto["items"] = itens
