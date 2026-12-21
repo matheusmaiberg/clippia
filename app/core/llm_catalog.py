@@ -143,7 +143,8 @@ def fetch_nvidia(transport: Callable, url: str = NVIDIA_CATALOG_URL, timeout: fl
             "pricing": {"prompt": None, "completion": None},
             "description": "Listado pela API NVIDIA sem metadados locais; chame por --model.",
         }
-        entry.update(_nvidia_raw_entry(raw))
+        # payload parcial não apaga o que o builtin já sabe: só chaves presentes e não-None
+        entry.update({k: v for k, v in _nvidia_raw_entry(raw).items() if v not in (None, [], "")})
         mods = list(entry.get("input_modalities") or [])
         if str(raw.get("model_type") or "").lower() == "vlm" and "image" not in mods:
             mods.append("image")

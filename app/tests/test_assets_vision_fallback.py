@@ -70,7 +70,10 @@ class _FakeClient:
     def complete(self, *, model, prompt_id, prompt_sha1, system, user, params=None, images=None, use_cache=True, **kw):
         self.calls.append(model)
         if model == describe.DEFAULT_MODEL:
-            raise RuntimeError("HTTP 503: content safety screening is temporarily unavailable")
+            from core.llm_client import LLMHTTPError
+            exc = LLMHTTPError(503, "content safety screening is temporarily unavailable")
+            exc.requests_rede = 4
+            raise exc
         from core.llm_client import LLMResult
         visual = {
             "description": "Two men arguing at a desk in a TV studio",
@@ -120,6 +123,51 @@ class FallbackTests(unittest.TestCase):
             describe.describe_image_with_fallback(
                 C401(), b"\xff\xd8fake", model=describe.DEFAULT_MODEL,
                 prompt=_Prompt(), today="2026-12-21")
+
+    def test_breaker_503_sem_screening_tambem_cai_pro_backup(self):
+        class CBreaker:
+            def __init__(self):
+                self.calls = []
+
+            def complete(self, *, model, **kw):
+                self.calls.append(model)
+                if model == describe.DEFAULT_MODEL:
+                    from core.llm_client import LLMHTTPError
+                    exc = LLMHTTPError(503, "modelo banido pelo circuit breaker (3 falhas consecutivas)")
+                    exc.requests_rede = 1
+                    raise exc
+                return _FakeClient().complete(model=model, **kw)
+        client = CBreaker()
+        bloco, err, reqs = describe.describe_image_with_fallback(
+            client, b"\xff\xd8fake", model=describe.DEFAULT_MODEL,
+            prompt=_Prompt(), today="2026-12-21")
+        self.assertIsNone(err)
+        self.assertEqual(bloco["read_by"], f"{QWEN} 2026-12-21")
+        self.assertEqual(client.calls, [describe.DEFAULT_MODEL, QWEN])
+        self.assertEqual(reqs, 2)
+
+    def test_modelo_customizado_nao_troca_pro_backup(self):
+        class C503:
+            def complete(self, **kw):
+                raise RuntimeError("HTTP 503: temporarily unavailable")
+        with self.assertRaises(RuntimeError):
+            describe.describe_image_with_fallback(
+                C503(), b"\xff\xd8fake", model="algum/outro-vlm",
+                prompt=_Prompt(), today="2026-12-21")
+
+    def test_make_client_mescla_backup_em_catalogo_velho(self):
+        import tempfile
+        from pathlib import Path as _P
+        with tempfile.TemporaryDirectory() as td:
+            cache = _P(td)
+            velho = {describe.DEFAULT_MODEL: {
+                "id": describe.DEFAULT_MODEL, "input_modalities": ["text", "image"],
+                "output_modalities": ["text"], "pricing": {"prompt": 0.0001, "completion": 0.0001}}}
+            llm_catalog.nvidia_save(cache, velho, "2026-01-01T00:00:00Z")
+            import os
+            os.environ.setdefault("NVIDIA_API_KEY", "nvapi-" + "x" * 40)
+            _client, catalog, _key = describe.make_client(describe.DEFAULT_MODEL, cache=cache)
+            self.assertIn("image", catalog[QWEN]["input_modalities"])
 
 
 if __name__ == "__main__":

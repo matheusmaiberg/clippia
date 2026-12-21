@@ -129,23 +129,35 @@ def describe_image(client: Any, img, *, model: str, prompt, today: str) -> tuple
 
 
 def _eh_503_screening(exc: BaseException) -> bool:
-    """True só pra falha transitória de screening/capacidade do provedor (503) — o único caso
-    em que trocar de modelo faz sentido. 401/403 (chave/permissão) e 404 (sem provedor) propagam."""
-    msg = str(exc)
-    return "503" in msg and ("screening" in msg.lower() or "temporarily unavailable" in msg.lower())
+    """True pra falha transitória de capacidade/screening do provedor (503 estruturado, incl.
+    circuit breaker) — o único caso em que trocar de modelo faz sentido. 401/403/404 propagam.
+    `LLMHTTPError.status` decide; substring fica só como compatibilidade pra clientes genéricos."""
+    status = getattr(exc, "status", None)
+    if status is not None:
+        return status == 503
+    msg = str(exc).lower()
+    return "http 503" in msg or "503" in msg and "temporarily unavailable" in msg
 
 
 def describe_image_with_fallback(client: Any, img, *, model: str, prompt, today: str,
                                  backup_model: str = BACKUP_MODEL) -> tuple[dict | None, str | None, int]:
-    """`describe_image` com UMA troca pro backup quando o principal volta 503 de screening.
-    Sucesso do principal não chama backup; 401/403/404 e erro de validação propagam/sem troca."""
+    """`describe_image` com UMA troca pro backup quando o modelo PADRÃO volta 503.
+    Modelo customizado via --model não troca calado; sucesso do principal não chama backup;
+    401/403/404 propagam. Requisições somam o gasto REAL das duas pernas (retries inclusos)."""
     try:
         return describe_image(client, img, model=model, prompt=prompt, today=today)
     except Exception as e:
-        if model == backup_model or not _eh_503_screening(e):
+        if model != DEFAULT_MODEL or model == backup_model or not _eh_503_screening(e):
             raise
+        spent_main = int(getattr(e, "requests_rede", 0) or 0)
+        try:
+            from core import log as clog
+            clog.warn(f"visão: fallback {backup_model} após 503 de {model} ({spent_main} req)",
+                      model=backup_model, principal=model, requisicoes=spent_main)
+        except Exception:
+            pass
         bloco, err, reqs = describe_image(client, img, model=backup_model, prompt=prompt, today=today)
-        return bloco, err, reqs + 1
+        return bloco, err, spent_main + reqs
 
 
 def run(*, root: Path, folder: str = "", pending_only: bool = False, force: bool = False, limit: int = 0,
@@ -163,28 +175,43 @@ def run(*, root: Path, folder: str = "", pending_only: bool = False, force: bool
     if limit and limit > 0:
         pairs = pairs[:limit]
     total = len(pairs)
-    descritas, ja, erros, reqs = 0, 0, [], 0
+    descritas, ja, erros, reqs, fallbacks = 0, 0, [], 0, 0
+    fb_seguidas = 0
     for img, rel in pairs:
         if not force and not sem_visual(img):
             ja += 1
+            fb_seguidas = 0
             continue
         try:
             bloco, err, r = describe_image_with_fallback(client, img, model=model, prompt=prompt, today=today)
         except Exception as e:                                  # rede/cliente: conta erro e segue
+            reqs += int(getattr(e, "requests_rede", 0) or 0)
             erros.append((rel, f"{type(e).__name__}: {mask(str(e))[:200]}"))
+            fb_seguidas = 0
             continue
         reqs += r
         if err:
             erros.append((rel, err))
+            fb_seguidas = 0
             continue
         side = assets_meta.load(img) or {}
         assets_meta.save(img, {**side, "visual": bloco})
         descritas += 1
-        log(f"  descrita: {rel}  [{bloco.get('scene')}/{bloco.get('framing')}, tags: {', '.join(bloco['tags'][:6])}]")
-    log(f"descritas {descritas}, já estavam {ja}, erros {len(erros)}  |  varridas {total}  |  requisições de rede novas: {reqs}")
+        if str(bloco.get("read_by") or "").startswith(BACKUP_MODEL):
+            fallbacks += 1
+            fb_seguidas += 1
+            log(f"  descrita (backup {BACKUP_MODEL}): {rel}  [{bloco.get('scene')}/{bloco.get('framing')}]")
+            if fb_seguidas >= 3:
+                log("  PAROU: 3 fallbacks seguidos — principal segue fora; rode de novo quando voltar")
+                break
+        else:
+            fb_seguidas = 0
+            log(f"  descrita: {rel}  [{bloco.get('scene')}/{bloco.get('framing')}, tags: {', '.join(bloco['tags'][:6])}]")
+    log(f"descritas {descritas}, já estavam {ja}, erros {len(erros)}, fallbacks {fallbacks}  |  varridas {total}  |  requisições de rede novas: {reqs}")
     for rel, e in erros:
         log(f"  ERRO {rel}: {e}")
-    return {"descritas": descritas, "ja_estavam": ja, "erros": erros, "requisicoes_rede": reqs, "total": total}
+    return {"descritas": descritas, "ja_estavam": ja, "erros": erros, "requisicoes_rede": reqs,
+            "fallbacks": fallbacks, "total": total}
 
 
 def cache_root() -> Path:
@@ -202,6 +229,16 @@ def make_client(model: str = DEFAULT_MODEL, cache: Path | None = None):
     cache = cache or cache_root()
     key = llm_client.get_setting("NVIDIA_API_KEY", env_path=env_path)
     catalog = llm_catalog.load_nvidia(cache) or llm_catalog.fetch_nvidia(llm_client.default_transport, api_key=key)
+    # Catálogo em cache antigo não tem o backup (nem o builtin novo): mescla os dois modelos
+    # de visão conhecidos pra o fallback nunca morrer por KeyError/NotFreeModel antes da rede.
+    for _mid in (DEFAULT_MODEL, BACKUP_MODEL):
+        _builtin = llm_catalog._nvidia_builtin_catalog().get(_mid)
+        if _builtin and _mid not in catalog:
+            catalog[_mid] = _builtin
+        elif _builtin and _mid not in (catalog.get(_mid) or {}).get("input_modalities", []):
+            _e = dict(catalog[_mid])
+            _e["input_modalities"] = list(dict.fromkeys([*(_e.get("input_modalities") or []), "image"]))
+            catalog[_mid] = _e
     if model not in catalog:
         raise SystemExit(f"modelo {model!r} não está no catálogo NVIDIA em {llm_catalog.nvidia_path_for(cache)}; "
                          "rode `clippia llm-models-refresh --provider nvidia` ou passe outro --model")
