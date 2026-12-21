@@ -23,6 +23,9 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
       - name: Inspect changed files
         id: files
         env:
@@ -68,6 +71,10 @@ jobs:
         run: |
           set -euo pipefail
           status=0
+
+          if grep -qE '\.ya?ml$' changed-files.txt; then
+            python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q pyyaml
+          fi
 
           while IFS= read -r f; do
             [ -n "$f" ] || continue
@@ -122,6 +129,5 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh api --method POST "repos/$REPO/pulls/$PR_NUMBER/enable-auto-merge" \
-            -F merge_method='merge'
+          gh pr merge "$PR_NUMBER" --repo "$REPO" --auto --merge
           echo "Auto-merge ativado para o PR #$PR_NUMBER"
