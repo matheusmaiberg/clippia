@@ -16,7 +16,7 @@ Ordem que minimiza retrabalho — cada fase só usa o que a anterior congelou:
 | Fase | Dono | Entrega (saída) | Congela |
 |---|---|---|---|
 | **0. Brief/lock** | usuário aprova, agente registra | restrições travadas: música, hook, duração-alvo, o que NÃO mexer | o contrato |
-| **1. Cuts** | agente | estrutura + áudio/música montados | snapshot da timeline (a verdade) |
+| **1. Cuts** | agente | estrutura + áudio/música montados sobre inventário completo (mapa de impacto reconciliado) | snapshot da timeline (a verdade) |
 | **2. Legendas** | agente | palavra-a-palavra a partir dos cuts congelados; não toca em mais nada | mapa fala→tempo (`words`) |
 | **3. B-roll** | agente | slots ancorados na palavra falada (ex.: “jaw”→metal-jaw, “Joshua”→broll-joshua) | posições dos slots |
 | **4. Títulos/cards** | agente | editorial; checa colisão com legenda e com a punchline falada | textos + timings dos cards |
@@ -57,6 +57,7 @@ Paralelo só com **cópia do projeto** (outra pasta), e mesmo assim a fase segui
 
 - **Gate humano:** só no **brief (0)** e no **QA/export (6)**. No meio, gate automático: conferir `timeline_read`/`project_get` + `preview_frame` antes de salvar/fechar.
 - **Gate de freeze:** fase sem snapshot+save **não está pronta** — a próxima não começa. (Close entre fases não é gate; ver contrato acima.)
+- **Gate de inventário (fase 1):** edição estrutural (inserir/mover/splitar/ripple/apagar) só começa com inventário COMPLETO da timeline e só congela com o mapa de impacto reconciliado pós-edição (todo clip classificado uma vez — MOVE/SPLIT+MOVE/EXTEND/KEEP/NEW; contagens por lane/kind, overlaps e textos de legenda conferidos). Leitura filtrada (`--janela`/`--refs`) não conta como inventário. Procedimento e script: `leitura-timeline.md` §Inventário completo.
 - **Gate de colisão (fase 4):** card não sobrepõe legenda nem punchline falada; shape/sticker nunca em cima da palavra-chave.
 
 Fase de áudio separada e fase de cor separada ficam de fora (YAGNI): áudio trava junto aos cuts (1); cor/grade entra em efeitos (5). Para Short de 15–20s, mais que isso vira burocracia — o mínimo que muda o resultado é 0–6 acima.

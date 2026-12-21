@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   A skill `concat` tem DOIS lares:
-    - FONTE (verdade): <repo>/.claude/skills/clipper/concat/  (SKILL.md + references/*.md)
+    - FONTE (verdade): <repo>/.claude/skills/clipper/concat/  (SKILL.md + references/*.md + scripts/*.py)
     - INSTALADA:        ~/.claude/skills/concat/               (o que o agente carrega em sessão global)
 
   Este script mantém os dois idênticos. Sem flags = DRY-RUN (só mostra, não escreve nada).
@@ -40,6 +40,10 @@ function ListFiles($root) {
   if (Test-Path -LiteralPath $ref) {
     $out += (Get-ChildItem -LiteralPath $ref -Filter '*.md' -File | ForEach-Object { "references\$($_.Name)" })
   }
+  $scr = Join-Path $root 'scripts'
+  if (Test-Path -LiteralPath $scr) {
+    $out += (Get-ChildItem -LiteralPath $scr -Filter '*.py' -File | ForEach-Object { "scripts\$($_.Name)" })
+  }
   return $out
 }
 $files = @((ListFiles $from)) + @((ListFiles $to)) | Sort-Object -Unique
@@ -74,6 +78,7 @@ if (-not $Apply) {
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $to 'references') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $to 'scripts') | Out-Null
 foreach ($rel in $diffs) {
   Copy-Item -LiteralPath (Join-Path $from $rel) -Destination (Join-Path $to $rel) -Force
 }
