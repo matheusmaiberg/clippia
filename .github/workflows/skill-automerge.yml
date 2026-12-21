@@ -1,0 +1,127 @@
+name: Skill automerge
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+    paths:
+      - '.claude/skills/**'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: skill-automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-enable:
+    name: Validate skills and enable automerge
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect changed files
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100" --paginate \
+            --jq '.[].filename' > changed-files.txt
+
+          echo "Changed files:"
+          cat changed-files.txt
+
+          {
+            echo '## Skill automerge'
+            echo
+            echo "**PR:** #${PR_NUMBER}"
+            echo
+            echo '### Arquivos alterados'
+            echo
+            while IFS= read -r f; do
+              [ -n "$f" ] && printf -- '- `%s`\n' "$f"
+            done < changed-files.txt
+            echo
+          } > automerge-summary.md
+
+          if grep -qv '^\.claude/skills/' changed-files.txt; then
+            {
+              echo '> ⚠️ Este PR mistura arquivos fora de `.claude/skills/**`; o automerge **não** será ativado.'
+            } >> automerge-summary.md
+            echo "Automerge: arquivos fora de .claude/skills/** detectados"
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+
+      - name: Validate changed skill content
+        if: steps.files.outputs.eligible == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+              *.md)
+                if ! head -n 1 "$f" >/dev/null 2>&1; then
+                  echo "::error file=$f::Markdown unreadable"
+                  status=1
+                fi
+                ;;
+              *.ya?ml)
+                if ! python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1], encoding="utf-8"))' "$f"; then
+                  echo "::error file=$f::Invalid YAML"
+                  status=1
+                fi
+                ;;
+              *.py)
+                if ! python3 -m py_compile "$f"; then
+                  echo "::error file=$f::Invalid Python syntax"
+                  status=1
+                fi
+                ;;
+              *.ps1|*.sh)
+                if ! head -n 1 "$f" >/dev/null 2>&1; then
+                  echo "::error file=$f::Script unreadable"
+                  status=1
+                fi
+                ;;
+            esac
+          done < changed-files.txt
+
+          exit "$status"
+
+      - name: Post change summary
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -f automerge-summary.md ] || exit 0
+          gh pr comment "$PR_NUMBER" --repo "$REPO" --body-file automerge-summary.md
+
+      - name: Enable GitHub auto-merge
+        if: steps.files.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$REPO/pulls/$PR_NUMBER/enable-auto-merge" \
+            -F merge_method='merge'
+          echo "Auto-merge ativado para o PR #$PR_NUMBER"
