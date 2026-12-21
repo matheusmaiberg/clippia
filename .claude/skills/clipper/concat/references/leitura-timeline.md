@@ -92,6 +92,33 @@ Leitura do retorno: `timeline{id,nome,dur}` da ativa · `lanes[{id,kind,clips[{i
 
 Saída boa = frases faladas por segmento + onde cada efeito/card mora. Saída ruim = dump bruto sem agrupamento. Para copiar padrão visual de referência, vale a regra da **maioria** (`projeto-e-lock.md` item 1 / `SKILL.md` passo 0) — a projeção acima é como você confere as timelines entregues sem despejar mídia.
 
+## Inventário completo + mapa de impacto (edição estrutural)
+
+Toda edição que **insere, move, splita, faz ripple ou apaga** clips começa por inventário COMPLETO da timeline alvo. A projeção filtrada (`--lane`/`--kind`/`--janela`/`--refs`) é para conferir trecho — ela **não** é inventário: clip que começa depois da janela, atravessa o ponto de corte ou cobre a timeline inteira (logo, música) some da leitura focada, e é exatamente esse clip esquecido que quebra a montagem depois.
+
+Fontes do inventário (zero filtro; divergência entre elas = reler pelo MCP, que manda):
+1. **Script offline** (não precisa abrir o editor; lê o `project.concat` salvo em disco — edição na janela ainda não salva não aparece):
+   ```powershell
+   py -3.12 .claude/skills/clipper/concat/scripts/inventario_timeline.py `
+     "C:\Users\mathe\Desktop\Concat\DC 002\project.concat" --timeline tl2723
+   # com ponto de inserção: classifica KEEP/MOVE/CROSSING_SPLIT_OR_EXTEND/FULLSPAN_EXTEND_OR_SPLIT
+   py -3.12 .claude/skills/clipper/concat/scripts/inventario_timeline.py `
+     "...\project.concat" --timeline "C11c" --at 17.111 --delta 3.8 --format csv --out inventario.csv
+   ```
+   Sem `--timeline` usa a ativa (`view.showing`); `--format md|csv|json`.
+2. **MCP:** `edit_apply selectTimeline` + projeção do helper acima **sem nenhum filtro** (`F` todo null) sobre a timeline inteira.
+
+**Mapa de impacto (obrigatório antes de editar):** cada clip do inventário aparece **exatamente uma vez**, com ação e motivo:
+- `MOVE` — começa em/depois do ponto (ou do intervalo mexido): desloca junto, conteúdo intacto
+- `SPLIT+MOVE` — atravessa o ponto: split no ponto, segunda parte desloca (conferir `sourceStart` contínuo no readback)
+- `EXTEND` — span inteiro (logo, música): não move o início, estende o fim para cobrir o trecho novo (ou splitar, se a decisão for outra — registrar)
+- `KEEP` — termina antes do ponto (inclui cards/legendas que só terminam no ponto)
+- `NEW` — clips criados pela edição
+
+Layers, shapes e transições (`transitionIn` viaja com o clip) entram no mapa como qualquer clip. Clip atravessando o ponto com layer por cima, SFX começando depois do ponto e legenda começando depois do ponto idem — **nenhum clip fora do mapa**.
+
+**Reconciliação pós-edição (gate da fase 1):** re-inventariar (script ou MCP) e conferir contra o mapa: contagens por lane/kind (antes + splits + novos − removidos), overlap por lane (start < end do anterior na mesma lane = erro, salvo overlap preexistente já registrado no mapa), textos das legendas idênticos aos de antes (só timing muda), duração final = anterior + Δ quando aplicável. Divergência = corrigir ou voltar ao checkpoint; o relatório traz as contagens.
+
 ## Mapear fala → corte (para legenda fiel)
 
 A legenda palavra-a-palavra precisa seguir **os cortes da timeline**, não a transcrição corrida:
