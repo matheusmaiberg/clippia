@@ -351,5 +351,17 @@ class Observabilidade(unittest.TestCase):
             self.assertEqual(r["divergencias"], 1)   # div.mp4: manifesto magro × catálogo rico
 
 
+class ExtraPathsCanonicos(unittest.TestCase):
+    def test_absoluto_e_relativo_da_mesma_copia_nao_duplicam(self):
+        from factories.assets import catalog
+        e = {"paths": []}
+        catalog._anexa_path(e, "podcast/show/luta/assets/ep001/broll/ko.mp4")
+        catalog._anexa_path(e, "podcast/show/luta/assets/ep001/broll/ko.mp4")
+        catalog._anexa_path(e, "PODCAST/SHOW/./luta/assets/ep001/broll/ko.mp4")
+        self.assertEqual(len(e["paths"]), 1, e["paths"])
+        catalog._anexa_path(e, "outra/copia.mp4")
+        self.assertEqual(len(e["paths"]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -387,10 +387,28 @@ def _varrer_orfos_saida(out: dict, saida: Path, assets_pasta: str) -> None:
                         "paths": [_rel_ou_abs(fpath, saida)]}
 
 
+def _canon_path(p: str) -> str:
+    """Forma canônica de um `paths[]` para dedupe: absoluto resolvido em posix quando o
+    caminho é absoluto; relativo normalizado (sem `.`/`..` redundante). Sem isso, a mesma
+    cópia física entra duas vezes — absoluta (adopt/global) e relativa (episódio)."""
+    try:
+        pp = Path(str(p))
+        if pp.is_absolute():
+            return pp.resolve().as_posix().lower()
+        return pp.as_posix().strip("/").lower()
+    except (OSError, RuntimeError, ValueError):
+        return str(p).replace("\\", "/").strip("/").lower()
+
+
 def _anexa_path(e: dict, rel: str) -> None:
-    """RF4: acumula a cópia física em `paths` (dedupe simples; sort/dedupe final no build)."""
-    if rel and rel not in e.setdefault("paths", []):
-        e["paths"].append(rel)
+    """RF4: acumula a cópia física em `paths` (dedupe pela cópia CANÔNICA — absoluto e
+    relativo da mesma cópia não duplicam; sort/dedupe final no build)."""
+    if not rel:
+        return
+    lst = e.setdefault("paths", [])
+    chave = _canon_path(str(rel))
+    if all(_canon_path(str(x)) != chave for x in lst):
+        lst.append(rel)
 
 
 def _resolve_abs(p: Path) -> str:
