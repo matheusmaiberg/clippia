@@ -85,6 +85,10 @@ def visual_erros(v: dict | None) -> list[str]:
         errs.append(f"framing inválido: {vv.get('framing')}")
     if not str(vv.get("read_by") or "").strip():
         errs.append("read_by vazio")
+    elif not assets_schema.read_by_valido(vv.get("read_by")):
+        # read_by forjável (texto livre, ex.: "clippia"/"sean-omalley campanha") não é proveniência:
+        # formato exigido "<modelo> YYYY-MM-DD" com data real (o que describe_image grava).
+        errs.append("read_by inválido (esperado '<modelo> YYYY-MM-DD')")
     return errs
 
 

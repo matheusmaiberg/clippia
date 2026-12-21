@@ -8,7 +8,7 @@ Imagem (bloco `visual` dentro do item do manifesto `assets/2`):
   defaults {license, ai_generated}
   visual   {description, how_to_use, do_not_use, pairs_with, hook_lines, objects, tags, scene, framing,
             people [names], people_count, focus {x, y}, text_in_image, energy, tone, color, sensitive, read_by,
-            domains [valores de DOMAINS], not_for [str livre]}  # domains fora do enum é descartado na normalização
+            domains [valores de DOMAINS], not_for [str livre], windows [{start_s, end_s, description}]}
 
 Vídeo/B-roll (blocos dentro do item do manifesto de episódio `episode-assets/2`):
   source {site, page, title, channel, upload_date, downloaded_at}
@@ -39,6 +39,8 @@ Mora no core (e não em factories/) para o core normalizar manifestos sem import
 """
 from __future__ import annotations
 
+import re
+from datetime import date
 from typing import Any
 
 IMAGE_META = "image-meta/2"
@@ -141,6 +143,59 @@ def _number(value: Any, default: float = 0.5) -> float:
         return default
 
 
+_READ_BY_RE = re.compile(r"^(\S(?:.*\S)?) (\d{4}-\d{2}-\d{2})$")
+
+
+def read_by_valido(value: Any) -> bool:
+    """`read_by` forjável não conta como revisado: formato exigido é `"<modelo> YYYY-MM-DD"`
+    com data REAL (regex + `date.fromisoformat`). Texto livre ("clippia",
+    "sean-omalley campanha", "modelo 2026-13-40") é inválido. O par modelo+data já
+    gravado pelos fluxos legítimos (`describe_image`: f"{model} {today}") passa."""
+    m = _READ_BY_RE.match(str(value or "").strip())
+    if not m:
+        return False
+    try:
+        date.fromisoformat(m.group(2))
+    except ValueError:
+        return False
+    return bool(m.group(1).strip())
+
+
+def _windows(value: Any, duration_s: Any = None) -> list[dict]:
+    """`visual.windows` (janelas temporais do vídeo): normaliza sem levantar — descarta
+    entrada inválida (não-dict, sem description, end<=start, start<0 ou fora da duração
+    quando conhecida), ordena por (start_s, end_s) e não duplica triplas idênticas.
+    Aditivo: item antigo sem `windows` normaliza para []."""
+    try:
+        dur = float(duration_s) if duration_s is not None else None
+    except (TypeError, ValueError):
+        dur = None
+    if dur is not None and dur <= 0:
+        dur = None
+    out: list[dict] = []
+    vistos: set[tuple[float, float, str]] = set()
+    for w in value if isinstance(value, (list, tuple)) else []:
+        if not isinstance(w, dict):
+            continue
+        try:
+            s = float(w.get("start_s", w.get("start")))
+            e = float(w.get("end_s", w.get("end")))
+        except (TypeError, ValueError):
+            continue
+        desc = str(w.get("description") or "").strip()
+        if not desc or e <= s or s < 0:
+            continue
+        if dur is not None and (e > dur + 1e-6 or s >= dur):
+            continue
+        chave = (round(s, 3), round(e, 3), desc)
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        out.append({"start_s": round(s, 3), "end_s": round(e, 3), "description": desc})
+    out.sort(key=lambda w: (w["start_s"], w["end_s"]))
+    return out
+
+
 def _as_dict(value: Any) -> dict:
     return value if isinstance(value, dict) else {}
 
@@ -155,8 +210,9 @@ def _remap(d: Any, table: dict[str, str]) -> dict:
     return out
 
 
-def normalize_visual(v: dict | None) -> dict:
-    """v1/v2 visual block -> v2 (English, all keys present)."""
+def normalize_visual(v: dict | None, duration_s: Any = None) -> dict:
+    """v1/v2 visual block -> v2 (English, all keys present). `duration_s` (quando conhecida)
+    limita `windows` às janelas dentro da duração; sem ela, valida só a forma/inversão."""
     v = _remap(_as_dict(v), _VISUAL)
     people = v.get("people")
     count = v.get("people_count")
@@ -188,6 +244,7 @@ def normalize_visual(v: dict | None) -> dict:
         "read_by": str(v.get("read_by") or ""),
         "domains": _domains(v.get("domains")),
         "not_for": _strings(v.get("not_for")),
+        "windows": _windows(v.get("windows"), duration_s),
     }
 
 
@@ -224,7 +281,7 @@ def normalize_video_meta(m: dict | None) -> dict:
         "technical": {k: tech.get(k) for k in ("duration_s", "width", "height", "sha1")},
         "defaults": {"license": _enum(d.get("license"), LICENSE), "ai_generated": d.get("ai_generated")},
         "credit": m.get("credit", ""),
-        "visual": normalize_visual(m.get("visual")),
+        "visual": normalize_visual(m.get("visual"), tech.get("duration_s")),
         **{k: v for k, v in m.items() if k not in ("schema", "source", "clip", "technical", "defaults", "credit", "visual")},
     }
 
@@ -253,13 +310,18 @@ def normalize_episode_manifest(m: dict | None) -> dict:
         out = {**it, "sha1": it.get("sha1") or str(sha),
                "used_in": _strings(it.get("used_in"))}
         if "visual" in it:
-            out["visual"] = normalize_visual(it.get("visual"))
+            _tech = it.get("technical") if isinstance(it.get("technical"), dict) else {}
+            out["visual"] = normalize_visual(it.get("visual"),
+                                             it.get("duration_s") or _tech.get("duration_s"))
         if "defaults" in it:
             d = _remap(it.get("defaults"), {"licenca": "license", "ia_gerado": "ai_generated"})
             out["defaults"] = {"license": _enum(d.get("license"), LICENSE),
                                "ai_generated": d.get("ai_generated")}
         items[str(sha)] = out
-    return {"schema": EPISODE_ASSETS, "episode": m.get("episode", ""), "items": items}
+    # `updated` preservado no roundtrip (era descartado: save->load apagava o carimbo e o
+    # load_index do catálogo não detectava manifesto de episódio mais novo que o índice).
+    return {"schema": EPISODE_ASSETS, "episode": m.get("episode", ""),
+            "updated": str(m.get("updated") or m.get("atualizado") or ""), "items": items}
 
 
 def normalize_asset(a: dict | None) -> dict:
