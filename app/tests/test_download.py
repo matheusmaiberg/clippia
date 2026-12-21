@@ -59,12 +59,17 @@ class Comando(unittest.TestCase):
 
 class Folha(unittest.TestCase):
     def test_grade_sem_faixa_preta(self):
-        self.assertEqual(asset.sheet_grid(2.0), (2, 1, 2))
-        self.assertEqual(asset.sheet_grid(4.0), (4, 1, 4))
-        self.assertEqual(asset.sheet_grid(8.4), (6, 2, 8))
-        self.assertEqual(asset.sheet_grid(99), (6, 4, 24))
-        self.assertEqual(asset.sheet_grid(None), (6, 4, 24))
-        self.assertEqual(asset.sheet_grid(0.2), (1, 1, 1))
+        # P4 (elicitação 8): alvo ~12 quadros, grade <=4x3; <=4s a 1fps, acima fps=12/duração
+        self.assertEqual(asset.sheet_grid(2.0), (2, 1, 2, 1.0))
+        self.assertEqual(asset.sheet_grid(4.0), (4, 1, 4, 1.0))
+        cols, rows, n, fps = asset.sheet_grid(8.4)
+        self.assertEqual((cols, rows, n), (4, 3, 12))
+        self.assertAlmostEqual(fps, 12 / 8.4)
+        cols, rows, n, fps = asset.sheet_grid(99)
+        self.assertEqual((cols, rows, n), (4, 3, 12))
+        self.assertAlmostEqual(fps, 12 / 99)
+        self.assertEqual(asset.sheet_grid(None), (4, 3, 12, 1.0))
+        self.assertEqual(asset.sheet_grid(0.2), (1, 1, 1, 1.0))
 
 
 class Adaptador(unittest.TestCase):

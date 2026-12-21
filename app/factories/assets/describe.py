@@ -19,7 +19,7 @@ from . import meta as assets_meta
 from . import schema as assets_schema
 
 PROMPT_ID = "asset_describe"
-PROMPT_VERSION = 2          # asset_describe_v2.md: igual ao v1 + `domains`/`not_for`; o cache segue por sha1 da imagem (só o sha1 do prompt novo invalida)
+PROMPT_VERSION = 3          # asset_describe_v3.md: folha de contato (grade c/ timestamp por tile) segmentada por tempo + windows; imagem única segue 1 segmento
 DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 SYSTEM = "You are a precise vision describer for a video-editing asset library. You reply ONLY with one JSON object, in English."

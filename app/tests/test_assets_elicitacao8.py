@@ -164,5 +164,111 @@ class BrollReuseMergeFlagsJanela(unittest.TestCase):
                          broll_reuse._janela(sem, 2.0, usados))
 
 
+VISUAL8 = {
+    "description": "Fighter holding the belts inside the ring",
+    "how_to_use": "Victory b-roll", "do_not_use": "",
+    "pairs_with": ["crowd"], "hook_lines": [], "objects": ["belts"],
+    "tags": ["victory", "belts"], "scene": "ring", "framing": "half-body",
+    "people": ["The Fighter"], "people_count": 1, "focus": {"x": 0.5, "y": 0.4},
+    "text_in_image": [], "energy": "high", "tone": ["intense"], "color": "color",
+    "sensitive": "", "read_by": "fake-vision 2026-12-20", "domains": ["combat-sports"],
+    "not_for": [],
+}
+
+
+class FolhaPrompt(unittest.TestCase):
+    def test_p4_sheet_grid_2s_8s_20s(self):
+        from factories.download.asset import sheet_grid
+        self.assertEqual(sheet_grid(2.0), (2, 1, 2, 1.0))
+        cols, rows, n, fps = sheet_grid(8.0)
+        self.assertEqual((cols, rows, n), (4, 3, 12))
+        self.assertAlmostEqual(fps, 12 / 8.0)
+        cols, rows, n, fps = sheet_grid(20.0)
+        self.assertEqual((cols, rows, n), (4, 3, 12))
+        self.assertAlmostEqual(fps, 12 / 20.0)
+
+    def test_p4_sheet_com_timestamp_e_grade_no_vf(self):
+        from types import SimpleNamespace
+        from factories.download.asset import sheet
+        capt = {}
+
+        def runner(cmd, **kw):
+            capt["vf"] = cmd[cmd.index("-vf") + 1]
+            Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
+            Path(cmd[-1]).write_bytes(b"jpg")
+            return SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "f.jpg"
+            self.assertTrue(sheet(Path(td) / "v.mp4", out, runner, dur_s=8.0,
+                                  font="C:/Windows/Fonts/arial.ttf"))
+            self.assertIn("fps=1.5", capt["vf"])
+            self.assertIn("tile=4x3", capt["vf"])
+            self.assertIn("drawtext", capt["vf"])
+            self.assertIn("pts", capt["vf"])
+
+    def test_p4_prompt_v3_pede_segmentacao_grade_e_windows(self):
+        from core import prompt_store
+        from factories.assets import describe as D2
+        self.assertEqual(D2.PROMPT_VERSION, 3)
+        p = prompt_store.load("asset_describe", 3)
+        body = p.render(FILE_NAME="x.jpg")
+        self.assertIn("CONTACT SHEET", body)
+        self.assertIn("left to right, top to bottom", body)
+        self.assertIn("SEGMENT BY SEGMENT", body)
+        self.assertIn('"windows"', body)
+        self.assertIn("inside a single tile", body)   # semântica do focus p/ folha
+
+    @unittest.skipUnless(__import__("shutil").which("ffmpeg") and __import__("shutil").which("ffprobe"),
+                         "ffmpeg/ffprobe ausentes")
+    def test_p4_folha_real_cobre_duracao_sem_grade_forcada(self):
+        import subprocess
+        from factories.download.asset import sheet
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            vid = base / "curto.mp4"
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi",
+                            "-i", "color=c=red:s=128x128:d=2:r=10", str(vid)],
+                           check=True, timeout=60)
+            out = base / "f.jpg"
+            self.assertTrue(sheet(vid, out, dur_s=2.0, font="C:/Windows/Fonts/arial.ttf"))
+            probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                    "-show_entries", "stream=width,height", "-of", "csv=p=0", str(out)],
+                                   capture_output=True, text=True, timeout=30).stdout.strip()
+            w, h = [int(x) for x in probe.split(",")[:2]]
+            self.assertEqual((w, h), (800, 400))   # 2 tiles (2s a 1fps) x 400px, sem faixa preta 6x4
+
+    def test_p7_folha_recebe_duracao_sondada(self):
+        from unittest import mock
+        from factories.assets import backfill
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "camp"
+            broll = root / "assets" / "ep1" / "broll"
+            mdir = root / "assets" / "ep1" / "_manifest"
+            broll.mkdir(parents=True)
+            mdir.mkdir(parents=True)
+            (broll / "m.mp4").write_bytes(b"video-m")
+            sha = "b" * 40
+            man = {"schema": "episode-assets/2", "episode": "ep1",
+                   "items": {sha: {"file": "m.mp4", "sha1": sha, "note": "nota",
+                                   "visual": {"description": "nota", "read_by": "campanha"},
+                                   "frames": "m.mp4.frames.jpg"}}}
+            (mdir / "manifesto.json").write_text(json.dumps(man), encoding="utf-8")
+            vistos = {}
+
+            def sheet_fn(video, out, dur_s=None):
+                vistos["dur_s"] = dur_s
+                out.write_bytes(b"folha")
+                return True
+
+            with mock.patch.object(backfill.assets_manifest, "probe",
+                                   lambda _v: {"duration_s": 8.0}):
+                res = backfill.backfill_episode(
+                    root, "ep1", describer=lambda f: (dict(VISUAL8), None),
+                    sheet_fn=sheet_fn, log=lambda *x: None)
+            self.assertEqual(res["descritas"], 1)
+            self.assertEqual(vistos["dur_s"], 8.0)
+
+
 if __name__ == "__main__":
     unittest.main()

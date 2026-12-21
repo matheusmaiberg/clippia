@@ -53,19 +53,55 @@ def slug(texto: str, n: int = 40) -> str:
     return (re.sub(r"[^a-z0-9]+", "-", (texto or "asset").lower()).strip("-")[:n].strip("-")) or "asset"
 
 
-def sheet_grid(dur_s: float | None, max_cols: int = 6) -> tuple[int, int, int]:
-    """(colunas, linhas, quadros) de uma folha de 1 quadro/s sem faixa preta sobrando: só as linhas necessárias."""
-    n = max(1, min(int(round(dur_s)) if dur_s else 24, 24))
+def sheet_grid(dur_s: float | None, max_cols: int = 4) -> tuple[int, int, int, float]:
+    """(colunas, linhas, quadros, fps) de UMA folha com alvo ~12 quadros (grade <=4x3):
+    ate 4 s -> 1 fps (1 quadro/s); acima de 4 s -> fps=12/duracao, amostrando o trecho
+    INTEIRO em 12 quadros (sem truncar trecho longo nem forçar linhas pretas). Sem duracao
+    conhecida: 12 quadros a 1 fps. Cada tile carimba o timestamp do quadro (ver `sheet`)."""
+    try:
+        d = float(dur_s) if dur_s else None
+    except (TypeError, ValueError):
+        d = None
+    if d is None or d <= 0:
+        return 4, 3, 12, 1.0
+    if d <= 4:
+        fps = 1.0
+        n = max(1, int(round(d)))
+    else:
+        fps = 12.0 / d
+        n = 12
     cols = min(n, max_cols)
-    return cols, -(-n // cols), n
+    return cols, -(-n // cols), n, fps
 
 
-def sheet(video: Path, out: Path, runner: Callable = subprocess.run, dur_s: float | None = None) -> bool:
-    """Folha de quadros (1/s) para quem revisa ler o que aparece, com a grade do tamanho do trecho (sem faixa preta). Altura 400 px por quadro
-    (legível em vertical). Falha = sem folha (no download, vira pendente obrigatório quando
-    a descrição por visão está ligada)."""
-    cols, rows, n = sheet_grid(dur_s)
-    r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", f"fps=1,scale=-2:400,tile={cols}x{rows}", "-frames:v", "1", str(out)],
+def _fonte_drawtext(font: str | None = None) -> str | None:
+    """Fontfile do timestamp por tile: o explicito, ou o primeiro existente na lista provada
+    no repo (reference.contact_sheets usa C:/Windows/Fonts/arial.ttf). Sem fonte legivel,
+    devolve None e a folha sai sem timestamp (nunca falha por fontfile fragil)."""
+    if font:
+        return str(font)
+    for cand in (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\segoeui.ttf"):
+        if Path(cand).is_file():
+            return cand.replace("\\", "/")
+    return None
+
+
+def sheet(video: Path, out: Path, runner: Callable = subprocess.run, dur_s: float | None = None,
+          font: str | None = None) -> bool:
+    """Folha de quadros para quem revisa (e a visao) ler o que aparece: ~12 tiles com timestamp
+    queimado por tile (padrao de reference.contact_sheets: drawtext pts:hms antes do tile).
+    Altura 400 px por quadro (legivel em vertical). Falha = sem folha (no download, vira
+    pendente obrigatorio quando a descricao por visao esta ligada)."""
+    cols, rows, _n, fps = sheet_grid(dur_s)
+    vf = f"fps={fps:g},scale=-2:400"
+    fonte = _fonte_drawtext(font)
+    if fonte:
+        # ":" do drive escapado (":\:") como em reference.contact_sheets: sem escape o
+        # parser do filtergraph quebra a opcao no meio do caminho (provado em sonda real).
+        fonte_vf = fonte.replace(":", r"\:")
+        vf += rf",drawtext=fontfile='{fonte_vf}':text='%{{pts\:hms}}':x=6:y=6:fontsize=28:fontcolor=yellow:box=1:boxcolor=black@0.6"
+    vf += f",tile={cols}x{rows}"
+    r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", vf, "-frames:v", "1", str(out)],
                capture_output=True, text=True, timeout=120)
     return r.returncode == 0 and out.exists()
 

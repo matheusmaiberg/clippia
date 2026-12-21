@@ -83,14 +83,30 @@ def _resolver_describer(describer: Callable | None, client: Any | None, model: s
 
 
 def _folha(video: Path, out: Path, sheet_fn: Callable | None) -> bool:
-    """Gera a folha `out` a partir do vídeo (nunca sobrescreve folha existente)."""
+    """Gera a folha `out` a partir do vídeo (nunca sobrescreve folha existente).
+
+    Sondeia a duração (probe tolerante, já usado no fluxo) e passa `dur_s` à folha:
+    sem duração a grade antiga caía no teto fixo (asset curto ganhava grade 6x4 preta,
+    órfão longo era truncado). `sheet_fn` injetada sem o parâmetro `dur_s` (chamadores
+    antigos/testes) é chamada com 2 args como antes."""
     if out.is_file():
         return True
     out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        dur_s = assets_manifest.probe(video).get("duration_s")
+    except Exception:
+        dur_s = None
     if sheet_fn is not None:
+        import inspect
+        try:
+            params = inspect.signature(sheet_fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "dur_s" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return bool(sheet_fn(video, out, dur_s=dur_s))
         return bool(sheet_fn(video, out))
     from factories.download.asset import sheet as sheet_padrao
-    return bool(sheet_padrao(video, out))
+    return bool(sheet_padrao(video, out, dur_s=dur_s))
 
 
 def _backup(manifest_path: Path) -> Path | None:
