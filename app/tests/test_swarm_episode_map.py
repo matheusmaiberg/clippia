@@ -71,6 +71,10 @@ class DoisEstagios(unittest.TestCase):
         self.assertEqual(out["schema"], "episode_map/3")
         self.assertEqual(len(out["stories"]), len(fx["episode_map"]["stories"]))        # 19 fichas cruas -> 18 (1 duplicada na borda removida)
         self.assertEqual(out["descartes"]["fichas_borda_removidas"], 1)
+        self.assertIn("montagens_invalidas", out["descartes"])          # agregado antigo preservado
+        self.assertIn("nao_cortar_invalidos", out["descartes"])
+        self.assertIsInstance(out["descartes"]["montagem_motivos"], dict)   # telemetria por regra violada
+        self.assertIsInstance(out["descartes"]["nao_cortar_motivos"], dict)
         self.assertEqual([s["id"] for s in out["stories"]], [f"s{k + 1:02d}" for k in range(len(out["stories"]))])
         self.assertEqual(out["chapters"], fx["episode_map"]["chapters"])
         self.assertEqual(len(out["candidates"]), len(out["stories"]))

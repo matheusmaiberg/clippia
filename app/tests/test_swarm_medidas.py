@@ -120,15 +120,19 @@ class LoopSintetico(unittest.TestCase):
         self.assertEqual(loop.medir(idx, m, {"loop_vao_max_s": 10.0})["vao_lado"], "longo")
 
 
+# Regenerado em 2026-12-20: a guarda de spoiler do pool (montagem-ia) tira 4 momentos SPOILER do funil
+# (m370/m783/m800/m809) e encurta m782; entram m016/m266/m389/m624/m893. Só rodar de novo se o pool mudar.
 GOLDEN_LOOP = {
     "m101": "14s→26s promessa · abre tarde", "m697": "31s→? conflito · abre tarde · sem fecho",
-    "m782": "1s→57s misterio · SPOILER · vão longo · aninhado", "m174": "1s→21s pergunta · aninhado",
-    "m783": "0s→6s pergunta · SPOILER · vão curto · final aberto", "m370": "17s→49s pergunta · SPOILER · abre tarde · aninhado",
-    "m809": "10s→19s pergunta · SPOILER · abre tarde", "m426": "34s→41s conflito · abre tarde · vão curto",
-    "m800": "7s→19s numero · SPOILER · abre tarde", "m030": "8s→29s pergunta · abre tarde · aninhado",
-    "m413": "6s→28s pergunta · abre tarde", "m660": "9s→33s pergunta · abre tarde · aninhado", "m701": "0s→? pergunta · sem fecho",
-    "m129": "5s→32s pergunta · aninhado", "m522": "10s→18s conflito · abre tarde · vão curto", "m997": "0s→35s pergunta · aninhado",
-    "m667": "0s→? pergunta · sem fecho", "m064": "12s→? pergunta · abre tarde · sem fecho", "m699": "12s→? promessa · abre tarde · sem fecho",
+    "m174": "1s→21s pergunta · aninhado", "m426": "34s→41s conflito · abre tarde · vão curto",
+    "m030": "8s→29s pergunta · abre tarde · aninhado", "m413": "6s→28s pergunta · abre tarde",
+    "m660": "9s→33s pergunta · abre tarde · aninhado", "m782": "0s→56s misterio · vão longo · aninhado",
+    "m701": "0s→? pergunta · sem fecho", "m016": "0s→? pergunta · sem fecho",
+    "m129": "5s→32s pergunta · aninhado", "m522": "10s→18s conflito · abre tarde · vão curto",
+    "m389": "14s→? numero · abre tarde · sem fecho", "m893": "4s→? conflito · sem fecho",
+    "m624": "0s→? pergunta · sem fecho", "m266": "sem abertura",
+    "m997": "0s→35s pergunta · aninhado", "m667": "0s→? pergunta · sem fecho",
+    "m064": "12s→? pergunta · abre tarde · sem fecho", "m699": "12s→? promessa · abre tarde · sem fecho",
     "m708": "7s→? pergunta · abre tarde · sem fecho", "m096": "26s→? conflito · abre tarde · sem fecho",
     "m752": "19s→? promessa · abre tarde · sem fecho · final aberto",
 }
@@ -277,7 +281,8 @@ class SemMedidasIdentico(unittest.TestCase):
     def test_moments_md_com_medidas_uma_coluna_por_medida(self):
         md = moments_md.render(self._docs(True), "camp", {"ep1": "r1"})
         cab = next(l for l in md.splitlines() if l.startswith("| # |"))
-        self.assertEqual([x.strip() for x in cab.strip("|").split("|")], list(moments_md.COLUNAS[:-1]) + ["loop", "origem"])
+        self.assertEqual([x.strip() for x in cab.strip("|").split("|")],
+                         list(moments_md.BASE_COLUNAS[:-1]) + ["loop", "origem"] + list(moments_md.PROMESSA_COLUNAS))
         l1 = next(l for l in md.splitlines() if "| m001 |" in l)
         l2 = next(l for l in md.splitlines() if "| m002 |" in l)
         self.assertIn("0s→", l1)

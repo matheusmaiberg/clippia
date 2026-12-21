@@ -114,7 +114,7 @@ class MakeIdsReal(unittest.TestCase):
         self.assertFalse(spec.get("broll"))                                                # o spec não traz broll: o render lê o broll.md
         (pasta / "musica.mp3").write_bytes(b"x")                                           # trilha em tmp: a receita aponta para um arquivo absoluto da máquina de quem escreveu
         recipe = R.load(spec["recipe"], spec.get("overrides"))
-        recipe["music"] = {**recipe.get("music", {}), "file": str(pasta / "musica.mp3")}
+        recipe["music"] = {**recipe.get("music", {}), "enabled": True, "file": str(pasta / "musica.mp3")}
         tl = Timeline([tuple(s) for s in spec["segments"]], recipe["speed"])
         broll, music, warns = RD.resolve_extras(spec, recipe, tl, self.c, Path(r["clip_dir"]), md)
         self.assertEqual([b["file"] for b in broll], [str(pasta / "canelo.mp4"), str(pasta / "canelo2.mp4")])

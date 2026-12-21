@@ -1,4 +1,4 @@
-﻿"""MVP clip-variants/1: validaÃ§Ã£o, expansÃ£o determinÃ­stica (sem drift de payoff), slots de teste e remapeamento conservador de B-roll."""
+"""MVP clip-variants/1: validaÃ§Ã£o, expansÃ£o determinÃ­stica (sem drift de payoff), slots de teste e remapeamento conservador de B-roll."""
 import sys
 import unittest
 from pathlib import Path

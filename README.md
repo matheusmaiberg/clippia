@@ -13,6 +13,12 @@ and assembles vertical clips (YouTube Shorts / Reels / TikTok) from declarative 
 It runs on CPU — no GPU and no cloud account — using FFmpeg + Whisper, with an optional
 LLM-agent pipeline for moment discovery and scoring.
 
+> **Editor-support model (2026-12-20):** Clippia prepares and publishes; the hand edit happens
+> in the [Concat](https://concat-editor.com) editor via its MCP, driven by the project skill
+> [`concat`](.claude/skills/clipper/concat/SKILL.md) — the **main editing skill**. The FFmpeg recipe
+> factory stays available as a frozen legacy path. See
+> [`docs/prds/apoio-ao-editor/prd.md`](docs/prds/apoio-ao-editor/prd.md).
+
 > Português? Veja o [`README.pt-BR.md`](README.pt-BR.md). Code comments and the deep
 > architecture notes stay in Brazilian Portuguese by design; everything aimed at outside
 > contributors is in English.
@@ -30,6 +36,11 @@ Turning a two-hour podcast into ten good vertical clips is still surprisingly pa
 Clippia takes the opposite position. The whole pipeline is local, deterministic and auditable:
 transcription runs on CPU, clips are produced by declarative FFmpeg recipes you can read and
 edit, and every clip has to pass a **cold-viewer pre-flight** before it is allowed to render.
+
+Since 2026-12-20 the project leans editor-support: the hand edit lives in Concat (skill
+`concat`), and Clippia handles collection, transcription, moment discovery and assets before
+the edit, then registration, posting (Postiz) and Content Rewards after it. The recipe factory
+is legacy-optional and frozen for new features — see the PRD above.
 
 That makes it useful for the creator long tail — solo podcasters, small editors and community
 channels — who need reproducible output without a per-minute bill or a GPU.
@@ -103,12 +114,33 @@ clippia render     --campaign <campaign> --spec <clip.json> --recipe podcasts/st
 clippia render     --campaign <campaign> --spec <clip.json> --recipe podcasts/standard
 ```
 
+**Hand-edit path (main):** the final edit happens in Concat via MCP — see the `concat` skill
+below. The exported MP4 is registered back into the campaign
+(`cortes/00# title/` + `_fontes/post.yaml`) and posted with `post-send` /
+`contentrewards-links`.
+
 ### The pre-flight gate is mandatory
 
 Before rendering, run with `--preflight-only`. The pre-flight reads the script **as a cold viewer**
 and flags pronouns with no referent, ambiguous referents, clips that start mid-conversation,
 leftover sponsor reads and similar mistakes. An `ERROR` blocks the render; `--ignore-preflight`
 requires an explicit human decision. See `.claude/skills/clip-preflight/SKILL.md`.
+
+### Editing skill: `concat` (main)
+
+The hand edit lives in the Concat editor. The [`concat`](.claude/skills/clipper/concat/SKILL.md) skill
+drives it over MCP — layered phases (brief → cuts → captions → B-roll → titles → effects →
+QA/export), the editor's caption/timing preferences, and the close/save rule so the project
+lock is always released. The repo copy is the source of truth; installing/updating the global
+copy is one command:
+
+```powershell
+.\.claude\skills\clipper\concat\install.ps1           # dry-run (shows what would change)
+.\.claude\skills\clipper\concat\install.ps1 -Apply    # repo -> ~/.claude/skills/concat
+.\.claude\skills\clipper\concat\install.ps1 -Check     # verify the two copies match
+```
+
+The `clippia` skill follows the same pattern (`.\.claude\skills\clipper\clippia\install.ps1`).
 
 ### Optional: LLM agents
 
@@ -135,7 +167,7 @@ content/          LOCAL DATA — gitignored: campaigns/, assets/ and referencias
 docs/             plans and process documentation
   architecture/     contributor-oriented overview (English)
 settings/         locked output paths and naming (settings/*.yaml)
-.claude/skills/   project skills (clip-preflight, estudo-de-referencia, ...)
+.claude/skills/   project skills (clipper/{concat,clippia} — main editing skills, clip-preflight, ...)
 ```
 
 Output roots and naming are declared in `settings/*.yaml` — **no CLI flag changes the output

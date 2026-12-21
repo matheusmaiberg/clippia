@@ -242,7 +242,8 @@ def _gravar(p: Path, texto: str) -> None:
 def _indice_unidades(c, episode: str):
     """Índice de unidades do episódio; None quando a transcrição/unidades não existem."""
     try:
-        if not c.transcript(episode).exists():
+        from core.units_index import platform_transcript_path
+        if not platform_transcript_path(c, episode).exists():
             return None
         from factories import stages  # noqa: F401  (registra o estágio units)
         from core.units_index import units_for

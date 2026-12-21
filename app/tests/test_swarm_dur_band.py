@@ -179,10 +179,11 @@ class DurPrefTests(unittest.TestCase):
 
 # -------------------------------------------------------------------------------------------------- (e) (f) heurística
 GOLDEN_FIND_MOMENTS = [
-    # (id, u_start, u_end, score, dur, gancho) — gerado com o código ANTES da F11.5 (sem parâmetro novo).
-    ("m001", "u0032", "u0043", 1.447, 60.0, "This is the first story of the night and it starts right now."),
-    ("m002", "u0000", "u0011", 1.447, 60.0, "This is the first story of the night and it starts right now."),
-    ("m003", "u0016", "u0027", 1.447, 60.0, "This is the first story of the night and it starts right now."),
+    # (id, u_start, u_end, score, dur, gancho) — gerado com o código ANTES da F11.5 (sem parâmetro novo);
+    # score +2,5 desde a heurística v4 (bônus de desenvolvimento uniforme nestas janelas de 60 s).
+    ("m001", "u0032", "u0043", 3.947, 60.0, "This is the first story of the night and it starts right now."),
+    ("m002", "u0000", "u0011", 3.947, 60.0, "This is the first story of the night and it starts right now."),
+    ("m003", "u0016", "u0027", 3.947, 60.0, "This is the first story of the night and it starts right now."),
 ]
 
 

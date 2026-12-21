@@ -12,7 +12,7 @@ PRD: [`../../prds/scraper-campanhas/prd.md`](../../prds/scraper-campanhas/prd.md
 | `arquitetura/02-ia-provedor-e-cliente.md` | IA passo 1 | 06_swarm | **movido em 2026-12-14** (monolito = ponteiro) |
 | `arquitetura/03-swarm.md` | Swarm v4 | 06_swarm | **movido em 2026-12-14** (monolito = ponteiro) |
 | `arquitetura/04-sinais-de-audio.md` | Motor de áudio | 01_extracao | **movido em 2026-12-14** (monolito = ponteiro) |
-| `arquitetura/05-transcricao-saude-e-reparo.md` | Saúde da transcrição · Reparo das lacunas | 01_extracao | **movido em 2026-12-14** (monolito = ponteiro) |
+| `arquitetura/05-transcricao-saude-e-reparo.md` | Saúde da transcrição · Reparo das lacunas · Capítulos/legenda do YouTube (2026-12-19) | 01_extracao | **movido em 2026-12-14** (monolito = ponteiro) |
 | `arquitetura/06-principios-e-portas.md` | Princípios (+ fontes de config) | 00_contexto / 10_workflow | **movido em 2026-12-14** (monolito = ponteiro) |
 | `arquitetura/07-arvore-do-app.md` | Árvore do app (FINAL) | 00_contexto | **movido em 2026-12-14** (monolito = ponteiro) |
 | `arquitetura/08-momentos-e-prevoo.md` | Momentos MONTADOS · Pré-voo · Auditoria | 01_extracao / 04_edicao | **movido em 2026-12-14** (monolito = ponteiro) |

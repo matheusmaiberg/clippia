@@ -293,7 +293,9 @@ def load(c, episode: str = "", units: Iterable[Any] | None = None, force: bool =
     from . import chapters as chapters_mod
     from .stage import registered
 
-    tr = c.transcript(episode)
+    from .units_index import platform_transcript_path
+
+    tr = platform_transcript_path(c, episode)   # plataforma primeiro; Whisper é reserva
     if not tr.exists():
         return None
     doc = read_json(tr)
