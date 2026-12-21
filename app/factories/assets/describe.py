@@ -19,7 +19,7 @@ from . import meta as assets_meta
 from . import schema as assets_schema
 
 PROMPT_ID = "asset_describe"
-PROMPT_VERSION = 2          # asset_describe_v2.md: igual ao v1 + `domains`/`not_for`; o cache segue por sha1 da imagem (só o sha1 do prompt novo invalida)
+PROMPT_VERSION = 3          # asset_describe_v3.md: folha de contato (grade c/ timestamp por tile) segmentada por tempo + windows; imagem única segue 1 segmento
 DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 SYSTEM = "You are a precise vision describer for a video-editing asset library. You reply ONLY with one JSON object, in English."
@@ -85,6 +85,10 @@ def visual_erros(v: dict | None) -> list[str]:
         errs.append(f"framing inválido: {vv.get('framing')}")
     if not str(vv.get("read_by") or "").strip():
         errs.append("read_by vazio")
+    elif not assets_schema.read_by_valido(vv.get("read_by")):
+        # read_by forjável (texto livre, ex.: "clippia"/"sean-omalley campanha") não é proveniência:
+        # formato exigido "<modelo> YYYY-MM-DD" com data real (o que describe_image grava).
+        errs.append("read_by inválido (esperado '<modelo> YYYY-MM-DD')")
     return errs
 
 

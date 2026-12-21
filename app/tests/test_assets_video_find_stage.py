@@ -214,6 +214,9 @@ class StageTests(Base):
         self.assertIs(sc["ai_generated"], False)
         self.assertEqual(sc["title"], "Sanchez KO no ringue")
         self.assertEqual(sc["manifesto"], "manifesto de episodio")
+        # P6: visual mesclado do asset entra no .clippia.json do stage (aditivo)
+        self.assertEqual(sc["visual"]["description"], "Boxeador nocaute no ringue em câmera lenta")
+        self.assertEqual(sc["visual"]["tags"], ["nocaute", "ringue"])
 
     def test_stage_via_cli_imprime_caminhos_copiados(self):
         dest = self.fx.tmp / "projeto-cli"

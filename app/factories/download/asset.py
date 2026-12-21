@@ -53,19 +53,55 @@ def slug(texto: str, n: int = 40) -> str:
     return (re.sub(r"[^a-z0-9]+", "-", (texto or "asset").lower()).strip("-")[:n].strip("-")) or "asset"
 
 
-def sheet_grid(dur_s: float | None, max_cols: int = 6) -> tuple[int, int, int]:
-    """(colunas, linhas, quadros) de uma folha de 1 quadro/s sem faixa preta sobrando: só as linhas necessárias."""
-    n = max(1, min(int(round(dur_s)) if dur_s else 24, 24))
+def sheet_grid(dur_s: float | None, max_cols: int = 4) -> tuple[int, int, int, float]:
+    """(colunas, linhas, quadros, fps) de UMA folha com alvo ~12 quadros (grade <=4x3):
+    ate 4 s -> 1 fps (1 quadro/s); acima de 4 s -> fps=12/duracao, amostrando o trecho
+    INTEIRO em 12 quadros (sem truncar trecho longo nem forçar linhas pretas). Sem duracao
+    conhecida: 12 quadros a 1 fps. Cada tile carimba o timestamp do quadro (ver `sheet`)."""
+    try:
+        d = float(dur_s) if dur_s else None
+    except (TypeError, ValueError):
+        d = None
+    if d is None or d <= 0:
+        return 4, 3, 12, 1.0
+    if d <= 4:
+        fps = 1.0
+        n = max(1, int(round(d)))
+    else:
+        fps = 12.0 / d
+        n = 12
     cols = min(n, max_cols)
-    return cols, -(-n // cols), n
+    return cols, -(-n // cols), n, fps
 
 
-def sheet(video: Path, out: Path, runner: Callable = subprocess.run, dur_s: float | None = None) -> bool:
-    """Folha de quadros (1/s) para quem revisa ler o que aparece, com a grade do tamanho do trecho (sem faixa preta). Altura 400 px por quadro
-    (legível em vertical). Falha = sem folha (no download, vira pendente obrigatório quando
-    a descrição por visão está ligada)."""
-    cols, rows, n = sheet_grid(dur_s)
-    r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", f"fps=1,scale=-2:400,tile={cols}x{rows}", "-frames:v", "1", str(out)],
+def _fonte_drawtext(font: str | None = None) -> str | None:
+    """Fontfile do timestamp por tile: o explicito, ou o primeiro existente na lista provada
+    no repo (reference.contact_sheets usa C:/Windows/Fonts/arial.ttf). Sem fonte legivel,
+    devolve None e a folha sai sem timestamp (nunca falha por fontfile fragil)."""
+    if font:
+        return str(font)
+    for cand in (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\segoeui.ttf"):
+        if Path(cand).is_file():
+            return cand.replace("\\", "/")
+    return None
+
+
+def sheet(video: Path, out: Path, runner: Callable = subprocess.run, dur_s: float | None = None,
+          font: str | None = None) -> bool:
+    """Folha de quadros para quem revisa (e a visao) ler o que aparece: ~12 tiles com timestamp
+    queimado por tile (padrao de reference.contact_sheets: drawtext pts:hms antes do tile).
+    Altura 400 px por quadro (legivel em vertical). Falha = sem folha (no download, vira
+    pendente obrigatorio quando a descricao por visao esta ligada)."""
+    cols, rows, _n, fps = sheet_grid(dur_s)
+    vf = f"fps={fps:g},scale=-2:400"
+    fonte = _fonte_drawtext(font)
+    if fonte:
+        # ":" do drive escapado (":\:") como em reference.contact_sheets: sem escape o
+        # parser do filtergraph quebra a opcao no meio do caminho (provado em sonda real).
+        fonte_vf = fonte.replace(":", r"\:")
+        vf += rf",drawtext=fontfile='{fonte_vf}':text='%{{pts\:hms}}':x=6:y=6:fontsize=28:fontcolor=yellow:box=1:boxcolor=black@0.6"
+    vf += f",tile={cols}x{rows}"
+    r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", vf, "-frames:v", "1", str(out)],
                capture_output=True, text=True, timeout=120)
     return r.returncode == 0 and out.exists()
 
@@ -107,18 +143,17 @@ def _video_id_da_url(url: str) -> str:
     return m.group(1) if m else ""
 
 
-def _asset_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: float) -> dict | None:
-    """Item já baixado neste episódio com a mesma fonte+trecho (±0,2 s) e `visual.read_by` preenchido, ou None.
-
-    Evita novo `yt-dlp` + nova descrição por visão para o mesmo trecho (o C003 baixou 1,8 s e 2,0 s do mesmo final).
-    Sem `read_by` não reutiliza: a descrição vazia pioraria o ranking de `broll_reuse`."""
+def _candidatos_mesmo_trecho(c: Campaign, episode: str, url: str, start: float, dur: float):
+    """Itens deste episódio com a mesma fonte+trecho (±0,2 s) e arquivo em disco:
+    [(sha, item, caminho, folha)] — base comum do reuso descrito e do retry pendente (P6)."""
     vid = _video_id_da_url(url)
     try:
         itens = load_episode_manifest(c.root, episode).get("items") or {}
     except Exception:
-        return None
+        return []
     broll_dir = episode_assets_dir(c.root, episode)
     man_dir = episode_manifest_dir(c.root, episode)
+    out = []
     for sha, it in itens.items():
         it = it or {}
         mesmo = (vid and str(it.get("video_id") or "") == vid) or (url and str(it.get("url") or "") == url)
@@ -129,20 +164,45 @@ def _asset_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: 
         d0 = req.get("dur_s")
         if s0 is None or d0 is None:
             continue
-        if abs(float(s0) - float(start)) > 0.05 or abs(float(d0) - float(dur)) > 0.2:
-            continue
-        visual = it.get("visual") or {}
-        if not str(visual.get("read_by") or "").strip():
-            continue
-        if api.describe.visual_erros(visual):
+        try:
+            if abs(float(s0) - float(start)) > 0.05 or abs(float(d0) - float(dur)) > 0.2:
+                continue
+        except (TypeError, ValueError):
             continue
         arquivo = it.get("file") or ""
         final = broll_dir / arquivo
         if not arquivo or not final.is_file():
             continue
-        return {"sha1": str(sha), "arquivo": final, "item": it,
-                "sheet": man_dir / str(it.get("frames") or f"{arquivo}.frames.jpg"),
+        out.append((str(sha), it, final,
+                    man_dir / str(it.get("frames") or f"{arquivo}.frames.jpg")))
+    return out
+
+
+def _asset_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: float) -> dict | None:
+    """Item já baixado neste episódio com a mesma fonte+trecho (±0,2 s) e `visual.read_by` preenchido, ou None.
+
+    Evita novo `yt-dlp` + nova descrição por visão para o mesmo trecho (o C003 baixou 1,8 s e 2,0 s do mesmo final).
+    Sem `read_by` não reutiliza: a descrição vazia pioraria o ranking de `broll_reuse`."""
+    for sha, it, final, folha in _candidatos_mesmo_trecho(c, episode, url, start, dur):
+        visual = it.get("visual") or {}
+        if not str(visual.get("read_by") or "").strip():
+            continue
+        if api.describe.visual_erros(visual):
+            continue
+        return {"sha1": sha, "arquivo": final, "item": it, "sheet": folha,
                 "dur_s": it.get("duration_s")}
+    return None
+
+
+def _pendente_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: float) -> dict | None:
+    """P6 (retry BEC0): mesmo trecho já baixado mas PENDENTE/magro (describe_status=pending ou
+    visual reprovado no portão estrito) com arquivo preservado — o retry redescreve a folha
+    em vez de morrer no "já existe" do download. Descrito/válido NÃO entra aqui (reuso acima)."""
+    for sha, it, final, folha in _candidatos_mesmo_trecho(c, episode, url, start, dur):
+        if str(it.get("describe_status") or "") == "pending" or api.describe.visual_erros(it.get("visual") or {}):
+            return {"sha1": sha, "arquivo": final, "item": it, "sheet": folha,
+                    "dur_s": it.get("duration_s")}
+    return None
 
 
 def _atualiza_projecao(c: Campaign) -> bool:
@@ -196,7 +256,11 @@ def _episode_do_clip(clip_folder: Path, fontes_dir: Path) -> str:
             return ""
         spec = read_json(cand)
         return str(spec.get("episode", "") or "").strip()
-    for v_dir in sorted(fontes_dir.glob("*"), reverse=True):
+    def _chave_versao(p: Path):
+        # ordenação natural: v10 > v9 (lexicográfica invertia: "v9" > "v10")
+        return tuple((0, int(t)) if t.isdigit() else (1, t.lower())
+                     for t in re.split(r"(\d+)", p.name))
+    for v_dir in sorted(fontes_dir.glob("*"), key=_chave_versao, reverse=True):
         if v_dir.is_dir():
             for nome in nomes:
                 cand = v_dir / nome
@@ -271,6 +335,63 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
             "reutilizado": True,
             "aviso": "",
         }
+
+    # P6 (retry BEC0): mesmo trecho já baixado e PENDENTE — redescreve a folha preservada
+    # (ou a regenera dela) em vez de baixar de novo e morrer no "já existe". Só com visão
+    # ligada: --no-describe mantém o comportamento atual (colisão nomeada). Sem rede de
+    # download; a única rede possível é a da descrição, como no fluxo normal.
+    if describe:
+        pend = _pendente_reutilizavel(c, episode, url, start, dur)
+        if pend:
+            folha = pend["sheet"]
+            if not folha.is_file():
+                sheet(pend["arquivo"], folha, runner, pend.get("dur_s"))
+            falha_retry = ""
+            bloco_retry = None
+            if not folha.is_file():
+                falha_retry = f"folha de quadros não gerada: {folha}"
+            else:
+                try:
+                    bloco_r, err_r = (describer or default_describer)(folha)
+                    if err_r or not bloco_r:
+                        raise RuntimeError(err_r or "describer não devolveu bloco visual")
+                    bloco_r = api.schema.normalize_visual(bloco_r)
+                    erros_r = api.describe.visual_erros(bloco_r)
+                    if erros_r:
+                        raise RuntimeError("visual inválido: " + "; ".join(erros_r))
+                    bloco_retry = bloco_r
+                except (Exception, SystemExit) as e:
+                    from core.llm_client import mask
+                    falha_retry = mask(str(e))[:200]
+            man_retry = load_episode_manifest(c.root, episode)
+            item_retry = man_retry["items"][pend["sha1"]]
+            if bloco_retry:
+                item_retry["visual"] = bloco_retry
+                item_retry["describe_status"] = "described"
+                item_retry["describe_error"] = ""
+                save_episode_manifest(c.root, episode, man_retry)
+                register_asset_use(c.root, episode, pend["sha1"], cr.folder.name)
+                _atualiza_projecao(c)
+                return {
+                    "arquivo": pend["arquivo"],
+                    "dur_s": pend.get("dur_s"),
+                    "sheet": folha,
+                    "manifest": episode_manifest_dir(c.root, episode) / "manifesto.json",
+                    "sha1": pend["sha1"],
+                    "episode": episode,
+                    "asset_id": f"asset:{pend['sha1'][:12]}",
+                    "descrito": True,
+                    "reutilizado": True,
+                    "aviso": "",
+                }
+            item_retry["describe_status"] = "pending"
+            item_retry["describe_error"] = falha_retry[:200]
+            save_episode_manifest(c.root, episode, man_retry)
+            raise SystemExit(
+                f"asset já baixado mas SEM descrição por visão (obrigatória): visão não descreveu: "
+                f"{falha_retry}; arquivo preservado em {pend['arquivo']}; folha em {folha}; "
+                f"item pendente (describe_status=pending, describe_error gravado) "
+                f"(asset:{pend['sha1'][:12]}). Retry de novo quando a visão responder.")
 
     # Destino: assets/<ep>/broll/
     broll_dir = episode_assets_dir(c.root, episode)
@@ -364,6 +485,7 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
         "credit": meta["credit"],
         "visual": meta["visual"],
         "describe_status": "described" if visual else "pending",
+        "describe_error": "" if visual else falha_visao[:200],   # P8: motivo da falha de visão gravado no item
     }
     save_episode_manifest(c.root, episode, ep_manifest)
     

@@ -101,6 +101,11 @@ def cmd_assets_check(a) -> None:
     print(f"{ok}/{len(itens)} liberados para uso" + ("  [via _catalogo/index.json]" if idx is not None else ""))
     for rel in assets_meta.pending(root, itens, index=idx):
         print(f"  SEM MANIFESTO VISUAL (ler a imagem e preencher 'visual'): {rel}")
+    # P8: % ricos por episódio (manifesto de episódio) + divergência manifesto×catálogo
+    for r in assets_catalog.resumo_episodios():
+        print(f"  episódio {r['episode']}: {r['ricos']}/{r['total']} ricos ({r['pct_ricos']:.1f}%), "
+              f"{r['magros']} pendente(s)/magro(s), {r['divergencias']} divergência(s) "
+              f"manifesto-magro×catálogo-rico")
 
 
 def _caminho_abs(it: dict) -> str:
@@ -235,7 +240,7 @@ def cmd_assets_describe_episode(a) -> None:
             marcados = 0
             for it in (man.get("items") or {}).values():
                 if _bf_magro(it):
-                    _bf_pendente(it)
+                    _bf_pendente(it, "marcado pendente sem redescrição (--mark-pending-only)")
                     marcados += 1
             if marcados:
                 bak = _bf_backup(mdir / "manifesto.json")
@@ -250,9 +255,11 @@ def cmd_assets_describe_episode(a) -> None:
         raise SystemExit(f"campanha {a.campaign}: nenhum episódio com manifesto em "
                          f"{camp.root}/assets/<ep>/_manifest/manifesto.json")
     erros_total = 0
+    escreveu = False
     for ep in episodios:
         res = assets_backfill.backfill_episode(
             camp.root, ep, model=a.model, force=a.force, limit=a.limit, dry_run=a.dry_run)
+        escreveu = escreveu or bool(res["descritas"] or res["erros"])
         erros_total += len(res["erros"])
         if res["parou_em_erro"]:
             print(f"PAROU no episódio {ep} (falha de visão/cota); episódios seguintes NÃO foram "
@@ -280,10 +287,19 @@ def cmd_assets_describe_episode(a) -> None:
                     fonte = assets_dir / ep
             r2 = assets_backfill.adotar_orfaos_episodio(
                 camp.root, ep, fonte, model=a.model, limit=a.limit, dry_run=a.dry_run)
+            escreveu = escreveu or bool(r2["adotados"] or r2["erros"])
             erros_total += len(r2["erros"])
             if r2["parou_em_erro"]:
                 print(f"PAROU na adoção do episódio {ep} (falha de visão/cota)")
                 break
+    # P3: houve escrita (descrita/pendente/adotada) -> refresh do catálogo na mesma execução
+    # (índice nunca fica stale silencioso); falha do refresh é aviso nomeado, não derruba o lote.
+    if escreveu and not a.dry_run:
+        try:
+            assets_catalog.refresh_projection()
+            print("projeção do catálogo atualizada (assets-catalog build)")
+        except Exception as e:
+            print(f"aviso: projeção do catálogo NÃO atualizada: {e}; rode `clippia assets-catalog build`")
     if erros_total:
         raise SystemExit(f"assets-describe-episode: {erros_total} erro(s) (detalhe acima); "
                          f"itens falhos ficam pendentes — rode de novo para tentar só eles")
