@@ -105,5 +105,64 @@ class UpdatedRoundtrip(unittest.TestCase):
                               "manifesto mais novo que o índice => stale detectável, nunca silencioso")
 
 
+class BrollReuseMergeFlagsJanela(unittest.TestCase):
+    def _camp(self, td, visual_manif, sidecar):
+        from factories.edit import broll_reuse
+        root = Path(td) / "camp"
+        broll = root / "assets" / "ep1" / "broll"
+        mdir = root / "assets" / "ep1" / "_manifest"
+        broll.mkdir(parents=True)
+        mdir.mkdir(parents=True)
+        (broll / "x.mp4").write_bytes(b"video-x-p1")
+        sha = "a" * 40
+        man = {"schema": "episode-assets/2", "episode": "ep1", "updated": "2026-12-20T00:00:00",
+               "items": {sha: {"file": "x.mp4", "sha1": sha, "duration_s": 10.0,
+                               "visual": visual_manif,
+                               "defaults": {"license": "free", "ai_generated": False}}}}
+        (mdir / "manifesto.json").write_text(json.dumps(man), encoding="utf-8")
+        if sidecar is not None:
+            (mdir / "x.mp4.meta.json").write_text(json.dumps(sidecar), encoding="utf-8")
+        idx = broll_reuse.build_index(root)
+        self.assertEqual(len(idx), 1, idx)
+        return broll_reuse, idx[0]
+
+    def test_p1_manifesto_vazio_nao_sombreia_sidecar_rico(self):
+        with tempfile.TemporaryDirectory() as td:
+            _br, item = self._camp(td, {"description": "", "tags": []},
+                                   {"visual": {"description": "knockout punch celebration",
+                                               "tags": ["knockout"]}})
+            self.assertIn("knockout", item["termos"])
+            self.assertEqual(item["termos"].get("knockout"), 2.0)   # tag do sidecar rico enxergada
+
+    def test_p1_manifesto_rico_nao_rebaixado_por_sidecar_magro(self):
+        with tempfile.TemporaryDirectory() as td:
+            _br, item = self._camp(td, {"description": "victory parade confetti", "tags": ["victory"]},
+                                   {"visual": {"description": "", "tags": []}})
+            self.assertIn("victory", item["termos"])
+            self.assertIn("confetti", item["termos"])
+
+    def test_p2_flags_revisado_so_modelo_com_data(self):
+        from factories.edit import broll_reuse
+        base = {"defaults": {"license": "free", "ai_generated": False}}
+        self.assertFalse(broll_reuse._flags({**base, "visual": {"read_by": "sean-omalley campanha"}})["revisado"])
+        self.assertFalse(broll_reuse._flags({**base, "visual": {"read_by": "clippia"}})["revisado"])
+        self.assertTrue(broll_reuse._flags({**base, "visual": {"read_by": "modelo-x 2026-12-20"}})["revisado"])
+        item = {"flags": broll_reuse._flags({**base, "visual": {"read_by": "clippia"}})}
+        self.assertFalse(broll_reuse._promovivel(item))
+
+    def test_p5_janela_usa_windows_e_sem_windows_legado(self):
+        from factories.edit import broll_reuse
+        item = {"arquivo": "asset:x", "dur_s": 20.0,
+                "windows": [{"start_s": 2.0, "end_s": 5.0, "description": "a"},
+                            {"start_s": 8.0, "end_s": 12.0, "description": "b"}]}
+        self.assertEqual(broll_reuse._janela(item, 2.0, []), (2.0, True))
+        usados = [{"arquivo": "asset:x", "src_start": 2.0, "dur": 2.0}]
+        self.assertEqual(broll_reuse._janela(item, 2.0, usados), (8.0, True))
+        sem = {"arquivo": "asset:x", "dur_s": 20.0}
+        self.assertEqual(broll_reuse._janela(sem, 2.0, []), (0.0, True))
+        self.assertEqual(broll_reuse._janela({**sem, "windows": []}, 2.0, usados),
+                         broll_reuse._janela(sem, 2.0, usados))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -55,13 +55,71 @@ def _termos_do_meta(meta: dict, extra: list[str]) -> dict[str, float]:
     return out
 
 
+def _visual_com_conteudo(v: dict) -> bool:
+    """Visual NORMALIZADO com algo ranqueável (description/tags/objects/people não-vazios)."""
+    return bool(str(v.get("description") or "").strip() or v.get("tags")
+                or v.get("objects") or v.get("people"))
+
+
+_LISTAS_VISUAL = ("tags", "objects", "people", "domains", "not_for", "pairs_with",
+                  "hook_lines", "text_in_image", "tone")
+
+
+def _merge_visuals(v_manif: dict, v_side: dict) -> dict:
+    """Merge manifesto × sidecar legado (espelho de `catalog._merge_visual`/`_merge_sidecar_ep`):
+    visual rico vence vazio, listas UNEM, escalares vazios do manifesto são preenchidos pelo
+    sidecar — nunca first-wins cego (manifesto vazio sombreando sidecar rico era o bug P1)."""
+    vm = AS.normalize_visual(v_manif or {})
+    vs = AS.normalize_visual(v_side or {})
+    if not _visual_com_conteudo(vm):
+        return vs
+    if not _visual_com_conteudo(vs):
+        return vm
+    out = dict(vm)
+    for k in _LISTAS_VISUAL:
+        uniao: list = []
+        for x in list(vm.get(k) or []) + list(vs.get(k) or []):
+            if x not in uniao:
+                uniao.append(x)
+        out[k] = uniao
+    wins: list[dict] = []
+    for w in list(vm.get("windows") or []) + list(vs.get("windows") or []):
+        if w not in wins:
+            wins.append(w)
+    out["windows"] = wins
+    for k, val in vs.items():
+        if k in _LISTAS_VISUAL or k in ("windows", "focus", "people_count"):
+            continue
+        if out.get(k) in ("", None) and val not in ("", None):
+            out[k] = val
+    return out
+
+
+def _merge_meta_episodio(meta_manif: dict, sidecar: dict) -> dict:
+    """Meta do item de manifesto mesclada com o sidecar `.meta.json` legado (quando existe):
+    visual via `_merge_visuals`; defaults por chave (manifesto vence quando presente —
+    inclusive `ai_generated=False`); technical do manifesto, lacunas do sidecar."""
+    sc = AS.normalize_video_meta(sidecar or {})
+    visual = _merge_visuals((meta_manif or {}).get("visual") or {}, sc.get("visual") or {})
+    defaults = dict(sc.get("defaults") or {})
+    for k, v in ((meta_manif or {}).get("defaults") or {}).items():
+        if v is not None:
+            defaults[k] = v
+    tech = dict(sc.get("technical") or {})
+    for k, v in ((meta_manif or {}).get("technical") or {}).items():
+        if v is not None:
+            tech[k] = v
+    return {"visual": visual, "defaults": defaults, "technical": tech}
+
+
 def _flags(meta: dict) -> dict:
     """Proveniência do item para o gate único de promoção (RF2/RF3): revisado = `visual.read_by`
-    preenchido; sensitive = `visual.sensitive` não-vazio; resto vem de `defaults`."""
+    no formato "<modelo> YYYY-MM-DD" válido (texto-livre forjável não promove — P2);
+    sensitive = `visual.sensitive` não-vazio; resto vem de `defaults`."""
     norm = AS.normalize_video_meta(meta)
     df = norm.get("defaults") or {}
     v = norm.get("visual") or {}
-    return {"revisado": bool(str(v.get("read_by") or "").strip()),
+    return {"revisado": AS.read_by_valido(v.get("read_by")),
             "sensitive": bool(str(v.get("sensitive") or "").strip()),
             "ai_generated": df.get("ai_generated"),
             "licenca": df.get("license")}
@@ -89,6 +147,7 @@ def _item(arquivo: Path, sha1: str, dur, meta: dict, extra: list[str], origem: s
     except (TypeError, ValueError):
         d = None
     flags = _flags(meta)
+    jan = (AS.normalize_video_meta(meta).get("visual") or {}).get("windows") or []
     if d is None:
         flags["dur_desconhecida"] = True   # R1 do PRD: sem duração o rank aceita, mas sinalizado
     try:
@@ -96,7 +155,7 @@ def _item(arquivo: Path, sha1: str, dur, meta: dict, extra: list[str], origem: s
     except (OSError, RuntimeError):
         caminho = str(arquivo)
     return {"arquivo": ref, "nome": arquivo.name, "dur_s": d, "termos": termos, "origem": origem,
-            "flags": flags, "_caminho": caminho}
+            "flags": flags, "windows": jan, "_caminho": caminho}
 
 
 def build_index(campaign_root: Path, domain: str | None = None, *, catalog_sources: dict | None = None) -> list[dict]:
@@ -146,16 +205,15 @@ def build_index(campaign_root: Path, domain: str | None = None, *, catalog_sourc
                 if not arq:
                     continue
                 f = ep / "broll" / arq
-                # Formato novo: visual/defaults embutidos no item do manifesto (sem sidecar).
-                # Fallback ao .meta.json legado para assets ainda não migrados.
-                if (it or {}).get("visual") or (it or {}).get("defaults"):
-                    meta = {"visual": (it or {}).get("visual") or {},
-                            "defaults": (it or {}).get("defaults") or {},
-                            "technical": {"duration_s": (it or {}).get("duration_s"),
-                                          "width": (it or {}).get("width"), "height": (it or {}).get("height"),
-                                          "sha1": str(sha)}}
-                else:
-                    meta = _jl(mdir / f"{arq}.meta.json")
+                # Formato novo: visual/defaults embutidos no item do manifesto. O sidecar
+                # .meta.json legado, quando existe, MESCLA (P1: rico vence vazio, listas unem —
+                # manifesto vazio não sombreia sidecar rico, como em catalog._merge_sidecar_ep).
+                meta_manif = {"visual": (it or {}).get("visual") or {},
+                              "defaults": (it or {}).get("defaults") or {},
+                              "technical": {"duration_s": (it or {}).get("duration_s"),
+                                            "width": (it or {}).get("width"), "height": (it or {}).get("height"),
+                                            "sha1": str(sha)}}
+                meta = _merge_meta_episodio(meta_manif, _jl(mdir / f"{arq}.meta.json"))
                 if not AS.domain_ok({**(it or {}), "visual": AS.normalize_video_meta(meta).get("visual")}, domain):
                     continue
                 tech = AS.normalize_video_meta(meta).get("technical") or {}
@@ -217,9 +275,25 @@ def build_index(campaign_root: Path, domain: str | None = None, *, catalog_sourc
 
 
 def _janela(item: dict, need: float, usados: list[dict]) -> tuple[float, bool]:
-    """-> (src_start, livre). Primeira janela [s, s+need] do arquivo que não cruza trecho já usado DESTE clipe com o mesmo arquivo."""
+    """-> (src_start, livre). Primeira janela [s, s+need] do arquivo que não cruza trecho já usado DESTE clipe com o mesmo arquivo.
+
+    P5: com `visual.windows` no item, a PRIMEIRA janela declarada que caiba no trecho pedido
+    e esteja livre vence (passos de `need` a partir do início da janela); sem janela cabível,
+    cai no comportamento legado (varredura a partir de 0.0, byte a byte)."""
     d = item["dur_s"]
     ocupadas = [(float(u["src_start"]), float(u["src_start"]) + float(u["dur"])) for u in usados if u["arquivo"] == item["arquivo"]]
+    for w in item.get("windows") or []:
+        try:
+            ws, we = float(w["start_s"]), float(w["end_s"])
+        except (TypeError, ValueError, KeyError):
+            continue
+        if we - ws < need - 1e-6 or (d is not None and we > d + 1e-6):
+            continue
+        s = ws
+        while s + need <= we + 1e-6:
+            if not any(s < b and a < s + need for a, b in ocupadas):
+                return round(s, 2), True
+            s += need
     limite = max(0.0, (d if d else need) - need)
     s = 0.0
     while s <= limite + 1e-6:
