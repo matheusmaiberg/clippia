@@ -134,7 +134,7 @@ def default_describer(frames_file: Path) -> tuple[dict | None, str | None]:
     from ..assets import api
     prompt = prompt_store.load(api.describe.PROMPT_ID)
     client, _catalogo, _chave = api.describe.make_client(api.describe.DEFAULT_MODEL)
-    bloco, err, _reqs = api.describe.describe_image(client, frames_file, model=api.describe.DEFAULT_MODEL, prompt=prompt, today=date.today().isoformat())
+    bloco, err, _reqs = api.describe.describe_image_with_fallback(client, frames_file, model=api.describe.DEFAULT_MODEL, prompt=prompt, today=date.today().isoformat())
     return bloco, err
 
 

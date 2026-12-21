@@ -21,6 +21,9 @@ from . import schema as assets_schema
 PROMPT_ID = "asset_describe"
 PROMPT_VERSION = 3          # asset_describe_v3.md: folha de contato (grade c/ timestamp por tile) segmentada por tempo + windows; imagem única segue 1 segmento
 DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+# Backup de visão (ping de texto ok em 2026-12-21; `model_type=vlm` no catálogo NVIDIA).
+# Entra SÓ quando o principal falha com 503 de screening — chave/permissão (401/403) propaga.
+BACKUP_MODEL = "qwen/qwen4-35b-a3b"
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 SYSTEM = "You are a precise vision describer for a video-editing asset library. You reply ONLY with one JSON object, in English."
 PARAMS = {"temperature": 0.2, "max_tokens": 4000}
@@ -103,12 +106,16 @@ def extract_visual(text: str) -> dict | None:
     return d if isinstance(d, dict) else None
 
 
-def describe_image(client: Any, img: Path, *, model: str, prompt, today: str) -> tuple[dict | None, str | None, int]:
-    """Uma imagem -> (bloco visual v2 válido, mensagem de erro, requisições de rede gastas). Levanta só erro de rede/cliente."""
-    data = img.read_bytes()
+def describe_image(client: Any, img, *, model: str, prompt, today: str) -> tuple[dict | None, str | None, int]:
+    """Uma imagem (Path ou bytes) -> (bloco visual v2 válido, mensagem de erro, requisições de rede gastas).
+    Levanta só erro de rede/cliente. `read_by` carimba o modelo que efetivamente descreveu."""
+    if isinstance(img, (bytes, bytearray)):
+        data, fname = bytes(img), "image.jpg"
+    else:
+        data, fname = img.read_bytes(), img.name
     sha = sha1_bytes(data)
     res = client.complete(model=model, prompt_id=f"{prompt.id}_v{prompt.version}", prompt_sha1=prompt.sha1,
-                          system=SYSTEM, user=prompt.render(FILE_NAME=img.name),
+                          system=SYSTEM, user=prompt.render(FILE_NAME=fname),
                           params={**PARAMS, "image_sha1": sha}, images=[data], use_cache=True)
     bloco = extract_visual(res.text)
     if bloco is None:
@@ -119,6 +126,26 @@ def describe_image(client: Any, img: Path, *, model: str, prompt, today: str) ->
     if errs:
         return None, "visual inválido: " + "; ".join(errs), res.requests_rede
     return v, None, res.requests_rede
+
+
+def _eh_503_screening(exc: BaseException) -> bool:
+    """True só pra falha transitória de screening/capacidade do provedor (503) — o único caso
+    em que trocar de modelo faz sentido. 401/403 (chave/permissão) e 404 (sem provedor) propagam."""
+    msg = str(exc)
+    return "503" in msg and ("screening" in msg.lower() or "temporarily unavailable" in msg.lower())
+
+
+def describe_image_with_fallback(client: Any, img, *, model: str, prompt, today: str,
+                                 backup_model: str = BACKUP_MODEL) -> tuple[dict | None, str | None, int]:
+    """`describe_image` com UMA troca pro backup quando o principal volta 503 de screening.
+    Sucesso do principal não chama backup; 401/403/404 e erro de validação propagam/sem troca."""
+    try:
+        return describe_image(client, img, model=model, prompt=prompt, today=today)
+    except Exception as e:
+        if model == backup_model or not _eh_503_screening(e):
+            raise
+        bloco, err, reqs = describe_image(client, img, model=backup_model, prompt=prompt, today=today)
+        return bloco, err, reqs + 1
 
 
 def run(*, root: Path, folder: str = "", pending_only: bool = False, force: bool = False, limit: int = 0,
@@ -142,7 +169,7 @@ def run(*, root: Path, folder: str = "", pending_only: bool = False, force: bool
             ja += 1
             continue
         try:
-            bloco, err, r = describe_image(client, img, model=model, prompt=prompt, today=today)
+            bloco, err, r = describe_image_with_fallback(client, img, model=model, prompt=prompt, today=today)
         except Exception as e:                                  # rede/cliente: conta erro e segue
             erros.append((rel, f"{type(e).__name__}: {mask(str(e))[:200]}"))
             continue
