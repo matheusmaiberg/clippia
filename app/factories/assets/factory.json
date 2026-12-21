@@ -17,6 +17,7 @@
     "assets-scan",
     "assets-check",
     "assets-describe",
+    "assets-describe-episode",
     "assets-find",
     "assets-fetch",
     "assets-index",

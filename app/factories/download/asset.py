@@ -4,10 +4,17 @@ em `<campanha>/assets/<ep>/_manifest/`. NÃO existe sidecar `.meta.json`.
 
 Usa a mesma porta do episódio (`ytdlp.Downloader`). Depois da folha de quadros (`_manifest/<arquivo>.frames.jpg`),
 a visão (modelo NVIDIA, `factories.assets.describe`) lê a FOLHA e preenche `visual` (em inglês) com
-`read_by = "<modelo> <data>"` — falha de visão (sem chave, rede, parse) vira aviso e o item segue com visual
-vazio. `ai_generated` nasce FALSE (download é sempre footage real, nunca gerado por IA); o humano revisa
-`visual.sensitive`/`read_by`. Não existe detector automático de logo. Só vídeo (sem áudio): o render descarta o áudio do B-roll.
-Ordem de escrita: baixa em tmp -> ffprobe + sha1 -> vídeo -> folha de quadros -> descrição por visão da folha (não bloqueante)
+`read_by = "<modelo> <data>"`. Descrição por visão é OBRIGATÓRIA por padrão (decisão do usuário,
+2026-12-20): sem `--no-describe`, o download só termina com sucesso se o item tiver visual válido
+(portão estrito `describe.visual_erros`: description real da folha, tags não-vazias, scene/framing/focus
+válidos, read_by preenchido). Se a visão falhar (sem folha, sem chave, rede/503, parse, visual inválido),
+o arquivo e a folha ficam preservados, o item é gravado no manifesto como PENDENTE explícito
+(`describe_status="pending"`, visual sem read_by/tags — a nota NÃO vira descrição) e o comando sai com
+erro (`SystemExit`) apontando o retry via `assets-describe-episode`.
+`--no-describe` é o bypass explícito que aceita o pendente com sucesso. `ai_generated` nasce FALSE
+(download é sempre footage real, nunca gerado por IA); o humano revisa `visual.sensitive`/`read_by`.
+Não existe detector automático de logo. Só vídeo (sem áudio): o render descarta o áudio do B-roll.
+Ordem de escrita: baixa em tmp -> ffprobe + sha1 -> vídeo -> folha de quadros -> descrição por visão da folha
 -> grava o manifesto do episódio com os metadados no item -> atualiza a projeção do catálogo pela porta de
 assets (RF5 do PRD broll-biblioteca; sem mover arquivo de mídia).
 """
@@ -55,7 +62,8 @@ def sheet_grid(dur_s: float | None, max_cols: int = 6) -> tuple[int, int, int]:
 
 def sheet(video: Path, out: Path, runner: Callable = subprocess.run, dur_s: float | None = None) -> bool:
     """Folha de quadros (1/s) para quem revisa ler o que aparece, com a grade do tamanho do trecho (sem faixa preta). Altura 400 px por quadro
-    (legível em vertical). Falha = sem folha, não derruba o download."""
+    (legível em vertical). Falha = sem folha (no download, vira pendente obrigatório quando
+    a descrição por visão está ligada)."""
     cols, rows, n = sheet_grid(dur_s)
     r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", f"fps=1,scale=-2:400,tile={cols}x{rows}", "-frames:v", "1", str(out)],
                capture_output=True, text=True, timeout=120)
@@ -63,7 +71,9 @@ def sheet(video: Path, out: Path, runner: Callable = subprocess.run, dur_s: floa
 
 
 def build_meta(url: str, info: dict, start: float, dur: float, real: dict, sha1: str, note: str) -> dict:
-    """Blocos de metadados (video-meta/2) para embutir no item do manifesto. O `visual` nasce vazio (só a nota como rascunho de `description`, em inglês)."""
+    """Blocos de metadados (video-meta/2) para embutir no item do manifesto. O `visual` nasce
+    vazio/só pendente (a nota digitada NÃO vira description: pendente explícito é visual sem
+    read_by/tags; quem preenche é a visão da folha em `download_asset`)."""
     canal = info.get("channel") or info.get("uploader", "")
     m = {
         "schema": SCHEMA,
@@ -73,7 +83,7 @@ def build_meta(url: str, info: dict, start: float, dur: float, real: dict, sha1:
         "technical": {"duration_s": real.get("duration_s"), "width": real.get("width"), "height": real.get("height"), "sha1": sha1},
         "defaults": {"license": "third-party", "ai_generated": False},
         "credit": f"{canal} — {info.get('title', '')} ({info.get('webpage_url') or url})".strip(" —"),
-        "visual": {"description": note, "tags": []},
+        "visual": {"description": "", "tags": [], "read_by": ""},
     }
     return api.schema.normalize_video_meta(m)
 
@@ -81,7 +91,8 @@ def build_meta(url: str, info: dict, start: float, dur: float, real: dict, sha1:
 def default_describer(frames_file: Path) -> tuple[dict | None, str | None]:
     """Folha de quadros -> (bloco `visual` v2 em inglês com `read_by`, mensagem de erro) via modelo de visão NVIDIA
     (`factories.assets.describe.describe_image`; cache L1 por sha1 da folha em params image_sha1).
-    Levanta exceção de chave/rede/cliente — quem chama trata como aviso não bloqueante."""
+    Levanta exceção de chave/rede/cliente — quem chama trata como falha obrigatória
+    (item pendente + erro) quando `describe` está ligado."""
     from datetime import date
     from core import prompt_store
     from ..assets import api
@@ -123,6 +134,8 @@ def _asset_reutilizavel(c: Campaign, episode: str, url: str, start: float, dur: 
         visual = it.get("visual") or {}
         if not str(visual.get("read_by") or "").strip():
             continue
+        if api.describe.visual_erros(visual):
+            continue
         arquivo = it.get("file") or ""
         final = broll_dir / arquivo
         if not arquivo or not final.is_file():
@@ -159,6 +172,48 @@ def _atualiza_projecao(c: Campaign) -> bool:
         return False
 
 
+def _episode_do_clip(clip_folder: Path, fontes_dir: Path) -> str:
+    """Episódio do clipe: lê `clip.json` OU `clip.yaml` (nas versões `_fontes/<v>/` e flat).
+
+    Campanhas como jake-paul vivem de `clip.yaml` (sem clip.json) — só ler json fazia
+    `download-asset` exigir um stub manual `{"episode": ...}` em `_fontes/clip.json`.
+    Mesmo caminho de busca dos dois lados; `episode` é chave escalar simples nos dois
+    formatos (parse completo via PyYAML quando disponível; fallback: linha `episode:`)."""
+    nomes = ("clip.json", "clip.yaml", "clip.yml")
+    def _le(cand: Path) -> str:
+        if cand.suffix.lower() in (".yaml", ".yml"):
+            try:
+                import yaml
+                spec = yaml.safe_load(cand.read_text(encoding="utf-8-sig")) or {}
+                if isinstance(spec, dict):
+                    return str(spec.get("episode") or "").strip()
+            except Exception:
+                pass
+            for linha in cand.read_text(encoding="utf-8-sig", errors="ignore").splitlines():
+                m = re.match(r"\s*episode\s*:\s*(.+?)\s*$", linha)
+                if m and not linha.strip().startswith("#"):
+                    return m.group(1).strip().strip("'\"")
+            return ""
+        spec = read_json(cand)
+        return str(spec.get("episode", "") or "").strip()
+    for v_dir in sorted(fontes_dir.glob("*"), reverse=True):
+        if v_dir.is_dir():
+            for nome in nomes:
+                cand = v_dir / nome
+                if cand.exists():
+                    ep = _le(cand)
+                    if ep:
+                        return ep
+                    break
+    for nome in nomes:
+        cand = fontes_dir / nome
+        if cand.exists():
+            ep = _le(cand)
+            if ep:
+                return ep
+    return ""
+
+
 def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, note: str = "", dl: Downloader | None = None,
                    runner: Callable = subprocess.run, describer: Callable | None = None, describe: bool = True) -> dict:
     """
@@ -191,29 +246,14 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     if not clip_folder.is_dir():
         raise SystemExit(f"--clip {clip!r}: o clipe não existe ({clip_folder}); crie/monte o clipe antes de baixar B-roll")
     
-    # Obter episódio do clip.json (precisa ler o clip.json)
-    episode = ""
+    # Obter episódio do clip.json/clip.yaml (jake-paul só tem clip.yaml; ver _episode_do_clip)
     metadados = settings().naming.clipes["metadados"]
     fontes_dir = clip_folder / metadados
-    clip_json_path = None
-    # Procurar clip.json na versão mais recente
-    for v_dir in sorted(fontes_dir.glob("*"), reverse=True):
-        if v_dir.is_dir():
-            cand = v_dir / "clip.json"
-            if cand.exists():
-                clip_json_path = cand
-                break
-    if not clip_json_path:
-        cand = fontes_dir / "clip.json"
-        if cand.exists():
-            clip_json_path = cand
-    
-    if clip_json_path:
-        spec = read_json(clip_json_path)
-        episode = spec.get("episode", "")
-    
+    episode = _episode_do_clip(clip_folder, fontes_dir)
+
     if not episode:
-        raise SystemExit("não foi possível determinar o episódio do clipe (clip.json sem episode)")
+        raise SystemExit("não foi possível determinar o episódio do clipe "
+                         "(clip.json/clip.yaml sem episode em _fontes/)")
     
     # Deduplicação: mesmo fonte+trecho já descrito neste episódio -> reutiliza sem baixar nem redescrever.
     achado = _asset_reutilizavel(c, episode, url, start, dur)
@@ -267,18 +307,32 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     frames_file = manifest_dir / f"{final.name}.frames.jpg"
     sheet_ok = sheet(final, frames_file, runner, real.get("duration_s"))
 
-    # Descrição por visão DA FOLHA (não bloqueante; sem folha ou describe=False pula sem erro)
+    # Descrição por visão DA FOLHA — OBRIGATÓRIA por padrão (decisão do usuário 2026-12-20).
+    # Falha (sem folha, sem chave, rede/503, parse, visual inválido) NÃO é sucesso silencioso:
+    # o item é gravado como pendente explícito (describe_status="pending", visual vazio sem
+    # read_by/tags — a nota nunca vira description) e o comando sai com erro apontando o retry.
+    # --no-describe (describe=False) é o bypass explícito: pendente com sucesso.
     visual = None
     aviso = ""
-    if describe and sheet_ok and frames_file.exists():
-        try:
-            bloco, err = (describer or default_describer)(frames_file)
-            if err or not bloco:
-                raise RuntimeError(err or "describer não devolveu bloco visual")
-            visual = bloco
-        except (Exception, SystemExit) as e:              # sem chave, rede, parse: aviso e segue
-            from core.llm_client import mask
-            aviso = f"visão não descreveu: {mask(str(e))[:200]}; item fica com visual vazio"
+    falha_visao = ""
+    if describe:
+        if not sheet_ok or not frames_file.exists():
+            falha_visao = f"folha de quadros não gerada: {frames_file}"
+        else:
+            try:
+                bloco, err = (describer or default_describer)(frames_file)
+                if err or not bloco:
+                    raise RuntimeError(err or "describer não devolveu bloco visual")
+                bloco = api.schema.normalize_visual(bloco)
+                erros_v = api.describe.visual_erros(bloco)
+                if erros_v:
+                    raise RuntimeError("visual inválido: " + "; ".join(erros_v))
+                visual = bloco
+            except (Exception, SystemExit) as e:          # sem chave, rede/503, parse: falhou
+                from core.llm_client import mask
+                falha_visao = mask(str(e))[:200]
+        if falha_visao:
+            aviso = f"visão não descreveu: {falha_visao}; item fica pendente (describe_status=pending)"
             print(aviso)
 
     # Metadados embutidos no item do manifesto (sem sidecar)
@@ -309,6 +363,7 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
         "defaults": meta["defaults"],
         "credit": meta["credit"],
         "visual": meta["visual"],
+        "describe_status": "described" if visual else "pending",
     }
     save_episode_manifest(c.root, episode, ep_manifest)
     
@@ -320,7 +375,7 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     # execução (sem rebuild manual e sem mover arquivo algum).
     catalogo_atualizado = _atualiza_projecao(c)
 
-    return {
+    retorno = {
         "arquivo": final,
         "dur_s": real.get("duration_s"),
         "sheet": frames_file,
@@ -333,6 +388,17 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
         "aviso": aviso,
         "catalogo_atualizado": catalogo_atualizado,
     }
+    if describe and not visual:
+        # Obrigatório sem bypass: item+folha preservados, mas NÃO é sucesso. Retry rastreável:
+        # o backfill re-descreve só os pendentes/magros deste episódio a partir da folha.
+        raise SystemExit(
+            f"asset baixado mas SEM descrição por visão (obrigatória): {aviso}. "
+            f"Arquivo preservado em {final}; folha em {frames_file}; item pendente "
+            f"(describe_status=pending) em {manifest_dir / 'manifesto.json'} "
+            f"(asset:{sha1[:12]}). Retry: clippia assets-describe-episode "
+            f"--campaign <campanha> --episode {episode} "
+            f"(ou rode de novo com --no-describe para aceitar o pendente explicitamente).")
+    return retorno
 
 
 def read_json(path: Path) -> dict:

@@ -42,7 +42,7 @@ def register(sub) -> None:
     sp.add_argument("--url", required=True)
     sp.add_argument("--start", type=float, required=True)
     sp.add_argument("--dur", type=float, required=True)
-    sp.add_argument("--note", default="", help="o que aparece no trecho (rascunho de visual.acao)")
+    sp.add_argument("--note", default="", help="o que aparece no trecho (nota do operador; NÃO vira descrição — pendente fica com visual vazio)")
     sp.add_argument("--no-describe", action="store_true",
-                    help="não describer a folha de quadros com o modelo de visão (item fica com visual vazio)")
+                    help="bypass explícito: NÃO descrever a folha com o modelo de visão; o item fica pendente explícito (describe_status=pending, visual sem read_by/tags) e o comando sucede. Sem esta flag a visão é obrigatória e falha = erro")
     sp.set_defaults(fn=cmd_download_asset)

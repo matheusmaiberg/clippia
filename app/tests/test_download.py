@@ -128,8 +128,8 @@ class Asset(unittest.TestCase):
             "segments": [[0, 10]]
         }))
         
-        # Baixar asset
-        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "Cejudo treinando", dl=dl, runner=fake_runner(calls))
+        # Baixar asset (--no-describe explícito: este teste cobre estrutura, não visão)
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "Cejudo treinando", dl=dl, runner=fake_runner(calls), describe=False)
         
         # Verificar estrutura por episódio
         self.assertEqual(r["arquivo"].name, "cejudo-sparring-abc123-20s.mp4")
@@ -151,6 +151,7 @@ class Asset(unittest.TestCase):
         self.assertNotIn("logos", item["visual"])
         self.assertEqual(item["defaults"]["ai_generated"], False)
         self.assertEqual(item["visual"]["read_by"], "")
+        self.assertEqual(item["describe_status"], "pending")
         self.assertEqual(len(item["technical"]["sha1"]), 40)
 
         # Verificar manifesto do episódio (episode-assets/2, chaves em inglês)
@@ -166,7 +167,22 @@ class Asset(unittest.TestCase):
         
         # Mesmo asset de novo: não sobrescreve
         with self.assertRaises(SystemExit):
-            asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, dl=dl, runner=fake_runner(calls))
+            asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, dl=dl, runner=fake_runner(calls), describe=False)
+
+    def test_episode_vem_de_clip_yaml_quando_nao_ha_clip_json(self):
+        """jake-paul vive de clip.yaml: sem nenhum clip.json, o episódio vem do yaml (fim do stub)."""
+        c = FakeCampaign(Path(tempfile.mkdtemp()))
+        clip_folder = clip_dir(c, "1 Teste")
+        meta_dir = clip_folder / settings().naming.clipes["metadados"] / "a"
+        meta_dir.mkdir(parents=True)
+        (meta_dir / "clip.yaml").write_text(
+            "schema: clip/1\nid: C001\nepisode: ep002\nrecipe: podcasts/simple-plus\n", encoding="utf-8")
+        self.assertEqual(
+            asset._episode_do_clip(clip_folder, clip_folder / settings().naming.clipes["metadados"]), "ep002")
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                 dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner([]), describe=False)
+        self.assertEqual(r["episode"], "ep002")
+        self.assertTrue(r["manifest"].exists())
 
 
 class Episodio(unittest.TestCase):
@@ -271,7 +287,9 @@ def fake_describer(chamadas, bloco=None, err=None, exc=None):
 
 
 class DescribeVisao(unittest.TestCase):
-    """download-asset descreve a folha de quadros por visão e grava `visual` no sidecar video-meta/2 (não bloqueante)."""
+    """download-asset descreve a folha de quadros por visão e grava `visual` no item do manifesto
+    (episode-assets/2). Visão OBRIGATÓRIA por padrão (2026-12-20): sem --no-describe, falha = erro
+    SystemExit com retry via assets-describe-episode; --no-describe aceita pendente explícito."""
 
     def test_describe_ligado_grava_visual_e_preserva_blocos(self):
         c = campanha_com_clip(Path(tempfile.mkdtemp()))
@@ -290,6 +308,7 @@ class DescribeVisao(unittest.TestCase):
         self.assertIn("victory", v["tags"])
         self.assertEqual(v["scene"], "ring")
         self.assertEqual(v["read_by"], "fake-vision 2026-12-12")
+        self.assertEqual(item["describe_status"], "described")
         # merge preserva source/clip/technical/defaults/credit; ai_generated agora é False (download = footage real)
         self.assertEqual(item["source"]["channel"], "Canal")
         self.assertEqual(item["source"]["page"], "https://y/abc123")
@@ -298,41 +317,52 @@ class DescribeVisao(unittest.TestCase):
         self.assertEqual(item["defaults"], {"license": "third-party", "ai_generated": False})
         self.assertIn("Cejudo Sparring", item["credit"])
 
-    def test_falha_da_visao_vira_aviso_e_sidecar_segue_vazio(self):
+    def test_falha_da_visao_sem_no_describe_e_erro_pendente_explicito(self):
+        """Obrigatório: falha de visão (exceção OU erro do describer) sem --no-describe NÃO
+        retorna sucesso — SystemExit acionável, arquivo+folha preservados, item pendente
+        explícito (describe_status=pending, visual sem read_by/tags, nota NÃO é description)."""
         c = campanha_com_clip(Path(tempfile.mkdtemp()))
         chamadas = []
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            r1 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
-                                      dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
-                                      describer=fake_describer(chamadas, exc=RuntimeError("rede caiu com nvapi-" + "k" * 40)))
-            r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 40, 4,
-                                      dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
-                                      describer=fake_describer(chamadas, err="resposta sem JSON válido"))
-        self.assertEqual(len(chamadas), 2)
-        for r in (r1, r2):
-            self.assertTrue(r["arquivo"].exists())          # download seguiu normalmente
-            self.assertFalse(r["descrito"])
-            self.assertIn("visão não descreveu:", r["aviso"])
-            self.assertIn("item fica com visual vazio", r["aviso"])
-            manifesto = json.loads(r["manifest"].read_text(encoding="utf-8"))
-            item = manifesto["items"][r["sha1"]]
-            self.assertEqual(item["schema"] if "schema" in item else manifesto["schema"], "episode-assets/2")
+        casos = [
+            (20, fake_describer(chamadas, exc=RuntimeError("rede caiu com nvapi-" + "k" * 40)), "rede caiu"),
+            (40, fake_describer(chamadas, err="resposta sem JSON válido"), "sem JSON"),
+            (60, fake_describer(chamadas, bloco={"description": "x"}), "visual inválido"),
+        ]
+        for start, desc, trecho in casos:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf), self.assertRaises(SystemExit) as cm:
+                asset.download_asset(c, "1 Teste", "https://y/abc123", start, 4, "nota digitada",
+                                     dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                     describer=desc)
+            msg = str(cm.exception)
+            self.assertIn("SEM descrição por visão", msg)
+            self.assertIn("assets-describe-episode", msg)          # caminho de retry rastreável
+            self.assertIn("--no-describe", msg)
+            self.assertIn(trecho, msg + buf.getvalue())
+            if start == 20:
+                self.assertNotIn("nvapi-" + "k" * 40, msg + buf.getvalue())  # mask() limpou a chave
+                self.assertIn("***", msg + buf.getvalue())
+            manifesto_path = c.root / "assets" / "ep1" / "_manifest" / "manifesto.json"
+            manifesto = json.loads(manifesto_path.read_text(encoding="utf-8"))
+            pend = [it for it in manifesto["items"].values()
+                    if it.get("file") == f"cejudo-sparring-abc123-{start}s.mp4"]
+            self.assertEqual(len(pend), 1, manifesto)
+            item = pend[0]
+            self.assertEqual(item["describe_status"], "pending")
             self.assertEqual(item["visual"]["read_by"], "")
             self.assertEqual(item["visual"]["tags"], [])
+            self.assertEqual(item["visual"]["description"], "")    # nota NÃO virou descrição
             self.assertEqual(item["defaults"]["ai_generated"], False)
-            self.assertEqual(item["technical"]["sha1"], r["sha1"])
-        self.assertIn("rede caiu", r1["aviso"])
-        self.assertNotIn("nvapi-" + "k" * 40, r1["aviso"])  # mask() limpou a chave do aviso
-        self.assertIn("***", r1["aviso"])
-        self.assertIn("sem JSON", r2["aviso"])
-        self.assertIn("visão não descreveu:", buf.getvalue())   # aviso também impresso
+            self.assertTrue((c.root / "assets" / "ep1" / "broll" / item["file"]).exists())
+            self.assertTrue((manifesto_path.parent / item["frames"]).exists())
+        self.assertEqual(len(chamadas), 3)
 
     def test_describe_false_nao_chama_describer(self):
-        """--no-describe: a folha existe mas o describer nem é chamado; sidecar fica com visual vazio."""
+        """--no-describe (bypass explícito): o describer nem é chamado, o comando SUCede e o item
+        fica pendente explícito (describe_status=pending, visual vazio/sem read_by)."""
         c = campanha_com_clip(Path(tempfile.mkdtemp()))
         chamadas = []
-        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota digitada",
                                  dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
                                  describer=fake_describer(chamadas), describe=False)
         self.assertEqual(chamadas, [])
@@ -341,7 +371,9 @@ class DescribeVisao(unittest.TestCase):
         self.assertEqual(r["aviso"], "")
         manifesto = json.loads(r["manifest"].read_text(encoding="utf-8"))
         item = manifesto["items"][r["sha1"]]
+        self.assertEqual(item["describe_status"], "pending")
         self.assertEqual(item["visual"]["read_by"], "")
+        self.assertEqual(item["visual"]["description"], "")
 
     def test_parser_tem_flag_no_describe(self):
         import argparse
@@ -353,19 +385,22 @@ class DescribeVisao(unittest.TestCase):
         self.assertFalse(p.parse_args(base).no_describe)     # padrão = describer ligado
         self.assertTrue(p.parse_args(base + ["--no-describe"]).no_describe)
 
-    def test_sem_folha_pula_describe_sem_aviso(self):
-        """Sheet falhou (ffmpeg returncode != 0): pula a descrição sem erro nem aviso."""
+    def test_sem_folha_sem_no_describe_e_erro_pendente(self):
+        """Sheet falhou (ffmpeg returncode != 0): sem folha não há visão — erro obrigatório com
+        item pendente explícito (nunca sucesso silencioso)."""
         c = campanha_com_clip(Path(tempfile.mkdtemp()))
         chamadas = []
-        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
+        with self.assertRaises(SystemExit) as cm:
+            asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
                                  dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner([]),   # ffmpeg falha
                                  describer=fake_describer(chamadas))
+        self.assertIn("folha de quadros não gerada", str(cm.exception))
         self.assertEqual(chamadas, [])
-        self.assertFalse(r["sheet"].exists())
-        self.assertFalse(r["descrito"])
-        self.assertEqual(r["aviso"], "")
-        manifesto = json.loads(r["manifest"].read_text(encoding="utf-8"))
-        item = manifesto["items"][r["sha1"]]
+        manifesto_path = c.root / "assets" / "ep1" / "_manifest" / "manifesto.json"
+        manifesto = json.loads(manifesto_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(manifesto["items"]), 1)
+        item = next(iter(manifesto["items"].values()))
+        self.assertEqual(item["describe_status"], "pending")
         self.assertEqual(item["visual"]["read_by"], "")
 
     def test_cache_por_sha1_da_folha_gasta_uma_rede_so(self):

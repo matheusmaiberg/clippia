@@ -8,6 +8,7 @@ from core.asset_schema import DOMAINS
 from core.paths import ASSETS_ROOT, PROJECT_ROOT
 from core.settings import campaign_domain
 from core.settings import load as settings
+from . import backfill as assets_backfill
 from . import catalog as assets_catalog
 from . import describe as assets_describe
 from . import manifest as assets_manifest
@@ -212,6 +213,80 @@ def cmd_assets_describe(a) -> None:
                               limit=a.limit, model=a.model, client=client)
     if res["erros"]:
         print(f"PARCIAL: {len(res['erros'])} imagem(ns) falharam (detalhe acima); rode de novo com --pending para tentar só elas")
+
+
+def cmd_assets_describe_episode(a) -> None:
+    """Backfill de visão em manifestos de EPISÓDIO (assets/<ep>/_manifest/manifesto.json):
+    re-descreve itens magros/pendentes a partir da folha .frames.jpg via Nemotron
+    (factories.assets.describe.describe_image, cache por sha1 da folha) e, com
+    --adopt-orphans, adota vídeos órfãos da pasta do episódio (sem mover, sem inventar URL).
+    Sem --episode: todos os episódios com manifesto da campanha. Nada é escrito em
+    bruto/ nem em .clippia/; manifesto existente ganha backup datado antes da 1ª escrita."""
+    camp = Campaign.find(a.campaign)
+    from .backfill import _backup as _bf_backup, _dirs as _bf_dirs, _marca_pendente as _bf_pendente, eh_magro as _bf_magro
+    from core.cliplayout import load_episode_manifest as _bf_load, save_episode_manifest as _bf_save
+    if a.mark_pending_only:
+        # Marca pendente explícito SEM chamar a visão (ex.: rota de imagem em 503 sistêmico):
+        # visual vazio honesto nos magros, backup datado, 0 requisição. Não descreve nada.
+        episodios_mp = [a.episode] if a.episode else assets_backfill.list_episodes(camp.root)
+        for ep in episodios_mp:
+            _bdir, mdir = _bf_dirs(camp.root, ep)
+            man = _bf_load(camp.root, ep)
+            marcados = 0
+            for it in (man.get("items") or {}).values():
+                if _bf_magro(it):
+                    _bf_pendente(it)
+                    marcados += 1
+            if marcados:
+                bak = _bf_backup(mdir / "manifesto.json")
+                _bf_save(camp.root, ep, man)
+                print(f"episódio {ep}: {marcados} item(ns) marcado(s) pendente explícito "
+                      f"(visual vazio, describe_status=pending); backup: {bak}")
+            else:
+                print(f"episódio {ep}: nenhum magro; nada escrito")
+        return
+    episodios = [a.episode] if a.episode else assets_backfill.list_episodes(camp.root)
+    if not episodios:
+        raise SystemExit(f"campanha {a.campaign}: nenhum episódio com manifesto em "
+                         f"{camp.root}/assets/<ep>/_manifest/manifesto.json")
+    erros_total = 0
+    for ep in episodios:
+        res = assets_backfill.backfill_episode(
+            camp.root, ep, model=a.model, force=a.force, limit=a.limit, dry_run=a.dry_run)
+        erros_total += len(res["erros"])
+        if res["parou_em_erro"]:
+            print(f"PAROU no episódio {ep} (falha de visão/cota); episódios seguintes NÃO foram "
+                  f"processados — rode de novo quando a visão responder")
+            break
+        if a.adopt_orphans:
+            from core.cliplayout import episode_assets_dir
+            from core.settings import load as settings
+            assets_dir = camp.root / settings().paths.pastas.get("assets", "assets")
+            if a.orphan_dir:
+                # pasta legada plana explícita (ex.: jake-paul assets/001 Frank Sanchez.../):
+                # só caminho RELATIVO sob a campanha, nunca bruto/ nem .clippia/
+                rel = Path(a.orphan_dir)
+                if rel.is_absolute() or rel.drive or ".." in rel.parts:
+                    raise SystemExit(f"--orphan-dir não aceita caminho absoluto nem '..': {a.orphan_dir!r}")
+                fonte = (camp.root / rel).resolve()
+                if not fonte.is_relative_to(camp.root.resolve()):
+                    raise SystemExit(f"--orphan-dir fora da campanha: {a.orphan_dir!r}")
+                if any(p in (".clippia", "bruto") for p in fonte.parts):
+                    raise SystemExit(f"--orphan-dir em pasta somente-leitura: {a.orphan_dir!r}")
+            else:
+                # layout oficial broll/ primeiro; pasta plana legada do episódio como fallback
+                fonte = episode_assets_dir(camp.root, ep)
+                if not fonte.is_dir():
+                    fonte = assets_dir / ep
+            r2 = assets_backfill.adotar_orfaos_episodio(
+                camp.root, ep, fonte, model=a.model, limit=a.limit, dry_run=a.dry_run)
+            erros_total += len(r2["erros"])
+            if r2["parou_em_erro"]:
+                print(f"PAROU na adoção do episódio {ep} (falha de visão/cota)")
+                break
+    if erros_total:
+        raise SystemExit(f"assets-describe-episode: {erros_total} erro(s) (detalhe acima); "
+                         f"itens falhos ficam pendentes — rode de novo para tentar só eles")
 
 
 def _validate_full_sha1_cli(sha1: str) -> str:
@@ -502,6 +577,17 @@ def register(sub) -> None:
     sp.add_argument("--limit", type=int, default=0, help="máx. de imagens processadas (0 = todas)")
     sp.add_argument("--model", default=assets_describe.DEFAULT_MODEL, help="modelo vision-language do catálogo NVIDIA")
     sp.set_defaults(fn=cmd_assets_describe)
+    sp = sub.add_parser("assets-describe-episode", help="backfill de visão (Nemotron) nos manifestos de episódio assets/<ep>/_manifest/manifesto.json: re-descreve itens magros/pendentes a partir da folha .frames.jpg; --adopt-orphans adota vídeos órfãos da pasta do episódio sem mover nem inventar URL")
+    sp.add_argument("--campaign", required=True, help="apelido/sufixo da campanha")
+    sp.add_argument("--episode", default="", help="episódio (padrão: todos com manifesto na campanha)")
+    sp.add_argument("--force", action="store_true", help="re-descreve também itens já ricos (cache por sha1 da folha: 0 requisição nova)")
+    sp.add_argument("--limit", type=int, default=0, help="máx. de itens por episódio (0 = todos)")
+    sp.add_argument("--dry-run", action="store_true", help="só lista os alvos; não escreve nada")
+    sp.add_argument("--adopt-orphans", action="store_true", help="adota vídeos órfãos da pasta do episódio (folha+visão+item com origem_legada)")
+    sp.add_argument("--mark-pending-only", action="store_true", dest="mark_pending_only", help="SEM chamar a visão: marca os magros como pendente explícito (visual vazio honesto, backup datado); p/ quando a rota de imagem está em 503")
+    sp.add_argument("--orphan-dir", default="", help="com --adopt-orphans: pasta legada dos órfãos RELATIVA à campanha (ex.: 'assets/001 Frank Sanchez Hits Harder Than Anthony Joshua'); sem isso vale assets/<ep>/broll/")
+    sp.add_argument("--model", default=assets_describe.DEFAULT_MODEL, help="modelo vision-language do catálogo NVIDIA")
+    sp.set_defaults(fn=cmd_assets_describe_episode)
     sp = sub.add_parser("assets-find"); sp.set_defaults(fn=cmd_assets_find)
     sp.add_argument("q", nargs="+"); sp.add_argument("--folder", default=""); sp.add_argument("--blocked", action="store_true"); sp.add_argument("--limit", type=int, default=8)
     sp.add_argument("--campaign", default="", help="apelido da campanha (settings/campaigns.yaml): usa o domínio declarado em domains: por padrão")

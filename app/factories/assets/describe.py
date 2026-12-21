@@ -16,6 +16,7 @@ from core.hashing import sha1_bytes
 from core.llm_client import mask, parse_json_loose
 from . import manifest as assets_manifest
 from . import meta as assets_meta
+from . import schema as assets_schema
 
 PROMPT_ID = "asset_describe"
 PROMPT_VERSION = 2          # asset_describe_v2.md: igual ao v1 + `domains`/`not_for`; o cache segue por sha1 da imagem (só o sha1 do prompt novo invalida)
@@ -71,6 +72,22 @@ def pending_pairs(root: Path, pairs: list[tuple[Path, str]]) -> list[tuple[Path,
     return [(f, rel) for f, rel in pairs if rel in pend or (rel not in no_manifesto and sem_visual(f))]
 
 
+def visual_erros(v: dict | None) -> list[str]:
+    """Portão ESTRITO do visual descrito (download obrigatório + backfill): `validate_visual`
+    mais o que `validate_visual` deixa passar por quirk (`""` não conta como ausente):
+    description real não-vazia, framing no enum e `read_by` preenchido. Tags não-vazias,
+    scene/focus/domains já são cobertos por `validate_visual`."""
+    vv = assets_meta.normalize_visual(v or {})
+    errs = list(assets_meta.validate_visual(vv))
+    if not str(vv.get("description") or "").strip():
+        errs.append("description vazia")
+    if vv.get("framing") not in set(assets_schema.FRAMING.values()):
+        errs.append(f"framing inválido: {vv.get('framing')}")
+    if not str(vv.get("read_by") or "").strip():
+        errs.append("read_by vazio")
+    return errs
+
+
 def extract_visual(text: str) -> dict | None:
     """Objeto JSON da resposta: puro, dentro de cerca ```json, ou o maior {...} do texto; desembrulha {"visual": {...}}."""
     try:
@@ -94,7 +111,7 @@ def describe_image(client: Any, img: Path, *, model: str, prompt, today: str) ->
         return None, f"resposta sem JSON válido: {str(res.text)[:120]!r}", res.requests_rede
     v = assets_meta.normalize_visual(bloco)
     v["read_by"] = f"{model} {today}"
-    errs = assets_meta.validate_visual(v)
+    errs = visual_erros(v)
     if errs:
         return None, "visual inválido: " + "; ".join(errs), res.requests_rede
     return v, None, res.requests_rede
