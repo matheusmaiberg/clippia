@@ -270,5 +270,18 @@ class FolhaPrompt(unittest.TestCase):
             self.assertEqual(vistos["dur_s"], 8.0)
 
 
+class ExtraOrdenacaoVersao(unittest.TestCase):
+    def test_episode_do_clip_v10_vence_v9(self):
+        from factories.download.asset import _episode_do_clip
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            fontes = base / "_fontes"
+            for ver, ep in (("v9", "ep9"), ("v10", "ep10")):
+                d = fontes / ver
+                d.mkdir(parents=True)
+                (d / "clip.json").write_text(json.dumps({"episode": ep}), encoding="utf-8")
+            self.assertEqual(_episode_do_clip(base, fontes), "ep10")
+
+
 if __name__ == "__main__":
     unittest.main()

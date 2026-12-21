@@ -1096,6 +1096,11 @@ def stage(to, sha: str | None = None, query: str | None = None, sources: dict | 
                "credit": asset.get("credit"),
                "manifesto": "sem manifesto (órfão varrido pelo build)" if "sem manifesto" in notes
                else "manifesto de episodio"}
+    # P6: visual mesclado do asset entra no sidecar do stage (aditivo; item sem visual
+    # continua com o formato atual, byte a byte).
+    _vis = S.normalize_visual(asset.get("visual") or {})
+    if not _visual_sem_conteudo(_vis):
+        sidecar["visual"] = _vis
     _write_json_sorted(sidecar_dest, sidecar)          # sort_keys, UTF-8, escrita atômica
     copiados.append(sidecar_dest)
     return {"sha1": escolhido, "asset_id": sidecar["asset_id"], "arquivo": mp4_dest.as_posix(),

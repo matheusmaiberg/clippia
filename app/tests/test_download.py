@@ -189,6 +189,35 @@ class Asset(unittest.TestCase):
         self.assertEqual(r["episode"], "ep002")
         self.assertTrue(r["manifest"].exists())
 
+    def test_retry_pendente_redescreve_folha_preservada_sem_baixar_de_novo(self):
+        """P6/BEC0: item pendente existente + retry = redescreve a folha preservada (sem yt-dlp
+        novo e sem morrer no 'já existe'); descrito/válido continua reuso sem rede (testes acima)."""
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        calls = []
+        run = fake_runner_com_folha(calls)
+        dl = ytdlp.YtDlp(run)
+        with self.assertRaises(SystemExit):    # 1ª: visão falha -> pendente preservado
+            asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 2, "nota", dl=dl, runner=run,
+                                 describer=lambda f: (None, "HTTP 503 content safety screening unavailable"))
+        yt_dlpantes = sum(1 for cmd in calls if cmd[0] == "yt-dlp")
+        folhas_chamadas = []
+
+        def bom(folha):
+            folhas_chamadas.append(folha)
+            return dict(VISUAL, read_by="fake-vision 2026-12-12"), None
+
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 2, "nota", dl=dl, runner=run,
+                                 describer=bom)
+        self.assertTrue(r["descrito"])
+        self.assertTrue(r["reutilizado"])
+        self.assertEqual(len(folhas_chamadas), 1)                       # redescreveu a folha
+        self.assertEqual(sum(1 for cmd in calls if cmd[0] == "yt-dlp"), yt_dlpantes)  # sem baixar de novo
+        man = json.loads(r["manifest"].read_text(encoding="utf-8"))
+        item = man["items"][r["sha1"]]
+        self.assertEqual(item["describe_status"], "described")
+        self.assertEqual(item["describe_error"], "")
+        self.assertEqual(item["visual"]["description"], VISUAL["description"])
+
 
 class Episodio(unittest.TestCase):
     def test_nome_so_arquivo_e_vai_para_bruto(self):
