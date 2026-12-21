@@ -75,7 +75,7 @@ def _resolver_describer(describer: Callable | None, client: Any | None, model: s
     today = date.today().isoformat()
 
     def via_cliente(folha: Path):
-        bloco, err, reqs = assets_describe.describe_image(
+        bloco, err, reqs = assets_describe.describe_image_with_fallback(
             client, folha, model=model, prompt=prompt, today=today)
         stats["requisicoes"] += int(reqs or 0)
         return bloco, err, int(reqs or 0)
