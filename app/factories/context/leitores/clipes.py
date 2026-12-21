@@ -241,6 +241,8 @@ def ler(campanha: Campaign) -> Leitura[ClipesValor]:
 
         preflights = sorted(folder.rglob("preflight.md"), key=lambda p: p.stat().st_mtime if p.exists() else 0.0)
         preflight = _preflight(preflights[-1]) if preflights else None
+        if preflight is not None and preflight.ilegivel:
+            avisos.append(aviso("preflight_ilegivel", preflight.caminho, "preflight.md sem a seção de achados"))
 
         # spec vigente: o `clip.json` que casa com o `clip_json_sha1` da saída final; senão o mais novo.
         specs = sorted(folder.rglob("clip.json"))

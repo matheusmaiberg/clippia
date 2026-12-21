@@ -222,9 +222,12 @@ def avaliar(etapas: tuple[Etapa, ...], fatos: Fatos, campanha: str = "") -> Aval
                 "e": alvo if etapa.nivel == "episodio" else (fatos.episodios[0] if fatos.episodios else ""),
                 "n": alvo if etapa.nivel == "clipe" else "",
                 "saida": fatos.get(f"clipe.{alvo}.saida") if etapa.nivel == "clipe" else "",
+                # O download não tem `--episode`: `--arquivo` resolve qual live baixar.
+                "arquivo": fatos.get(f"ep.{alvo}.fonte_arquivo") if etapa.nivel == "episodio" else "",
             }
-            if ctx["saida"] == DESCONHECIDO:
-                ctx["saida"] = ""
+            for chave in ("saida", "arquivo"):
+                if ctx[chave] == DESCONHECIDO:
+                    ctx[chave] = ""
             if etapa.aplica is not None and avaliar_condicao(etapa.aplica, fatos, ctx) is not True:
                 status = "na"
             else:

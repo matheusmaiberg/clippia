@@ -1,7 +1,8 @@
 schema: context-etapas/1
 # Conteúdo = tabela §7.6 do PRD. O avaliador é genérico: não conhece nenhum `id`.
 # Condições (vocabulário fechado): existe, igual, em, min, todos, algum, nao.
-# `{c}` campanha, `{e}` episódio, `{n}` clipe (NNN), `{saida}` receita da versão final.
+# `{c}` campanha, `{e}` episódio, `{n}` clipe (NNN), `{saida}` receita da versão final,
+# `{arquivo}` arquivo da live declarado em fontes.yaml (o download não tem `--episode`).
 etapas:
   - id: fontes
     nivel: episodio
@@ -9,7 +10,7 @@ etapas:
     ok: {fato: "ep.{e}.fonte_declarada", igual: true}
     bloqueia: true
     quem: usuario
-    proximo: "editar documentos/fontes.yaml"
+    proximo: "editar documentos/fontes.yaml (episódio {e})"
 
   - id: download
     nivel: episodio
@@ -17,7 +18,7 @@ etapas:
     ok: {fato: "ep.{e}.download", igual: true}
     bloqueia: true
     quem: usuario
-    proximo: "clippia download-episode --campaign {c} --url <link>"
+    proximo: "clippia download-episode --campaign {c} --url <link> --arquivo {arquivo}"
 
   - id: transcricao
     nivel: episodio
@@ -69,7 +70,7 @@ etapas:
     ok: {fato: "ep.{e}.portao_aprovado", igual: true}
     bloqueia: true
     quem: usuario
-    proximo: "clippia swarm-approve critic --campaign {c} --ids <ids>"
+    proximo: "clippia swarm-approve critic --campaign {c} --episode {e} --ids <ids>"
 
   - id: spec
     nivel: clipe

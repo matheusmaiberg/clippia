@@ -5,6 +5,7 @@ nunca quebra. Nada é escrito (cache/units só é lido).
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -308,6 +309,17 @@ def _classe(files: set[str], aprovado: bool, dados_por_arquivo: dict[str, dict])
     return "desconhecido"
 
 
+def _moments_sobrescrito(p: Path) -> bool:
+    """P3: `moments.json` final é o envelope da fase (`{"ids": [...]}`), sem `moments`."""
+    try:
+        d = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(d, dict):
+        return False
+    return "ids" in d and not d.get("moments")
+
+
 def ler(campanha: Campaign, episodios: tuple[str, ...] = ()) -> Leitura[RunsValor]:
     raiz = campanha.runs
     if not raiz.exists():
@@ -330,6 +342,16 @@ def ler(campanha: Campaign, episodios: tuple[str, ...] = ()) -> Leitura[RunsValo
         files = {p.name for p in run_dir.iterdir() if p.is_file()}
         dados: dict[str, dict] = {}
         avisos: list[Aviso] = []
+        # P3: a fase `moments` grava o envelope no mesmo `moments.json` -> só ids.
+        if "moments.json" in files and _moments_sobrescrito(run_dir / "moments.json"):
+            avisos.append(
+                aviso(
+                    "moments_json_sobrescrito",
+                    run_dir,
+                    "moments.json só tem ids (fase `moments` grava por cima)",
+                )
+            )
+            files.discard("moments.json")
         for arq in sorted(files & _ARQUIVOS_CONHECIDOS):
             leitura = ler_json(run_dir / arq, SCHEMAS if arq in _ARQUIVOS_COM_SCHEMA else ())
             if leitura.schemas_vistos:
@@ -439,6 +461,8 @@ def ler(campanha: Campaign, episodios: tuple[str, ...] = ()) -> Leitura[RunsValo
                 ids_aprovados=ids_aprovados,
             )
         )
+        # Avisos do run também são avisos da porta: o modelo precisa deles.
+        avisos_globais.extend(avisos)
 
     if not algum_aceito and schemas_vistos:
         return Leitura(

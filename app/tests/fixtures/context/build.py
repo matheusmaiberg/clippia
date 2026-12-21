@@ -170,6 +170,8 @@ def campanha_nova(root: Path) -> Path:
 
     clip3 = root / "cortes" / "003 Clip Tres"
     _write(clip3 / "r3.mp4", "mp4-tres")
+    # Legado: só post.md (não gera `clipe_sem_post_json`).
+    _write(clip3 / "post.md", "# post legado\n")
 
     clip4 = root / "cortes" / "004 Clip Quatro"
     _json(clip4 / "clip-ai-draft.json", {"schema": "clip-ai-draft/1", "segments": [[200.0, 220.0]]})
@@ -457,4 +459,24 @@ def campanha_b15(root: Path) -> Path:
         inicio, fim = spans[indice]
         clip = root / "cortes" / f"{n:03d} Clipe-{n:03d}"
         _json(clip / "_fontes" / "a" / "clip.json", {"schema": "clip/1", "segments": [[inicio, fim]]})
+
+    # G5.7: citado no manifesto e em nenhum clip.json -> `usado_em_divergente`.
+    _json(
+        root / "assets" / "ep1" / "_manifest" / "manifesto.json",
+        {
+            "schema": "episode-assets/1",
+            "episode": "ep1",
+            "itens": {
+                "f" * 40: {
+                    "arquivo": "w.mp4",
+                    "sha1": "f" * 40,
+                    "usado_em": ["001 Clipe-001"],
+                }
+            },
+        },
+    )
+    _json(
+        root / "assets" / "ep1" / "_manifest" / "w.mp4.meta.json",
+        {"schema": "video-meta/1", "visual": {"acao": "acao", "logos": []}, "defaults": {"ia_gerado": False}},
+    )
     return root

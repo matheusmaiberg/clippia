@@ -48,12 +48,12 @@ class TestProximoPorEstado(Base):
         root = self.tmp / "vazia"
         root.mkdir(parents=True)
         c = Campaign(root)
-        self.assertEqual(self.proximo(c), "editar documentos/fontes.yaml")
+        self.assertEqual(self.proximo(c), "editar documentos/fontes.yaml (episódio episodio)")
 
     def test_2_sem_download(self):
         c = self.nova()
         (c.root / "bruto" / "raw.mp4").unlink()
-        self.assertEqual(self.proximo(c), f"clippia download-episode --campaign {c.name} --url <link>")
+        self.assertEqual(self.proximo(c), f"clippia download-episode --campaign {c.name} --url <link> --arquivo raw.mp4")
 
     def test_3_sem_transcricao(self):
         c = self.nova()
@@ -80,7 +80,7 @@ class TestProximoPorEstado(Base):
         c = self.nova()
         p = c.runs / "20260101-000001_swarm" / "critic.approved.json"
         p.write_text(p.read_text(encoding="utf-8").replace('"d1"', '"outro"'), encoding="utf-8")
-        self.assertEqual(self.proximo(c), f"clippia swarm-approve critic --campaign {c.name} --ids <ids>")
+        self.assertEqual(self.proximo(c), f"clippia swarm-approve critic --campaign {c.name} --episode ep1 --ids <ids>")
 
     def test_7_clipe_com_preflight_erro(self):
         c = self.nova()

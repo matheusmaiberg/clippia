@@ -1,4 +1,4 @@
-<!-- GERADO por clippia context (context/1) — entradas=8c756dd51dc4 — dados_ate=2026-02-04T00:00:00 — NÃO EDITE: rode `clippia context --campaign N1` -->
+<!-- GERADO por clippia context (context/1) — entradas=391cbf802215 — dados_ate=2026-02-04T00:00:00 — NÃO EDITE: rode `clippia context --campaign N1` -->
 
 # Clipes — N1 — 4
 
@@ -36,7 +36,7 @@
 - pré-voo: 0 erro(s), 0 aviso(s) [—]
 - score: não
 - review: —
-- post: ausente
+- post: legado
 - postado: tiktok
 - assets: —
 - próximo: `clippia clip --campaign N1 --episode ep1 --segs <a-b> --name <titulo> --recipe <receita> --preflight-only` [ia]

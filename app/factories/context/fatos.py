@@ -37,6 +37,7 @@ CATALOGO: dict[str, Fato] = {
         _f("campanha.nome", "str", "config"),
         _f("ep.lista", "lista", "fontes"),
         _f("ep.{e}.fonte_declarada", "bool", "fontes"),
+        _f("ep.{e}.fonte_arquivo", "str", "fontes"),
         _f("ep.{e}.download", "bool", "fontes"),
         _f("ep.{e}.transcricao", "bool", "transcricao"),
         _f("ep.{e}.wav", "bool", "transcricao"),
@@ -137,11 +138,13 @@ def coletar(campanha: Campaign, episodios: tuple[str, ...] = ()) -> Fatos:
         base = f"ep.{ep}."
         if leituras["fontes"] is None:
             valores[base + "fonte_declarada"] = DESCONHECIDO
+            valores[base + "fonte_arquivo"] = DESCONHECIDO
             valores[base + "download"] = DESCONHECIDO
         else:
             declarada = bool(valor_fontes and valor_fontes.tem_fontes_yaml and ep in valor_fontes.ids)
             valores[base + "fonte_declarada"] = declarada
             info = next((f for f in (valor_fontes.fontes if valor_fontes else ()) if f.id == ep), None)
+            valores[base + "fonte_arquivo"] = info.arquivo.name if info else DESCONHECIDO
             valores[base + "download"] = bool(info and info.existe)
 
         leitura_t = leituras["transcricao"][ep]

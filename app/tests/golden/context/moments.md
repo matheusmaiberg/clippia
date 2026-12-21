@@ -1,4 +1,4 @@
-<!-- GERADO por clippia context (context/1) — entradas=8c756dd51dc4 — dados_ate=2026-02-04T00:00:00 — NÃO EDITE: rode `clippia context --campaign N1` -->
+<!-- GERADO por clippia context (context/1) — entradas=391cbf802215 — dados_ate=2026-02-04T00:00:00 — NÃO EDITE: rode `clippia context --campaign N1` -->
 
 # Momentos — N1 — 2 únicos de 2 registros
 Limiar: sobreposição ≥ 0.6 em segundos (ligação completa). Detalhe: `clippia moment show M01 --campaign N1`.

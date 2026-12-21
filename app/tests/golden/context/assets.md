@@ -1,4 +1,4 @@
-<!-- GERADO por clippia context (context/1) — entradas=8c756dd51dc4 — dados_ate=2026-02-04T00:00:00 — NÃO EDITE: rode `clippia context --campaign N1` -->
+<!-- GERADO por clippia context (context/1) — entradas=391cbf802215 — dados_ate=2026-02-04T00:00:00 — NÃO EDITE: rode `clippia context --campaign N1` -->
 
 # Assets — N1 — 1
 

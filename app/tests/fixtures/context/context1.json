@@ -1,7 +1,7 @@
 {
  "schema": "context/1",
  "campanha": "N1",
- "entradas_sha1": "8c756dd51dc4f6c6b96c3733ac68fd2593466b33",
+ "entradas_sha1": "391cbf8022156d0aae91d7cb4e84f03dfa338001",
  "dados_ate": "2026-02-04T00:00:00",
  "proximo": {
   "comando": "clippia clip --campaign N1 --episode ep1 --segs <a-b> --name <titulo> --recipe <receita> --preflight-only",
@@ -22,14 +22,14 @@
     "selecao": "ok"
    },
    "comandos": {
-    "fontes": "editar documentos/fontes.yaml",
-    "download": "clippia download-episode --campaign N1 --url <link>",
+    "fontes": "editar documentos/fontes.yaml (episódio ep1)",
+    "download": "clippia download-episode --campaign N1 --url <link> --arquivo raw.mp4",
     "transcricao": "clippia transcribe --campaign N1 --episode ep1",
     "saude": "clippia transcribe --campaign N1 --episode ep1 --repair-gaps",
     "alinhamento": "clippia align --campaign N1 --episode ep1",
     "sinais": "clippia signals --campaign N1 --episode ep1",
     "momentos": "clippia swarm-run --campaign N1 --episode ep1 --new",
-    "selecao": "clippia swarm-approve critic --campaign N1 --ids <ids>"
+    "selecao": "clippia swarm-approve critic --campaign N1 --episode ep1 --ids <ids>"
    },
    "runs": {
     "total": 3,
@@ -178,7 +178,7 @@
    },
    "score": false,
    "review": null,
-   "post": "ausente",
+   "post": "legado",
    "postado": true,
    "postado_plataformas": [
     "tiktok"
@@ -246,12 +246,6 @@
    "msg": "clipe renderizado sem post.json"
   },
   {
-   "codigo": "clipe_sem_post_json",
-   "nivel": "AVISO",
-   "alvo": "003 Clip Tres",
-   "msg": "clipe renderizado sem post.json"
-  },
-  {
    "codigo": "final_por_mtime",
    "nivel": "AVISO",
    "alvo": "cortes/003 Clip Tres",
@@ -264,10 +258,28 @@
    "msg": "review desatualizado (sha1 do MP4 mudou)"
   },
   {
+   "codigo": "run_episodio_inferido",
+   "nivel": "AVISO",
+   "alvo": "",
+   "msg": "run sem run.json: episódio inferido por ser a única live"
+  },
+  {
    "codigo": "run_vazio",
    "nivel": "AVISO",
    "alvo": "1/3",
    "msg": "1 runs sem momento (so_mapa)."
+  },
+  {
+   "codigo": "units_nao_verificavel",
+   "nivel": "AVISO",
+   "alvo": ".clippia/runs/20260102-000002_swarm",
+   "msg": "cache de units ausente; não dá para comparar com a transcrição atual"
+  },
+  {
+   "codigo": "units_nao_verificavel",
+   "nivel": "AVISO",
+   "alvo": ".clippia/runs/20260103-000003_swarm",
+   "msg": "cache de units ausente; não dá para comparar com a transcrição atual"
   }
  ],
  "arquivos": {
