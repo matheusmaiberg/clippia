@@ -155,7 +155,9 @@ class VideoFindTests(Base):
         linhas = [l for l in out.splitlines() if "broll-ko.mp4" in l or "vale-tudo.mp4" in l]
         self.assertTrue(linhas, out)
         self.assertIn("broll-ko.mp4", linhas[0])
-        self.assertIn(self.fx.ko.resolve().as_posix(), out.replace("\\", "/"))
+        # o find imprime o path_abs guardado na projeção (raiz do tempdir sem resolve:
+        # no runner Windows ele vem como RUNNER~1, diferente do resolve() longo)
+        self.assertIn(self.fx.ko.as_posix(), out.replace("\\", "/"))
         self.assertTrue(Path(self.fx.ko.resolve().as_posix()).is_file())
 
     def test_json_parseia_chaves_e_caminho_existe(self):

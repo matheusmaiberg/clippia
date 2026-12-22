@@ -766,7 +766,7 @@ class PathsEIndiceHumanoTests(unittest.TestCase):
         self.assertIn("| Nome | Duração | Orientação | Tags | Licença | IA | Origem | Caminho absoluto |", md)
         linha = self._linha_md("rico.mp4")
         for esperado in ("rico.mp4", "2.5s", "vertical", "free", "não",
-                         "https://www.youtube.com/watch?v=abc123XYZ_9", rico.as_posix()):
+                         "https://www.youtube.com/watch?v=abc123XYZ_9", rico.resolve().as_posix()):
             self.assertIn(esperado, linha)
         self.assertIn("corte/seco", linha)       # | escapado no markdown
         self.assertNotIn("corte|seco", linha)
@@ -786,7 +786,7 @@ class PathsEIndiceHumanoTests(unittest.TestCase):
         self.assertEqual(rico_row[6], "https://www.youtube.com/watch?v=abc123XYZ_9")
         self.assertTrue(Path(rico_row[7]).is_absolute())
         self.assertTrue(Path(rico_row[7]).exists())
-        self.assertEqual(Path(rico_row[7]), rico)
+        self.assertEqual(Path(rico_row[7]).resolve(), rico.resolve())
         self.assertEqual(self._linha_csv("broll-ko.mp4")[6], "sem manifesto")
         self.assertEqual(self._linha_csv("tyson-win.jpg")[1], "")   # sem duração no csv
         nomes = [row[0] for row in linhas[1:]]
