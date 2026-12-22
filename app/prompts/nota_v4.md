@@ -52,4 +52,8 @@ Responda **apenas** com JSON valido, uma entrada por momento recebido (mesmo `id
 {"reviews": [{"id": "m101", "nota_viral": 7.5, "motivo": "...", "riscos": [{"code": "pronome_sem_referente", "detail": "u0412 'he' sem nome; correcao: por o nome no texto de tela"}], "viewer_effect": "curiosidade", "promise_1s": "Mike Tyson revela quanto perdeu na aposta", "payoff_proof": "u0412-u0418 admite a aposta e o valor", "context_ok": true, "context_note": "", "lore_dep": 0}]}
 ```
 
-As linhas do roteiro podem ter marcas `{...}` (legenda no início da entrada): é evidência de energia, risada ou pausa, nada além. A ausência de marcas não é defeito.
+As linhas do roteiro podem ter marcas `{...}` (legenda no início da entrada):
+- Marcas acústicas (`{reacao}`, `{grito}`, `{pico +NdB}`): reação acústica concentrada nos primeiros ~8s do clipe é evidência positiva de beat de reação, desde que o hook/contexto estejam ok. São marcas do MIX, sem dono: NÃO afirma quem reagiu; trate como "reação acústica na janela inicial". Não atribua a reação a nenhuma pessoa sem evidência no roteiro.
+- Marca textual (`{risada}`): risada escrita na transcrição, canal distinto do acústico.
+- Outras marcas (`{hist}`, `{forte}`, `{pausa Ns}`): evidência de ênfase/pausa, nada além.
+A ausência de marcas não é defeito.

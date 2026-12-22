@@ -159,12 +159,18 @@ def _duracao_fora(c: dict) -> bool:
 
 
 def ordenar(cands: list[dict], desempate: list[str] | None = None) -> list[dict]:
-    """lote (gate pass) antes de reserva; camada `duracao_fora` (dentro da banda antes, fora depois — sem remover nem mudar a nota); depois nota desc, nulos no fim; empate pelas chaves de `desempate` (retention, heat), desc; id estável."""
+    """lote (gate pass) antes de reserva; camada `duracao_fora` (dentro da banda antes, fora depois — sem remover nem mudar a nota); depois nota desc, nulos no fim; empate pelas chaves de `desempate` (retention, loop, reacao, heat), desc; id estável."""
     desempate = desempate or ["retention", "heat"]
 
     def val(c: dict, k: str) -> float:
         if k == "retention":
             return float((c.get("retention") or {}).get("score") or 0.0)
+        if k == "loop":                                           # RF6: score da medida (0/0,5/1); sem medida = 0 (ordem de sempre)
+            v = ((c.get("medidas") or {}).get("loop") or {}).get("score")
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+        if k == "reacao":                                         # RF4: reusa o sinal do pool (sinais.excitacao_max); sem sinais = 0, ordem idêntica
+            v = ((c.get("sinais") or {}).get("excitacao_max") if isinstance(c.get("sinais"), dict) else None)
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
         v = c.get(k)
         return float(v) if isinstance(v, (int, float)) else 0.0
 

@@ -411,6 +411,34 @@ class CandidateTextNovoTests(unittest.TestCase):
         self.assertEqual(nota.candidate_text(ctx, c), _legado_candidate_text(ctx, c))
 
 
+class ReacaoTests(unittest.TestCase):
+    """RF4 (sem detector novo, sem falante): âncora de reação acústica + `reacao` como desempate reusando
+    `sinais.excitacao_max` do pool. NUNCA afirma dono da reação (motor anônimo)."""
+
+    def test_ancora_de_reacao_sem_atribuir_dono(self):
+        txt = prompt_store.load("nota").text
+        self.assertIn("reação acústica", txt.lower())
+        self.assertIn("não afirma quem reagiu", txt.lower())     # dono NÃO se afirma sem trilha visual
+        self.assertNotIn("o host reagiu", txt.lower())
+        self.assertNotIn("o apresentador reagiu", txt.lower())
+
+    def test_reacao_desempata_por_excitacao(self):
+        def mk(i, nota_v, ret, exc):
+            return {"id": i, "nota": nota_v, "retention": {"score": ret}, "heat": 0.0,
+                    "sinais": {"medido": True, "excitacao_max": exc}}
+        xs = [mk("b", 8.0, 0.5, 0.1), mk("a", 8.0, 0.5, 0.9)]
+        self.assertEqual([c["id"] for c in nota.ordenar(xs, ["retention", "reacao", "heat"])], ["a", "b"])
+
+    def test_sem_sinais_ordem_identica(self):
+        def mk(i, nota_v, ret, h):
+            return {"id": i, "nota": nota_v, "retention": {"score": ret}, "heat": h}
+        xs = [mk("a", 7.0, 0.5, 0.1), mk("b", None, 0.9, 0.9), mk("c", 9.0, 0.2, 0.0),
+              mk("d", 7.0, 0.8, 0.0), mk("e", 7.0, 0.8, 0.5), mk("f", None, 0.1, 0.0)]
+        com = [c["id"] for c in nota.ordenar(xs, ["retention", "loop", "reacao", "heat"])]
+        sem = [c["id"] for c in nota.ordenar(xs, ["retention", "heat"])]
+        self.assertEqual(com, sem)                                # sem sinais/medidas: ordem de sempre
+
+
 class AprovarTests(unittest.TestCase):
     def test_approve_avisa_portao_removido(self):
         from factories.agents.swarm import cli
