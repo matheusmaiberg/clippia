@@ -307,6 +307,40 @@ class SubmeterComSessaoFactory(unittest.TestCase):
         self.assertEqual(chamadas[0][0], "nav")
         self.assertEqual(chamadas[1][0], "GET")
 
+    def test_submeter_candidate_422_preserva_status_corpo_e_proxima_acao(self):
+        class FakeSessao:
+            modo = "extension"
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+            def navegar(self, url, timeout_s=30): return None
+            def href(self): return "https://contentrewards.com/c/campaigns/x"
+            def fetch_api(self, metodo, path, corpo=None, timeout=60):
+                return 422, {"error": {"code": "validation_failed", "message": "campaignId invalido"}}, '{"error":"validation_failed"}'
+
+        with self.assertRaises(CR.CRSubmitError) as cm:
+            CR.submeter(CID, [("youtube", YT)], sessao_factory=lambda: FakeSessao())
+        msg = str(cm.exception)
+        self.assertIn("HTTP 422", msg)
+        self.assertIn("validation_failed", msg)
+        self.assertIn("campaignId invalido", msg)
+        self.assertIn("proxima acao", msg)
+        self.assertEqual(getattr(cm.exception, "codigo", ""), "candidate_videos_falhou")
+        self.assertEqual(getattr(cm.exception, "status", None), 422)
+
+    def test_submeter_candidate_422_sem_corpo_estruturado_preserva_texto(self):
+        class FakeSessao:
+            modo = "extension"
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+            def navegar(self, url, timeout_s=30): return None
+            def href(self): return "https://contentrewards.com/c/campaigns/x"
+            def fetch_api(self, metodo, path, corpo=None, timeout=60):
+                return 422, None, "Unprocessable Entity: campaignId"
+
+        with self.assertRaises(CR.CRSubmitError) as cm:
+            CR.submeter(CID, [("youtube", YT)], sessao_factory=lambda: FakeSessao())
+        self.assertIn("Unprocessable Entity: campaignId", str(cm.exception))
+
     def test_submeter_login_necessario_mensagem_extension(self):
         class FakeSessao:
             modo = "extension"
