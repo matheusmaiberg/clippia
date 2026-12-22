@@ -16,7 +16,7 @@ VERSION = "1"
 PROMPTS: list[str] = []
 SEM = "—"
 BASE_COLUNAS = ("#", "id", "nota", "episódio", "início", "fim", "dur", "título/gancho", "motivo", "riscos (anotação)", "origem")
-PROMESSA_COLUNAS = ("efeito", "promessa_1s", "prova_payoff", "contexto", "gate")
+PROMESSA_COLUNAS = ("efeito", "promessa_1s", "prova_payoff", "contexto", "gate", "lore_dep")
 COLUNAS = BASE_COLUNAS + PROMESSA_COLUNAS
 
 
@@ -192,7 +192,7 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
                                  + [_cel(f.get("origem")),
                                     _cel(vp.get("viewer_effect")), _cel(vp.get("promise_1s")),
                                     _cel(vp.get("payoff_proof")), _cel(_contexto_label(vp)),
-                                    _cel(_gate_label(vp))]) + " |"
+                                    _cel(_gate_label(vp)), _cel(f.get("lore_dep"))]) + " |"
 
     header = ["| " + " | ".join(colunas) + " |", "|" + "---|" * len(colunas)]
     if avaliados_gate:
@@ -328,6 +328,8 @@ def run(ctx: Ctx) -> dict:
             m["flags"]["medidas"] = por_medida[cd["id"]]
         if cd.get("sinais") is not None:
             m["flags"]["sinais"] = cd["sinais"]
+        if cd.get("lore_dep") is not None:
+            m["flags"]["lore_dep"] = cd["lore_dep"]  # RF3: exposto no moments.md (ausente = não avaliado, nunca presumir 0)
         if cd.get("viewer_promise") is not None:
             m["flags"]["viewer_promise"] = cd["viewer_promise"]
             for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok"):

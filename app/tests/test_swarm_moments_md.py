@@ -80,7 +80,7 @@ class MdTests(MdBase):
         moments_md.regerar(self.c)
         for l in self.linhas():
             cels = _cels(l)
-            self.assertEqual(len(cels), 16, l)
+            self.assertEqual(len(cels), 17, l)  # +lore_dep (RF3) no fim das colunas de promessa
             self.assertTrue(all(cels), l)
         header = [l for l in self.md().splitlines() if l.startswith("| # |")][0]
         cols = _cels(header)
@@ -199,7 +199,7 @@ class MdFixtureTests(MdBase):
         self.assertIn(f"Total: {nota['metrics']['listados']} momentos", self.md())
         for l, m in zip(self.linhas(), sorted(doc["moments"], key=moments_md._chave)):
             cels = _cels(l)
-            self.assertEqual(len(cels), 16)
+            self.assertEqual(len(cels), len(moments_md.COLUNAS))
             self.assertEqual(cels[1], m["id"])
             p = [int(x) for x in cels[4].split(":")]
             self.assertLessEqual(abs(p[-2] * 60 + p[-1] + (p[0] * 3600 if len(p) == 3 else 0) - m["start"]), 0.5)
