@@ -270,6 +270,61 @@ class PaceHiTests(unittest.TestCase):
         self.assertLess(padrao, 0.7)                  # ~0,58 com o default 290 (intocado)
 
 
+class BrollTests(unittest.TestCase):
+    """RF7: medida `broll` só-anota — conta âncoras do léxico DA CAMPANHA (gatilhos.yaml). Sem léxico = ausente."""
+
+    def test_conta_ancoras_do_trecho_tocado(self):
+        from factories.agents.swarm.agentes.medidas import broll
+        idx = idx_de([(3.0, "He wore 16oz gloves that night."), (10.0, "Knocked me out cold in the ring.")])
+        d = broll.medir(idx, {"u_start": "u0000", "u_end": "u0001"}, {"broll_lexico": ["16oz gloves", "knocked me out"]})
+        self.assertEqual(d["hits"], 2)
+        self.assertEqual(sorted(d["ancoras"]), ["16oz gloves", "knocked me out"])
+        self.assertIn("2", broll.resumo(d))
+
+    def test_sem_lexico_medida_ausente(self):
+        from factories.agents.swarm.agentes.medidas import broll
+        idx = idx_de([(3.0, "He wore 16oz gloves that night.")])
+        self.assertIsNone(broll.medir(idx, {"u_start": "u0000", "u_end": "u0000"}, {}))
+        self.assertIsNone(broll.medir(idx, {"u_start": "u0000", "u_end": "u0000"}, {"broll_lexico": []}))
+
+    def test_default_continua_so_loop_e_registro_tem_broll(self):
+        self.assertEqual(dm.resolve(None)["medidas"], ["loop"])
+        self.assertIn("broll", medidas.REGISTRO)
+
+    def test_run_com_broll_grava_hits_e_sem_gatilhos_nada(self):
+        idx = idx_de([(3.0, "He wore 16oz gloves that night."), (10.0, "Knocked me out cold.")])
+        pool = {"candidates": [{"id": "m001", "moment": {"u_start": "u0000", "u_end": "u0001"}}]}
+        caminhos = []
+        def fake_carregar(caminho):
+            caminhos.append(str(caminho))
+            class G:
+                broll_eventos = ["16oz gloves", "knocked me out"]
+            return G()
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            # campanha sintética mínima: só documento() importa (gatilhos.yaml carregado via mock)
+            class FakeCamp:
+                def documento(self, nome):
+                    return Path(td) / nome
+            ctx = Ctx(FakeCamp(), idx, "replay", replay.EPISODE, None, {}, router.load_routing(), {"dimensionamento": {"medidas": ["broll"]}}, inputs={"pool": pool})
+            import factories.effects.api as fxapi
+            with mock.patch.object(fxapi, "carregar_gatilhos", side_effect=fake_carregar):
+                data = medidas.run(ctx)
+        self.assertEqual(data["medidas"], ["broll"])
+        self.assertEqual(data["por_momento"]["m001"]["broll"]["hits"], 2)
+        self.assertTrue(any(p.endswith("gatilhos.yaml") for p in caminhos))
+
+
+    def test_moments_md_expoe_coluna_broll(self):
+        ms = [_m(1, 8, 10, 40)]
+        ms[0]["flags"]["medidas"] = {"broll": {"hits": 2, "ancoras": ["16oz gloves", "knocked me out"]}}
+        md = moments_md.render({"ep1": {"moments": {"moments": ms}, "pool": None, "nota_metrics": {}, "model": "m", "health": None}}, "camp", {"ep1": "r1"})
+        cab = next(l for l in md.splitlines() if l.startswith("| # |"))
+        self.assertIn("| broll |", cab)                        # coluna genérica por medida presente (sem refactor)
+        l1 = next(l for l in md.splitlines() if "| m001 |" in l)
+        self.assertIn("16oz gloves", l1)
+
+
 class LoopDesempateTests(unittest.TestCase):
     """RF6: loop é o 2º desempate (após retention, antes de reacao/heat) — sem medidas a ordem é a de sempre."""
 

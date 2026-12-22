@@ -3,12 +3,12 @@
 Sem a fase no grafo, ou com `medidas: []`, nota e moments.md saem byte a byte como antes. Medida nova = um módulo com `medir(idx, momento, lim)`, `resumo(dict)`, `FRASE_NOTA` + uma linha em REGISTRO."""
 from __future__ import annotations
 
-from . import loop
+from . import broll, loop
 
 VERSION = "1"
 PROMPTS: list[str] = []
 SCHEMA = "medidas/1"
-REGISTRO = {"loop": loop}
+REGISTRO = {"loop": loop, "broll": broll}          # o default de `medidas` continua ["loop"] (dimensionamento); broll é opt-in por run
 
 
 def resumos(por_medida: dict | None) -> dict[str, str]:
@@ -22,6 +22,17 @@ def frase_nota(por_momento: dict | None) -> str:
     return "".join(REGISTRO[n].FRASE_NOTA for n in REGISTRO if n in nomes)
 
 
+def _lexico_da_campanha(ctx) -> list[str]:
+    """Léxico de B-roll da campanha (`documentos/gatilhos.yaml` via `carregar_gatilhos` — a mesma fonte do
+    planner no render). Sem arquivo/leitura falha = [] (medida broll ausente; nunca inventar lista global)."""
+    try:
+        from factories.effects.api import carregar_gatilhos
+        g = carregar_gatilhos(ctx.c.documento("gatilhos.yaml"))
+    except Exception:
+        return []
+    return [str(x) for x in (getattr(g, "broll_eventos", None) or [])] if g is not None else []
+
+
 def run(ctx) -> dict:
     import time
     from core import log as clog
@@ -30,15 +41,21 @@ def run(ctx) -> dict:
     dim = dimensionamento.of(ctx.params)
     nomes = list(dim["medidas"])
     pool = ctx.inputs.get("pool") or {}
+    lim = dict(dim)                                          # medidas recebem o dimensionamento como `lim`
+    if "broll" in nomes:
+        lim["broll_lexico"] = _lexico_da_campanha(ctx)       # RF7: léxico resolvido 1x por run; vazio = broll ausente
     por: dict[str, dict] = {}
     falhas = 0
     for c in (pool.get("candidates") or []) if nomes else []:
         r = {}
         for n in nomes:
             try:
-                r[n] = REGISTRO[n].medir(ctx.idx, c["moment"], dim)
+                med = REGISTRO[n].medir(ctx.idx, c["moment"], lim)
             except (KeyError, ValueError, TypeError, IndexError):
                 falhas += 1                                  # medida que falha = sem medida daquele momento (nunca inventa)
+                med = None
+            if med is not None:                              # broll sem léxico volta None e NÃO grava (ausente != 0 hits)
+                r[n] = med
         if r:
             por[c["id"]] = r
     doc = {"schema": SCHEMA, "version": VERSION, "medidas": nomes, "limites": {k: dim[k] for k in dim if k.startswith("loop_")}, "n_momentos": len(por), "por_momento": por}
