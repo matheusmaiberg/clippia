@@ -354,6 +354,20 @@ class LoopDesempateTests(unittest.TestCase):
                          [c["id"] for c in nota.ordenar(xs, ["retention", "heat"])])
 
 
+class DocstringsMedidasTests(unittest.TestCase):
+    """Item 3 pós-auditoria: a docstring não pode negar o desempate que o código já faz."""
+
+    def test_loop_docstring_reflete_desempate(self):
+        self.assertNotIn("nunca filtra nem reordena", loop.__doc__)
+        self.assertIn("desempate", loop.__doc__)
+        self.assertIn("nunca filtra nem remove", loop.__doc__)
+
+    def test_medidas_docstring_reflete_desempate(self):
+        self.assertNotIn("nada filtra nem reordena", medidas.__doc__)
+        self.assertNotIn("a nota só LÊ", medidas.__doc__)
+        self.assertIn("desempate", medidas.__doc__)
+
+
 class LoopSinteticoCont(unittest.TestCase):
     def test_resumo_sem_vereditos_de_limiar_e_frase_caveat(self):
         idx = idx_de([(3.0, "He walked into the room."), (4.0, FILL), (3.0, Q), (10.0, FILL), (5.0, PAY)])
