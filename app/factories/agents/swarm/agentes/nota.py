@@ -17,6 +17,23 @@ SCHEMA = "nota/1"
 PREFLIGHT_CODES = ("pronome_sem_referente", "referente_ambiguo", "patrocinio")
 
 
+def _lore_dep(v) -> int | None:
+    """`lore_dep` da nota (0|1|2), tolerante como o resto do parsing: int puro ou inteiro via texto; bool/None/fora de 0–2 = None = não avaliado (ausente nunca vira 0). Sem teto/gate automático nesta rodada."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v if 0 <= v <= 2 else None
+    if isinstance(v, float):
+        return int(v) if v == int(v) and 0 <= v <= 2 else None
+    if isinstance(v, str):
+        try:
+            n = int(v.strip())
+        except ValueError:
+            return None
+        return n if 0 <= n <= 2 else None
+    return None
+
+
 def _risks(raw) -> list[dict]:
     out = []
     for r in raw if isinstance(raw, list) else []:
@@ -253,6 +270,10 @@ def run(ctx: Ctx) -> dict:
             item["viewer_promise"] = vp
         item.update(nota=nota, motivo=str((rv or {}).get("motivo", ""))[:140], risks=risks, code_risks=[r["code"] for r in cr_code[c["id"]]],
                     sem_nota_ia=rv is None)
+        ld = _lore_dep((rv or {}).get("lore_dep")) if isinstance(rv, dict) else None
+        if ld is not None:                                      # avaliado: preserva no item E no momento (moments.md lê o momento); ausente = NÃO presumir 0
+            item["lore_dep"] = ld
+            item["moment"]["lore_dep"] = ld
         out.append(item)
     out = ordenar(out, (ctx.params.get("nota") or {}).get("desempate"))
     for rank, c in enumerate(out, 1):

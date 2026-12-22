@@ -16,6 +16,7 @@ sys.path.insert(0, str(APP))
 
 from core.contracts import UnitIndex  # noqa: E402
 from core.llm_budget import BudgetExceeded  # noqa: E402
+from core import prompt_store  # noqa: E402
 from core.llm_client import LLMResult  # noqa: E402
 from factories.agents.models import router  # noqa: E402
 from factories.agents.swarm import replay, runner  # noqa: E402
@@ -282,6 +283,82 @@ class NotaTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             _rodar_nota(self.pool, t)
         self.assertEqual(t.n, 0)
+
+
+class TransporteComLore(TransporteNota):
+    """Devolve `lore_dep` fixo (0/1/2) ou ausente, para provar preservação no item da nota."""
+
+    def __init__(self, lore_dep="AUSENTE"):
+        super().__init__()
+        self.lore_dep = lore_dep
+
+    def complete_chain(self, models, **kw):
+        ids = RE_ID.findall(kw["user"])
+        revs = []
+        for i in ids:
+            r = {"id": i, "nota_viral": 9.0, "motivo": "m", "riscos": []}
+            if self.lore_dep != "AUSENTE":
+                r["lore_dep"] = self.lore_dep
+            revs.append(r)
+        return LLMResult("{}", {"reviews": revs}, models[0], "fake"), []
+
+
+class AncoraETLoreTests(unittest.TestCase):
+    """RF2-f1 (âncora 0–2) + RF3 fase 1 (`lore_dep` separado de `context_ok`, sem gate)."""
+
+    def test_ancora_0_2_nao_pune_meio_de_frase(self):
+        txt = prompt_store.load("nota").text
+        self.assertNotIn("começa no meio da frase", txt)          # âncora antiga sai (2 ocorrências)
+        self.assertIn("nunca entrega", txt)                       # truncado sem entrega = 0–2
+        self.assertIn("não se entende sozinho", txt)
+        self.assertIn("9–10", txt)                                # meio de frase com entrega segue elegível
+
+    def test_prompt_declara_lore_dep_separado_de_context_ok(self):
+        txt = prompt_store.load("nota").text
+        self.assertIn("lore_dep", txt)
+        self.assertIn("0=circula sem conhecer ninguém", txt)     # definição do eixo (universalidade)
+        self.assertIn("só importa para quem já conhece", txt)    # 2 = depende de lore prévio
+        self.assertIn("context_ok", txt)                          # compreensão continua campo separado
+
+    def test_normaliza_lore_dep_tolerante(self):
+        self.assertEqual(nota._lore_dep(0), 0)
+        self.assertEqual(nota._lore_dep(1), 1)
+        self.assertEqual(nota._lore_dep(2), 2)
+        self.assertEqual(nota._lore_dep(2.0), 2)
+        self.assertEqual(nota._lore_dep("2"), 2)
+        self.assertIsNone(nota._lore_dep(3))
+        self.assertIsNone(nota._lore_dep(-1))
+        self.assertIsNone(nota._lore_dep(True))                   # bool não é nota
+        self.assertIsNone(nota._lore_dep(None))
+        self.assertIsNone(nota._lore_dep("alto"))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pool = _pool_doc()
+
+    def test_lore_dep_preservado_e_sem_reserva(self):
+        pool = {"candidates": [dict(self.pool["candidates"][0])]}
+        doc = _rodar_nota(pool, TransporteComLore(2))
+        self.assertEqual(len(doc["candidates"]), 1)               # nunca reservado/removido por lore_dep
+        c = doc["candidates"][0]
+        self.assertEqual(c["lore_dep"], 2)
+        self.assertEqual(c["nota"], 9.0)
+        self.assertEqual(c["moment"]["lore_dep"], 2)
+        self.assertIn("lore_dep", prompt_store.load("nota").text)
+
+    def test_lore_dep_ausente_eh_nao_avaliado_nunca_zero(self):
+        pool = {"candidates": [dict(self.pool["candidates"][0])]}
+        doc = _rodar_nota(pool, TransporteComLore())
+        c = doc["candidates"][0]
+        self.assertNotIn("lore_dep", c)                           # ausente = não avaliado (nunca presume 0)
+        self.assertNotIn("lore_dep", c["moment"])
+
+    def test_lore_dep_invalido_vira_ausente(self):
+        pool = {"candidates": [dict(self.pool["candidates"][0])]}
+        doc = _rodar_nota(pool, TransporteComLore(7))
+        c = doc["candidates"][0]
+        self.assertNotIn("lore_dep", c)
+        self.assertIsNotNone(c["nota"])                           # lote não queima por campo extra inválido
 
 
 class AprovarTests(unittest.TestCase):
