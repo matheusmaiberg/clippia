@@ -155,6 +155,22 @@ class RetencaoNaoMedidaTests(unittest.TestCase):
         self.assertIs(kept[0], ok)                                # None ordena como 0 na fusão, sem quebrar
         self.assertIs(kept[1], item)
 
+    def test_attributeerror_na_retencao_tambem_vira_nao_medida(self):
+        """Correção da verificação: AttributeError/ZeroDivisionError (ex.: shape inesperado de índice) também é não-medição."""
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        m = {"u_start": "u0000", "u_end": "u0005", "start": idx.units[0].start, "end": idx.units[5].end,
+             "dur": idx.units[5].end - idx.units[0].start, "hook": "x", "overlay": []}
+        ctx = types.SimpleNamespace(idx=idx)
+        for exc in (AttributeError("sem shape"), ZeroDivisionError("div0")):
+            with mock.patch.object(pool.retention, "retention", side_effect=exc), \
+                    mock.patch.object(pool.nota, "code_risks", return_value=[]), \
+                    mock.patch.object(pool.nota, "pregate_risks", return_value=[]), \
+                    mock.patch.object(pool, "objective_risks", return_value=[]):
+                item = pool._item(ctx, _GateLimpo(), "heuristico", m, [], {}, [], 1.0, None)
+            self.assertIsNone(item["retention"]["score"], exc)
+            self.assertIn("retencao_nao_medida", [r["code"] for r in item["code_risks"]], exc)
+
 
 if __name__ == "__main__":
     unittest.main()
