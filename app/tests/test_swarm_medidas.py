@@ -225,6 +225,136 @@ class LoopSintetico(unittest.TestCase):
         d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2, 3)]))
         self.assertTrue(d["final_aberto"])
 
+    # ── PRD banda curta, RF6: score honesto + vão proporcional (nunca gate) ──
+
+    def test_score_marcador_um_payoff_meio_sem_fecho_e_spoiler_zero(self):
+        marcado = loop.medir(idx_de([(2.0, Q), (6.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertEqual(marcado["fecha_tipo"], "marcador")
+        self.assertEqual(marcado["score"], 1.0)
+        estrutural = loop.medir(idx_de([(2.0, Q), (6.0, FILL), (5.0, "He opened the door and saw the empty room.")]),
+                                momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertEqual(estrutural["fecha_tipo"], "payoff")
+        self.assertEqual(estrutural["score"], 0.5)
+        aberto = loop.medir(idx_de([(3.0, Q), (10.0, FILL)]), {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(aberto["score"], 0.0)
+        sp = loop.medir(idx_de([(3.0, PAY), (4.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertTrue(sp["spoiler"])
+        self.assertEqual(sp["score"], 0.0)
+
+    def test_vao_min_efetivo_proporcional_em_clipe_curto(self):
+        d = loop.medir(idx_de([(2.0, Q), (7.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertEqual(d["vao_min_efetivo_s"], round(0.35 * 14.0, 1))     # clip de 14s: min(8, 0,35*14)
+        self.assertLess(d["vao_min_efetivo_s"], 8.0)
+        self.assertGreaterEqual(d["vao_s"], d["vao_min_efetivo_s"])
+        self.assertTrue(d["vao_ok"])
+        longo = loop.medir(idx_de([(2.0, Q), (20.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertEqual(longo["vao_min_efetivo_s"], 8.0)                   # dur>=~23s: volta o lim_considerado
+
+
+class PaceHiTests(unittest.TestCase):
+    """RF5b: pace_hi=250 efetivo SÓ via params/cfg do run; default global INTOCADO (290)."""
+
+    def _idx_248wpm(self) -> UnitIndex:
+        # ~248 WPM: 6,5s com 27 palavras
+        txt = " ".join([f"word{i}" for i in range(27)])
+        return idx_de([(6.5, txt)])
+        # pragma: no cover
+
+    def test_pace_hi_250_sobrado_248wpm(self):
+        from factories.agents.swarm.agentes.retention import retention
+        idx = self._idx_248wpm()
+        m = {"u_start": "u0000", "u_end": "u0000"}
+        com250 = retention(idx, m, None, {"pace_hi": 250})["components"]["pace"]
+        padrao = retention(idx, m, None, None)["components"]["pace"]
+        swarm = runner.load_graph()
+        self.assertGreaterEqual(com250, 0.9)          # ~0,97 com pace_hi=250
+        self.assertLess(padrao, 0.7)                  # ~0,58 com o default 290 (intocado)
+        self.assertNotIn("pace_hi", swarm.get("params", {}).get("retention", {}),
+                         "pace_hi=250 é param de piloto/campanha, nunca default global do swarm.json (blocker B1)")
+
+
+class BrollTests(unittest.TestCase):
+    """RF7: medida `broll` só-anota — conta âncoras do léxico DA CAMPANHA (gatilhos.yaml). Sem léxico = ausente."""
+
+    def test_conta_ancoras_do_trecho_tocado(self):
+        from factories.agents.swarm.agentes.medidas import broll
+        idx = idx_de([(3.0, "He wore 16oz gloves that night."), (10.0, "Knocked me out cold in the ring.")])
+        d = broll.medir(idx, {"u_start": "u0000", "u_end": "u0001"}, {"broll_lexico": ["16oz gloves", "knocked me out"]})
+        self.assertEqual(d["hits"], 2)
+        self.assertEqual(sorted(d["ancoras"]), ["16oz gloves", "knocked me out"])
+        self.assertIn("2", broll.resumo(d))
+
+    def test_sem_lexico_medida_ausente(self):
+        from factories.agents.swarm.agentes.medidas import broll
+        idx = idx_de([(3.0, "He wore 16oz gloves that night.")])
+        self.assertIsNone(broll.medir(idx, {"u_start": "u0000", "u_end": "u0000"}, {}))
+        self.assertIsNone(broll.medir(idx, {"u_start": "u0000", "u_end": "u0000"}, {"broll_lexico": []}))
+
+    def test_default_continua_so_loop_e_registro_tem_broll(self):
+        self.assertEqual(dm.resolve(None)["medidas"], ["loop"])
+        self.assertIn("broll", medidas.REGISTRO)
+
+    def test_run_com_broll_grava_hits_e_sem_gatilhos_nada(self):
+        idx = idx_de([(3.0, "He wore 16oz gloves that night."), (10.0, "Knocked me out cold.")])
+        pool = {"candidates": [{"id": "m001", "moment": {"u_start": "u0000", "u_end": "u0001"}}]}
+        caminhos = []
+        def fake_carregar(caminho):
+            caminhos.append(str(caminho))
+            class G:
+                broll_eventos = ["16oz gloves", "knocked me out"]
+            return G()
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            # campanha sintética mínima: só documento() importa (gatilhos.yaml carregado via mock)
+            class FakeCamp:
+                def documento(self, nome):
+                    return Path(td) / nome
+            ctx = Ctx(FakeCamp(), idx, "replay", replay.EPISODE, None, {}, router.load_routing(), {"dimensionamento": {"medidas": ["broll"]}}, inputs={"pool": pool})
+            import factories.effects.api as fxapi
+            with mock.patch.object(fxapi, "carregar_gatilhos", side_effect=fake_carregar):
+                data = medidas.run(ctx)
+        self.assertEqual(data["medidas"], ["broll"])
+        self.assertEqual(data["por_momento"]["m001"]["broll"]["hits"], 2)
+        self.assertTrue(any(p.endswith("gatilhos.yaml") for p in caminhos))
+
+
+    def test_moments_md_expoe_coluna_broll(self):
+        ms = [_m(1, 8, 10, 40)]
+        ms[0]["flags"]["medidas"] = {"broll": {"hits": 2, "ancoras": ["16oz gloves", "knocked me out"]}}
+        md = moments_md.render({"ep1": {"moments": {"moments": ms}, "pool": None, "nota_metrics": {}, "model": "m", "health": None}}, "camp", {"ep1": "r1"})
+        cab = next(l for l in md.splitlines() if l.startswith("| # |"))
+        self.assertIn("| broll |", cab)                        # coluna genérica por medida presente (sem refactor)
+        l1 = next(l for l in md.splitlines() if "| m001 |" in l)
+        self.assertIn("16oz gloves", l1)
+
+
+class LoopDesempateTests(unittest.TestCase):
+    """RF6: loop é o 2º desempate (após retention, antes de reacao/heat) — sem medidas a ordem é a de sempre."""
+
+    def test_loop_desempata_entre_nota_e_retention_iguais(self):
+        def mk(i, nota_v, ret, loop_score, exc=0.0):
+            c = {"id": i, "nota": nota_v, "retention": {"score": ret}, "heat": 0.0,
+                 "sinais": {"excitacao_max": exc}}
+            if loop_score is not None:
+                c["medidas"] = {"loop": {"score": loop_score}}
+            return c
+        xs = [mk("b", 8.0, 0.5, 0.5), mk("a", 8.0, 0.5, 1.0)]
+        self.assertEqual([c["id"] for c in nota.ordenar(xs, ["retention", "loop", "reacao", "heat"])], ["a", "b"])
+        # RF9: loop alto NÃO remove nem reserva ninguém
+        self.assertEqual(len(xs), 2)
+
+    def test_sem_medidas_a_ordem_eh_a_de_sempre(self):
+        xs = [{"id": "a", "nota": 7.0, "retention": {"score": 0.5}, "heat": 0.1},
+              {"id": "b", "nota": None, "retention": {"score": 0.9}, "heat": 0.9},
+              {"id": "c", "nota": 9.0, "retention": {"score": 0.2}, "heat": 0.0},
+              {"id": "d", "nota": 7.0, "retention": {"score": 0.8}, "heat": 0.0},
+              {"id": "e", "nota": 7.0, "retention": {"score": 0.8}, "heat": 0.5},
+              {"id": "f", "nota": None, "retention": {"score": 0.1}, "heat": 0.0}]
+        self.assertEqual([c["id"] for c in nota.ordenar(xs, ["retention", "loop", "reacao", "heat"])],
+                         [c["id"] for c in nota.ordenar(xs, ["retention", "heat"])])
+
+
+class LoopSinteticoCont(unittest.TestCase):
     def test_resumo_sem_vereditos_de_limiar_e_frase_caveat(self):
         idx = idx_de([(3.0, "He walked into the room."), (4.0, FILL), (3.0, Q), (10.0, FILL), (5.0, PAY)])
         d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 3), parte("payoff", 4)]))
@@ -292,7 +422,12 @@ class FaseEGolden(unittest.TestCase):
 
 
 def _legado_candidate_text(ctx, c):
-    """Cópia CONGELADA de `nota.candidate_text` de antes das medidas: referência da prova byte a byte."""
+    """Cópia CONGELADA de `nota.candidate_text` de antes das medidas: referência da prova byte a byte.
+
+    DESVIO (PRD swarm-banda-curta, RF5a): esta cópia passou a espelhar `nota.candidate_text` ATUAL
+    (detail/title/context_missing quando presentes), então já NÃO prova byte a byte contra `origin/main`
+    para candidatos reais (todos trazem detail). Serve só como espelho comportamental; os testes
+    dedicados em CandidateTextNovoTests provam a ausência condicional e devem ser lidos com `NotIn("ritmo")`."""
     m, idx = c["moment"], ctx.idx
     r = c.get("retention") or {}
     hk = (m.get("flags") or {}).get("gancho") or {}
@@ -301,6 +436,13 @@ def _legado_candidate_text(ctx, c):
          f"retenção {r.get('score', '?')} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
          f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
          f"origem do momento: {m.get('reason', '')}"]
+    det = r.get("detail") or {}
+    if det.get("wpm") is not None and det.get("maior_pausa_s") is not None:
+        L[1] += f" | ritmo {float(det['wpm']):.0f} WPM (maior pausa {float(det['maior_pausa_s']):.2f}s)"
+    if m.get("title"):
+        L.append(f"título: {m['title']}")
+    if m.get("context_missing"):
+        L.append(f"contexto que falta (ficha): {m['context_missing']}")
     pg = c.get("pregate") or {}
     if pg.get("acoes"):
         L.append("o pré-portão de código JÁ consertou: " + "; ".join(f"{a['achado']}: {a['acao']}" for a in pg["acoes"]))
@@ -366,7 +508,11 @@ class SemMedidasIdentico(unittest.TestCase):
         a, ca, _ = self._nota()
         b, cb, _ = self._nota(medidas={"por_momento": self.por})
         self.assertEqual([(x["id"], x["nota"]) for x in a["candidates"]], [(x["id"], x["nota"]) for x in b["candidates"]])     # nada reordena nem filtra
-        self.assertNotIn("medidas", b["candidates"][0])
+        # RF6 (PRD banda curta): o score do loop agora viaja no item p/ desempate — mas continua FORA do `moment`
+        # (a fase medidas é a dona do medidas.json; moments.md lê o `moment`, não o item da nota).
+        self.assertIn("medidas", b["candidates"][0])
+        self.assertIn("score", b["candidates"][0]["medidas"]["loop"])
+        self.assertNotIn("medidas", b["candidates"][0]["moment"])
         linhas = [l for u in cb.users for l in u.splitlines() if l.startswith("medidas: ")]
         self.assertEqual(len(linhas), len(self.pool["candidates"]))
         self.assertTrue(all(l.startswith("medidas: loop: ") for l in linhas))

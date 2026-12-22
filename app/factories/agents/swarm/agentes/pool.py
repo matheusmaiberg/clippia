@@ -190,6 +190,7 @@ def _story_raw(idx, s: dict) -> dict | None:
         parts.append({"role": "payoff", "u_start": us, "u_end": ue})
     return {"parts": parts, "hook_uid": hk, "hook": idx.units[idx.pos[hk]].text.strip(),
             "reason": str(s.get("why") or "")[:300], "category": str(s.get("kind") or "historia"),
+            "context_missing": str(s.get("context_missing") or "").strip() or None,  # RF3: a ficha declara; a nota lê
             "montagem": montagem, "nao_cortar": _nao_cortar_valido(idx, s, montagem),
             "hook_spoiler": hook_spoiler, "_payoff_range": payoff_range}
 
@@ -347,7 +348,7 @@ def _from_story(idx, s: dict, stories: list[dict], words, params: dict, names: l
 
     def _contiguo(info_gancho: dict) -> dict:              # fallback existente: contíguo sem partes (nada some)
         return make_moment(idx, "m000", 0, s["u_start"], s["u_end"], 0.0, idx.units[i].text.strip(), raw["reason"], raw["category"],
-                           flags={"gancho": info_gancho})
+                           flags={"gancho": info_gancho}, context_missing=raw.get("context_missing"))
 
     if raw.get("hook_spoiler"):
         # B2: com montagem válida o corpo fica como parts sem cold-open (hook = 1ª unidade do corpo);
@@ -385,7 +386,7 @@ def _from_story(idx, s: dict, stories: list[dict], words, params: dict, names: l
 
     def _momento(fx: dict, inf: dict) -> dict:
         return make_moment(idx, "m000", 0, fx["parts"][0]["u_start"], fx["parts"][-1]["u_end"], 0.0, fx["hook"], raw["reason"], raw["category"],
-                           flags={"gancho": inf, **extra_flags}, parts=fx["parts"])
+                           flags={"gancho": inf, **extra_flags}, parts=fx["parts"], context_missing=raw.get("context_missing"))
 
     m = _momento(fixed, info)
 
@@ -415,7 +416,8 @@ def _from_story(idx, s: dict, stories: list[dict], words, params: dict, names: l
         fixed_fb, info_fb = hook.fit_hook(idx, raw_fb, alts_fb)
         if fixed_fb is not None:
             m_fb = make_moment(idx, "m000", 0, fixed_fb["parts"][0]["u_start"], fixed_fb["parts"][-1]["u_end"], 0.0, fixed_fb["hook"],
-                               raw_fb["reason"], raw_fb["category"], flags={"gancho": info_fb, **extra_flags}, parts=fixed_fb["parts"])
+                               raw_fb["reason"], raw_fb["category"], flags={"gancho": info_fb, **extra_flags}, parts=fixed_fb["parts"],
+                               context_missing=raw_fb.get("context_missing"))
     if m_fb is None and raw_fb is not None:
         # original também sem hook que caiba (hook_longo/spoiler): referência COM parts (setup+payoff do
         # original, sem cold-open) — rejeição da montagem cai nela, não no contíguo do span inteiro.
@@ -427,10 +429,11 @@ def _from_story(idx, s: dict, stories: list[dict], words, params: dict, names: l
             fixed_fb2, info_fb2 = hook.fit_hook(idx, detached_fb, alts_fb2)
             if fixed_fb2 is not None:
                 m_fb = make_moment(idx, "m000", 0, fixed_fb2["parts"][0]["u_start"], fixed_fb2["parts"][-1]["u_end"], 0.0, fixed_fb2["hook"],
-                                   raw_fb["reason"], raw_fb["category"], flags={"gancho": info_fb2, **extra_flags}, parts=fixed_fb2["parts"])
+                                   raw_fb["reason"], raw_fb["category"], flags={"gancho": info_fb2, **extra_flags}, parts=fixed_fb2["parts"],
+                                   context_missing=raw_fb.get("context_missing"))
     if m_fb is None:                                       # fallback sem partes: referência é o contíguo do span
         m_fb = make_moment(idx, "m000", 0, s["u_start"], s["u_end"], 0.0, idx.units[i].text.strip(), raw["reason"], raw["category"],
-                           flags=dict(extra_flags) or None)
+                           flags=dict(extra_flags) or None, context_missing=raw.get("context_missing"))
     dur_antes = m_fb.get("dur")
     ret_antes = _retencao_momento(idx, m_fb, words, params)
     try:

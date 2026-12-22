@@ -17,6 +17,23 @@ SCHEMA = "nota/1"
 PREFLIGHT_CODES = ("pronome_sem_referente", "referente_ambiguo", "patrocinio")
 
 
+def _lore_dep(v) -> int | None:
+    """`lore_dep` da nota (0|1|2), tolerante como o resto do parsing: int puro ou inteiro via texto; bool/None/fora de 0–2 = None = não avaliado (ausente nunca vira 0). Sem teto/gate automático nesta rodada."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v if 0 <= v <= 2 else None
+    if isinstance(v, float):
+        return int(v) if v == int(v) and 0 <= v <= 2 else None
+    if isinstance(v, str):
+        try:
+            n = int(v.strip())
+        except ValueError:
+            return None
+        return n if 0 <= n <= 2 else None
+    return None
+
+
 def _risks(raw) -> list[dict]:
     out = []
     for r in raw if isinstance(raw, list) else []:
@@ -79,6 +96,18 @@ def candidate_text(ctx: Ctx, c: dict) -> str:
          f"origem do momento: {m.get('reason', '')}"]
     if c.get("medidas"):                                      # só quando a fase `medidas` rodou: uma linha genérica, o resumo de cada medida presente
         L.insert(2, "medidas: " + " | ".join(f"{n}: {t}" for n, t in medidas.resumos(c["medidas"]).items()))
+    det = r.get("detail") or {}                                 # RF5a: o detail (WPM/maior pausa) EXISTE no pool; só entra quando presente e numérico
+    try:
+        _wpm, _pausa = float(det["wpm"]), float(det["maior_pausa_s"])
+    except (KeyError, TypeError, ValueError):
+        _wpm = _pausa = None
+    if _wpm is not None and _pausa is not None:
+        L[1] += f" | ritmo {_wpm:.0f} WPM (maior pausa {_pausa:.2f}s)"
+    if m.get("title"):                                          # RF8: título do momento quando existir — nunca inventar
+        L.append(f"título: {m['title']}")
+    _cm = m.get("context_missing")                              # RF3: o que a ficha diz que falta ao espectador frio (só quando a ficha declarou)
+    if _cm:
+        L.append(f"contexto que falta (ficha): {_cm}")
     pg = c.get("pregate") or {}
     if pg.get("acoes"):
         L.append("o pré-portão de código JÁ consertou: " + "; ".join(f"{a['achado']}: {a['acao']}" for a in pg["acoes"]))
@@ -134,12 +163,18 @@ def _duracao_fora(c: dict) -> bool:
 
 
 def ordenar(cands: list[dict], desempate: list[str] | None = None) -> list[dict]:
-    """lote (gate pass) antes de reserva; camada `duracao_fora` (dentro da banda antes, fora depois — sem remover nem mudar a nota); depois nota desc, nulos no fim; empate pelas chaves de `desempate` (retention, heat), desc; id estável."""
+    """lote (gate pass) antes de reserva; camada `duracao_fora` (dentro da banda antes, fora depois — sem remover nem mudar a nota); depois nota desc, nulos no fim; empate pelas chaves de `desempate` (retention, loop, reacao, heat), desc; id estável."""
     desempate = desempate or ["retention", "heat"]
 
     def val(c: dict, k: str) -> float:
         if k == "retention":
             return float((c.get("retention") or {}).get("score") or 0.0)
+        if k == "loop":                                           # RF6: score da medida (0/0,5/1); sem medida = 0 (ordem de sempre)
+            v = ((c.get("medidas") or {}).get("loop") or {}).get("score")
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+        if k == "reacao":                                         # RF4: reusa o sinal do pool (sinais.excitacao_max); sem sinais = 0, ordem idêntica
+            v = ((c.get("sinais") or {}).get("excitacao_max") if isinstance(c.get("sinais"), dict) else None)
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
         v = c.get(k)
         return float(v) if isinstance(v, (int, float)) else 0.0
 
@@ -253,6 +288,13 @@ def run(ctx: Ctx) -> dict:
             item["viewer_promise"] = vp
         item.update(nota=nota, motivo=str((rv or {}).get("motivo", ""))[:140], risks=risks, code_risks=[r["code"] for r in cr_code[c["id"]]],
                     sem_nota_ia=rv is None)
+        _med = por_medida.get(c["id"])
+        if _med:                                                # RF6: o score do loop desempata — viaja no item (a FASE medidas continua dona do medidas.json)
+            item["medidas"] = _med
+        ld = _lore_dep((rv or {}).get("lore_dep")) if isinstance(rv, dict) else None
+        if ld is not None:                                      # avaliado: preserva no item E no momento (moments.md lê o momento); ausente = NÃO presumir 0
+            item["lore_dep"] = ld
+            item["moment"]["lore_dep"] = ld
         out.append(item)
     out = ordenar(out, (ctx.params.get("nota") or {}).get("desempate"))
     for rank, c in enumerate(out, 1):

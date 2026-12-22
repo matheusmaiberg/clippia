@@ -46,6 +46,21 @@ PARAMS_BANDA = {"fit_enabled": True, "t_min": 0.0, "dur_band": [15.0, 25.0, 20.0
 PARAMS_SEM_FIT = {"fit_enabled": False, "t_min": 0.0, "dur_band": [15.0, 25.0, 20.0]}
 
 
+class TituloFormulaTests(unittest.TestCase):
+    """RF8: a fórmula de título mora na POSTAGEM (creator), nunca na nota."""
+
+    def test_creator_tem_a_formula_completa(self):
+        txt = prompt_store.load("creator").text
+        self.assertIn("Title Case", txt)
+        self.assertIn("CAPS", txt)
+        self.assertIn("?!", txt)
+        self.assertIn("🥊", txt)
+
+    def test_nota_nao_exige_titulo(self):
+        txt = prompt_store.load("nota").text.lower()
+        self.assertNotIn("título", txt)                          # a nota julga o momento assistível, não o título
+
+
 # ------------------------------------------------------------------------------------------------ RF6 demote
 class DemoteDuracaoForaTests(unittest.TestCase):
     def _mk(self, i, nota_v, riscos=None, gate="pass", codes=None):
