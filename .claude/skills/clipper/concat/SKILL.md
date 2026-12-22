@@ -40,6 +40,7 @@ Ao terminar: `project_save` (se editou) → `project_close{save:true}` → confi
 | Títulos/cards/editor | `references/titulos-e-cards.md` |
 | Export + verificar MP4 | `references/export.md` |
 | Erro estranho/cache/duplicado | `references/armadilhas.md` |
+| Capa/thumbnail 9:16 do Short | `prompts/prompt-thumbnail.md` (template limpo) + `scripts/gerar_thumb.py` (safe zone) |
 
 ## Regras de ouro
 
