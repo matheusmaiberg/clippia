@@ -18,6 +18,13 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 _SKIP = {".json", ".part", ".ytdl", ".tmp"}
+_PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+
+
+def _env_sem_proxy() -> dict[str, str]:
+    """Env do subprocesso yt-dlp sem proxy: via proxy do ambiente o player API
+    do YouTube responde 403 e só sobra storyboard (nenhum formato de vídeo)."""
+    return {k: v for k, v in os.environ.items() if k not in _PROXY_VARS}
 
 
 @dataclass(frozen=True)
@@ -42,6 +49,9 @@ class Downloader(Protocol):
 def build_command(req: Request, out_template: str) -> list[str]:
     fmt = "bv*" if req.video_only else "bv*+ba/b"
     cmd = ["yt-dlp", "-f", fmt, "-S", f"res:{req.max_res}", "--no-playlist", "--no-warnings", "--no-progress", "--write-info-json", "-o", out_template]
+    if shutil.which("node"):
+        # yt-dlp atual só habilita deno por padrão; sem JS runtime os formatos somem.
+        cmd += ["--js-runtimes", "node"]
     if not req.video_only:
         cmd += ["--merge-output-format", req.merge]
     if req.section:
@@ -61,7 +71,7 @@ class YtDlp:
         tmp.mkdir()
         try:
             r = self.runner(build_command(req, str(tmp / "dl.%(ext)s")), capture_output=True, text=True, encoding="utf-8",
-                            errors="replace", timeout=self.timeout)
+                            errors="replace", timeout=self.timeout, env=_env_sem_proxy())
             if r.returncode != 0:
                 raise SystemExit(f"yt-dlp falhou (código {r.returncode}): {(r.stderr or r.stdout or '')[-400:]}")
             vids = [p for p in tmp.iterdir() if p.suffix.lower() not in _SKIP and not p.name.endswith(".info.json")]

@@ -1,9 +1,11 @@
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -56,6 +58,18 @@ class Comando(unittest.TestCase):
         ep = ytdlp.build_command(ytdlp.Request("u"), "o")
         self.assertIn("--merge-output-format", ep)
 
+    def test_js_runtime_node_quando_node_existe(self):
+        # Sem JS runtime o yt-dlp atual fica só com storyboard (formatos somem);
+        # com node no PATH ele resolve os challenges do player.
+        with mock.patch.object(ytdlp.shutil, "which", return_value=r"C:\node\node.exe"):
+            cmd = ytdlp.build_command(ytdlp.Request("u"), "o")
+        self.assertEqual(cmd[cmd.index("--js-runtimes") + 1], "node")
+
+    def test_sem_node_sem_js_runtime(self):
+        with mock.patch.object(ytdlp.shutil, "which", return_value=None):
+            cmd = ytdlp.build_command(ytdlp.Request("u"), "o")
+        self.assertNotIn("--js-runtimes", cmd)
+
 
 class Folha(unittest.TestCase):
     def test_grade_sem_faixa_preta(self):
@@ -83,6 +97,25 @@ class Adaptador(unittest.TestCase):
         with self.assertRaises(SystemExit):
             ytdlp.YtDlp(fake_runner(calls)).fetch(ytdlp.Request("u"), d, "alvo")
         self.assertEqual([p.name for p in d.iterdir()], ["alvo.mp4"])
+
+    def test_env_do_yt_dlp_sem_proxy(self):
+        # Proxy do ambiente faz o player API do YouTube responder 403 e só
+        # sobrar storyboard ("Requested format is not available").
+        d = Path(tempfile.mkdtemp())
+        seen = {}
+        base = fake_runner([])
+
+        def run(cmd, **kw):
+            seen.update(kw)
+            return base(cmd, **kw)
+
+        with mock.patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:1",
+                                          "HTTPS_PROXY": "http://127.0.0.1:1"}):
+            ytdlp.YtDlp(run).fetch(ytdlp.Request("u"), d, "alvo")
+        env = seen.get("env") or {}
+        self.assertNotIn("HTTP_PROXY", env)
+        self.assertNotIn("HTTPS_PROXY", env)
+        self.assertIn("PATH", env)
 
     def test_falha_do_yt_dlp_limpa_tmp(self):
         d = Path(tempfile.mkdtemp())
