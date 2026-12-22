@@ -1124,7 +1124,7 @@ def _ingest_gap(ctx: Ctx, raws: list, a: float, b: float, stories, words, names)
     idx = ctx.idx
     t_min = float(ctx.params.get("t_min", 0.0))
     lo, hi, _alvo = banda(ctx)
-    stats = {"overlay_invalido": 0, "reparados": 0, "anotados": 0, "sem_unidade": 0, "erros": []}
+    stats = {"overlay_invalido": 0, "reparados": 0, "anotados": 0, "sem_unidade": 0, "truncados": 0, "erros": []}
     out: list[dict] = []
     for r in raws:
         if not isinstance(r, dict):
@@ -1149,11 +1149,12 @@ def _ingest_gap(ctx: Ctx, raws: list, a: float, b: float, stories, words, names)
         stats["reparados" if ms else "anotados"] += 1
         m["flags"] = {**(m.get("flags") or {}), "reparo_lacuna": acoes + ([] if ms else (st.get("erros") or [])[:2])}
         out.append(m)
+    stats["truncados"] = max(0, len(out) - 5)                # L2: o teto continua 5; o excedente agora é CONTADO
     return out[:5], stats
 
 
-def _ask_gap(ctx: Ctx, gap: dict, a: float, b: float, texto: str, mp: dict, stories: list[dict], words, names: list[str]) -> tuple[list[dict], str | None]:
-    """1 chamada por pedaço. -> (momentos, erro). BudgetExceeded sobe; qualquer outra falha vira anotação. Momento com falha objetiva entra na lista (consertado ou com risco)."""
+def _ask_gap(ctx: Ctx, gap: dict, a: float, b: float, texto: str, mp: dict, stories: list[dict], words, names: list[str]) -> tuple[list[dict], str | None, int]:
+    """1 chamada por pedaço. -> (momentos, erro, truncados). BudgetExceeded sobe; qualquer outra falha vira anotação. Momento com falha objetiva entra na lista (consertado ou com risco)."""
     t_min = float(ctx.params.get("t_min", 0.0))
     brief = episode_map.brief({"chapters": [{"u_start": "", "u_end": "", "title": gap["title"] or "", "tone": "", "summary": ""}],
                                "people": mp.get("people") or [], "brands": mp.get("brands") or [], "tone": mp.get("tone") or "", "candidates": []})
@@ -1163,13 +1164,14 @@ def _ask_gap(ctx: Ctx, gap: dict, a: float, b: float, texto: str, mp: dict, stor
                       CAP_START=f"{gap['start']:.0f}", CAP_END=f"{gap['end']:.0f}", WINDOW_START=f"{a:.0f}", WINDOW_END=f"{b:.0f}",
                       task=f"lacuna {gap['ch_id']} [{a:.0f}-{b:.0f}]")
         dentro, stats = _ingest_gap(ctx, res.data.get("moments", []), a, b, stories, words, names)
+        trunc = int(stats.get("truncados") or 0)
         if not dentro:
-            return [], f"nenhum momento com unidade válida na resposta ({'; '.join(stats.get('erros') or [])[:200] or 'resposta vazia'})"
-        return dentro, None
+            return [], f"nenhum momento com unidade válida na resposta ({'; '.join(stats.get('erros') or [])[:200] or 'resposta vazia'})", trunc
+        return dentro, None, trunc
     except BudgetExceeded:
         raise
     except Exception as e:
-        return [], f"{type(e).__name__}: {str(e)[:260]}"
+        return [], f"{type(e).__name__}: {str(e)[:260]}", 0
 
 
 def _check_budget(ctx: Ctx, n: int) -> None:
@@ -1276,11 +1278,13 @@ def run(ctx: Ctx) -> dict:
     _check_budget(ctx, len(pedidos))
     sem_ia: list[dict] = []
     novos: list[dict] = []
+    lacuna_truncados = 0                                   # L2: momentos além do teto de 5 por lacuna, somados
     if pedidos:
         with ThreadPoolExecutor(max_workers=dimensionamento.of(ctx.params)["concorrencia"]) as ex:
             futs = [clog.submit(ex, _ask_gap, ctx, g, a, b, texto, mp, stories, words, names) for g, a, b, texto in pedidos]
             respostas = [f.result() for f in futs]
-        for (g, a, b, _t), (moments, erro) in zip(pedidos, respostas):
+        for (g, a, b, _t), (moments, erro, trunc) in zip(pedidos, respostas):
+            lacuna_truncados += trunc
             if erro:
                 sem_ia.append({"ch_id": g["ch_id"], "capitulo": g["title"], "faixa": [round(a, 1), round(b, 1)], "motivo": erro})
                 continue
@@ -1345,6 +1349,6 @@ def run(ctx: Ctx) -> dict:
             "candidates": cands, "lacunas": lacunas, "lacunas_sem_ia": lacunas_sem_ia, "status": status,
             "capitulos": [{"id": f"c{k + 1:02d}", "title": ch.get("title"), "start": ch["start"], "end": ch["end"]} for k, ch in enumerate(chs)],
             "metrics": {"gerados": gerados, "listados": len(cands), "por_origem": por_origem, "fundidos": fundidos, "removidos": gerados - fundidos - len(cands),
-                        "capitulos_total": len(chs), "capitulos_cobertos": len(cobertos), "lacunas": len(lacunas),
+                        "capitulos_total": len(chs), "capitulos_cobertos": len(cobertos), "lacunas": len(lacunas), "lacuna_truncados": lacuna_truncados,
                         "janelas_falhas": len(lacunas_sem_ia), "requisicoes": len(pedidos), "wall_s": round(dt, 3),
                         "sinais": sig_meta}}
