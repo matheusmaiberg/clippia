@@ -4,7 +4,7 @@ Percorre as unidades na ORDEM DE REPRODUÇÃO (partes hook/setup/tension/payoff;
 `fecha_s`: com parte payoff, só marcador de fecho DENTRO dela conta como fecho semântico (`fecha_tipo="marcador"`); sem marcador, o início do payoff fecha estruturalmente (`fecha_tipo="payoff"`, rotulado no resumo — não é verificado semanticamente). Sem payoff, o 1º fecho após a abertura. `vao_s = fecha_s - abre_s`,
 `aninhado` (outro marcador forte entre abre e fecha, ou depois dela sem fecho), `spoiler` (gancho dentro da faixa do payoff ou com texto contido no payoff; sem payoff = None/não medido), `final_aberto` (informativo: última unidade truncada ou com marcador forte depois do fecho) e `tipo`. O fallback `conflito` só vale no hook/primeiras unidades e sem os idiomas "but also"/"nothing but"; ano solto e filler ("you know what I mean") não são marcadores.
 Os limites (`loop_abre_max_s`, `loop_vao_min_s`, `loop_vao_max_s`) vêm de `dimensionamento` e são HIPÓTESES, não verdades medidas: calibrar com retenção real. Marcadores só em inglês.
-Mede e anota; nunca filtra nem reordena (a nota continua só do modelo)."""
+Mede e anota; nunca filtra nem remove — mas o `score` entra como desempate na ordenação (nunca altera a nota do modelo)."""
 from __future__ import annotations
 
 import re

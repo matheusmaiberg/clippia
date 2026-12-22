@@ -10,6 +10,7 @@ import threading
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
@@ -425,6 +426,47 @@ class CandidateTextNovoTests(unittest.TestCase):
         self.assertNotIn("contexto que falta", txt)
         self.assertNotIn("título:", txt)
         self.assertEqual(txt, _legado_candidate_text(ctx, c))  # espelho comportamental atual, não prova vs origin/main
+
+
+class NaoMedicaoTests(unittest.TestCase):
+    """L3 pós-auditoria: exceção engolida não finge zero — pré-voo e retenção viram marcador de não-medição."""
+
+    def test_preflight_que_falha_vira_marcador_nao_medida(self):
+        from factories.edit.api import people, preflight
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        m = {"u_start": "u0000", "u_end": "u0002", "overlay": []}
+        with mock.patch.object(people, "load_registry", return_value={}), \
+                mock.patch.object(preflight, "findings", side_effect=RuntimeError("boom preflight")):
+            out = nota.preflight_risks(idx, m)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["code"], "preflight_nao_medida")
+        self.assertIn("RuntimeError", out[0]["detail"])
+        self.assertIn("boom preflight", out[0]["detail"])
+        self.assertEqual(out[0]["source"], "codigo")
+
+    def test_preflight_ok_sem_achado_continua_sem_marcador(self):
+        from factories.edit.api import people, preflight
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        m = {"u_start": "u0000", "u_end": "u0002", "overlay": []}
+        with mock.patch.object(people, "load_registry", return_value={}), \
+                mock.patch.object(preflight, "findings", return_value=[]):
+            self.assertEqual(nota.preflight_risks(idx, m), [])
+
+    def test_retencao_none_no_texto_eh_nao_medida_e_ordena_como_zero(self):
+        import copy
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        ctx = Ctx(None, idx, "replay", replay.EPISODE, None, {}, router.load_routing(), {})
+        c = copy.deepcopy(_pool_doc()["candidates"][0])
+        c["retention"] = {"score": None, "components": {}}
+        txt = nota.candidate_text(ctx, c)
+        self.assertIn("não medida", txt)
+        self.assertNotIn("retenção None", txt)
+        xs = [{"id": "a", "nota": 7.0, "retention": {"score": None}, "heat": 0.9},
+              {"id": "b", "nota": 7.0, "retention": {"score": 0.1}, "heat": 0.0}]
+        self.assertEqual([x["id"] for x in nota.ordenar(xs, ["retention", "heat"])], ["b", "a"])
 
 
 class ReacaoTests(unittest.TestCase):

@@ -45,7 +45,7 @@ def _risks(raw) -> list[dict]:
 
 def preflight_risks(idx, m: dict, policy=None) -> list[dict]:
     """Mesmas regras do pré-voo (`edit/preflight.findings`) sobre o roteiro tocado: pronome sem dono, referente ambíguo, patrocínio.
-    `policy` (CampaignPolicy): os nomes de `falantes` contam como pessoa nomeada, igual ao pré-voo/render. Falha = sem achado (nunca inventa)."""
+    `policy` (CampaignPolicy): os nomes de `falantes` contam como pessoa nomeada, igual ao pré-voo/render. Falha = marcador `preflight_nao_medida` (L3: nunca inventa achado, nunca finge ausência — sem medição ≠ sem problema)."""
     try:
         from core.findings import from_preflight_dict, to_swarm_risk
         from factories.edit.api import people, preflight
@@ -61,8 +61,10 @@ def preflight_risks(idx, m: dict, policy=None) -> list[dict]:
                 seen.add(f["codigo"])
                 out.append(to_swarm_risk(from_preflight_dict(f, domain="preflight")))
         return out
-    except Exception:
-        return []
+    except Exception as e:
+        return [{"code": "preflight_nao_medida",
+                 "detail": f"pré-voo não medido ({type(e).__name__}: {str(e)[:200]}) — ausência de achado aqui não é ausência de problema",
+                 "source": "codigo"}]
 
 
 def code_risks(m: dict, idx=None, policy=None) -> list[dict]:
@@ -89,9 +91,11 @@ def candidate_text(ctx: Ctx, c: dict) -> str:
     m, idx = c["moment"], ctx.idx
     r = c.get("retention") or {}
     hk = (m.get("flags") or {}).get("gancho") or {}
+    _rs = r.get('score', '?')
+    _rs_txt = "não medida" if _rs is None else _rs          # L3: retenção não medida (None) nunca vira número inventado
     L = [f"## {c['id']} | origem {c.get('origem', '-')} | categoria {m.get('category', '-')}",
          f"medidas do código (não discuta segundos): duração {m.get('dur', m['end'] - m['start']):.0f}s | gancho {hk.get('hook_s', '?')}s{' (' + hk['aviso'] + ')' if hk.get('aviso') else ''} | "
-         f"retenção {r.get('score', '?')} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
+         f"retenção {_rs_txt} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
          f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
          f"origem do momento: {m.get('reason', '')}"]
     if c.get("medidas"):                                      # só quando a fase `medidas` rodou: uma linha genérica, o resumo de cada medida presente
