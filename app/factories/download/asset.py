@@ -165,7 +165,7 @@ def _candidatos_mesmo_trecho(c: Campaign, episode: str, url: str, start: float, 
         if s0 is None or d0 is None:
             continue
         try:
-            if abs(float(s0) - float(start)) > 0.05 or abs(float(d0) - float(dur)) > 0.2:
+            if abs(float(s0) - float(start)) > 0.05 + 1e-9 or abs(float(d0) - float(dur)) > 0.2 + 1e-9:
                 continue
         except (TypeError, ValueError):
             continue
