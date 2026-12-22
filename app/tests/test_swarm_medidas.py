@@ -171,6 +171,60 @@ class LoopSintetico(unittest.TestCase):
         self.assertIsNotNone(d["vao_s"])
         self.assertLess(d["vao_s"], 10.0)
 
+    # ── Elicitação 2026-12-22, passo 3: marcadores podados/ampliados + guardas ──
+
+    def test_numero_ano_sozinho_nao_abre(self):
+        d = loop.medir(idx_de([(3.0, "Back in 2019 he was training every day."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertNotEqual(d["tipo"], "numero")
+
+    def test_you_know_what_filler_nao_e_promessa(self):
+        d = loop.medir(idx_de([(3.0, "You know what I mean, it was a long winter."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "nenhum")
+
+    def test_numero_por_extenso_abre(self):
+        d = loop.medir(idx_de([(3.0, "He won two million dollars that night."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "numero")
+
+    def test_watch_what_sem_interrogacao_abre(self):
+        d = loop.medir(idx_de([(3.0, "Watch what he does when the bell rings."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "promessa")
+
+    def test_wh_sem_interrogacao_abre(self):
+        d = loop.medir(idx_de([(3.0, "Everybody asked why did he quit that day."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "promessa")
+
+    def test_conflito_fora_do_inicio_nao_abre(self):
+        unid = [(3.0, FILL)] * 5 + [(3.0, "It was good, but he never came back.")]
+        d = loop.medir(idx_de(unid), {"u_start": "u0000", "u_end": "u0005"})
+        self.assertEqual(d["tipo"], "nenhum")
+
+    def test_conflito_idioma_but_also_nao_abre(self):
+        d = loop.medir(idx_de([(3.0, "He was tired but also hungry that day."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "nenhum")
+
+    def test_conflito_abre_ok_nao_medido(self):
+        d = loop.medir(idx_de([(3.0, "It was good, but he never came back."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "conflito")
+        self.assertIsNone(d["abre_ok"])  # contraste fraco: sem veredito de tempo
+
+    def test_aninhado_numero_e_sem_fecho(self):
+        idx = idx_de([(2.0, Q), (6.0, "He had just earned 50 million dollars that week."), (8.0, FILL)])
+        d = loop.medir(idx, {"u_start": "u0000", "u_end": "u0002"})
+        self.assertTrue(d["aninhado"])
+        self.assertFalse(d["fecha_dentro"])
+
+    def test_final_aberto_truncado_sem_pontuacao(self):
+        idx = idx_de([(2.0, Q), (10.0, FILL), (5.0, PAY), (4.0, "But then he opened the door and saw")])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2, 3)]))
+        self.assertTrue(d["final_aberto"])
+
     def test_resumo_sem_vereditos_de_limiar_e_frase_caveat(self):
         idx = idx_de([(3.0, "He walked into the room."), (4.0, FILL), (3.0, Q), (10.0, FILL), (5.0, PAY)])
         d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 3), parte("payoff", 4)]))
@@ -180,21 +234,22 @@ class LoopSintetico(unittest.TestCase):
         self.assertIn("proxy estrutural por regex", loop.FRASE_NOTA)
 
 
-# Regenerado em 2026-12-22 (elicitação passos 1-2): guarda de spoiler do pool vira TEXTUAL (sai a
+# Regenerado em 2026-12-22 (elicitação passos 1-3): guarda de spoiler do pool vira TEXTUAL (sai a
 # distância ≤3 unidades), então o conjunto muda (voltam m370/m783/m809; saem m016/m266/m624/m893);
-# tempos viram sub-unidade por token e o resumo perde os vereditos de limiar, ganhando "→payoff".
+# tempos sub-unidade por token; resumo sem vereditos de limiar, com "→payoff"; marcadores podados
+# (ano solto, "you know what" filler) e ampliados (wh sem "?", "watch what…", número por extenso) e
+# `conflito` restrito às unidades iniciais — por isso m096/m426/m522/m697 viram "sem abertura".
 # Só rodar de novo se pool ou loop mudarem.
 GOLDEN_LOOP = {
-    "m030": "9s→29s pergunta →payoff · aninhado", "m064": "16s→? pergunta · sem fecho · aninhado",
-    "m096": "26s→? conflito · sem fecho", "m101": "16s→? promessa · sem fecho · aninhado",
+    "m030": "9s→29s pergunta →payoff", "m064": "3s→? promessa · sem fecho · aninhado",
+    "m096": "sem abertura", "m101": "2s→12s promessa →payoff",
     "m129": "8s→32s pergunta →payoff · aninhado", "m174": "4s→21s pergunta →payoff · aninhado",
-    "m370": "22s→49s pergunta →payoff · aninhado", "m389": "19s→? numero · sem fecho",
-    "m413": "16s→28s pergunta →payoff", "m426": "34s→? conflito · sem fecho",
-    "m522": "13s→21s conflito", "m660": "11s→72s pergunta →payoff · aninhado",
-    "m667": "4s→? pergunta · sem fecho · aninhado", "m697": "32s→? conflito · sem fecho",
-    "m699": "21s→? promessa · sem fecho · aninhado", "m701": "1s→? pergunta · sem fecho",
-    "m708": "7s→? pergunta · sem fecho · aninhado",
-    "m752": "21s→? promessa · sem fecho · aninhado · final aberto",
+    "m370": "22s→49s pergunta →payoff · aninhado", "m389": "16s→? promessa · sem fecho · aninhado",
+    "m413": "16s→28s pergunta →payoff", "m426": "sem abertura",
+    "m522": "sem abertura", "m660": "11s→72s pergunta →payoff · aninhado",
+    "m667": "4s→? pergunta · sem fecho · aninhado", "m697": "sem abertura",
+    "m699": "9s→? conflito · sem fecho", "m701": "1s→? pergunta · sem fecho",
+    "m708": "7s→? pergunta · sem fecho · aninhado", "m752": "21s→? promessa · sem fecho · final aberto",
     "m782": "9s→68s misterio →payoff · SPOILER · aninhado", "m783": "0s→6s pergunta →payoff · final aberto",
     "m809": "10s→19s pergunta →payoff", "m997": "3s→35s pergunta · aninhado",
 }

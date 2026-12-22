@@ -2,7 +2,7 @@
 Percorre as unidades na ORDEM DE REPRODUÇÃO (partes hook/setup/tension/payoff; contíguo = uma parte só) com o tempo acumulado do clipe e mede:
 `abre_s` (1º marcador de tensão — `?`, curiosity gap "you won't believe"/"the thing is"/"so what happened", mistério, número absurdo — com tempo SUB-UNIDADE interpolado por token: unidade de caption de plataforma tem ~12s e o início dela mentia o `abre_s`; sem nenhum desses, contraste "but/except"),
 `fecha_s`: com parte payoff, só marcador de fecho DENTRO dela conta como fecho semântico (`fecha_tipo="marcador"`); sem marcador, o início do payoff fecha estruturalmente (`fecha_tipo="payoff"`, rotulado no resumo — não é verificado semanticamente). Sem payoff, o 1º fecho após a abertura. `vao_s = fecha_s - abre_s`,
-`aninhado` (outra abertura forte dentro do vão), `spoiler` (gancho dentro da faixa do payoff ou com texto contido no payoff; sem payoff = None/não medido), `final_aberto` (informativo) e `tipo`.
+`aninhado` (outro marcador forte entre abre e fecha, ou depois dela sem fecho), `spoiler` (gancho dentro da faixa do payoff ou com texto contido no payoff; sem payoff = None/não medido), `final_aberto` (informativo: última unidade truncada ou com marcador forte depois do fecho) e `tipo`. O fallback `conflito` só vale no hook/primeiras unidades e sem os idiomas "but also"/"nothing but"; ano solto e filler ("you know what I mean") não são marcadores.
 Os limites (`loop_abre_max_s`, `loop_vao_min_s`, `loop_vao_max_s`) vêm de `dimensionamento` e são HIPÓTESES, não verdades medidas: calibrar com retenção real. Marcadores só em inglês.
 Mede e anota; nunca filtra nem reordena (a nota continua só do modelo)."""
 from __future__ import annotations
@@ -18,11 +18,18 @@ FRASE_NOTA = (" Quando houver a medida `loop`: ela é um proxy estrutural por re
 _I = re.I
 FORTES = (                                                                              # ordem = prioridade do `tipo` quando a mesma unidade tem mais de um
     ("pergunta", re.compile(r"\?")),
-    ("promessa", re.compile(r"you won'?t believe|not (?:gonna|going to) believe|wait (?:until|till|for it)|guess what|so what happened|what happened (?:next|was)|"
-                            r"here'?s the thing|the thing is|let me tell you|you know what|the (?:crazy|wild|funny) (?:thing|part)", _I)),
-    ("misterio", re.compile(r"nobody knew|no ?one knew|nobody knows|the (?:real )?reason|secret|never told anyone|what nobody", _I)),
-    ("numero", re.compile(r"\b\d{1,3}(?:,\d{3})+\b|\b\d{4,}\b|\b\d+(?:\.\d+)?\s*(?:thousand|million|billion|trillion)\b|\b(?:a|one)\s+(?:hundred|thousand|million|billion)\b", _I)),
+    ("promessa", re.compile(r"you won'?t believe|not (?:gonna|going to) believe|wait (?:until|till|for it)|guess what|so what happened|what happened (?:next|was|when)|"
+                            r"here'?s the thing|here'?s what happened|the thing is|let me tell you|you know what happened|watch (?:what|this|him|her|them)|listen to (?:this|what)|"
+                            r"(?:what|why|how|when|where|who) (?:did|didn'?t|do|does|was|were|is|are|happened)\b|"
+                            r"the (?:crazy|wild|funny|craziest|wildest|funniest) (?:thing|story|part)|(?:crazy|wild|funny|craziest|wildest|funniest) (?:thing|story|part)", _I)),
+    ("misterio", re.compile(r"nobody knew|no ?one knew|nobody knows|the real reason|the reason (?:is|was|why)\b|secret|never told anyone|what nobody", _I)),
+    ("numero", re.compile(r"\b\d{1,3}(?:,\d{3})+\b|\b\d+(?:\.\d+)?\s*(?:thousand|million|billion|trillion)\b|\b\d+(?:\.\d+)?\s*(?:%|percent)\b|\b\d{4,}\b|"
+                         r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+(?:hundred|thousand|million|billion|trillion)\b|"
+                         r"\b(?:a|one)\s+(?:hundred|thousand|million|billion)\b", _I)),
 )
+_ANO = re.compile(r"(?:19|20)\d\d")                                                     # ano solto 1900-2099 não é número de tensão
+_TAG_FINAL = re.compile(r",?\s*(?:right|you know)\?\s*$", _I)                            # tag question no fim não é pergunta aberta
+_TERMINAL = ".!?\"'”’)]}…"
 CONFLITO = re.compile(r"\b(?:but|except|however|although|yet)\b|\bthe problem (?:is|was)\b", _I)
 FECHO = re.compile(r"turns? out|turned out|the answer (?:is|was)|that'?s (?:why|how)\b|the reason (?:is|was)|\b(?:ha(?:ha)+|lol|lmao)\b|\[?(?:laughter|laughs|laughing)\]?|"
                    r"\b(?:he|she|they) (?:won|lost|quit|died|knocked)\b", _I)
@@ -44,10 +51,13 @@ def _tempo(t0: float, t1: float, texto: str, pos: int) -> float:
 
 
 def _fortes(texto: str, t0: float, t1: float) -> list[tuple[str, float]]:
-    """Todos os marcadores fortes de UMA unidade: [(tipo, tempo_de_reprodução)]."""
+    """Todos os marcadores fortes de UMA unidade: [(tipo, tempo_de_reprodução)]. Ano solto 1900–2099 não é número."""
     out = []
     for nome, rx in FORTES:
-        out += [(nome, _tempo(t0, t1, texto, m.start())) for m in rx.finditer(texto)]
+        for m in rx.finditer(texto):
+            if nome == "numero" and _ANO.fullmatch(m.group(0).strip()):
+                continue
+            out.append((nome, _tempo(t0, t1, texto, m.start())))
     return out
 
 
@@ -67,6 +77,20 @@ def _tipo(texto: str) -> str | None:
 
 def _tempos(rx: re.Pattern, texto: str, t0: float, t1: float) -> list[float]:
     return [_tempo(t0, t1, texto, m.start()) for m in rx.finditer(texto)]
+
+
+def _conflitos(texto: str, t0: float, t1: float) -> list[float]:
+    """Contraste fraco, sem os idiomas: "but also" e "nothing but" não abrem tensão."""
+    out = []
+    for m in CONFLITO.finditer(texto):
+        if m.group(0).lower() == "but":
+            if texto[m.end():].lstrip().lower().startswith("also"):
+                continue
+            prev = texto[:m.start()].rstrip().split()
+            if prev and prev[-1].lower() == "nothing":
+                continue
+        out.append(_tempo(t0, t1, texto, m.start()))
+    return out
 
 
 def _tokens(texto: str) -> list[str]:
@@ -150,7 +174,7 @@ def medir(idx, momento: dict, lim: dict | None = None) -> dict:
     for e in seq:
         infos.append({"e": e, "fortes": _fortes(e["texto"], e["t0"], e["t1"]),
                       "fechos": _tempos(FECHO, e["texto"], e["t0"], e["t1"]),
-                      "conflitos": _tempos(CONFLITO, e["texto"], e["t0"], e["t1"])})
+                      "conflitos": _conflitos(e["texto"], e["t0"], e["t1"])})
     for inf in infos:
         inf["esc"] = _escolhido(inf["fortes"])
     spoiler = _spoiler(seq, payoff, faixa, gancho)
@@ -160,26 +184,24 @@ def medir(idx, momento: dict, lim: dict | None = None) -> dict:
     abre_i = next((i for i, inf in enumerate(infos) if inf["esc"]), None)       # tensão forte mais cedo ...
     if abre_i is not None:
         tipo, abre_t = infos[abre_i]["esc"]
-    else:                                                                      # ... senão o contraste (fraco: "but" é comum)
-        abre_i = next((i for i, inf in enumerate(infos) if inf["conflitos"]), None)
+    else:                                                                      # ... senão o contraste (fraco: "but" é comum) — só no hook/começo vale como abertura
+        elegiveis = [i for i, inf in enumerate(infos) if inf["e"]["role"] == "hook"] or list(range(min(3, len(infos))))
+        abre_i = next((i for i in elegiveis if infos[i]["conflitos"]), None)
         if abre_i is None:
-            return dict(vazio, spoiler=spoiler,
-                        final_aberto=bool(infos[-1]["esc"] and infos[-1]["esc"][0] in ("pergunta", "promessa", "misterio")))
+            return dict(vazio, spoiler=spoiler, final_aberto=_final_aberto(infos, None))
         tipo, abre_t = "conflito", infos[abre_i]["conflitos"][0]
 
-    fecha_t, fecha_tipo, fecha_i = None, None, None
+    fecha_t, fecha_tipo = None, None
     if payoff_start_t is not None:
         fechos_payoff = [t for inf in infos[pay_i:] for t in inf["fechos"] if t > abre_t]
         if fechos_payoff:
             fecha_t, fecha_tipo = min(fechos_payoff), "marcador"
-            fecha_i = next(i for i in range(pay_i, len(seq)) if any(t > abre_t for t in infos[i]["fechos"]))
         elif payoff_start_t > abre_t:
-            fecha_t, fecha_tipo, fecha_i = payoff_start_t, "payoff", pay_i
+            fecha_t, fecha_tipo = payoff_start_t, "payoff"
     else:
         fechos = [t for inf in infos for t in inf["fechos"] if t > abre_t]
         if fechos:
             fecha_t, fecha_tipo = min(fechos), "marcador"
-            fecha_i = next(i for i, inf in enumerate(infos) if any(t > abre_t for t in inf["fechos"]))
 
     abre_s = round(abre_t, 1)
     fecha_s = round(fecha_t, 1) if fecha_t is not None else None
@@ -188,12 +210,32 @@ def medir(idx, momento: dict, lim: dict | None = None) -> dict:
     aninhado = any(t > abre_t and (fecha_t is None or t < fecha_t) and not (t == abre_t and tp == tipo)
                    for inf in infos for tp, t in inf["fortes"])
     lado = None if vao is None else "curto" if vao < lim["loop_vao_min_s"] else "longo" if vao > lim["loop_vao_max_s"] else "ok"
-    ultimo = infos[-1]
     return {"abre_s": abre_s, "fecha_s": fecha_s, "vao_s": vao, "fecha_dentro": fecha_t is not None, "fecha_tipo": fecha_tipo,
-            "aninhado": bool(aninhado), "spoiler": spoiler,
-            "final_aberto": bool(ultimo["esc"] and ultimo["esc"][0] in ("pergunta", "promessa", "misterio")
-                                 and (fecha_i is None or len(seq) - 1 > fecha_i)),
-            "tipo": tipo, "abre_ok": abre_s <= lim["loop_abre_max_s"], "vao_ok": lado == "ok", "vao_lado": lado}
+            "aninhado": bool(aninhado), "spoiler": spoiler, "final_aberto": _final_aberto(infos, fecha_t),
+            "tipo": tipo, "abre_ok": None if tipo == "conflito" else abre_s <= lim["loop_abre_max_s"],
+            "vao_ok": lado == "ok", "vao_lado": lado}
+
+
+def _final_aberto(infos, fecha_t: float | None) -> bool:
+    """Última unidade truncada (sem pontuação terminal) ou com marcador forte depois do fecho (tag question não conta)."""
+    if not infos:
+        return False
+    ultimo = infos[-1]
+    txt = ultimo["e"]["texto"].rstrip()
+    if txt and txt[-1] not in _TERMINAL:
+        return True
+    tag = _TAG_FINAL.search(txt)
+    for tp, t in ultimo["fortes"]:
+        if tp not in ("pergunta", "promessa", "misterio"):
+            continue
+        if fecha_t is not None and t <= fecha_t:
+            continue
+        if tp == "pergunta" and tag is not None:
+            # só a interrogação da tag ("…right?") na última unidade não é pergunta aberta
+            if not any(n == "pergunta" and tt < tag.start() + ultimo["e"]["t0"] for n, tt in ultimo["fortes"]):
+                continue
+        return True
+    return False
 
 
 def resumo(d: dict) -> str:
