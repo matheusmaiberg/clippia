@@ -51,25 +51,26 @@ class LoopSintetico(unittest.TestCase):
     def test_abre_cedo_fecha_dentro_do_vao(self):
         idx = idx_de([(2.0, Q), (6.0, FILL), (6.0, FILL), (4.0, FILL), (4.0, FILL), (5.0, PAY)])
         d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 4), parte("payoff", 5)]))
-        self.assertEqual((d["abre_s"], d["fecha_s"], d["vao_s"], d["tipo"]), (0.0, 22.0, 22.0, "pergunta"))
+        # passo 2: abre_s é sub-unidade ("?" no token 7/8 da unidade de 2s -> 1.8s); fecha idem (token 0 -> 22.0s)
+        self.assertEqual((d["abre_s"], d["fecha_s"], d["vao_s"], d["tipo"]), (1.8, 22.0, 20.2, "pergunta"))
         self.assertTrue(d["abre_ok"] and d["vao_ok"] and d["fecha_dentro"])
         self.assertFalse(d["spoiler"] or d["aninhado"] or d["final_aberto"])
-        self.assertEqual(loop.resumo(d), "0s→22s pergunta")
+        self.assertEqual(loop.resumo(d), "2s→22s pergunta")
 
     def test_abre_tarde(self):
         idx = idx_de([(3.0, "He walked into the room."), (4.0, FILL), (3.0, Q), (10.0, FILL), (5.0, PAY)])
         d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 3), parte("payoff", 4)]))
-        self.assertEqual(d["abre_s"], 7.0)
+        self.assertEqual(d["abre_s"], 9.6)  # 7.0 (início da unidade) + 7/8 de 3s (posição do "?")
         self.assertFalse(d["abre_ok"])
-        self.assertIn("abre tarde", loop.resumo(d))
+        self.assertNotIn("abre tarde", loop.resumo(d))  # resumo cru: sem veredito de limiar não calibrado
 
     def test_vao_curto_e_vao_longo(self):
         curto = loop.medir(idx_de([(2.0, Q), (2.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
-        self.assertEqual((curto["vao_s"], curto["vao_lado"], curto["vao_ok"]), (4.0, "curto", False))
-        self.assertIn("vão curto", loop.resumo(curto))
+        self.assertEqual((curto["vao_s"], curto["vao_lado"], curto["vao_ok"]), (2.2, "curto", False))  # abre sub-unidade 1.8s
+        self.assertNotIn("vão curto", loop.resumo(curto))
         longo = loop.medir(idx_de([(2.0, Q), (30.0, FILL), (30.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1, 2), parte("payoff", 3)]))
         self.assertEqual((longo["vao_lado"], longo["vao_ok"]), ("longo", False))
-        self.assertIn("vão longo", loop.resumo(longo))
+        self.assertNotIn("vão longo", loop.resumo(longo))
 
     def test_spoiler_gancho_igual_perto_ou_dentro_do_payoff(self):
         base = [(3.0, "Filler zero here."), (4.0, "Filler one here."), (3.0, "Filler two here."), (3.0, "Filler three."), (3.0, "Filler four."), (3.0, "Filler five."),
@@ -78,10 +79,10 @@ class LoopSintetico(unittest.TestCase):
         # gancho = 1ª unidade do payoff (u7), cold open com `drop` na parte payoff
         igual = loop.medir(idx, momento([parte("hook", 7), parte("setup", 0, 6), parte("payoff", 7, 8, drop=["u0007"])]))
         self.assertTrue(igual["spoiler"])
-        # a <= 3 unidades do início do payoff
+        # a 3 unidades do payoff mas com texto diferente: distância NÃO é spoiler (elicitação 2026-12-22)
         perto = loop.medir(idx, momento([parte("hook", 4), parte("setup", 0, 6, drop=["u0004"]), parte("payoff", 7, 8)]))
-        self.assertTrue(perto["spoiler"])
-        self.assertIn("SPOILER", loop.resumo(perto))
+        self.assertFalse(perto["spoiler"])
+        self.assertNotIn("SPOILER", loop.resumo(perto))
         # gancho a 4 unidades: não é spoiler
         longe = loop.medir(idx, momento([parte("hook", 3), parte("setup", 0, 6, drop=["u0003"]), parte("payoff", 7, 8)]))
         self.assertFalse(longe["spoiler"])
@@ -94,7 +95,7 @@ class LoopSintetico(unittest.TestCase):
 
     def test_sem_payoff_nem_fecho(self):
         contiguo = loop.medir(idx_de([(3.0, Q), (10.0, FILL), (10.0, FILL)]), {"u_start": "u0000", "u_end": "u0002"})
-        self.assertEqual((contiguo["tipo"], contiguo["fecha_s"], contiguo["fecha_dentro"], contiguo["spoiler"]), ("pergunta", None, False, False))
+        self.assertEqual((contiguo["tipo"], contiguo["fecha_s"], contiguo["fecha_dentro"], contiguo["spoiler"]), ("pergunta", None, False, None))
         self.assertIn("sem fecho", loop.resumo(contiguo))
         plano = loop.medir(idx_de([(3.0, "He sat down."), (10.0, FILL)]), {"u_start": "u0000", "u_end": "u0001"})
         self.assertEqual((plano["tipo"], plano["abre_s"]), ("nenhum", None))
@@ -116,25 +117,141 @@ class LoopSintetico(unittest.TestCase):
         idx = idx_de([(3.0, "He walked into the room."), (4.0, FILL), (3.0, Q), (10.0, FILL), (5.0, PAY)])
         m = momento([parte("hook", 0), parte("setup", 1, 3), parte("payoff", 4)])
         self.assertFalse(loop.medir(idx, m)["abre_ok"])
-        self.assertTrue(loop.medir(idx, m, {"loop_abre_max_s": 8.0})["abre_ok"])
+        self.assertTrue(loop.medir(idx, m, {"loop_abre_max_s": 10.0})["abre_ok"])  # abre sub-unidade = 9.6s
         self.assertEqual(loop.medir(idx, m, {"loop_vao_max_s": 10.0})["vao_lado"], "longo")
 
+    # ── Elicitação 2026-12-22, passo 1: fecha honesto + spoiler textual + caveat ──
 
-# Regenerado em 2026-12-20: a guarda de spoiler do pool (montagem-ia) tira 4 momentos SPOILER do funil
-# (m370/m783/m800/m809) e encurta m782; entram m016/m266/m389/m624/m893. Só rodar de novo se o pool mudar.
+    def test_spoiler_textual_hook_repete_payoff_longe(self):
+        idx = idx_de([(3.0, PAY), (4.0, FILL), (4.0, FILL), (4.0, FILL), (4.0, FILL), (4.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 5), parte("payoff", 6)]))
+        self.assertTrue(d["spoiler"])
+
+    def test_spoiler_sem_payoff_e_nao_medido(self):
+        d = loop.medir(idx_de([(3.0, Q), (10.0, FILL)]), {"u_start": "u0000", "u_end": "u0001"})
+        self.assertIsNone(d["spoiler"])
+
+    def test_spoiler_nao_marca_loop_curto_legitimo(self):
+        idx = idx_de([(2.0, Q), (3.0, FILL), (3.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 2), parte("payoff", 3)]))
+        self.assertFalse(d["spoiler"])
+
+    def test_fecho_marcador_so_dentro_do_payoff(self):
+        # "Turns out" no setup NÃO fecha: o fecho marcador só conta dentro do payoff.
+        idx = idx_de([(2.0, Q), (6.0, "Turns out the gym opened at four in the morning."), (6.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 2), parte("payoff", 3)]))
+        self.assertEqual(d["fecha_tipo"], "marcador")
+        self.assertEqual(d["fecha_s"], 14.0)  # marcador no token 0 da unidade do payoff -> início dela
+
+    def test_fecho_estrutural_payoff_rotulado(self):
+        idx = idx_de([(2.0, Q), (6.0, FILL), (5.0, "He opened the door and saw the empty room.")])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertTrue(d["fecha_dentro"])
+        self.assertEqual(d["fecha_tipo"], "payoff")
+        self.assertIn("→payoff", loop.resumo(d))
+
+    # ── Elicitação 2026-12-22, passo 2: tempo sub-unidade ──
+
+    def test_subunidade_pergunta_no_fim_da_unidade_longa(self):
+        # Unidade de 12s (típica de caption de plataforma) com a pergunta só no fim:
+        # abre_s tem de refletir a posição do marcador, não o início da unidade.
+        longa = ("He kept talking about the old days and the weather and nothing else "
+                 "for a long while and finally why did he quit")
+        idx = idx_de([(12.0, longa + "?"), (10.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertGreaterEqual(d["abre_s"], 8.0)
+        self.assertFalse(d["abre_ok"])
+
+    def test_mesma_unidade_pergunta_e_resposta_fecha(self):
+        # ? e marcador de fecho ("Turns out") na MESMA unidade longa: fecha dentro dela,
+        # com vão sub-unidade (o índice antigo exigia fecho em unidade posterior).
+        idx = idx_de([(10.0, "So what happened? Turns out he just walked out the door."), (10.0, FILL)])
+        d = loop.medir(idx, {"u_start": "u0000", "u_end": "u0001"})
+        self.assertTrue(d["fecha_dentro"])
+        self.assertIsNotNone(d["vao_s"])
+        self.assertLess(d["vao_s"], 10.0)
+
+    # ── Elicitação 2026-12-22, passo 3: marcadores podados/ampliados + guardas ──
+
+    def test_numero_ano_sozinho_nao_abre(self):
+        d = loop.medir(idx_de([(3.0, "Back in 2019 he was training every day."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertNotEqual(d["tipo"], "numero")
+
+    def test_you_know_what_filler_nao_e_promessa(self):
+        d = loop.medir(idx_de([(3.0, "You know what I mean, it was a long winter."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "nenhum")
+
+    def test_numero_por_extenso_abre(self):
+        d = loop.medir(idx_de([(3.0, "He won two million dollars that night."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "numero")
+
+    def test_watch_what_sem_interrogacao_abre(self):
+        d = loop.medir(idx_de([(3.0, "Watch what he does when the bell rings."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "promessa")
+
+    def test_wh_sem_interrogacao_abre(self):
+        d = loop.medir(idx_de([(3.0, "Everybody asked why did he quit that day."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "promessa")
+
+    def test_conflito_fora_do_inicio_nao_abre(self):
+        unid = [(3.0, FILL)] * 5 + [(3.0, "It was good, but he never came back.")]
+        d = loop.medir(idx_de(unid), {"u_start": "u0000", "u_end": "u0005"})
+        self.assertEqual(d["tipo"], "nenhum")
+
+    def test_conflito_idioma_but_also_nao_abre(self):
+        d = loop.medir(idx_de([(3.0, "He was tired but also hungry that day."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "nenhum")
+
+    def test_conflito_abre_ok_nao_medido(self):
+        d = loop.medir(idx_de([(3.0, "It was good, but he never came back."), (10.0, FILL)]),
+                       {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(d["tipo"], "conflito")
+        self.assertIsNone(d["abre_ok"])  # contraste fraco: sem veredito de tempo
+
+    def test_aninhado_numero_e_sem_fecho(self):
+        idx = idx_de([(2.0, Q), (6.0, "He had just earned 50 million dollars that week."), (8.0, FILL)])
+        d = loop.medir(idx, {"u_start": "u0000", "u_end": "u0002"})
+        self.assertTrue(d["aninhado"])
+        self.assertFalse(d["fecha_dentro"])
+
+    def test_final_aberto_truncado_sem_pontuacao(self):
+        idx = idx_de([(2.0, Q), (10.0, FILL), (5.0, PAY), (4.0, "But then he opened the door and saw")])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2, 3)]))
+        self.assertTrue(d["final_aberto"])
+
+    def test_resumo_sem_vereditos_de_limiar_e_frase_caveat(self):
+        idx = idx_de([(3.0, "He walked into the room."), (4.0, FILL), (3.0, Q), (10.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 3), parte("payoff", 4)]))
+        r = loop.resumo(d)
+        self.assertNotIn("abre tarde", r)
+        self.assertNotIn("vão", r)
+        self.assertIn("proxy estrutural por regex", loop.FRASE_NOTA)
+
+
+# Regenerado em 2026-12-22 (elicitação passos 1-3): guarda de spoiler do pool vira TEXTUAL (sai a
+# distância ≤3 unidades), então o conjunto muda (voltam m370/m783/m809; saem m016/m266/m624/m893);
+# tempos sub-unidade por token; resumo sem vereditos de limiar, com "→payoff"; marcadores podados
+# (ano solto, "you know what" filler) e ampliados (wh sem "?", "watch what…", número por extenso) e
+# `conflito` restrito às unidades iniciais — por isso m096/m426/m522/m697 viram "sem abertura".
+# Só rodar de novo se pool ou loop mudarem.
 GOLDEN_LOOP = {
-    "m101": "14s→26s promessa · abre tarde", "m697": "31s→? conflito · abre tarde · sem fecho",
-    "m174": "1s→21s pergunta · aninhado", "m426": "34s→41s conflito · abre tarde · vão curto",
-    "m030": "8s→29s pergunta · abre tarde · aninhado", "m413": "6s→28s pergunta · abre tarde",
-    "m660": "9s→33s pergunta · abre tarde · aninhado", "m782": "0s→56s misterio · vão longo · aninhado",
-    "m701": "0s→? pergunta · sem fecho", "m016": "0s→? pergunta · sem fecho",
-    "m129": "5s→32s pergunta · aninhado", "m522": "10s→18s conflito · abre tarde · vão curto",
-    "m389": "14s→? numero · abre tarde · sem fecho", "m893": "4s→? conflito · sem fecho",
-    "m624": "0s→? pergunta · sem fecho", "m266": "sem abertura",
-    "m997": "0s→35s pergunta · aninhado", "m667": "0s→? pergunta · sem fecho",
-    "m064": "12s→? pergunta · abre tarde · sem fecho", "m699": "12s→? promessa · abre tarde · sem fecho",
-    "m708": "7s→? pergunta · abre tarde · sem fecho", "m096": "26s→? conflito · abre tarde · sem fecho",
-    "m752": "19s→? promessa · abre tarde · sem fecho · final aberto",
+    "m030": "9s→29s pergunta →payoff", "m064": "3s→? promessa · sem fecho · aninhado",
+    "m096": "sem abertura", "m101": "2s→12s promessa →payoff",
+    "m129": "8s→32s pergunta →payoff · aninhado", "m174": "4s→21s pergunta →payoff · aninhado",
+    "m370": "22s→49s pergunta →payoff · aninhado", "m389": "16s→? promessa · sem fecho · aninhado",
+    "m413": "16s→28s pergunta →payoff", "m426": "sem abertura",
+    "m522": "sem abertura", "m660": "11s→72s pergunta →payoff · aninhado",
+    "m667": "4s→? pergunta · sem fecho · aninhado", "m697": "sem abertura",
+    "m699": "9s→? conflito · sem fecho", "m701": "1s→? pergunta · sem fecho",
+    "m708": "7s→? pergunta · sem fecho · aninhado", "m752": "21s→? promessa · sem fecho · final aberto",
+    "m782": "9s→68s misterio →payoff · SPOILER · aninhado", "m783": "0s→6s pergunta →payoff · final aberto",
+    "m809": "10s→19s pergunta →payoff", "m997": "3s→35s pergunta · aninhado",
 }
 
 
@@ -253,7 +370,7 @@ class SemMedidasIdentico(unittest.TestCase):
         linhas = [l for u in cb.users for l in u.splitlines() if l.startswith("medidas: ")]
         self.assertEqual(len(linhas), len(self.pool["candidates"]))
         self.assertTrue(all(l.startswith("medidas: loop: ") for l in linhas))
-        self.assertIn("gancho que já entrega a resposta (spoiler) = nota menor", cb.systems[0])
+        self.assertIn("proxy estrutural por regex", cb.systems[0])
         sem = [re.sub(r"^medidas: .*\n", "", u, flags=re.M) for u in cb.users]
         self.assertEqual(sorted(sem), sorted(ca.users))                                  # a única diferença no user é a linha `medidas:` (lotes em paralelo: ordem varia)
         self.assertEqual(cb.systems[0].replace(medidas.frase_nota({"x": {"loop": {}}}), ""), ca.systems[0])
@@ -285,7 +402,7 @@ class SemMedidasIdentico(unittest.TestCase):
                          list(moments_md.BASE_COLUNAS[:-1]) + ["loop", "origem"] + list(moments_md.PROMESSA_COLUNAS))
         l1 = next(l for l in md.splitlines() if "| m001 |" in l)
         l2 = next(l for l in md.splitlines() if "| m002 |" in l)
-        self.assertIn("0s→", l1)
+        self.assertIn("2s→", l1)  # abre sub-unidade (passo 2): "?" no token 7/8 da 1ª unidade de 2s
         self.assertIn("SPOILER", l1)
         self.assertEqual([x.strip() for x in l2.strip("|").split("|")][-2], moments_md.SEM)        # momento sem a medida: traço
         self.assertEqual([x.strip() for x in l1.strip("|").split("|")][1], "m001")                # ordem da nota intacta

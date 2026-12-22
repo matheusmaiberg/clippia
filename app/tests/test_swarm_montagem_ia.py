@@ -563,7 +563,9 @@ class NaoCortarFitTests(unittest.TestCase):
 # ------------------------------------------------------------------------------------------------ RF7 spoiler
 class SpoilerHookTests(unittest.TestCase):
     def setUp(self):
-        self.idx = _idx_linhas(16, 2.0)
+        # textos distintos por unidade: com as linhas quase idênticas do _idx_linhas
+        # padrão, qualquer gancho seria "contido" no payoff (spoiler textual falso)
+        self.idx = _idx([f"Distinct topic {i} scene {i * 7} moment {i * 3}." for i in range(16)], [2.0] * 16)
 
     def test_opcao_dentro_do_payoff_troca_pela_proxima(self):
         s = _story(hook_options=["u0010", "u0002"])         # 1ª é o próprio payoff_uid
@@ -572,17 +574,30 @@ class SpoilerHookTests(unittest.TestCase):
         self.assertEqual(raw["parts"][0], {"role": "hook", "u_start": "u0002", "u_end": "u0002"})
         self.assertFalse(raw["hook_spoiler"])
 
-    def test_opcao_perto_do_payoff_tambem_eh_spoiler_pela_medida_loop(self):
-        s = _story(hook_options=["u0008", "u0002"])         # 2 unidades antes do payoff (loop: ≤3 = spoiler)
-        raw = pool._story_raw(self.idx, s)
+    def test_opcao_com_texto_do_payoff_tambem_eh_spoiler(self):
+        # elicitação 2026-12-22: spoiler é texto repetido do payoff, não distância.
+        textos = [f"Distinct topic {i} scene {i * 7} moment {i * 3}." for i in range(16)]
+        textos[8] = "He finally admitted the whole secret fund was empty."   # = u0010 (payoff)
+        textos[10] = textos[8]
+        idx = _idx(textos, [2.0] * 16)
+        s = _story(hook_options=["u0008", "u0002"])
+        raw = pool._story_raw(idx, s)
         self.assertEqual(raw["hook_uid"], "u0002")
+
+    def test_opcao_perto_do_payoff_com_texto_diferente_nao_eh_spoiler(self):
+        s = _story(hook_options=["u0008", "u0002"])         # 2 unidades antes do payoff, texto outro
+        raw = pool._story_raw(self.idx, s)
+        self.assertEqual(raw["hook_uid"], "u0008")
+        self.assertFalse(raw["hook_spoiler"])
 
     def test_com_montagem_a_faixa_spoiler_eh_a_do_payoff_estreito(self):
         mont = [{"role": "setup", "u_start": "u0000", "u_end": "u0002"},
                 {"role": "payoff", "u_start": "u0008", "u_end": "u0009"}]
-        # u0012 estaria dentro do payoff largo do fallback (u0008-u0012), mas está a 4 unidades do payoff estreito
+        # u0012 está fora do payoff ESTREITO (u0008-u0009) e com texto diferente dele:
+        # não é spoiler (idx distinto porque as linhas sintéticas padrão são quase idênticas)
+        idx = _idx([f"Distinct topic {i} scene {i * 7} moment {i * 3}." for i in range(16)], [2.0] * 16)
         s = _story(payoff_uid="u0008", hook_options=["u0012", "u0002"], montagem=mont)
-        raw = pool._story_raw(self.idx, s)
+        raw = pool._story_raw(idx, s)
         self.assertEqual(raw["hook_uid"], "u0012")
 
     def test_todas_spoiler_vira_contiguo_sem_cold_open(self):
