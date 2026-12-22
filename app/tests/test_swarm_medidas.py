@@ -61,15 +61,15 @@ class LoopSintetico(unittest.TestCase):
         d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 3), parte("payoff", 4)]))
         self.assertEqual(d["abre_s"], 7.0)
         self.assertFalse(d["abre_ok"])
-        self.assertIn("abre tarde", loop.resumo(d))
+        self.assertNotIn("abre tarde", loop.resumo(d))  # resumo cru: sem veredito de limiar não calibrado
 
     def test_vao_curto_e_vao_longo(self):
         curto = loop.medir(idx_de([(2.0, Q), (2.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
         self.assertEqual((curto["vao_s"], curto["vao_lado"], curto["vao_ok"]), (4.0, "curto", False))
-        self.assertIn("vão curto", loop.resumo(curto))
+        self.assertNotIn("vão curto", loop.resumo(curto))
         longo = loop.medir(idx_de([(2.0, Q), (30.0, FILL), (30.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1, 2), parte("payoff", 3)]))
         self.assertEqual((longo["vao_lado"], longo["vao_ok"]), ("longo", False))
-        self.assertIn("vão longo", loop.resumo(longo))
+        self.assertNotIn("vão longo", loop.resumo(longo))
 
     def test_spoiler_gancho_igual_perto_ou_dentro_do_payoff(self):
         base = [(3.0, "Filler zero here."), (4.0, "Filler one here."), (3.0, "Filler two here."), (3.0, "Filler three."), (3.0, "Filler four."), (3.0, "Filler five."),
@@ -78,10 +78,10 @@ class LoopSintetico(unittest.TestCase):
         # gancho = 1ª unidade do payoff (u7), cold open com `drop` na parte payoff
         igual = loop.medir(idx, momento([parte("hook", 7), parte("setup", 0, 6), parte("payoff", 7, 8, drop=["u0007"])]))
         self.assertTrue(igual["spoiler"])
-        # a <= 3 unidades do início do payoff
+        # a 3 unidades do payoff mas com texto diferente: distância NÃO é spoiler (elicitação 2026-12-22)
         perto = loop.medir(idx, momento([parte("hook", 4), parte("setup", 0, 6, drop=["u0004"]), parte("payoff", 7, 8)]))
-        self.assertTrue(perto["spoiler"])
-        self.assertIn("SPOILER", loop.resumo(perto))
+        self.assertFalse(perto["spoiler"])
+        self.assertNotIn("SPOILER", loop.resumo(perto))
         # gancho a 4 unidades: não é spoiler
         longe = loop.medir(idx, momento([parte("hook", 3), parte("setup", 0, 6, drop=["u0003"]), parte("payoff", 7, 8)]))
         self.assertFalse(longe["spoiler"])
@@ -94,7 +94,7 @@ class LoopSintetico(unittest.TestCase):
 
     def test_sem_payoff_nem_fecho(self):
         contiguo = loop.medir(idx_de([(3.0, Q), (10.0, FILL), (10.0, FILL)]), {"u_start": "u0000", "u_end": "u0002"})
-        self.assertEqual((contiguo["tipo"], contiguo["fecha_s"], contiguo["fecha_dentro"], contiguo["spoiler"]), ("pergunta", None, False, False))
+        self.assertEqual((contiguo["tipo"], contiguo["fecha_s"], contiguo["fecha_dentro"], contiguo["spoiler"]), ("pergunta", None, False, None))
         self.assertIn("sem fecho", loop.resumo(contiguo))
         plano = loop.medir(idx_de([(3.0, "He sat down."), (10.0, FILL)]), {"u_start": "u0000", "u_end": "u0001"})
         self.assertEqual((plano["tipo"], plano["abre_s"]), ("nenhum", None))
@@ -118,6 +118,44 @@ class LoopSintetico(unittest.TestCase):
         self.assertFalse(loop.medir(idx, m)["abre_ok"])
         self.assertTrue(loop.medir(idx, m, {"loop_abre_max_s": 8.0})["abre_ok"])
         self.assertEqual(loop.medir(idx, m, {"loop_vao_max_s": 10.0})["vao_lado"], "longo")
+
+    # ── Elicitação 2026-12-22, passo 1: fecha honesto + spoiler textual + caveat ──
+
+    def test_spoiler_textual_hook_repete_payoff_longe(self):
+        idx = idx_de([(3.0, PAY), (4.0, FILL), (4.0, FILL), (4.0, FILL), (4.0, FILL), (4.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 5), parte("payoff", 6)]))
+        self.assertTrue(d["spoiler"])
+
+    def test_spoiler_sem_payoff_e_nao_medido(self):
+        d = loop.medir(idx_de([(3.0, Q), (10.0, FILL)]), {"u_start": "u0000", "u_end": "u0001"})
+        self.assertIsNone(d["spoiler"])
+
+    def test_spoiler_nao_marca_loop_curto_legitimo(self):
+        idx = idx_de([(2.0, Q), (3.0, FILL), (3.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 2), parte("payoff", 3)]))
+        self.assertFalse(d["spoiler"])
+
+    def test_fecho_marcador_so_dentro_do_payoff(self):
+        # "Turns out" no setup NÃO fecha: o fecho marcador só conta dentro do payoff.
+        idx = idx_de([(2.0, Q), (6.0, "Turns out the gym opened at four in the morning."), (6.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 2), parte("payoff", 3)]))
+        self.assertEqual(d["fecha_tipo"], "marcador")
+        self.assertEqual(d["fecha_s"], 14.0)  # início da unidade do payoff (passo 2 refina por token)
+
+    def test_fecho_estrutural_payoff_rotulado(self):
+        idx = idx_de([(2.0, Q), (6.0, FILL), (5.0, "He opened the door and saw the empty room.")])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertTrue(d["fecha_dentro"])
+        self.assertEqual(d["fecha_tipo"], "payoff")
+        self.assertIn("→payoff", loop.resumo(d))
+
+    def test_resumo_sem_vereditos_de_limiar_e_frase_caveat(self):
+        idx = idx_de([(3.0, "He walked into the room."), (4.0, FILL), (3.0, Q), (10.0, FILL), (5.0, PAY)])
+        d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 3), parte("payoff", 4)]))
+        r = loop.resumo(d)
+        self.assertNotIn("abre tarde", r)
+        self.assertNotIn("vão", r)
+        self.assertIn("proxy estrutural por regex", loop.FRASE_NOTA)
 
 
 # Regenerado em 2026-12-20: a guarda de spoiler do pool (montagem-ia) tira 4 momentos SPOILER do funil
@@ -253,7 +291,7 @@ class SemMedidasIdentico(unittest.TestCase):
         linhas = [l for u in cb.users for l in u.splitlines() if l.startswith("medidas: ")]
         self.assertEqual(len(linhas), len(self.pool["candidates"]))
         self.assertTrue(all(l.startswith("medidas: loop: ") for l in linhas))
-        self.assertIn("gancho que já entrega a resposta (spoiler) = nota menor", cb.systems[0])
+        self.assertIn("proxy estrutural por regex", cb.systems[0])
         sem = [re.sub(r"^medidas: .*\n", "", u, flags=re.M) for u in cb.users]
         self.assertEqual(sorted(sem), sorted(ca.users))                                  # a única diferença no user é a linha `medidas:` (lotes em paralelo: ordem varia)
         self.assertEqual(cb.systems[0].replace(medidas.frase_nota({"x": {"loop": {}}}), ""), ca.systems[0])

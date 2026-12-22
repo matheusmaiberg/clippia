@@ -65,7 +65,7 @@ def story_alts(idx, stories: list[dict], raw: dict) -> list[str]:
 # ------------------------------------------------------------------------------------------------ (a) fichas
 _MONTAGEM_ROLES = ("setup", "tension", "payoff")
 _PRON_RE = re.compile(r"\b(?:he|him|his|she|her|hers)\b", re.I)
-_SPOILER_UNIDADES = 3          # espelha medidas/loop.SPOILER_UNIDADES (sem importar o pacote de medidas aqui)
+# spoiler (guarda de gancho) é texto: dentro da faixa do payoff ou texto contido no payoff — ver `_eh_spoiler`
 
 
 def _montagem_valida(idx, s: dict, i: int, j: int) -> list[dict] | None:
@@ -134,12 +134,26 @@ def _payoff_faixa(idx, s: dict, i: int, j: int, montagem: list[dict] | None) -> 
     return None
 
 
-def _eh_spoiler(k: int | None, payoff_range: tuple[int, int] | None) -> bool:
-    """Gancho que já entrega a resposta: dentro da faixa do payoff ou a ≤3 unidades do início dela (medida `loop`)."""
+def _texto_contido_no_payoff(hook: str, payoff: str) -> bool:
+    """Contenção TOTAL ordenada (guarda dura): todos os tokens do gancho como subsequência do payoff.
+    Diferente do `_gancho_contido` (0.8, dedupe): bloquear hook aqui exige repetição integral — texto
+    parecido (mesma fórmula, outro número) não é spoiler."""
+    ta, tb = hook.split(), payoff.split()
+    if len(ta) < HOOK_TOKEN_MINIMO or not tb:
+        return False
+    return _lcs_tokens(ta, tb) >= len(ta)
+
+
+def _eh_spoiler(idx, k: int | None, payoff_range: tuple[int, int] | None) -> bool:
+    """Gancho que já entrega a resposta: dentro da faixa do payoff ou com o texto integralmente
+    contido no payoff. Distância em unidades NÃO é spoiler: loop apertado legítimo
+    (hook colado no payoff com texto diverso) passa."""
     if payoff_range is None or k is None:
         return False
     lo, hi = payoff_range
-    return lo <= k <= hi or abs(k - lo) <= _SPOILER_UNIDADES
+    if lo <= k <= hi:
+        return True
+    return _texto_contido_no_payoff(idx.units[k].text, " ".join(u.text for u in idx.units[lo:hi + 1]))
 
 
 def _story_raw(idx, s: dict) -> dict | None:
@@ -159,7 +173,7 @@ def _story_raw(idx, s: dict) -> dict | None:
     payoff_range = _payoff_faixa(idx, s, i, j, montagem)
     hk, hook_spoiler = us, False
     if opts:
-        escolhida = next((u for u in opts if not _eh_spoiler(idx.pos[u], payoff_range)), None)
+        escolhida = next((u for u in opts if not _eh_spoiler(idx, idx.pos[u], payoff_range)), None)
         if escolhida is not None:
             hk = escolhida
         else:
@@ -346,7 +360,7 @@ def _from_story(idx, s: dict, stories: list[dict], words, params: dict, names: l
         raw = detached
     alts = story_alts(idx, stories, raw)
     if raw.get("_payoff_range") is not None:               # o fit_hook também não troca para um spoiler
-        alts = [u for u in alts if u in idx.pos and not _eh_spoiler(idx.pos[u], raw["_payoff_range"])]
+        alts = [u for u in alts if u in idx.pos and not _eh_spoiler(idx, idx.pos[u], raw["_payoff_range"])]
     era_spoiler_detached = bool(raw.get("_sem_cold_open"))   # destacado pelo guarda de spoiler logo acima
     fixed, info = hook.fit_hook(idx, raw, alts)
     if (fixed is None and info.get("motivo") == "hook_longo" and raw.get("montagem")
@@ -357,7 +371,7 @@ def _from_story(idx, s: dict, stories: list[dict], words, params: dict, names: l
         if detached is not None:
             alts2 = story_alts(idx, stories, detached)
             if detached.get("_payoff_range") is not None:
-                alts2 = [u for u in alts2 if u in idx.pos and not _eh_spoiler(idx.pos[u], detached["_payoff_range"])]
+                alts2 = [u for u in alts2 if u in idx.pos and not _eh_spoiler(idx, idx.pos[u], detached["_payoff_range"])]
             fixed2, info2 = hook.fit_hook(idx, detached, alts2)
             if fixed2 is not None:
                 raw, fixed = detached, fixed2
@@ -397,7 +411,7 @@ def _from_story(idx, s: dict, stories: list[dict], words, params: dict, names: l
     if raw_fb is not None and not raw_fb.get("hook_spoiler"):
         alts_fb = story_alts(idx, stories, raw_fb)
         if raw_fb.get("_payoff_range") is not None:
-            alts_fb = [u for u in alts_fb if u in idx.pos and not _eh_spoiler(idx.pos[u], raw_fb["_payoff_range"])]
+            alts_fb = [u for u in alts_fb if u in idx.pos and not _eh_spoiler(idx, idx.pos[u], raw_fb["_payoff_range"])]
         fixed_fb, info_fb = hook.fit_hook(idx, raw_fb, alts_fb)
         if fixed_fb is not None:
             m_fb = make_moment(idx, "m000", 0, fixed_fb["parts"][0]["u_start"], fixed_fb["parts"][-1]["u_end"], 0.0, fixed_fb["hook"],
@@ -409,7 +423,7 @@ def _from_story(idx, s: dict, stories: list[dict], words, params: dict, names: l
         if detached_fb is not None:
             alts_fb2 = story_alts(idx, stories, detached_fb)
             if detached_fb.get("_payoff_range") is not None:
-                alts_fb2 = [u for u in alts_fb2 if u in idx.pos and not _eh_spoiler(idx.pos[u], detached_fb["_payoff_range"])]
+                alts_fb2 = [u for u in alts_fb2 if u in idx.pos and not _eh_spoiler(idx, idx.pos[u], detached_fb["_payoff_range"])]
             fixed_fb2, info_fb2 = hook.fit_hook(idx, detached_fb, alts_fb2)
             if fixed_fb2 is not None:
                 m_fb = make_moment(idx, "m000", 0, fixed_fb2["parts"][0]["u_start"], fixed_fb2["parts"][-1]["u_end"], 0.0, fixed_fb2["hook"],
