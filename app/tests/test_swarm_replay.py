@@ -14,6 +14,7 @@ sys.path.insert(0, str(APP))
 
 from core.paths import ASSETS_ROOT  # noqa: E402
 from factories.agents.swarm import replay  # noqa: E402
+from tests.test_swarm_nota import _pool_doc  # noqa: E402
 
 
 class ReplayGoldenTests(unittest.TestCase):
@@ -62,6 +63,32 @@ class ReplayGoldenTests(unittest.TestCase):
         self.assertIn("momentos listados: 23", md)
         self.assertIn("lacunas: 2", md)
         self.assertIn("nota: 3 chamadas", md)
+
+
+class BandaCurtaBaselineTests(unittest.TestCase):
+    """Passo 0 do PRD swarm-banda-curta-double-coverage: baseline ANTES de qualquer banda curta.
+
+    Com a config atual (default global 25–60s/alvo 60, nenhuma banda declarada), o pool do replay
+    (mesmas unidades/mapa congelados, via `_pool_doc`) não gera candidato em 12–25s — nem no pool
+    inteiro, nem no top-10. Se isto mudar, a banda default mudou sem declaração (RF1b: default
+    byte-idêntico; o funil completo continua guardado por `test_replay_funnel_golden`)."""
+
+    @classmethod
+    def setUpClass(cls):
+        doc = _pool_doc()
+        cls.cands = doc["candidates"]
+        cls.listados = doc["metrics"]["listados"]
+
+    def _dur(self, c) -> float:
+        return float(c.get("dur", c["moment"].get("dur", c["moment"]["end"] - c["moment"]["start"])))
+
+    def test_baseline_default_sem_candidatos_12_25s(self):
+        self.assertEqual(len(self.cands), self.listados)
+        self.assertGreater(self.listados, 0)
+        faixa = [c for c in self.cands if 12.0 <= self._dur(c) <= 25.0]
+        self.assertEqual(len(faixa), 0)                       # baseline: zero curtos em 12–25s
+        topo = [c for c in self.cands[:10] if 12.0 <= self._dur(c) <= 25.0]
+        self.assertEqual(len(topo), 0)                        # ... e zero no top-10 do pool
 
 
 if __name__ == "__main__":
