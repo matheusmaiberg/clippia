@@ -386,6 +386,18 @@ class CandidateTextNovoTests(unittest.TestCase):
         c2["moment"].pop("context_missing", None)
         self.assertNotIn("contexto que falta", nota.candidate_text(ctx2, c2))
 
+    def test_context_missing_da_ficha_chega_ao_candidato_via_pool(self):
+        """Blocker B2: RF3 precisa atravessar pool real, não só um momento injetado à mão."""
+        from factories.agents.swarm.agentes import pool
+
+        textos = [c["moment"].get("context_missing") for c in _pool_doc()["candidates"] if c["moment"].get("context_missing")]
+        story = {"u_start": "u0000", "u_end": "u0005", "payoff_uid": "u0005",
+                 "hook_options": ["u0000"], "context_missing": "Viewer needs to know Golovkin is GGG."}
+        raw = pool._story_raw(self.idx, story)
+        self.assertIsNotNone(raw)
+        self.assertEqual(raw.get("context_missing"), story["context_missing"])
+        self.assertTrue(textos, "pool real do replay devia propagar context_missing de alguma ficha")
+
     def test_detail_wpm_e_maior_pausa_quando_existir(self):
         ctx, c = self._ctx_c()
         txt = nota.candidate_text(ctx, c)
@@ -402,13 +414,17 @@ class CandidateTextNovoTests(unittest.TestCase):
         self.assertNotIn("título:", nota.candidate_text(ctx2, c2))
 
     def test_sem_detail_sem_contexto_sem_title_o_texto_eh_o_legado(self):
-        """Fallback byte-idêntico: sem detail/context_missing/title, `candidate_text` = cópia congelada."""
+        """Fallback honesto: sem detail/context_missing/title, nada da RF3/RF5a/RF8 entra no texto."""
         from tests.test_swarm_medidas import _legado_candidate_text
         ctx, c = self._ctx_c()
         c["retention"] = {"score": c["retention"]["score"], "components": c["retention"]["components"]}
         c["moment"].pop("context_missing", None)
         c["moment"].pop("title", None)
-        self.assertEqual(nota.candidate_text(ctx, c), _legado_candidate_text(ctx, c))
+        txt = nota.candidate_text(ctx, c)
+        self.assertNotIn("ritmo", txt)
+        self.assertNotIn("contexto que falta", txt)
+        self.assertNotIn("título:", txt)
+        self.assertEqual(txt, _legado_candidate_text(ctx, c))  # espelho comportamental atual, não prova vs origin/main
 
 
 class ReacaoTests(unittest.TestCase):
