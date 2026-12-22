@@ -361,6 +361,56 @@ class AncoraETLoreTests(unittest.TestCase):
         self.assertIsNotNone(c["nota"])                           # lote não queima por campo extra inválido
 
 
+class CandidateTextNovoTests(unittest.TestCase):
+    """RF3/RF5a/RF8: `context_missing` da ficha, detail de retenção (WPM/maior pausa) e `title` entram no
+    texto do candidato SÓ quando existem — sem dado, o texto sai idêntico ao de antes (fallback honesto)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = replay.load()
+        cls.idx = UnitIndex.from_doc(cls.fx["units"])
+
+    def _ctx_c(self, **moment_extra):
+        import copy
+        pool = _pool_doc()
+        c = copy.deepcopy(pool["candidates"][0])
+        c["moment"].update(moment_extra)
+        ctx = Ctx(None, self.idx, "replay", replay.EPISODE, None, {}, router.load_routing(), {})
+        return ctx, c
+
+    def test_context_missing_presente_entra_e_ausente_nao(self):
+        ctx, c = self._ctx_c(context_missing="Viewer needs to know GGG is Gennady Golovkin.")
+        self.assertIn("contexto que falta", nota.candidate_text(ctx, c))
+        self.assertIn("Viewer needs to know GGG is Gennady Golovkin.", nota.candidate_text(ctx, c))
+        ctx2, c2 = self._ctx_c()
+        c2["moment"].pop("context_missing", None)
+        self.assertNotIn("contexto que falta", nota.candidate_text(ctx2, c2))
+
+    def test_detail_wpm_e_maior_pausa_quando_existir(self):
+        ctx, c = self._ctx_c()
+        txt = nota.candidate_text(ctx, c)
+        det = c["retention"]["detail"]
+        self.assertIn("ritmo", txt)
+        self.assertIn(f"{det['wpm']:.0f} WPM", txt)
+        self.assertIn(f"maior pausa {det['maior_pausa_s']:.2f}s", txt)
+
+    def test_title_quando_existir_e_ausente_nao_inventa(self):
+        ctx, c = self._ctx_c(title="How Hard Did He Hit Him?! KNOCKED OUT")
+        self.assertIn("título: How Hard Did He Hit Him?! KNOCKED OUT", nota.candidate_text(ctx, c))
+        ctx2, c2 = self._ctx_c()
+        c2["moment"].pop("title", None)
+        self.assertNotIn("título:", nota.candidate_text(ctx2, c2))
+
+    def test_sem_detail_sem_contexto_sem_title_o_texto_eh_o_legado(self):
+        """Fallback byte-idêntico: sem detail/context_missing/title, `candidate_text` = cópia congelada."""
+        from tests.test_swarm_medidas import _legado_candidate_text
+        ctx, c = self._ctx_c()
+        c["retention"] = {"score": c["retention"]["score"], "components": c["retention"]["components"]}
+        c["moment"].pop("context_missing", None)
+        c["moment"].pop("title", None)
+        self.assertEqual(nota.candidate_text(ctx, c), _legado_candidate_text(ctx, c))
+
+
 class AprovarTests(unittest.TestCase):
     def test_approve_avisa_portao_removido(self):
         from factories.agents.swarm import cli

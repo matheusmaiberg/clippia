@@ -96,6 +96,14 @@ def candidate_text(ctx: Ctx, c: dict) -> str:
          f"origem do momento: {m.get('reason', '')}"]
     if c.get("medidas"):                                      # só quando a fase `medidas` rodou: uma linha genérica, o resumo de cada medida presente
         L.insert(2, "medidas: " + " | ".join(f"{n}: {t}" for n, t in medidas.resumos(c["medidas"]).items()))
+    det = r.get("detail") or {}                                 # RF5a: o detail (WPM/maior pausa) EXISTE no pool; só entra quando presente (sem ele, texto legado byte a byte)
+    if det.get("wpm") is not None and det.get("maior_pausa_s") is not None:
+        L[1] += f" | ritmo {float(det['wpm']):.0f} WPM (maior pausa {float(det['maior_pausa_s']):.2f}s)"
+    if m.get("title"):                                          # RF8: título do momento quando existir — nunca inventar
+        L.append(f"título: {m['title']}")
+    _cm = m.get("context_missing")                              # RF3: o que a ficha diz que falta ao espectador frio (só quando a ficha declarou)
+    if _cm:
+        L.append(f"contexto que falta (ficha): {_cm}")
     pg = c.get("pregate") or {}
     if pg.get("acoes"):
         L.append("o pré-portão de código JÁ consertou: " + "; ".join(f"{a['achado']}: {a['acao']}" for a in pg["acoes"]))

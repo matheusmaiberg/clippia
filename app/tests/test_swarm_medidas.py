@@ -292,7 +292,12 @@ class FaseEGolden(unittest.TestCase):
 
 
 def _legado_candidate_text(ctx, c):
-    """Cópia CONGELADA de `nota.candidate_text` de antes das medidas: referência da prova byte a byte."""
+    """Cópia CONGELADA de `nota.candidate_text` de antes das medidas: referência da prova byte a byte.
+
+    JUSTIFICATIVA do desvio (PRD swarm-banda-curta, RF5a): o `detail` de retenção (WPM/maior pausa) passou
+    a entrar no texto do candidato quando presente. Logo, com `c["retention"]["detail"]` presente, o texto
+    novo DIFERE desta cópia de propósito — a linha de ritmo é a única diferença. Sem detail/title/context_missing
+    seguem idênticos (ver `test_sem_detail_sem_contexto_sem_title_o_texto_eh_o_legado`)."""
     m, idx = c["moment"], ctx.idx
     r = c.get("retention") or {}
     hk = (m.get("flags") or {}).get("gancho") or {}
@@ -301,6 +306,13 @@ def _legado_candidate_text(ctx, c):
          f"retenção {r.get('score', '?')} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
          f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
          f"origem do momento: {m.get('reason', '')}"]
+    det = r.get("detail") or {}
+    if det.get("wpm") is not None and det.get("maior_pausa_s") is not None:
+        L[1] += f" | ritmo {float(det['wpm']):.0f} WPM (maior pausa {float(det['maior_pausa_s']):.2f}s)"
+    if m.get("title"):
+        L.append(f"título: {m['title']}")
+    if m.get("context_missing"):
+        L.append(f"contexto que falta (ficha): {m['context_missing']}")
     pg = c.get("pregate") or {}
     if pg.get("acoes"):
         L.append("o pré-portão de código JÁ consertou: " + "; ".join(f"{a['achado']}: {a['acao']}" for a in pg["acoes"]))
