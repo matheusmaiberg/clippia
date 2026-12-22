@@ -10,7 +10,9 @@ Ordem de uso nos consumidores: plataforma (.yt/.drive/.tw) -> oficial (.json).
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +20,18 @@ from pathlib import Path
 from core.atomicio import write_json, write_text
 
 LANGS_DEFAULT = ("en-orig", "en")
+_PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+
+
+def _env_sem_proxy() -> dict[str, str]:
+    """Env do subprocesso yt-dlp sem proxy: via proxy do ambiente o player API
+    do YouTube responde 403 e o yt-dlp não acha formato nem legendas."""
+    return {k: v for k, v in os.environ.items() if k not in _PROXY_VARS}
+
+
+def _js_runtime_args() -> list[str]:
+    # yt-dlp atual só habilita deno por padrão; sem JS runtime os formatos somem.
+    return ["--js-runtimes", "node"] if shutil.which("node") else []
 GAP_SEG_S = 0.8
 MAX_SEG_S = 20.0
 
@@ -137,8 +151,9 @@ def _baixar_twitch(url: str, lang: str, dest_dir: Path, runner) -> Path | None:
     dest_dir.mkdir(parents=True, exist_ok=True)
     cmd = ["yt-dlp", "--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", lang,
            "--sub-format", "srt", "--no-warnings", "--no-progress",
-           "-o", str(dest_dir / "captions.%(ext)s"), url]
-    r = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+           "-o", str(dest_dir / "captions.%(ext)s")] + _js_runtime_args() + [url]
+    r = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+               env=_env_sem_proxy())
     if getattr(r, "returncode", 1) != 0:
         return None
     achados = sorted(dest_dir.glob("captions*.srt"))
@@ -149,8 +164,9 @@ def _baixar(url: str, lang: str, dest_dir: Path, runner) -> Path | None:
     dest_dir.mkdir(parents=True, exist_ok=True)
     cmd = ["yt-dlp", "--write-auto-subs", "--skip-download", "--sub-langs", lang,
            "--sub-format", "json3", "--no-warnings", "--no-progress",
-           "-o", str(dest_dir / "captions.%(ext)s"), url]
-    r = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+           "-o", str(dest_dir / "captions.%(ext)s")] + _js_runtime_args() + [url]
+    r = runner(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+               env=_env_sem_proxy())
     if getattr(r, "returncode", 1) != 0:
         return None
     achados = sorted(dest_dir.glob("captions*.json3"))

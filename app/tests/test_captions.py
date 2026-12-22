@@ -83,6 +83,29 @@ class CaptionsTests(unittest.TestCase):
             self.assertTrue(r2["cache"])
             self.assertEqual(len(calls), n)
 
+    def test_yt_dlp_sem_proxy_e_com_js_runtime(self):
+        # Mesmo root cause do download: proxy do ambiente -> player API 403,
+        # yt-dlp não acha formato/legendas; node resolve os JS challenges.
+        import os
+        from unittest import mock
+
+        seen = []
+        base = fake_runner_ok([], DOC)
+
+        def run(cmd, **kw):
+            seen.append((cmd, kw))
+            return base(cmd, **kw)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            c = SimpleNamespace(transcricao=root / "transcricao", cache_dir=root / "cache")
+            with mock.patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:1"}), \
+                    mock.patch.object(captions.shutil, "which", return_value=r"C:\node\node.exe"):
+                captions.run(c, "ep001", "https://www.youtube.com/watch?v=4WM8wqQEEQw", runner=run)
+        cmd, kw = seen[0]
+        self.assertEqual(cmd[cmd.index("--js-runtimes") + 1], "node")
+        self.assertNotIn("HTTP_PROXY", kw.get("env") or {})
+
     def test_run_sem_legendas_falha_claro(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
