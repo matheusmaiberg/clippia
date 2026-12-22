@@ -329,6 +329,9 @@ Tela “Configurações” do editor, estado da sessão validada:
 - Login/2FA/passkey/captcha que você não consegue resolver sozinho →
   `handoff` (mensagem curta do que fazer + Continue), aguarde, re-snapshot.
   Nunca peça credencial no chat; nunca tente loop de retry em página bloqueada.
+- Relay travado/caído (`browse status` ≠ `connected:true`): ver
+  `referencias/comandos.md` §Métodos — nunca pipe de `browse restart`
+  (trava o EOF); relançar `browse serve` desanexado e reconferir o status.
 - UI pode abrir modal/diálogo (JS) que pausa a página: responda com a tool
   de dialog quando o retorno indicar `dialog`.
 - Contadores/tempos relativos do TikTok lagam (“19 s atrás” repetido, 0/0/0

@@ -29,7 +29,9 @@ Campanha `fortnite-creative`: use `--recipe gaming/split-uefn` (webcam em cima, 
 
 ## Métodos de postagem — Postiz (1) × browser (2), origem sempre no Edge pessoal
 
-Origem SEMPRE = **Edge pessoal do usuário via extensão browse** (Bridge/relay, CLI `browse`): aba nova em grupo próprio, fecha só a própria aba. Proibido recomendar/criar "Edge dedicado"/"perfil dedicado"/`--user-data-dir` separado como caminho padrão; modo profile legado é opt-in explícito apenas. Nenhum cookie/segredo é lido ou impresso.
+Origem SEMPRE = **Edge pessoal do usuário via extensão browse** (Bridge/relay, CLI `browse`): aba nova em grupo próprio, fecha só a própria aba. Proibido recomendar/criar "Edge dedicado"/"perfil dedicado"/`--user-data-dir` separado como caminho padrão; profile/CDP legados só como fallback/opt-in do código atual (ver `arquitetura/21`), nunca como caminho novo a recomendar. Nenhum cookie/segredo é lido ou impresso.
+
+**Recovery do relay browse (verificado ao vivo):** PROIBIDO pipe de `browse restart`/`browse serve` em `Out-String`/`Select-Object` — o daemon herda o stdout do pipe e o pipeline nunca recebe EOF (trava com o `serve` saudável). Relance desanexado (`Start-Process` ou WMI `Win32_Process.Create` com `browse.exe serve`, ou redirect p/ arquivo com timeout) e confira `browse status --json` → `connected:true`; matar o wrapper do PowerShell pode derrubar o `serve` no mesmo job.
 
 | Plataforma | Método primário | Fallback |
 |---|---|---|
