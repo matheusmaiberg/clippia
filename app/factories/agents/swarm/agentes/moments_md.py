@@ -16,7 +16,7 @@ VERSION = "1"
 PROMPTS: list[str] = []
 SEM = "—"
 BASE_COLUNAS = ("#", "id", "nota", "episódio", "início", "fim", "dur", "título/gancho", "motivo", "riscos (anotação)", "origem")
-PROMESSA_COLUNAS = ("efeito", "promessa_1s", "prova_payoff", "contexto", "gate", "lore_dep")
+PROMESSA_COLUNAS = ("efeito", "promessa_1s", "prova_payoff", "contexto", "gate", "lore_dep", "contexto_ficha")
 COLUNAS = BASE_COLUNAS + PROMESSA_COLUNAS
 
 
@@ -81,8 +81,27 @@ def _rank_valor(m: dict) -> float:
     return float(r) if isinstance(r, (int, float)) and not isinstance(r, bool) else float("inf")
 
 
+def _contexto_ficha(m: dict, f: dict) -> str:
+    """Item 1: `context_missing` da ficha (topo do momento; tolera `flags`), truncado a ~120 chars; ausente = `—` (nunca inventar). Eixo separado de `contexto` (`context_ok`)."""
+    cm = m.get("context_missing") or (f or {}).get("context_missing") or ""
+    return _cel(str(cm)[:120])
+
+
+def _cel_medida(por_medida: dict | None, n: str, resumo: str | None) -> str:
+    """Célula de medida no moments.md. Item 2: `loop.score` ganha sufixo `· score X` SÓ aqui (nunca em
+    `loop.resumo()`, que vazaria para o prompt da nota); ausente (run legado) = sem sufixo."""
+    txt = resumo or ""
+    if n == "loop":
+        sc = ((por_medida or {}).get("loop") or {}).get("score") if isinstance((por_medida or {}).get("loop"), dict) else None
+        if isinstance(sc, (int, float)) and not isinstance(sc, bool):
+            sufixo = f"score {float(sc):g}"
+            txt = f"{txt} · {sufixo}" if txt else sufixo
+    return _cel(txt)
+
+
 def _ordem(m: dict):
-    """Ordem da tela = ordem da nota: gate separa lote/reserva e, dentro do grupo, manda o `rank` (já embute banda `duracao_fora`, nota desc e desempates loop/reação/heat). Sem `rank`, vale o `_chave` histórico."""
+    """Ordem da tela = ordem da nota: gate separa lote/reserva e, dentro do grupo, manda o `rank` (já embute banda `duracao_fora`, nota desc e desempates loop/reação/heat). Sem `rank`, vale o `_chave` histórico.
+    Multi-episódio é decisão explícita: a chave é rank-major global, então o topo (`rank` 1) de cada episódio vem antes do `rank` 2 de qualquer um — intercalar é desejável p/ escolha, não bug."""
     gate, sem_nota, nota_desc, ret_desc = _chave(m)
     return (gate, _rank_valor(m), sem_nota, nota_desc, ret_desc)
 
@@ -203,11 +222,11 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
         return "| " + " | ".join([str(i), _cel(m["id"]), SEM if nota is None else f"{nota:g}", _cel(m["_ep"]), mmss(m["start"]), mmss(m["end"]),
                                   f"{float(dur):.0f} s", _cel(m.get("title") or m.get("hook")), _cel(f.get("motivo")),
                                   _cel("; ".join(f.get("riscos") or []))]
-                                 + [_cel(medidas.resumos(f.get("medidas")).get(n)) for n in med]
+                                 + [_cel_medida(f.get("medidas"), n, medidas.resumos(f.get("medidas")).get(n)) for n in med]
                                  + [_cel(f.get("origem")),
                                     _cel(vp.get("viewer_effect")), _cel(vp.get("promise_1s")),
                                     _cel(vp.get("payoff_proof")), _cel(_contexto_label(vp)),
-                                    _cel(_gate_label(vp)), _cel(f.get("lore_dep"))]) + " |"
+                                    _cel(_gate_label(vp)), _cel(f.get("lore_dep")), _contexto_ficha(m, f)]) + " |"
 
     header = ["| " + " | ".join(colunas) + " |", "|" + "---|" * len(colunas)]
     if avaliados_gate:
