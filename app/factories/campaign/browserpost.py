@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import hashlib
+import threading
 import json
 import re
 import shutil
@@ -584,6 +585,75 @@ def _executar_uma(pl: str, *, postiz_fn, browser_fn, tiktok_browser: bool) -> di
             str(getattr(e, "codigo", "") or ""), erro_postiz=falha_postiz)
 
 
+class _ExDaemon:
+    """Executor mínimo com workers DAEMON criados sob demanda (só o que o uso
+    precisa: submit -> Future, result com timeout, shutdown).
+
+    Uma trilha abandonada por --parallel-timeout NÃO pode segurar o processo no
+    exit: o ThreadPoolExecutor padrão usa threads não-daemon (e o daemon não
+    pode ser ligado depois que a thread sobe) — seu shutdown(wait=False) não
+    encerra o processo enquanto a trilha abandonada ainda roda.
+    """
+
+    def __init__(self, workers: int, prefixo: str = "clippia-rota"):
+        self._max = max(1, int(workers))
+        self._prefixo = prefixo
+        self._threads: list = []
+        self._fila: list = []
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._shutdown = False
+
+    def _worker(self):
+        while True:
+            with self._cond:
+                while not self._shutdown and not self._fila:
+                    self._cond.wait(timeout=0.5)
+                if self._shutdown and not self._fila:
+                    return
+                if not self._fila:
+                    continue
+                fut, fn, args, kw = self._fila.pop(0)
+            if not fut.set_running_or_notify_cancel():
+                continue
+            try:
+                fut.set_result(fn(*args, **kw))
+            except BaseException as exc:  # noqa: BLE001 - replica a semântica do Future
+                fut.set_exception(exc)
+
+    def submit(self, fn, *args, **kw):
+        fut = concurrent.futures.Future()
+        with self._cond:
+            if self._shutdown:
+                raise RuntimeError("cannot schedule new futures after shutdown")
+            self._fila.append((fut, fn, args, kw))
+            if len(self._threads) < self._max:
+                t = threading.Thread(target=self._worker, daemon=True,
+                                     name=f"{self._prefixo}-{len(self._threads)}")
+                t.start()
+                self._threads.append(t)
+            self._cond.notify()
+        return fut
+
+    def shutdown(self, wait: bool = True, cancel_futures: bool = False):
+        with self._cond:
+            self._shutdown = True
+            if cancel_futures:
+                pendentes, self._fila = self._fila, []
+            else:
+                pendentes = []
+            self._cond.notify_all()
+        for fut, _fn, _args, _kw in pendentes:
+            fut.cancel()
+        if wait:
+            for t in self._threads:
+                t.join()
+
+
+def _executor_daemon(workers: int, prefixo: str = "clippia-rota") -> _ExDaemon:
+    return _ExDaemon(workers, prefixo)
+
+
 def executar_rota(plataformas, *, postiz_fn, browser_fn, tiktok_browser: bool = True,
                   parallel: bool = True, timeout_s: float = 0.0) -> dict:
     """Rota por plataforma com dedupe estrito (nunca duplica a mesma plataforma).
@@ -605,8 +675,7 @@ def executar_rota(plataformas, *, postiz_fn, browser_fn, tiktok_browser: bool = 
         return {pl: _executar_uma(pl, postiz_fn=postiz_fn, browser_fn=browser_fn,
                                   tiktok_browser=tiktok_browser) for pl in plats}
     resultados: dict = {}
-    ex = concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(plats)),
-                                               thread_name_prefix="clippia-rota")
+    ex = _executor_daemon(min(4, len(plats)), "clippia-rota")
     futs = {pl: ex.submit(_executar_uma, pl, postiz_fn=postiz_fn, browser_fn=browser_fn,
                           tiktok_browser=tiktok_browser) for pl in plats}
     try:

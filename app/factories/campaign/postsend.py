@@ -882,6 +882,9 @@ def _executar_postiz_corpo(plano: dict, a) -> None:
             url = midias[str(mp4_por_pl[pl])][1]
             resp = por_int.get(iid) or (resp_lista[idx] if idx < len(resp_lista) else {})
             with _REG_LOCK:
+                _ab = plano.get("_abandonada")
+                if _ab is not None and _ab.is_set():
+                    continue  # trilha abandonada (--parallel-timeout): sem registro tardio
                 reg["posts"].append({"integracao": iid, "plataforma": pl, "data": data, "midia": url, "arquivo": mp4_por_pl[pl].name, "visibilidade": vis if pl == "youtube" else "", "resposta": resp, "via": via_usada, "metodo": "postiz", "url_post": _release_url(resp), "erro": "", "codigo": "", **({"estado": "draft"} if draft else {}), **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
                 atomicio.write_json(reg_p, reg, indent=2)
             print(f"{'rascunho' if draft else 'agendado'} {pl} -> {reg_p}")
@@ -908,6 +911,9 @@ def _executar_postiz_corpo(plano: dict, a) -> None:
         except (SystemExit, ValueError):
             resp = {}
         with _REG_LOCK:
+            _ab = plano.get("_abandonada")
+            if _ab is not None and _ab.is_set():
+                continue  # trilha abandonada (--parallel-timeout): sem registro tardio
             reg["posts"].append({"integracao": iid, "plataforma": pl, "data": data, "midia": url, "arquivo": mp4_por_pl[pl].name, "visibilidade": vis if pl == "youtube" else "", "resposta": resp, "via": via_usada, "metodo": "postiz", "url_post": _release_url(resp), "erro": "", "codigo": "", **({"estado": "draft"} if draft else {}), **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
             atomicio.write_json(reg_p, reg, indent=2)
         print(f"{'rascunho' if draft else 'agendado'} {pl} -> {reg_p}")
@@ -1025,6 +1031,8 @@ def _registra_publicacao_browser(plano, a, pl: str, iid: str, resultado: dict, m
     url = str((resultado or {}).get("url") or (resultado or {}).get("url_post")
               or (resultado or {}).get("releaseURL") or "")
     with _REG_LOCK:
+        if plano.get("_abandonada") is not None and plano["_abandonada"].is_set():
+            return  # trilha abandonada (--parallel-timeout): nada de registro tardio
         reg["posts"].append({
             "integracao": iid, "plataforma": pl, "data": plano["data"], "midia": url,
             "arquivo": Path(mp4).name, "visibilidade": "", "resposta": {"releaseURL": url},
@@ -1087,6 +1095,10 @@ def _executar_envio(plano: dict, a) -> None:
     browser_plats = [pl for pl in plano["plats"] if metodos.get(pl) == "browser"]
     postiz_plats = [pl for pl in plano["plats"] if metodos.get(pl) != "browser"]
     timeout_s = float(getattr(a, "parallel_timeout", 0) or 0)
+    # trilha abandonada por --parallel-timeout: o evento (por execução, em AMBAS as
+    # cópias do plano) barra qualquer escrita tardia no registro de quem terminar depois
+    abandonada = threading.Event()
+    plano["_abandonada"] = abandonada
     if timeout_s < 0:
         raise SystemExit("--parallel-timeout: use >= 0 segundos (0 = sem timeout extra)")
 
@@ -1099,7 +1111,7 @@ def _executar_envio(plano: dict, a) -> None:
             _registra_publicacao_browser(plano, a, pl, iid, res, "browser")
             print(f"publicado {pl} via browser (Edge pessoal/browse) -> {res.get('url', '')} ({plano['registro_path']})")
 
-    plano_p = dict(plano)
+    plano_p = dict(plano)  # shallow: "_abandonada" (mesmo Event) e "registro" (dict) são compartilhados
     plano_p["canais"] = {i: p for i, p in plano["canais"].items() if p in postiz_plats}
     plano_p["plats"] = postiz_plats
     plano_p["metodo_por_plataforma"] = metodos
@@ -1111,7 +1123,8 @@ def _executar_envio(plano: dict, a) -> None:
     if _paralelo_ativo(a, browser_plats, postiz_plats):
         print(f"[paralelo] trilhas: browser({','.join(browser_plats)}) ∥ postiz({','.join(postiz_plats)})"
               + (f" timeout={timeout_s:.0f}s" if timeout_s > 0 else ""))
-        ex = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="clippia-post")
+        from factories.campaign.browserpost import _executor_daemon  # threads daemon: trilha abandonada não trava o exit
+        ex = _executor_daemon(2, "clippia-post")
         fut_b = ex.submit(_trilha_browser)
         fut_p = ex.submit(_trilha_postiz)
         fim = (time.monotonic() + timeout_s) if timeout_s > 0 else None
@@ -1122,6 +1135,7 @@ def _executar_envio(plano: dict, a) -> None:
                 try:
                     fut.result(timeout=restante)
                 except concurrent.futures.TimeoutError:
+                    abandonada.set()  # trilha abandonada não grava mais nada no registro
                     e_to = SystemExit(
                         f"paralelo_timeout:{nome}: trilha {nome} não concluiu em {timeout_s:.0f}s; "
                         f"resultado ambíguo — confira o registro/Edge/Postiz antes de repetir "
@@ -1575,14 +1589,17 @@ def cmd_contentrewards(a, campanha=None) -> dict:
                 else:
                     print(f"  submit FALHOU {r['plataforma']}: http={r.get('http')} erro={r.get('erro', '')} {r['url']}")
                     falhas_submit.append(r)
-            ja_ledger = {(x.get("plataforma"), x.get("url")) for x in ledger if isinstance(x, dict)}
+            ja_ledger = {(x.get("plataforma"), crsubmit.normalizar_url(x.get("url", "")))
+                         for x in ledger if isinstance(x, dict) and x.get("url")}
             n_ledger = len(ledger)
             for r in submissoes:
-                if r.get("ok") and r.get("acao") == "submeter" and (r["plataforma"], r["url"]) not in ja_ledger:
+                chave_ledger = (r.get("plataforma"), crsubmit.normalizar_url(r.get("url", "")))
+                if r.get("ok") and r.get("acao") == "submeter" and chave_ledger not in ja_ledger:
                     ledger.append({"plataforma": r["plataforma"], "url": r["url"], "ok": True,
                                    "submission_id": r.get("submission_id", ""), "http": r.get("http", 0),
                                    "campaign_id": cid, "destino": destino.get("tipo", ""),
                                    "em": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+                    ja_ledger.add(chave_ledger)
             if len(ledger) != n_ledger:
                 reg["contentrewards_submissoes"] = ledger
                 from core import atomicio
@@ -1870,6 +1887,12 @@ def cmd_post_upload(a, campanha=None) -> dict:
     except Exception:
         prazo = {}
 
+    try:  # destino p/ as mensagens da coleta (Whop/Reach x Content Rewards); best-effort, nunca derruba o fluxo
+        destino_upload = _cr_destino(a, c)
+    except (SystemExit, Exception):
+        destino_upload = None
+    nome_destino_upload = _cr_nome_destino(destino_upload)
+
     try:
         coletado = _CRN.coletar(reg_posts, consultar=_cr_listar, wait_s=wait_s, intervalo_s=intervalo_s,
                                  tiktok_url=tiktok_url, dormir=SLEEP, missing_url=_cr_missing_url)
@@ -1880,13 +1903,13 @@ def cmd_post_upload(a, campanha=None) -> dict:
         print(f"estado: envio confirmado e registro gravado; coleta releaseURL falhou")
         print(f"artefato: {reg_p}")
         if prazo.get("deadline_local"):
-            print(f"deadline CR (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
+            print(f"deadline {nome_destino_upload} (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
         print(f"proximo passo: {prox} (coleta read-only; NAO reenviar)")
         raise SystemExit(f"post-upload: envio feito mas coleta falhou ({e}); registro={reg_p}")
     plataformas, pendentes, links = coletado["plataformas"], coletado["pendentes"], coletado["links"]
     prazo = {k: coletado[k] for k in ("envio_utc", "envio_local", "deadline_utc", "deadline_local") if k in coletado}
     print("")
-    print(f"[CR] deadline (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
+    print(f"[{nome_destino_upload}] deadline (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
     for pl in sorted(plataformas):
         st = plataformas[pl]
         if st.get("url"):
@@ -1894,7 +1917,7 @@ def cmd_post_upload(a, campanha=None) -> dict:
         else:
             print(f"  {pl}: PENDENTE {pendentes.get(pl, '')}")
     if links:
-        print("links para colar no Content Rewards:")
+        print(f"links para colar no {nome_destino_upload}:")
         for pl in sorted(links):
             print(f"  {pl} {links[pl]}")
 
@@ -1919,6 +1942,8 @@ def cmd_post_upload(a, campanha=None) -> dict:
             "interval_s": intervalo_s,
         },
     }
+    if destino_upload is not None:
+        dados["destino"] = destino_upload
 
     if pendentes:
         prox = f"clippia contentrewards-links --campaign {a.campaign} --clip {clip_label}"
@@ -1927,19 +1952,19 @@ def cmd_post_upload(a, campanha=None) -> dict:
         print(f"PENDENTE coleta: {', '.join(sorted(pendentes))}")
         print(f"motivo: {motivo}")
         print(f"artefato: {reg_p}")
-        print(f"deadline CR (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
+        print(f"deadline {nome_destino_upload} (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
         print(f"proximo passo: {prox} (coleta read-only; NAO reenviar)")
         dados["motivo"] = motivo
         dados["proximo_passo"] = prox
         return dados
 
-    motivo = f"envio confirmado, links coletados; cadastre no CR ate {prazo.get('deadline_local', '?')}"
+    motivo = f"envio confirmado, links coletados; cadastre no {nome_destino_upload} ate {prazo.get('deadline_local', '?')}"
     print("")
     print(f"OK: {motivo}")
     print(f"artefato: {reg_p}")
-    print(f"proximo passo: cadastrar no Content Rewards ate {prazo.get('deadline_local', '?')} (submissao CR so com confirmacao explicita; Fase 3)")
+    print(f"proximo passo: cadastrar no {nome_destino_upload} ate {prazo.get('deadline_local', '?')} (submissao so com confirmacao explicita; Fase 3)")
     dados["motivo"] = motivo
-    dados["proximo_passo"] = f"cadastrar no Content Rewards ate {prazo.get('deadline_local', '?')}"
+    dados["proximo_passo"] = f"cadastrar no {nome_destino_upload} ate {prazo.get('deadline_local', '?')}"
     return dados
 
 

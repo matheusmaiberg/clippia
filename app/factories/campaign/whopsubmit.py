@@ -73,13 +73,13 @@ _JS_PASTE = """/*clippia-whop-submit:paste*/ (() => {
 
 _JS_LINK = """/*clippia-whop-submit:link*/ (() => {
   const valor = %s;
-  const inp = document.querySelector('input[type="url"]')
-    || document.querySelector('input[placeholder*="link" i]')
-    || document.querySelector('input[name*="url" i]')
-    || document.querySelector('input[aria-label*="link" i]')
-    || document.querySelector('input[aria-label*="url" i]')
-    || document.querySelector('textarea[placeholder*="link" i]')
-    || document.querySelector('input[type="text"]');
+  const dlg = document.querySelector('[role="dialog"]') || document;
+  const inp = dlg.querySelector('input[type="url"]')
+    || dlg.querySelector('input[placeholder*="link" i]')
+    || dlg.querySelector('input[name*="url" i]')
+    || dlg.querySelector('input[aria-label*="link" i]')
+    || dlg.querySelector('input[aria-label*="url" i]')
+    || dlg.querySelector('textarea[placeholder*="link" i]');
   if (!inp) return false;
   inp.focus();
   const proto = inp.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype
@@ -92,10 +92,11 @@ _JS_LINK = """/*clippia-whop-submit:link*/ (() => {
 })()"""
 
 _JS_REQUISITOS = """/*clippia-whop-submit:requisitos*/ (() => {
-  const boxes = [...document.querySelectorAll('input[type="checkbox"]')]
-    .filter(b => !b.disabled && !b.checked);
+  const dlg = document.querySelector('[role="dialog"]') || document;
+  const boxes = [...dlg.querySelectorAll('input[type="checkbox"]')]
+    .filter(b => !b.disabled);
   if (!boxes.length) return 'sem-checkbox';
-  boxes.forEach(b => b.click());
+  boxes.filter(b => !b.checked).forEach(b => b.click());
   return boxes.every(b => b.checked) ? 'ok' : 'parcial';
 })()"""
 
@@ -157,9 +158,12 @@ def _normalizar_itens_whop(itens) -> list:
 def planejar_whop(itens, campaign_id, pagina, servidor_norm=frozenset(), ledger_norm=frozenset()):
     """Plano DOM por link, sem rede/navegador. Pular = já listado na página (servidor) ou no ledger local."""
     plano = []
+    vistos = set()
     for pl, url in _normalizar_itens_whop(itens):
         chave = normalizar_url(url)
-        ja = chave in servidor_norm or chave in ledger_norm
+        ja = chave in servidor_norm or chave in ledger_norm or (bool(chave) and chave in vistos)
+        if not ja and chave:
+            vistos.add(chave)
         plano.append({
             "plataforma": pl, "url": url,
             "acao": "pular" if ja else "submeter",
@@ -349,6 +353,10 @@ def _submeter_um(sessao, item, *, timeout_s: float = 60.0, verify_timeout_s: flo
     if eh_login_whop(_href(sessao)):
         _login_necessario(sessao)
     texto_antes = _texto_pagina(sessao)
+    try:  # marcador "Clip submitted!" pré-existente (diálogo reaproveitado) não confirma ESTE link
+        done_antes = bool(sessao.avaliar(_JS_SUBMIT_DONE, timeout=15))
+    except Exception:
+        done_antes = False
     if not sessao.avaliar(_JS_ABRIR, timeout=timeout_s):
         raise _erro_whop("botão 'Enviar clipe' não encontrado na página da campanha Whop "
                          "(sessão caiu ou layout mudou); nada foi enviado p/ este link",
@@ -372,7 +380,7 @@ def _submeter_um(sessao, item, *, timeout_s: float = 60.0, verify_timeout_s: flo
         if eh_login_whop(_href(sessao)):
             _login_necessario(sessao)
         try:
-            if sessao.avaliar(_JS_SUBMIT_DONE, timeout=15):
+            if not done_antes and sessao.avaliar(_JS_SUBMIT_DONE, timeout=15):
                 return "clip submitted"
         except Exception:
             pass
@@ -419,6 +427,10 @@ def submeter_whop(campaign_id: str, itens, *, destino=None, perfil: Path | None 
                 resultados.append(r)
                 continue
             try:
+                # estado limpo por link: re-navega p/ não reaproveitar diálogo/marcador de envio anterior
+                s.navegar(pagina)
+                if eh_login_whop(_href(s)):
+                    _login_necessario(s, cdp_url=cdp_url)
                 ev = _submeter_um(s, item, timeout_s=timeout_s, verify_timeout_s=verify_timeout_s)
                 r.update(ok=True, erro="", evidencia=ev)
             except LoginNecessario:
@@ -433,7 +445,8 @@ def submeter_whop(campaign_id: str, itens, *, destino=None, perfil: Path | None 
 
 
 def _sessao_padrao(perfil: Path, *, headless: bool = False, cdp_url: str = ""):
-    factory, _modo = criar_sessao_factory(browser="auto" if cdp_url else "profile",
+    # default = origem Edge pessoal/browse (auto: cdp_url explícita -> cdp; browse conectado -> extension; senão profile legado)
+    factory, _modo = criar_sessao_factory(browser="auto",
                                           perfil=perfil, headless=headless, cdp_url=cdp_url)
     return factory()
 

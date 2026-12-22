@@ -123,6 +123,18 @@ class PlanoEvidencia(unittest.TestCase):
         self.assertEqual(WS.evidencia_pagina("Clipe enviado", set(), YT, texto_antes=""), "clipe enviado")
         self.assertEqual(WS.evidencia_pagina("In review", set(), YT, texto_antes="In review antigo"), "")
 
+    def test_planejar_whop_duplicado_no_mesmo_plano_so_um_submete(self):
+        plano = WS.planejar_whop([("youtube", YT), ("youtube", YT + "/")], CID_WHOP, URL_WHOP)
+        self.assertEqual([i["acao"] for i in plano], ["submeter", "pular"])
+
+    def test_js_link_e_requisitos_escopados_no_dialogo(self):
+        # _JS_LINK não pode cair no 1º input[type=text] do documento (busca/filtro da página)
+        self.assertNotIn("document.querySelector('input[type=\"text\"]')", WS._JS_LINK)
+        self.assertIn('[role="dialog"]', WS._JS_LINK)
+        # checkbox já marcado (diálogo reaproveitado) é 'ok', não 'sem-checkbox'
+        self.assertNotIn(".filter(b => !b.disabled && !b.checked)", WS._JS_REQUISITOS)
+        self.assertIn("every", WS._JS_REQUISITOS)
+
 
 class FakeSessao:
     """Contrato mínimo do crsubmit; avaliar despacha pelos marcadores clippia-whop-submit:*."""
@@ -214,7 +226,8 @@ class SubmeterFake(unittest.TestCase):
     def test_ok_com_dedupe_do_link_ja_na_pagina(self):
         fake = FakeSessao(hrefs=[IG], texto=f"submissões:\n{IG}")
         res = self._roda(fake)
-        self.assertEqual(fake.navegou, [URL_WHOP])
+        # estado limpo por link submetido: navega 1x para dedupe + 1x antes do youtube (IG é pular)
+        self.assertEqual(fake.navegou, [URL_WHOP, URL_WHOP])
         por_pl = {r["plataforma"]: r for r in res["resultados"]}
         self.assertTrue(por_pl["youtube"]["ok"])
         self.assertEqual(por_pl["youtube"]["acao"], "submeter")
@@ -243,6 +256,21 @@ class SubmeterFake(unittest.TestCase):
         self.assertFalse(por_pl["youtube"]["ok"])
         self.assertIn("Enviar clipe", por_pl["youtube"]["erro"])
         self.assertTrue(por_pl["instagram"]["ok"])
+
+    def test_marcador_antigo_nao_confirma_link_sem_submissao_nova(self):
+        # diálogo reaproveitado: "Clip submitted!" de um envio anterior continua na página;
+        # sem evidência NOVA do link atual, o resultado é erro nomeado (nunca falso ok)
+        fake = FakeSessao(confirmar=False, texto="Clip submitted!")
+        fake.submitted_done = True
+        res = WS.submeter_whop(CID_WHOP, [("youtube", YT)], sessao_factory=lambda: fake,
+                               verify_timeout_s=0.3)
+        self.assertFalse(res["resultados"][0]["ok"])
+        self.assertEqual(res["resultados"][0].get("codigo"), "submit_sem_confirmacao")
+
+    def test_navega_de_novo_antes_de_cada_link_submetido(self):
+        fake = FakeSessao()
+        self._roda(fake)
+        self.assertEqual(fake.navegou, [URL_WHOP, URL_WHOP, URL_WHOP])
 
     def test_sem_evidencia_e_erro_nomeado_sem_falso_ok(self):
         fake = FakeSessao(confirmar=False)
@@ -340,6 +368,17 @@ class DryRunPostsend(unittest.TestCase):
         entradas = reg["contentrewards_submissoes"]
         self.assertEqual([(x["plataforma"], x["destino"], x["campaign_id"]) for x in entradas],
                          [("youtube", "whop", CID_WHOP)])
+
+    def test_ledger_nao_duplica_mesmo_item_duas_vezes_no_mesmo_run(self):
+        def fake_submit(cid, itens, **kw):
+            r = {"plataforma": "youtube", "url": YT, "acao": "submeter", "ok": True, "http": 0,
+                 "submission_id": "", "erro": "", "evidencia": "clipe enviado"}
+            return {"plano": [], "resultados": [r, dict(r)]}
+        PS.CR_SUBMIT = fake_submit
+        with contextlib.redirect_stdout(io.StringIO()):
+            PS.cmd_contentrewards(self.args(submit=True), self.c)
+        reg = json.loads(self.reg_p.read_text(encoding="utf-8"))
+        self.assertEqual(len(reg["contentrewards_submissoes"]), 1)
 
     def test_login_necessario_whop_aponta_o_whop(self):
         def fake_login(cid, itens, **kw):

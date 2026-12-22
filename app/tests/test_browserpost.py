@@ -315,6 +315,30 @@ class Rota(unittest.TestCase):
         self.assertEqual(browser, [])
         self.assertEqual(r2["youtube"]["codigo"], "postiz_ambiguo")
 
+    def test_ambiguo_com_texto_acentuado_sem_a_marca_conhecida(self):
+        # "criação ambígua" (com acento) não contém a substring "ambigua" sem acento;
+        # a marca é o RADICAL acentuado "ambíg" — sem isso cai no fallback e DUPLICA
+        browser = []
+        r = BP.executar_rota(["youtube"],
+                             postiz_fn=lambda pl: {"ok": False, "erro": "criação ambígua no servidor"},
+                             browser_fn=lambda pl: browser.append(pl) or {"ok": True, "url": "x"})
+        self.assertEqual(browser, [])
+        self.assertFalse(r["youtube"]["ok"])
+
+    def test_trilha_abandonada_falha_sem_travar_o_processo(self):
+        # natureza: worker NÃO-daemon segura o processo no exit (trilha abandonada
+        # por --parallel-timeout bloquearia o encerramento do CLI até ela acabar).
+        # O fix é um executor dedicado com threads daemon (helpers de browserpost).
+        self.assertTrue(BP._executor_daemon)
+        ex = BP._executor_daemon(1)
+        try:
+            ex.submit(lambda: None).result(timeout=5)
+            threads = [t for t in ex._threads if t.is_alive()]
+            self.assertTrue(threads)
+            self.assertTrue(all(t.daemon for t in threads))
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+
     def test_paralelo_timeout_nomeado_sem_retry(self):
         libera = threading.Event()
         browser = []
@@ -514,6 +538,43 @@ class PostSendRota(unittest.TestCase):
         self.assertEqual(fallback, [])
         reg = json.loads((self.c.interno / "postiz" / "C20.json").read_text(encoding="utf-8"))
         self.assertTrue(all(p["metodo"] == "postiz" for p in reg["posts"]))
+
+    def test_timeout_paralelo_nao_faz_fallback_nem_registra_tarde(self):
+        # trilha Postiz estoura --parallel-timeout: resultado AMBÍGUO nomeado, sem
+        # fallback browser; e a trilha abandonada, ao terminar depois, NÃO pode
+        # gravar publicação por cima do aviso de timeout
+        import threading as _th
+        ev_lento = _th.Event()
+        ev_fim = _th.Event()
+
+        def tiktok_lento(mp4, texto, **k):
+            ev_lento.wait(timeout=8)
+            ev_fim.set()
+            return {"url": PUB}
+
+        def postiz_lento(pl):
+            ev_lento.wait(timeout=8)
+            return {"ok": True, "url": "https://youtu.be/x"}
+
+        # browserpost (via real) não corre aqui p/ não lapidar timing: o núcleo
+        # protegido é _executar_envio — simulo a trilha browser lenta via seam
+        PS.BROWSERPOST_TIKTOK = tiktok_lento
+        # Postiz rápido e ok: so o browser estoura o timeout
+        try:
+            self.roda(confirm=True, platforms="tiktok,youtube", parallel_timeout=0.3)
+        except SystemExit as e:
+            self.assertEqual(getattr(e, "codigo", ""), "paralelo_timeout")
+        else:                                   # não deveria chegar aqui
+            ev_lento.set()
+            self.fail("esperava SystemExit paralelo_timeout")
+        ev_lento.set()
+        self.assertTrue(ev_fim.wait(timeout=5))
+        import time as _t
+        _t.sleep(0.6)                            # trilha abandonada phishou: registro não pode mudar
+        reg = json.loads((self.c.interno / "postiz" / "C20.json").read_text(encoding="utf-8"))
+        plats = [p["plataforma"] for p in reg["posts"]]
+        self.assertNotIn("tiktok", plats)        # NÃO gravou tarde por cima do timeout
+        self.assertTrue(any(f["codigo"] == "paralelo_timeout" for f in reg["falhas"]))
 
     def test_ambiguo_postiz_sem_fallback_nem_retry(self):
         self.falha_ids = {"yt1"}

@@ -90,9 +90,12 @@ def montar_payload(campaign_id: str, url: str, submission_draft_id: str | None =
 def planejar(itens, campaign_id, servidor_norm=frozenset(), ledger_norm=frozenset()):
     """itens: [(plataforma, url)]. Decide submeter/pular sem rede. Pular = já cadastrado (servidor ou ledger local)."""
     plano = []
+    vistos = set()
     for pl, url in itens:
         chave = normalizar_url(url)
-        ja = chave in servidor_norm or chave in ledger_norm
+        ja = chave in servidor_norm or chave in ledger_norm or (bool(chave) and chave in vistos)
+        if not ja and chave:
+            vistos.add(chave)
         plano.append({
             "plataforma": pl, "url": url, "acao": "pular" if ja else "submeter",
             "motivo": "ja_cadastrado" if ja else "",

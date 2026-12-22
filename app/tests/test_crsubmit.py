@@ -35,6 +35,13 @@ class PlanoExecutar(unittest.TestCase):
         self.assertEqual(chamadas, [])
         self.assertTrue(all(r["ok"] and r["acao"] == "pular" for r in res))
 
+    def test_planejar_duplicado_no_mesmo_plano_so_um_post(self):
+        plano = CR.planejar([("youtube", YT), ("youtube", YT + "/")], CID)
+        self.assertEqual([i["acao"] for i in plano], ["submeter", "pular"])
+        chamadas = []
+        CR.executar(lambda m, p, c=None: chamadas.append(c) or (201, {"success": True, "data": {"id": "s1"}}), CID, plano)
+        self.assertEqual(len(chamadas), 1)
+
     def test_ok_extrai_id_e_falha_nao_para_as_outras(self):
         plano = CR.planejar([("youtube", YT), ("instagram", IG)], CID)
         vistos = []
