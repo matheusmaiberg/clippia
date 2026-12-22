@@ -1,6 +1,6 @@
 """Medida `loop` (só código, 0 requisição): o clipe MONTADO abre uma tensão cedo e a fecha dentro dele?
 Percorre as unidades na ORDEM DE REPRODUÇÃO (partes hook/setup/tension/payoff; contíguo = uma parte só) com o tempo acumulado do clipe e mede:
-`abre_s` (1ª unidade com marcador de tensão: `?`, curiosity gap "you won't believe"/"the thing is"/"so what happened", mistério, número absurdo; sem nenhum desses, contraste "but/except"),
+`abre_s` (1º marcador de tensão — `?`, curiosity gap "you won't believe"/"the thing is"/"so what happened", mistério, número absurdo — com tempo SUB-UNIDADE interpolado por token: unidade de caption de plataforma tem ~12s e o início dela mentia o `abre_s`; sem nenhum desses, contraste "but/except"),
 `fecha_s`: com parte payoff, só marcador de fecho DENTRO dela conta como fecho semântico (`fecha_tipo="marcador"`); sem marcador, o início do payoff fecha estruturalmente (`fecha_tipo="payoff"`, rotulado no resumo — não é verificado semanticamente). Sem payoff, o 1º fecho após a abertura. `vao_s = fecha_s - abre_s`,
 `aninhado` (outra abertura forte dentro do vão), `spoiler` (gancho dentro da faixa do payoff ou com texto contido no payoff; sem payoff = None/não medido), `final_aberto` (informativo) e `tipo`.
 Os limites (`loop_abre_max_s`, `loop_vao_min_s`, `loop_vao_max_s`) vêm de `dimensionamento` e são HIPÓTESES, não verdades medidas: calibrar com retenção real. Marcadores só em inglês.
@@ -28,11 +28,45 @@ FECHO = re.compile(r"turns? out|turned out|the answer (?:is|was)|that'?s (?:why|
                    r"\b(?:he|she|they) (?:won|lost|quit|died|knocked)\b", _I)
 
 
-def _tipo(texto: str) -> str | None:
+def _frac(texto: str, pos: int) -> float:
+    """Fração da unidade (por token) onde o marcador começa: tempo sub-unidade aproximado."""
+    toks = list(re.finditer(r"\S+", texto))
+    if not toks:
+        return 0.0
+    for i, tk in enumerate(toks):
+        if tk.start() <= pos < tk.end() or (i == len(toks) - 1 and pos >= tk.start()):
+            return i / len(toks)
+    return 0.0
+
+
+def _tempo(t0: float, t1: float, texto: str, pos: int) -> float:
+    return t0 + _frac(texto, pos) * (t1 - t0)
+
+
+def _fortes(texto: str, t0: float, t1: float) -> list[tuple[str, float]]:
+    """Todos os marcadores fortes de UMA unidade: [(tipo, tempo_de_reprodução)]."""
+    out = []
     for nome, rx in FORTES:
-        if rx.search(texto):
-            return nome
+        out += [(nome, _tempo(t0, t1, texto, m.start())) for m in rx.finditer(texto)]
+    return out
+
+
+def _escolhido(fortes: list[tuple[str, float]]) -> tuple[str, float] | None:
+    """Tipo por prioridade de FORTES; tempo = 1º marcador desse tipo."""
+    for nome, _ in FORTES:
+        ts = [t for n, t in fortes if n == nome]
+        if ts:
+            return nome, min(ts)
     return None
+
+
+def _tipo(texto: str) -> str | None:
+    esc = _escolhido(_fortes(texto, 0.0, 1.0))
+    return esc[0] if esc else None
+
+
+def _tempos(rx: re.Pattern, texto: str, t0: float, t1: float) -> list[float]:
+    return [_tempo(t0, t1, texto, m.start()) for m in rx.finditer(texto)]
 
 
 def _tokens(texto: str) -> list[str]:
@@ -112,37 +146,54 @@ def medir(idx, momento: dict, lim: dict | None = None) -> dict:
              "tipo": "nenhum", "abre_ok": False, "vao_ok": False, "vao_lado": None}
     if not seq:
         return vazio
+    infos = []
+    for e in seq:
+        infos.append({"e": e, "fortes": _fortes(e["texto"], e["t0"], e["t1"]),
+                      "fechos": _tempos(FECHO, e["texto"], e["t0"], e["t1"]),
+                      "conflitos": _tempos(CONFLITO, e["texto"], e["t0"], e["t1"])})
+    for inf in infos:
+        inf["esc"] = _escolhido(inf["fortes"])
     spoiler = _spoiler(seq, payoff, faixa, gancho)
-    tipos = [_tipo(x["texto"]) for x in seq]
-    abre = next((i for i, tp in enumerate(tipos) if tp), None)                  # tensão forte mais cedo ...
-    if abre is None:                                                            # ... senão o contraste (fraco: "but" é comum)
-        abre = next((i for i, x in enumerate(seq) if CONFLITO.search(x["texto"])), None)
-    d = dict(vazio, spoiler=spoiler, final_aberto=bool(tipos[-1] in ("pergunta", "promessa", "misterio")))
-    if abre is None:
-        return d
-    tipo = tipos[abre] or "conflito"
-    pay_positions = [i for i, x in enumerate(seq) if x["k"] in payoff]
-    fecha, fecha_tipo = None, None
-    if pay_positions:
-        p0i = pay_positions[0]
-        fecho_i = next((i for i in range(max(p0i, abre + 1), len(seq)) if FECHO.search(seq[i]["texto"])), None)
-        if fecho_i is not None:
-            fecha, fecha_tipo = fecho_i, "marcador"
-        elif p0i > abre:
-            fecha, fecha_tipo = p0i, "payoff"
+    pay_i = next((i for i, x in enumerate(seq) if x["k"] in payoff), None)
+    payoff_start_t = seq[pay_i]["t0"] if pay_i is not None else None
+
+    abre_i = next((i for i, inf in enumerate(infos) if inf["esc"]), None)       # tensão forte mais cedo ...
+    if abre_i is not None:
+        tipo, abre_t = infos[abre_i]["esc"]
+    else:                                                                      # ... senão o contraste (fraco: "but" é comum)
+        abre_i = next((i for i, inf in enumerate(infos) if inf["conflitos"]), None)
+        if abre_i is None:
+            return dict(vazio, spoiler=spoiler,
+                        final_aberto=bool(infos[-1]["esc"] and infos[-1]["esc"][0] in ("pergunta", "promessa", "misterio")))
+        tipo, abre_t = "conflito", infos[abre_i]["conflitos"][0]
+
+    fecha_t, fecha_tipo, fecha_i = None, None, None
+    if payoff_start_t is not None:
+        fechos_payoff = [t for inf in infos[pay_i:] for t in inf["fechos"] if t > abre_t]
+        if fechos_payoff:
+            fecha_t, fecha_tipo = min(fechos_payoff), "marcador"
+            fecha_i = next(i for i in range(pay_i, len(seq)) if any(t > abre_t for t in infos[i]["fechos"]))
+        elif payoff_start_t > abre_t:
+            fecha_t, fecha_tipo, fecha_i = payoff_start_t, "payoff", pay_i
     else:
-        fecho_i = next((i for i in range(abre + 1, len(seq)) if FECHO.search(seq[i]["texto"])), None)
-        if fecho_i is not None:
-            fecha, fecha_tipo = fecho_i, "marcador"
-    abre_s = round(seq[abre]["t0"], 1)
-    fecha_s = round(seq[fecha]["t0"], 1) if fecha is not None else None
+        fechos = [t for inf in infos for t in inf["fechos"] if t > abre_t]
+        if fechos:
+            fecha_t, fecha_tipo = min(fechos), "marcador"
+            fecha_i = next(i for i, inf in enumerate(infos) if any(t > abre_t for t in inf["fechos"]))
+
+    abre_s = round(abre_t, 1)
+    fecha_s = round(fecha_t, 1) if fecha_t is not None else None
     vao = round(fecha_s - abre_s, 1) if fecha_s is not None else None
-    aninhado = bool(fecha is not None and any(tipos[i] in ("pergunta", "promessa", "misterio") for i in range(abre + 1, fecha)))
+    # outro marcador forte DEPOIS da abertura e ANTES do fecho (tempo, não índice de unidade)
+    aninhado = any(t > abre_t and (fecha_t is None or t < fecha_t) and not (t == abre_t and tp == tipo)
+                   for inf in infos for tp, t in inf["fortes"])
     lado = None if vao is None else "curto" if vao < lim["loop_vao_min_s"] else "longo" if vao > lim["loop_vao_max_s"] else "ok"
-    d.update(abre_s=abre_s, fecha_s=fecha_s, vao_s=vao, fecha_dentro=fecha is not None, fecha_tipo=fecha_tipo, aninhado=aninhado, tipo=tipo, abre_ok=abre_s <= lim["loop_abre_max_s"],
-             vao_ok=lado == "ok", vao_lado=lado,
-             final_aberto=bool(tipos[-1] in ("pergunta", "promessa", "misterio") and (fecha is None or len(seq) - 1 > fecha)))
-    return d
+    ultimo = infos[-1]
+    return {"abre_s": abre_s, "fecha_s": fecha_s, "vao_s": vao, "fecha_dentro": fecha_t is not None, "fecha_tipo": fecha_tipo,
+            "aninhado": bool(aninhado), "spoiler": spoiler,
+            "final_aberto": bool(ultimo["esc"] and ultimo["esc"][0] in ("pergunta", "promessa", "misterio")
+                                 and (fecha_i is None or len(seq) - 1 > fecha_i)),
+            "tipo": tipo, "abre_ok": abre_s <= lim["loop_abre_max_s"], "vao_ok": lado == "ok", "vao_lado": lado}
 
 
 def resumo(d: dict) -> str:
