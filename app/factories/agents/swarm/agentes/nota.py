@@ -284,6 +284,9 @@ def run(ctx: Ctx) -> dict:
             item["viewer_promise"] = vp
         item.update(nota=nota, motivo=str((rv or {}).get("motivo", ""))[:140], risks=risks, code_risks=[r["code"] for r in cr_code[c["id"]]],
                     sem_nota_ia=rv is None)
+        _med = por_medida.get(c["id"])
+        if _med:                                                # RF6: o score do loop desempata — viaja no item (a FASE medidas continua dona do medidas.json)
+            item["medidas"] = _med
         ld = _lore_dep((rv or {}).get("lore_dep")) if isinstance(rv, dict) else None
         if ld is not None:                                      # avaliado: preserva no item E no momento (moments.md lê o momento); ausente = NÃO presumir 0
             item["lore_dep"] = ld

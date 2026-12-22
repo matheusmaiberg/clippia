@@ -167,7 +167,7 @@ def medir(idx, momento: dict, lim: dict | None = None) -> dict:
     lim = {**LIMITES, **{k: v for k, v in (lim or {}).items() if k in LIMITES}}
     seq, payoff, faixa, gancho = _linha_do_tempo(idx, momento)
     vazio = {"abre_s": None, "fecha_s": None, "vao_s": None, "fecha_dentro": False, "fecha_tipo": None, "aninhado": False, "spoiler": None, "final_aberto": False,
-             "tipo": "nenhum", "abre_ok": False, "vao_ok": False, "vao_lado": None}
+             "tipo": "nenhum", "abre_ok": False, "vao_ok": False, "vao_lado": None, "score": 0.0, "vao_min_efetivo_s": None}
     if not seq:
         return vazio
     infos = []
@@ -209,11 +209,16 @@ def medir(idx, momento: dict, lim: dict | None = None) -> dict:
     # outro marcador forte DEPOIS da abertura e ANTES do fecho (tempo, não índice de unidade)
     aninhado = any(t > abre_t and (fecha_t is None or t < fecha_t) and not (t == abre_t and tp == tipo)
                    for inf in infos for tp, t in inf["fortes"])
-    lado = None if vao is None else "curto" if vao < lim["loop_vao_min_s"] else "longo" if vao > lim["loop_vao_max_s"] else "ok"
+    # RF6 (PRD banda curta): score honesto (marcador=1, payoff estrutural=0,5, sem fecho/spoiler=0) p/ desempate;
+    # vão mínimo efetivo proporcional min(loop_vao_min_s, 0,35×dur) — clipe de 12s não nasce zerado por 8s.
+    dur = seq[-1]["t1"] if seq else 0.0
+    vao_min_ef = round(min(lim["loop_vao_min_s"], 0.35 * dur), 1)
+    lado = None if vao is None else "curto" if vao < vao_min_ef else "longo" if vao > lim["loop_vao_max_s"] else "ok"
+    score = 0.0 if spoiler else 1.0 if fecha_tipo == "marcador" else 0.5 if fecha_tipo == "payoff" else 0.0
     return {"abre_s": abre_s, "fecha_s": fecha_s, "vao_s": vao, "fecha_dentro": fecha_t is not None, "fecha_tipo": fecha_tipo,
             "aninhado": bool(aninhado), "spoiler": spoiler, "final_aberto": _final_aberto(infos, fecha_t),
             "tipo": tipo, "abre_ok": None if tipo == "conflito" else abre_s <= lim["loop_abre_max_s"],
-            "vao_ok": lado == "ok", "vao_lado": lado}
+            "vao_ok": lado == "ok", "vao_lado": lado, "score": score, "vao_min_efetivo_s": vao_min_ef}
 
 
 def _final_aberto(infos, fecha_t: float | None) -> bool:

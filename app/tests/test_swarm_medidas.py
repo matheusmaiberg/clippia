@@ -225,6 +225,59 @@ class LoopSintetico(unittest.TestCase):
         d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2, 3)]))
         self.assertTrue(d["final_aberto"])
 
+    # ── PRD banda curta, RF6: score honesto + vão proporcional (nunca gate) ──
+
+    def test_score_marcador_um_payoff_meio_sem_fecho_e_spoiler_zero(self):
+        marcado = loop.medir(idx_de([(2.0, Q), (6.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertEqual(marcado["fecha_tipo"], "marcador")
+        self.assertEqual(marcado["score"], 1.0)
+        estrutural = loop.medir(idx_de([(2.0, Q), (6.0, FILL), (5.0, "He opened the door and saw the empty room.")]),
+                                momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertEqual(estrutural["fecha_tipo"], "payoff")
+        self.assertEqual(estrutural["score"], 0.5)
+        aberto = loop.medir(idx_de([(3.0, Q), (10.0, FILL)]), {"u_start": "u0000", "u_end": "u0001"})
+        self.assertEqual(aberto["score"], 0.0)
+        sp = loop.medir(idx_de([(3.0, PAY), (4.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertTrue(sp["spoiler"])
+        self.assertEqual(sp["score"], 0.0)
+
+    def test_vao_min_efetivo_proporcional_em_clipe_curto(self):
+        d = loop.medir(idx_de([(2.0, Q), (7.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertEqual(d["vao_min_efetivo_s"], round(0.35 * 14.0, 1))     # clip de 14s: min(8, 0,35*14)
+        self.assertLess(d["vao_min_efetivo_s"], 8.0)
+        self.assertGreaterEqual(d["vao_s"], d["vao_min_efetivo_s"])
+        self.assertTrue(d["vao_ok"])
+        longo = loop.medir(idx_de([(2.0, Q), (20.0, FILL), (5.0, PAY)]), momento([parte("hook", 0), parte("setup", 1), parte("payoff", 2)]))
+        self.assertEqual(longo["vao_min_efetivo_s"], 8.0)                   # dur>=~23s: volta o lim_considerado
+
+
+class LoopDesempateTests(unittest.TestCase):
+    """RF6: loop é o 2º desempate (após retention, antes de reacao/heat) — sem medidas a ordem é a de sempre."""
+
+    def test_loop_desempata_entre_nota_e_retention_iguais(self):
+        def mk(i, nota_v, ret, loop_score, exc=0.0):
+            c = {"id": i, "nota": nota_v, "retention": {"score": ret}, "heat": 0.0,
+                 "sinais": {"excitacao_max": exc}}
+            if loop_score is not None:
+                c["medidas"] = {"loop": {"score": loop_score}}
+            return c
+        xs = [mk("b", 8.0, 0.5, 0.5), mk("a", 8.0, 0.5, 1.0)]
+        self.assertEqual([c["id"] for c in nota.ordenar(xs, ["retention", "loop", "reacao", "heat"])], ["a", "b"])
+        # RF9: loop alto NÃO remove nem reserva ninguém
+        self.assertEqual(len(xs), 2)
+
+    def test_sem_medidas_a_ordem_eh_a_de_sempre(self):
+        xs = [{"id": "a", "nota": 7.0, "retention": {"score": 0.5}, "heat": 0.1},
+              {"id": "b", "nota": None, "retention": {"score": 0.9}, "heat": 0.9},
+              {"id": "c", "nota": 9.0, "retention": {"score": 0.2}, "heat": 0.0},
+              {"id": "d", "nota": 7.0, "retention": {"score": 0.8}, "heat": 0.0},
+              {"id": "e", "nota": 7.0, "retention": {"score": 0.8}, "heat": 0.5},
+              {"id": "f", "nota": None, "retention": {"score": 0.1}, "heat": 0.0}]
+        self.assertEqual([c["id"] for c in nota.ordenar(xs, ["retention", "loop", "reacao", "heat"])],
+                         [c["id"] for c in nota.ordenar(xs, ["retention", "heat"])])
+
+
+class LoopSinteticoCont(unittest.TestCase):
     def test_resumo_sem_vereditos_de_limiar_e_frase_caveat(self):
         idx = idx_de([(3.0, "He walked into the room."), (4.0, FILL), (3.0, Q), (10.0, FILL), (5.0, PAY)])
         d = loop.medir(idx, momento([parte("hook", 0), parte("setup", 1, 3), parte("payoff", 4)]))
@@ -378,7 +431,11 @@ class SemMedidasIdentico(unittest.TestCase):
         a, ca, _ = self._nota()
         b, cb, _ = self._nota(medidas={"por_momento": self.por})
         self.assertEqual([(x["id"], x["nota"]) for x in a["candidates"]], [(x["id"], x["nota"]) for x in b["candidates"]])     # nada reordena nem filtra
-        self.assertNotIn("medidas", b["candidates"][0])
+        # RF6 (PRD banda curta): o score do loop agora viaja no item p/ desempate — mas continua FORA do `moment`
+        # (a fase medidas é a dona do medidas.json; moments.md lê o `moment`, não o item da nota).
+        self.assertIn("medidas", b["candidates"][0])
+        self.assertIn("score", b["candidates"][0]["medidas"]["loop"])
+        self.assertNotIn("medidas", b["candidates"][0]["moment"])
         linhas = [l for u in cb.users for l in u.splitlines() if l.startswith("medidas: ")]
         self.assertEqual(len(linhas), len(self.pool["candidates"]))
         self.assertTrue(all(l.startswith("medidas: loop: ") for l in linhas))
