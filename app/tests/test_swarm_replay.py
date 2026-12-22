@@ -6,6 +6,7 @@ quebrar, o CÓDIGO mudou o funil — atualize o golden só de propósito (PRD §
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,8 +14,10 @@ APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
 from core.paths import ASSETS_ROOT  # noqa: E402
+from core import campaign_cfg, prompt_store  # noqa: E402
 from factories.agents.swarm import replay  # noqa: E402
 from tests.test_swarm_nota import _pool_doc  # noqa: E402
+from tests.test_swarm_pool import _rodar, _SemRede  # noqa: E402
 
 
 class ReplayGoldenTests(unittest.TestCase):
@@ -89,6 +92,30 @@ class BandaCurtaBaselineTests(unittest.TestCase):
         self.assertEqual(len(faixa), 0)                       # baseline: zero curtos em 12–25s
         topo = [c for c in self.cands[:10] if 12.0 <= self._dur(c) <= 25.0]
         self.assertEqual(len(topo), 0)                        # ... e zero no top-10 do pool
+
+    def test_banda_sintetica_12_25_25_gera_candidatos_sem_duracao_fora(self):
+        """RF1a (aceite §5.3): campanha sintética com banda (12,25,25) — o pool gera ≥1 candidato 12–25s e
+        nenhum candidato DENTRO de [12,25] carrega risco `duracao_fora`. (DUR_RULE da banda é coberto por
+        test_swarm_dur_band.)"""
+        doc, _c, _i = _rodar(client=_SemRede(), params={"dur_band": [12.0, 25.0, 25.0]})
+        cands = doc["candidates"]
+        faixa = [c for c in cands if 12.0 <= self._dur(c) <= 25.0]
+        self.assertGreaterEqual(len(faixa), 1)
+        for c in faixa:
+            codes = [r.get("code") if isinstance(r, dict) else r for r in (c.get("code_risks") or [])]
+            self.assertNotIn("duracao_fora", codes, c["id"])
+
+    def test_dur_rule_cita_a_banda_declarada(self):
+        with tempfile.TemporaryDirectory() as td:
+            from core.paths import Campaign
+            root = Path(td) / "camp"
+            root.mkdir(parents=True)
+            (root / "campanha.json").write_text('{"dur_min": 12, "dur_max": 25, "dur_alvo": 25}', encoding="utf-8")
+            c = Campaign(root=root)
+            self.assertEqual(campaign_cfg.banda_dur(c), (12.0, 25.0, 25.0))
+            txt = prompt_store.load("nota").render(c=c)
+            self.assertIn("12 a 25 s", txt)
+            self.assertNotIn("25 a 60 s", txt)
 
 
 if __name__ == "__main__":
