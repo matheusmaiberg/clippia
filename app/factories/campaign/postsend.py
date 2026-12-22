@@ -1,8 +1,23 @@
 """`clippia post-send`: agenda um clipe no Postiz via API HTTP (1 POST /public/v1/posts com todas as integrações do grupo; fallback nomeado p/ CLI `postiz` quando a API recusa) ou cria rascunho com `--draft`. Sem --confirm é DRY-RUN (nada de upload nem criação).
 `clippia postiz-accounts`: inventário SOMENTE LEITURA dos grupos/contas do Postiz (geral ou por campanha).
 `clippia contentrewards`: coletor dos links públicos pós-envio (posts:list) para o cadastro
-no Content Rewards até envio+30min; com --submit submete via API dentro da página logada
-(factories/campaign/crsubmit.py, perfil Edge dedicado; login único manual com --login).
+no destino da campanha até envio+30min; com --submit roteia por destino (url/source em
+campanha.yaml/campanha.json): Content Rewards via API dentro da página logada
+(factories/campaign/crsubmit.py), Whop/Reach via DOM na página da campanha
+(factories/campaign/whopsubmit.py); origem padrão = Edge pessoal via extensão browse
+(modo profile/CDP só opt-in legado), login único manual no site do destino.
+
+Postagem (métodos): TikTok vai ao navegador (método 2, Edge pessoal/browse,
+`factories/campaign/browserpost.py`) porque o app do Postiz não está aprovado
+(`--no-tiktok-browser` desliga); YouTube/Instagram/Facebook/X vão ao Postiz
+primeiro e, só em recusa/falha clara do Postiz, ao fallback browser 1x
+(nunca em criação ambígua `postiz_ambiguo`; `--no-browser-fallback` desliga).
+Com --confirm, TikTok(browser) ∥ bloco Postiz rodam em trilhas paralelas
+(futures, sem sessão compartilhada; `--no-parallel` sequencial,
+`--parallel-timeout <s>` timeout nomeado sem retry). Dedupe estrito por
+plataforma: quem publicou, o outro método não toca. Sem --confirm é
+dry-run nos dois comandos (imprime plataforma->método, trilhas e fallback
+previstos; nada abre navegador nem sobe mídia).
 
 Grupo da campanha: `postiz.group` (id ou nome) em campanha.json; sem ele, `postiz_groups` de settings/campaigns.yaml
 (apelido -> grupo); sem nenhum dos dois, casa pelo nome do influenciador.
@@ -23,10 +38,12 @@ o submitter lê tracking (clip+plataforma, status posted) -> postiz_id -> releas
 gravada em url_post via `campaign-tracking update`."""
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import os
 import re
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -46,6 +63,9 @@ API_LIGADA = True    # False = só CLI (testes antigos); VIA==\"cli\" (--via cli
 VIA = ""             # \"cli\" força o caminho antigo nesta chamada; \"\"/\"api\"/\"auto\" seguem API_LIGADA
 PLATAFORMAS = ("youtube", "tiktok", "instagram", "facebook", "x")   # contrato post/1 + fallback de legenda curta
 COMENTARIO_FIXADO = ("youtube", "instagram")                        # plataformas que aceitam o 2º -c (comentário)
+_REG_LOCK = threading.Lock()   # serializa append+escrita do registro .clippia/postiz entre trilhas paralelas
+CODIGO_POSTIZ_AMBIGUO = "postiz_ambiguo"
+CODIGO_PARALELO_TIMEOUT = "paralelo_timeout"
 
 
 def _postiz(*args: str):
@@ -502,6 +522,13 @@ def _canais_detalhados(a, c, *, emitir_avisos=True) -> dict:
     detalhes = []
     for pl in plats:
         cand = [i for i in lista if not i.get("disabled") and i["identifier"] == pl]
+        if len(cand) == 0 and pl == "tiktok" and not getattr(a, "no_tiktok_browser", False):
+            # TikTok padrão = método 2 browser (Edge pessoal/browse): canal Postiz
+            # NÃO é exigido. Integração sintética = só roteamento/registro.
+            out["browser:tiktok"] = pl
+            detalhes.append({"id": "browser:tiktok", "plataforma": pl,
+                               "nome": "", "perfil": "", "username": ""})
+            continue
         if len(cand) == 0 and da_campanha:
             # postiz.platforms da campanha é desejo, não exigência: plataforma sem canal
             # no grupo (ex.: instagram fora do grupo business) era o "0 canais" que
@@ -776,10 +803,11 @@ def resolver_plano(a, campanha=None, *, emitir_avisos=True) -> dict:
             if emitir_avisos:
                 print(f"[pré-voo ignorado por decisão do usuário] {e[:160]}")
     # detalhes por plataforma (na ordem de PLATAFORMAS, só as resolvidas)
+    metodos = _metodos_rota(plats, a)
     detalhes = []
     for iid, pl in canais.items():
         det = next((d for d in canais_info["detalhes"] if d["id"] == iid and d["plataforma"] == pl), {"id": iid, "plataforma": pl, "nome": "", "perfil": "", "username": ""})
-        detalhes.append({**det, "integration_id": iid, "versao": versao_por_pl.get(pl, ""), "mp4": mp4_por_pl[pl], "texto": textos[pl], "pergunta": perguntas.get(pl, "")})
+        detalhes.append({**det, "integration_id": iid, "versao": versao_por_pl.get(pl, ""), "mp4": mp4_por_pl[pl], "texto": textos[pl], "pergunta": perguntas.get(pl, ""), "metodo": metodos.get(pl, "postiz")})
     return {
         "campanha": c,
         "clip_ref": clip_ref,
@@ -803,13 +831,17 @@ def resolver_plano(a, campanha=None, *, emitir_avisos=True) -> dict:
         "registro_path": reg_p,
         "registro": reg,
         "ja_postado": sorted(ja & set(canais)),
+        "metodo_por_plataforma": metodos,
         "promoted": promoted,
         "promoted_dir": promoted_dir,
     }
 
 
-def _executar_envio(plano: dict, a) -> None:
-    """Executa envio real a partir de um plano ja resolvido. Assume confirmacao explicita."""
+def _executar_postiz_corpo(plano: dict, a) -> None:
+    """Executa o envio Postiz (API agrupada ou CLI por integração) de um plano ja resolvido.
+
+    Chamado por `_executar_envio` com o plano já filtrado para as plataformas
+    Postiz (sem TikTok quando a rota browser está ligada). Assume confirmacao explicita."""
     from core import atomicio
     c = plano["campanha"]
     clip_ref = plano["clip_ref"]
@@ -836,7 +868,9 @@ def _executar_envio(plano: dict, a) -> None:
         payload = _payload_api(canais, textos, perguntas, mp4_por_pl, midias, vis, tipo_post, data)
         resp_lista, erro_api, ambiguo = _cria_via_api(payload, data, canais, textos)
         if ambiguo:
-            raise SystemExit(f"criação via API ambígua: {erro_api}")
+            _e_amb = SystemExit(f"postiz_ambiguo: criação via API ambígua: {erro_api}")
+            _e_amb.codigo = CODIGO_POSTIZ_AMBIGUO  # type: ignore[attr-defined]
+            raise _e_amb
         if resp_lista:
             via_usada = "api"
             print(f"[postiz] post criado via API (1 chamada, {len(canais)} integração(ões), tipo={tipo_post})")
@@ -847,8 +881,12 @@ def _executar_envio(plano: dict, a) -> None:
         for idx, (iid, pl) in enumerate(canais.items()):
             url = midias[str(mp4_por_pl[pl])][1]
             resp = por_int.get(iid) or (resp_lista[idx] if idx < len(resp_lista) else {})
-            reg["posts"].append({"integracao": iid, "plataforma": pl, "data": data, "midia": url, "arquivo": mp4_por_pl[pl].name, "visibilidade": vis if pl == "youtube" else "", "resposta": resp, "via": via_usada, **({"estado": "draft"} if draft else {}), **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
-            atomicio.write_json(reg_p, reg, indent=2)
+            with _REG_LOCK:
+                _ab = plano.get("_abandonada")
+                if _ab is not None and _ab.is_set():
+                    continue  # trilha abandonada (--parallel-timeout): sem registro tardio
+                reg["posts"].append({"integracao": iid, "plataforma": pl, "data": data, "midia": url, "arquivo": mp4_por_pl[pl].name, "visibilidade": vis if pl == "youtube" else "", "resposta": resp, "via": via_usada, "metodo": "postiz", "url_post": _release_url(resp), "erro": "", "codigo": "", **({"estado": "draft"} if draft else {}), **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
+                atomicio.write_json(reg_p, reg, indent=2)
             print(f"{'rascunho' if draft else 'agendado'} {pl} -> {reg_p}")
             try:
                 pid = _grava_tracking(c, clip_ref, a.clip, pl, resp, draft, data)
@@ -872,8 +910,12 @@ def _executar_envio(plano: dict, a) -> None:
             resp = _json(p.stdout or "")
         except (SystemExit, ValueError):
             resp = {}
-        reg["posts"].append({"integracao": iid, "plataforma": pl, "data": data, "midia": url, "arquivo": mp4_por_pl[pl].name, "visibilidade": vis if pl == "youtube" else "", "resposta": resp, "via": via_usada, **({"estado": "draft"} if draft else {}), **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
-        atomicio.write_json(reg_p, reg, indent=2)
+        with _REG_LOCK:
+            _ab = plano.get("_abandonada")
+            if _ab is not None and _ab.is_set():
+                continue  # trilha abandonada (--parallel-timeout): sem registro tardio
+            reg["posts"].append({"integracao": iid, "plataforma": pl, "data": data, "midia": url, "arquivo": mp4_por_pl[pl].name, "visibilidade": vis if pl == "youtube" else "", "resposta": resp, "via": via_usada, "metodo": "postiz", "url_post": _release_url(resp), "erro": "", "codigo": "", **({"estado": "draft"} if draft else {}), **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
+            atomicio.write_json(reg_p, reg, indent=2)
         print(f"{'rascunho' if draft else 'agendado'} {pl} -> {reg_p}")
         # Vínculo com o tracking DEPOIS do registro interno: falha aqui vira AVISO
         # (o post já existe no servidor e o registro .clippia/postiz está gravado).
@@ -882,6 +924,282 @@ def _executar_envio(plano: dict, a) -> None:
             print(f"tracking {pl} vinculado (postiz_id={pid})")
         except Exception as e:  # noqa: BLE001 - tracking é espelho; nunca derruba o envio
             print(f"AVISO: tracking não atualizado para {pl} ({e}); registro interno preservado em {reg_p}")
+
+
+# Rota browser (método 2): seams de teste; None = browserpost real (Edge pessoal via browse).
+BROWSERPOST_TIKTOK = None    # callable(mp4, caption, **kw) -> {"url": ...}
+BROWSER_FALLBACK = None      # callable(plataforma, mp4, texto, titulo, **kw) -> {"url": ...}
+
+
+def _tiktok_browser_ativo(a) -> bool:
+    return not getattr(a, "no_tiktok_browser", False)
+
+
+def _metodos_rota(plats, a) -> dict:
+    from factories.campaign.browserpost import montar_plano_rota
+    return montar_plano_rota(plats, tiktok_browser=_tiktok_browser_ativo(a))
+
+
+def _eh_ambiguo_postiz(e) -> bool:
+    """Criação AMBÍGUA no Postiz (pode ter criado): NUNCA repetir via Postiz nem
+    via browser. Marcações: codigo postiz_ambiguo/ambigu*, attrs ambiguo, ou
+    texto (ambígua/não repetida/pode ter criado) — mesma regra de browserpost."""
+    if getattr(e, "ambiguo", False) is True:
+        return True
+    codigo = str(getattr(e, "codigo", "") or "").lower()
+    if "ambigu" in codigo or codigo == CODIGO_POSTIZ_AMBIGUO:
+        return True
+    texto = str(e or "").lower()
+    return any(m in texto for m in ("ambígua", "ambigua", "ambiguo", "não repetida",
+                                    "nao repetida", "não repetir", "nao repetir",
+                                    "pode ter criado", "pode ter publicado"))
+
+
+def _codigo_de(e) -> str:
+    return str(getattr(e, "codigo", "") or "")
+
+
+def _registra_falha(plano: dict, pl: str, metodo_tentado: str, erro: str, codigo: str = "",
+                    erro_postiz: str = "") -> None:
+    """Ledger de falhas no MESMO registro (chave nova ``falhas``; ``posts`` fica
+    só de publicações — dedupe/coletor intactos). Falha de escrita aqui não pode
+    derrubar o fluxo: vira aviso impresso."""
+    from core import atomicio
+    reg, reg_p = plano["registro"], plano["registro_path"]
+    try:
+        with _REG_LOCK:
+            reg.setdefault("falhas", []).append({
+                "plataforma": pl, "metodo": metodo_tentado, "via": metodo_tentado,
+                "erro": str(erro)[:400], "codigo": str(codigo or ""),
+                **({"erro_postiz": str(erro_postiz)[:400]} if erro_postiz else {}),
+                "em": datetime.now().isoformat(timespec="seconds")})
+            atomicio.write_json(reg_p, reg, indent=2)
+    except Exception as fe:  # noqa: BLE001 - ledger de falha é diagnóstico, não o envio
+        print(f"AVISO: não consegui gravar falha de {pl} em {reg_p} ({fe})")
+
+
+def _paralelo_ativo(a, browser_plats, postiz_plats) -> bool:
+    return bool(browser_plats and postiz_plats and not getattr(a, "no_parallel", False))
+
+
+def _texto_rota_paralelo(plats, metodos: dict, a) -> list:
+    """Linhas do plano de execução (dry-run fiel): trilhas, paralelismo e fallback previstos."""
+    browser_plats = [p for p in plats if metodos.get(p) == "browser"]
+    postiz_plats = [p for p in plats if metodos.get(p) != "browser"]
+    timeout_s = float(getattr(a, "parallel_timeout", 0) or 0)
+    linhas = []
+    if browser_plats and postiz_plats and not getattr(a, "no_parallel", False):
+        linhas.append(f"paralelo: browser({','.join(browser_plats)}) ∥ postiz({','.join(postiz_plats)}) "
+                      f"em trilhas independentes (threads/futures, sem sessão compartilhada; "
+                      f"timeout={timeout_s:.0f}s se --parallel-timeout>0, senão sem timeout extra)")
+    elif browser_plats and postiz_plats:
+        linhas.append(f"sequencial (--no-parallel): browser({','.join(browser_plats)}) "
+                      f"depois postiz({','.join(postiz_plats)})")
+    else:
+        linhas.append("paralelo: (uma trilha só) "
+                      + (f"browser({','.join(browser_plats)})" if browser_plats else f"postiz({','.join(postiz_plats)})"))
+    if getattr(a, "no_browser_fallback", False):
+        linhas.append("fallback previsto: desligado (--no-browser-fallback); falha clara do Postiz = erro, sem browser")
+    elif postiz_plats:
+        linhas.append(f"fallback previsto: {','.join(postiz_plats)} -> browser 1x só nas não publicadas e só em "
+                      "recusa/falha CLARA do Postiz; ambíguo (postiz_ambiguo) = sem retry; "
+                      "sem driver browser = browser_fallback_nao_implementado:<plataforma>")
+    return linhas
+
+
+def _publicar_via_browser(pl: str, mp4, texto: str, titulo: str, a, clip_label: str = "") -> dict:
+    """Publica 1 plataforma pelo navegador (Edge pessoal/browse). Devolve {'url', ...}."""
+    if pl == "tiktok" and BROWSERPOST_TIKTOK is not None:
+        r = BROWSERPOST_TIKTOK(mp4, texto, clip_label=clip_label)
+        return {"url": str((r or {}).get("url") or ""), **(r or {})} if isinstance(r, dict) else {"url": str(r or "")}
+    if BROWSER_FALLBACK is not None:
+        r = BROWSER_FALLBACK(pl, mp4, texto, titulo, clip_label=clip_label)
+        return {"url": str((r or {}).get("url") or ""), **(r or {})} if isinstance(r, dict) else {"url": str(r or "")}
+    from factories.campaign import browserpost
+    grupo = f"tiktok-{clip_label or 'clip'}" if pl == "tiktok" else f"browser-{pl}-{clip_label or 'clip'}"
+    return browserpost.publicar_por_browser(pl, mp4, legenda=texto, titulo=titulo, grupo=grupo,
+                                            clip_label=clip_label)
+
+
+def _registra_publicacao_browser(plano, a, pl: str, iid: str, resultado: dict, metodo: str,
+                                 erro_postiz: str = "") -> None:
+    """Registro interno da publicação browser (mesmo arquivo do Postiz; via/metodo
+    nomeados, url_post/releaseURL, erro/codigo e origem Edge pessoal/browse)."""
+    from core import atomicio
+    reg, reg_p, mp4 = plano["registro"], plano["registro_path"], plano["mp4_por_pl"][pl]
+    pf_erros = plano.get("preflight_erros") or []
+    url = str((resultado or {}).get("url") or (resultado or {}).get("url_post")
+              or (resultado or {}).get("releaseURL") or "")
+    with _REG_LOCK:
+        if plano.get("_abandonada") is not None and plano["_abandonada"].is_set():
+            return  # trilha abandonada (--parallel-timeout): nada de registro tardio
+        reg["posts"].append({
+            "integracao": iid, "plataforma": pl, "data": plano["data"], "midia": url,
+            "arquivo": Path(mp4).name, "visibilidade": "", "resposta": {"releaseURL": url},
+            "via": "browser" if metodo == "browser" else "browser_fallback", "metodo": metodo,
+            "url_post": url, "releaseURL": url, "erro": "", "codigo": "",
+            "origem": "Edge pessoal via extensão browse",
+            **({"erro_postiz": str(erro_postiz)[:400]} if erro_postiz else {}),
+            **({"estado": "draft"} if plano.get("draft") else {}),
+            **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
+        atomicio.write_json(reg_p, reg, indent=2)
+
+
+def _fallback_browser_restantes(plano, a, postiz_plats, erro_postiz) -> None:
+    """Fallback browser EXATAMENTE 1x por plataforma ainda NÃO publicada (dedupe
+    pelo registro). Só para falha CLARA do Postiz — chamador barra ambíguo antes.
+    Plataforma sem driver: ``browser_fallback_nao_implementado:<pl>`` nomeado,
+    nunca finge sucesso. Levanta SystemExit se alguma restante falhar."""
+    registrados = {str(p.get("plataforma") or "") for p in (plano["registro"].get("posts") or [])}
+    restantes = [pl for pl in postiz_plats if pl not in registrados]
+    if not restantes:
+        raise erro_postiz if isinstance(erro_postiz, BaseException) else SystemExit(str(erro_postiz))
+    falhas = []
+    for pl in restantes:
+        try:
+            iid = next((i for i, p in plano["canais"].items() if p == pl), "")
+            t = plano["textos"][pl]
+            res = _publicar_via_browser(pl, plano["mp4_por_pl"][pl], t["texto"], t.get("titulo", ""), a,
+                                        clip_label=str(getattr(a, "clip", "") or ""))
+            _registra_publicacao_browser(plano, a, pl, iid, res, "browser_fallback",
+                                         erro_postiz=str(erro_postiz))
+            print(f"publicado {pl} via browser_fallback (Edge pessoal/browse; Postiz falhou: {str(erro_postiz)[:120]}) -> {res.get('url', '')}")
+        except Exception as fe:  # noqa: BLE001 - nomeia e segue para a próxima plataforma
+            codigo = _codigo_de(fe) or ("browser_fallback_nao_implementado"
+                                         if "browser_fallback_nao_implementado" in str(fe) else "")
+            msg = str(fe)
+            if codigo.startswith("browser_fallback_nao_implementado") and f":{pl}" not in msg:
+                msg = f"browser_fallback_nao_implementado:{pl}: {msg}"
+            _registra_falha(plano, pl, "browser_fallback", msg, codigo, erro_postiz=str(erro_postiz))
+            falhas.append(f"{pl}: {msg}")
+    if falhas:
+        raise SystemExit(f"{erro_postiz}; fallback browser falhou: {'; '.join(falhas)}")
+    print(f"[rota] Postiz falhou ({str(erro_postiz)[:120]}); restantes publicadas via browser_fallback: {', '.join(restantes)}")
+
+
+def _executar_envio(plano: dict, a) -> None:
+    """Roteia por plataforma com trilhas independentes em paralelo (futures):
+
+    - TikTok (browser-first) ∥ bloco Postiz (YouTube/Instagram/Facebook/X):
+      cada trilha roda sem sessão mutável compartilhada (sessão browse é criada
+      por chamada em `browserpost`; o registro é serializado por `_REG_LOCK`).
+      ``--no-parallel`` volta ao sequencial; ``--parallel-timeout <s>`` =
+      timeout das trilhas (0 = sem timeout extra; subprocessos já têm os seus).
+      Timeout NOMEADO (``paralelo_timeout``) é resultado ambíguo: sem retry.
+    - Demais: Postiz primeiro; ok => browser NÃO toca naquela plataforma
+      (dedupe estrito). Falha/recusa CLARA => fallback browser 1x só nas não
+      publicadas. Falha AMBÍGUA (``postiz_ambiguo``) => NUNCA repetir via
+      browser nem Postiz — erro nomeado, sem fallback.
+    """
+    metodos = plano.get("metodo_por_plataforma") or _metodos_rota(plano["plats"], a)
+    browser_plats = [pl for pl in plano["plats"] if metodos.get(pl) == "browser"]
+    postiz_plats = [pl for pl in plano["plats"] if metodos.get(pl) != "browser"]
+    timeout_s = float(getattr(a, "parallel_timeout", 0) or 0)
+    # trilha abandonada por --parallel-timeout: o evento (por execução, em AMBAS as
+    # cópias do plano) barra qualquer escrita tardia no registro de quem terminar depois
+    abandonada = threading.Event()
+    plano["_abandonada"] = abandonada
+    if timeout_s < 0:
+        raise SystemExit("--parallel-timeout: use >= 0 segundos (0 = sem timeout extra)")
+
+    def _trilha_browser():
+        for pl in browser_plats:
+            iid = next((i for i, p in plano["canais"].items() if p == pl), "")
+            t = plano["textos"][pl]
+            res = _publicar_via_browser(pl, plano["mp4_por_pl"][pl], t["texto"], t.get("titulo", ""), a,
+                                        clip_label=str(getattr(a, "clip", "") or ""))
+            _registra_publicacao_browser(plano, a, pl, iid, res, "browser")
+            print(f"publicado {pl} via browser (Edge pessoal/browse) -> {res.get('url', '')} ({plano['registro_path']})")
+
+    plano_p = dict(plano)  # shallow: "_abandonada" (mesmo Event) e "registro" (dict) são compartilhados
+    plano_p["canais"] = {i: p for i, p in plano["canais"].items() if p in postiz_plats}
+    plano_p["plats"] = postiz_plats
+    plano_p["metodo_por_plataforma"] = metodos
+
+    def _trilha_postiz():
+        _executar_postiz_corpo(plano_p, a)
+
+    erro_browser = erro_postiz = None
+    if _paralelo_ativo(a, browser_plats, postiz_plats):
+        print(f"[paralelo] trilhas: browser({','.join(browser_plats)}) ∥ postiz({','.join(postiz_plats)})"
+              + (f" timeout={timeout_s:.0f}s" if timeout_s > 0 else ""))
+        from factories.campaign.browserpost import _executor_daemon  # threads daemon: trilha abandonada não trava o exit
+        ex = _executor_daemon(2, "clippia-post")
+        fut_b = ex.submit(_trilha_browser)
+        fut_p = ex.submit(_trilha_postiz)
+        fim = (time.monotonic() + timeout_s) if timeout_s > 0 else None
+        rotulos = ((fut_b, "browser"), (fut_p, "postiz"))
+        try:
+            for fut, nome in rotulos:
+                restante = None if fim is None else max(0.0, fim - time.monotonic())
+                try:
+                    fut.result(timeout=restante)
+                except concurrent.futures.TimeoutError:
+                    abandonada.set()  # trilha abandonada não grava mais nada no registro
+                    e_to = SystemExit(
+                        f"paralelo_timeout:{nome}: trilha {nome} não concluiu em {timeout_s:.0f}s; "
+                        f"resultado ambíguo — confira o registro/Edge/Postiz antes de repetir "
+                        f"(nenhum retry automático; registro={plano['registro_path']})")
+                    e_to.codigo = CODIGO_PARALELO_TIMEOUT  # type: ignore[attr-defined]
+                    for pl in (browser_plats if nome == "browser" else postiz_plats):
+                        _registra_falha(plano, pl, nome, str(e_to), CODIGO_PARALELO_TIMEOUT)
+                    raise e_to
+                except BaseException as e:  # noqa: BLE001 - coletado e tratado na thread principal
+                    if nome == "browser":
+                        if erro_browser is None:
+                            erro_browser = e
+                    elif erro_postiz is None:
+                        erro_postiz = e
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+    else:
+        if browser_plats:
+            try:
+                _trilha_browser()
+            except BaseException as e:  # noqa: BLE001 - mesma semântica do paralelo: não perde o Postiz já decidido
+                erro_browser = e
+        if postiz_plats:
+            try:
+                _trilha_postiz()
+            except BaseException as e:  # noqa: BLE001
+                erro_postiz = e
+
+    if erro_postiz is not None:
+        if _eh_ambiguo_postiz(erro_postiz):
+            for pl in postiz_plats:
+                _registra_falha(plano, pl, "postiz", str(erro_postiz), CODIGO_POSTIZ_AMBIGUO)
+            msg_amb = str(erro_postiz)
+            if not msg_amb.startswith(CODIGO_POSTIZ_AMBIGUO):
+                msg_amb = f"{CODIGO_POSTIZ_AMBIGUO}: {msg_amb}"
+            e_amb = SystemExit(msg_amb)
+            e_amb.codigo = CODIGO_POSTIZ_AMBIGUO  # type: ignore[attr-defined]
+            if erro_browser is not None:
+                e_amb = SystemExit(f"{msg_amb}; browser também falhou: {erro_browser}")
+                e_amb.codigo = CODIGO_POSTIZ_AMBIGUO  # type: ignore[attr-defined]
+            raise e_amb
+        if getattr(a, "no_browser_fallback", False):
+            for pl in postiz_plats:
+                _registra_falha(plano, pl, "postiz", str(erro_postiz), _codigo_de(erro_postiz))
+            raise erro_postiz if isinstance(erro_postiz, BaseException) else SystemExit(str(erro_postiz))
+        # Falha clara: fallback 1x só nas não publicadas (inclui o caso de só
+        # algumas registradas antes da falha na trilha Postiz).
+        if erro_browser is not None:
+            for pl in browser_plats:
+                _registra_falha(plano, pl, "browser", str(erro_browser), _codigo_de(erro_browser))
+        try:
+            _fallback_browser_restantes(plano, a, postiz_plats, erro_postiz)
+        except BaseException:
+            if erro_browser is not None:
+                raise SystemExit(f"{erro_postiz}; browser (trilha primária) também falhou: {erro_browser}")
+            raise
+        if erro_browser is not None:
+            raise SystemExit(f"browser falhou: {erro_browser}; Postiz falhou e o fallback cobriu as demais "
+                             f"(confira o registro {plano['registro_path']})")
+        return
+    if erro_browser is not None:
+        for pl in browser_plats:
+            _registra_falha(plano, pl, "browser", str(erro_browser), _codigo_de(erro_browser))
+        raise erro_browser if isinstance(erro_browser, BaseException) else SystemExit(str(erro_browser))
 
 
 def cmd_post_send(a, campanha=None) -> None:
@@ -896,12 +1214,20 @@ def cmd_post_send(a, campanha=None) -> None:
     vis = plano["vis"]
     draft = plano["draft"]
     tipo_post = plano["tipo_post"]
+    metodos = plano.get("metodo_por_plataforma") or _metodos_rota(plats, a)
     for iid, pl in canais.items():
         t = textos[pl]
         extra = f" título={t['titulo'][:100]!r} visibilidade={vis}" if pl == "youtube" else ""
         if draft:
             extra += " tipo=draft"
-        print(f"[{'POSTAR' if a.confirm else 'DRY-RUN'}] {pl} id={iid} data={data}{extra}\n  arquivo: {mp4_por_pl[pl]}\n  texto: {t['texto']}\n  comentário fixado: {perguntas[pl]}")
+        origem_metodo = " (Edge pessoal/browse)" if metodos.get(pl) == "browser" else ""
+        print(f"[{'POSTAR' if a.confirm else 'DRY-RUN'}] {pl} id={iid} metodo={metodos.get(pl, 'postiz')}{origem_metodo} data={data}{extra}\n  arquivo: {mp4_por_pl[pl]}\n  texto: {t['texto']}\n  comentário fixado: {perguntas[pl]}")
+    print("rota: " + ", ".join(f"{pl}->{metodos.get(pl, 'postiz')}" for pl in plats)
+          + " (youtube/instagram/facebook/x: Postiz primeiro, browser só em fallback;"
+          + (" tiktok: browser (Edge pessoal/browse), Postiz fora da rota" if metodos.get("tiktok") == "browser" else " tiktok: Postiz (--no-tiktok-browser)")
+          + ")")
+    for _linha in _texto_rota_paralelo(plats, metodos, a):
+        print(_linha)
     if not a.confirm:
         if VIA != "cli" and _api_creds()[1]:
             print(f"payload API: POST /public/v1/posts tipo={tipo_post} data={data} integrações={len(canais)} (1 chamada agrupada; mídia sobe só com --confirm)")
@@ -928,7 +1254,7 @@ def _cr_login_real(cid, **kw):
 
 
 def _cr_perfil(a) -> Path:
-    """Perfil persistente do Edge dedicado ao Content Rewards (login único do usuário)."""
+    """Perfil do modo profile legado opt-in (padrão = Edge pessoal via browse)."""
     return _CRN.perfil_padrao(str(getattr(a, "cr_profile", "") or ""))
 
 
@@ -953,7 +1279,7 @@ def _cr_id_yaml(c) -> str:
 
 
 def _cr_campaign_id(a, c) -> str:
-    """Resolução do UUID: --campaign-id > documentos/campanha.yaml (external_id/url) > contentrewards.* em campanha.json."""
+    """Resolução do id: --campaign-id > documentos/campanha.yaml (external_id/url) > campanha.json."""
     flag = str(getattr(a, "campaign_id", "") or "").strip()
     if flag:      # curto-circuito como antes: flag vence sem ler yaml/json (nem que estejam ilegíveis)
         return flag
@@ -961,6 +1287,20 @@ def _cr_campaign_id(a, c) -> str:
     if root is not None:
         return _CRN.resolver_campaign_id(Path(root), flag, campanha_json=_campanha_cfg(c))
     return _CRN._id_final(flag, _cr_id_yaml(c), _campanha_cfg(c))
+
+
+def _cr_destino(a, c) -> dict:
+    """Destino da submissão (--submit/--login): Content Rewards vs Whop/Reach, decidido pela
+    campanha (host da url/source em campanha.yaml/campanha.json); ver `destino_submissao`."""
+    flag = str(getattr(a, "campaign_id", "") or "").strip()
+    root = getattr(c, "root", None)
+    if root is not None:
+        return _CRN.destino_submissao(Path(root), flag, campanha_json=_campanha_cfg(c))
+    return _CRN.destino_submissao(None, flag or _cr_id_yaml(c), campanha_json=_campanha_cfg(c))
+
+
+def _cr_nome_destino(destino) -> str:
+    return "Whop/Reach" if isinstance(destino, dict) and destino.get("tipo") == "whop" else "Content Rewards"
 
 
 _cr_dt = _CRN.parse_dt
@@ -1066,7 +1406,9 @@ def cmd_contentrewards(a, campanha=None) -> dict:
     if not reg_posts:
         raise SystemExit(f"registro {reg_p} sem posts (nada para coletar)")
     if getattr(a, "login", False):
-        cid_login = _cr_campaign_id(a, c)
+        destino_login = _cr_destino(a, c)
+        cid_login = destino_login["campaign_id"]
+        nome_login = _cr_nome_destino(destino_login)
         cdp_url = _cr_cdp(a)
         browser_modo = str(getattr(a, "browser", "auto") or "auto").strip().lower()
         sessao_factory = None
@@ -1086,12 +1428,13 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         if CR_LOGIN is None and modo_resolvido == "extension":
             dados_login = {
                 "schema": "contentrewards/1", "clip": str(a.clip).upper(), "login": False,
-                "campaign_id": cid_login, "modo_browser": modo_resolvido,
+                "campaign_id": cid_login, "destino": destino_login, "modo_browser": modo_resolvido,
                 "erro": "login_manual_no_browser_real",
-                "instrucao": "Faça login no Content Rewards no navegador real conectado à extensão browse e rode --submit de novo.",
+                "instrucao": (f"Faça login no {nome_login} ({destino_login['origem']}) no navegador real "
+                              "conectado à extensão browse e rode --submit de novo."),
             }
             print("ERRO: modo extension (browser real via browse): não há perfil dedicado para abrir. "
-                  "Faça login no Content Rewards no navegador real conectado à extensão browse e rode --submit de novo.")
+                  f"Faça login no {nome_login} ({destino_login['origem']}) no navegador real conectado à extensão browse e rode --submit de novo.")
             e = SystemExit(1)
             e.dados = dados_login
             raise e
@@ -1101,22 +1444,23 @@ def cmd_contentrewards(a, campanha=None) -> dict:
             login_kw["sessao_factory"] = sessao_factory
         elif cdp_url:
             login_kw["cdp_url"] = cdp_url
-        ok_login = bool(_CRN.login(cid_login, **login_kw))
+        ok_login = bool(_CRN.login(cid_login, destino=destino_login, **login_kw))
         dados_login = {"schema": "contentrewards/1", "clip": str(a.clip).upper(), "login": ok_login,
-                       "campaign_id": cid_login, "perfil": str(_cr_perfil(a)), "cdp_url": cdp_url,
+                       "campaign_id": cid_login, "destino": destino_login,
+                       "perfil": str(_cr_perfil(a)), "cdp_url": cdp_url,
                        "modo_browser": modo_resolvido}
         if ok_login:
             if modo_resolvido == "cdp":
                 alvo = f"navegador anexado via CDP ({cdp_url or 'porta padrão 9222'})"
             else:
                 alvo = f"perfil dedicado {_cr_perfil(a)}"
-            print(f"OK: sessão do Content Rewards logada no {alvo} (campanha {cid_login}); "
+            print(f"OK: sessão do {nome_login} logada no {alvo} (campanha {cid_login} em {destino_login['origem']}); "
                   "a submissão automática (--submit) está liberada")
             return dados_login
         if modo_resolvido == "cdp":
-            print("ERRO: login não concluído dentro do prazo; confirme que está logado no Content Rewards no navegador anexado e rode --login/--submit de novo")
+            print(f"ERRO: login não concluído dentro do prazo; confirme que está logado no {nome_login} ({destino_login['origem']}) no navegador anexado e rode --login/--submit de novo")
         else:
-            print("ERRO: login não concluído dentro do prazo; refaça --login e entre com e-mail/código ou Google no navegador que abriu")
+            print(f"ERRO: login não concluído dentro do prazo; refaça --login e entre no {nome_login} no navegador que abriu (página: {destino_login['url_campanha']})")
         e = SystemExit(1)
         e.dados = dados_login
         raise e
@@ -1125,10 +1469,17 @@ def cmd_contentrewards(a, campanha=None) -> dict:
                              tiktok_url=tiktok_url, dormir=SLEEP, missing_url=_cr_missing_url)
     plataformas, pendentes, links = coletado["plataformas"], coletado["pendentes"], coletado["links"]
     prazo = {k: coletado[k] for k in ("envio_utc", "envio_local", "deadline_utc", "deadline_local") if k in coletado}
+    try:   # destino é obrigatório só no --submit; na coleta pura é best-effort (nunca derruba os links)
+        destino_info = _cr_destino(a, c)
+    except SystemExit:
+        destino_info = None
+    nome_destino = _cr_nome_destino(destino_info)
     dados = {"schema": "contentrewards/1", "clip": clip_id, "campanha": str(getattr(c, "name", "") or ""),
              "registro": str(reg_p), **prazo, "deadline": prazo.get("deadline_utc", ""),
              "plataformas": plataformas, "links": links, "pendentes": pendentes,
              "estado": {p: s.get("status", "") for p, s in plataformas.items()}}
+    if destino_info is not None:
+        dados["destino"] = destino_info
     print(f"contentrewards {clip_id}: envio={prazo.get('envio_local', '?')} deadline(envio+30min)={prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
     for pl in sorted(plataformas):
         s = plataformas[pl]
@@ -1137,19 +1488,30 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         else:
             print(f"  {pl}: PENDENTE {pendentes.get(pl, '')}")
     if links:
-        print("links para colar no Content Rewards:")
+        print(f"links para colar no {nome_destino}:")
         for pl in sorted(links):
             print(f"  {pl} {links[pl]}")
     submit = bool(getattr(a, "submit", False) or getattr(a, "dry_run", False))
     falhas_submit = []
     if submit:
         from factories.campaign import crsubmit
-        cid = _cr_campaign_id(a, c)
+        try:
+            destino = destino_info if destino_info is not None else _cr_destino(a, c)
+        except SystemExit as exc:
+            dados["erro_submissao"] = "destino_desconhecido"
+            dados["erro_submissao_codigo"] = "destino_desconhecido"
+            print(f"ERRO submissão: destino_desconhecido: {exc} (nada submetido)")
+            e = SystemExit(1)
+            e.dados = dados
+            raise e
+        nome_destino = _cr_nome_destino(destino)
+        cid = destino["campaign_id"]
+        dados["destino"] = destino
         dados["campaign_id"] = cid
         ledger = reg.get("contentrewards_submissoes") or []
         ledger_norm = {crsubmit.normalizar_url(x.get("url", "")) for x in ledger
                        if isinstance(x, dict) and x.get("ok") and x.get("url")}
-        itens = _CRN.montar_plano(coletado, cid)
+        itens = _CRN.montar_plano(coletado, cid, tiktok_url=tiktok_url)
         itens_tuplas = [(i["platform"], i["url"]) for i in itens]   # crsubmit.planejar fala tuplas, como sempre
         browser_modo = str(getattr(a, "browser", "auto") or "auto").strip().lower()
         sessao_factory = None
@@ -1169,19 +1531,30 @@ def cmd_contentrewards(a, campanha=None) -> dict:
             modo_resolvido = browser_modo  # auto não resolvido (dry-run/seam)
         dados["modo_browser"] = modo_resolvido
         if getattr(a, "dry_run", False):
-            plano = crsubmit.planejar(itens_tuplas, cid, ledger_norm=ledger_norm)
             dados["modo_submissao"] = "dry-run"
-            dados["submissoes"] = [{**{k: i[k] for k in ("plataforma", "url", "acao", "motivo")}, "corpo": i["corpo"]} for i in plano]
-            for i in plano:
-                if i["acao"] == "submeter":
-                    print(f"[DRY-RUN submit] POST {crsubmit.ORIGEM}{crsubmit.API_SUBMISSOES} {json.dumps(i['corpo'], ensure_ascii=False)} ({i['plataforma']})")
-                else:
-                    print(f"[DRY-RUN submit] PULAR ja_cadastrado {i['plataforma']} {i['url']}")
+            if destino.get("tipo") == "whop":
+                from factories.campaign import whopsubmit
+                plano = whopsubmit.planejar_whop(itens_tuplas, cid, destino["url_campanha"], ledger_norm=ledger_norm)
+                dados["submissoes"] = [{**{k: i[k] for k in ("plataforma", "url", "acao", "motivo")},
+                                        "destino": "whop", "pagina": i["pagina"], "acoes": i["acoes"]} for i in plano]
+                for i in plano:
+                    if i["acao"] == "submeter":
+                        print(f"[DRY-RUN submit] Whop DOM pagina={destino['url_campanha']} plataforma={i['plataforma']} url={i['url']} acoes={' > '.join(i['acoes'])}")
+                    else:
+                        print(f"[DRY-RUN submit] PULAR ja_cadastrado {i['plataforma']} {i['url']} pagina={destino['url_campanha']}")
+            else:
+                plano = crsubmit.planejar(itens_tuplas, cid, ledger_norm=ledger_norm)
+                dados["submissoes"] = [{**{k: i[k] for k in ("plataforma", "url", "acao", "motivo")}, "corpo": i["corpo"]} for i in plano]
+                for i in plano:
+                    if i["acao"] == "submeter":
+                        print(f"[DRY-RUN submit] POST {crsubmit.ORIGEM}{crsubmit.API_SUBMISSOES} {json.dumps(i['corpo'], ensure_ascii=False)} ({i['plataforma']})")
+                    else:
+                        print(f"[DRY-RUN submit] PULAR ja_cadastrado {i['plataforma']} {i['url']}")
             print("DRY-RUN: nada enviado (submissão real só sem --dry-run).")
         else:
             dados["modo_submissao"] = "submit"
             try:
-                submit_kw = dict(transporte=CR_SUBMIT, perfil=_cr_perfil(a),
+                submit_kw = dict(transporte=CR_SUBMIT, perfil=_cr_perfil(a), destino=destino,
                                  headless=bool(getattr(a, "headless", False)), ledger_norm=ledger_norm)
                 if sessao_factory is not None:
                     submit_kw["sessao_factory"] = sessao_factory
@@ -1192,10 +1565,13 @@ def cmd_contentrewards(a, campanha=None) -> dict:
                 eh_login = type(exc).__name__ == "LoginNecessario" or getattr(exc, "codigo", "") == "login_necessario"
                 dados["submissoes"] = []
                 dados["erro_submissao"] = "login_necessario" if eh_login else str(exc)[:300]
+                dados["erro_submissao_codigo"] = "login_necessario" if eh_login else str(getattr(exc, "codigo", "") or "")
+                dados["erro_submissao_status"] = getattr(exc, "status", None)
+                dados["erro_submissao_corpo"] = str(getattr(exc, "corpo", "") or "")[:300]
                 if eh_login and modo_resolvido == "extension":
-                    dica = " Faça login no Content Rewards no navegador real conectado à extensão browse e rode --submit de novo."
+                    dica = f" Faça login no {nome_destino} ({destino['origem']}) no navegador real conectado à extensão browse e rode --submit de novo."
                 elif eh_login:
-                    dica = " Rode `clippia contentrewards-links --campaign <c> --clip <C##> --login` uma vez e tente de novo."
+                    dica = f" Rode `clippia contentrewards-links --campaign <c> --clip <C##> --login` uma vez (login no {nome_destino} em {destino['origem']}) e tente de novo."
                 else:
                     dica = ""
                 print(f"ERRO submissão: {exc}" + dica)
@@ -1208,17 +1584,22 @@ def cmd_contentrewards(a, campanha=None) -> dict:
                 if r.get("acao") == "pular":
                     print(f"  submit PULAR ja_cadastrado {r['plataforma']}: {r['url']}")
                 elif r.get("ok"):
-                    print(f"  submit OK {r['plataforma']}: id={r.get('submission_id') or '?'} http={r.get('http')} {r['url']}")
+                    ev = r.get("evidencia") or r.get("confirmacao") or ""
+                    print(f"  submit OK {r['plataforma']}: id={r.get('submission_id') or '?'} http={r.get('http')}" + (f" evidencia={ev}" if ev else "") + f" {r['url']}")
                 else:
                     print(f"  submit FALHOU {r['plataforma']}: http={r.get('http')} erro={r.get('erro', '')} {r['url']}")
                     falhas_submit.append(r)
-            ja_ledger = {(x.get("plataforma"), x.get("url")) for x in ledger if isinstance(x, dict)}
+            ja_ledger = {(x.get("plataforma"), crsubmit.normalizar_url(x.get("url", "")))
+                         for x in ledger if isinstance(x, dict) and x.get("url")}
             n_ledger = len(ledger)
             for r in submissoes:
-                if r.get("ok") and r.get("acao") == "submeter" and (r["plataforma"], r["url"]) not in ja_ledger:
+                chave_ledger = (r.get("plataforma"), crsubmit.normalizar_url(r.get("url", "")))
+                if r.get("ok") and r.get("acao") == "submeter" and chave_ledger not in ja_ledger:
                     ledger.append({"plataforma": r["plataforma"], "url": r["url"], "ok": True,
                                    "submission_id": r.get("submission_id", ""), "http": r.get("http", 0),
-                                   "campaign_id": cid, "em": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+                                   "campaign_id": cid, "destino": destino.get("tipo", ""),
+                                   "em": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+                    ja_ledger.add(chave_ledger)
             if len(ledger) != n_ledger:
                 reg["contentrewards_submissoes"] = ledger
                 from core import atomicio
@@ -1234,11 +1615,11 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         e.dados = dados  # cli/output.py preserva em `dados` mesmo com exit !=0
         raise e
     if submit and not getattr(a, "dry_run", False):
-        print(f"OK: links coletados e submetidos ao Content Rewards (comprovantes em dados.submissoes); deadline era {prazo.get('deadline_local', '?')}")
+        print(f"OK: links coletados e submetidos ao {nome_destino} ({dados.get('destino', {}).get('origem', '')}) (comprovantes em dados.submissoes); deadline era {prazo.get('deadline_local', '?')}")
     elif submit:
-        print(f"OK: dry-run montou as submissões; rode sem --dry-run até {prazo.get('deadline_local', '?')}")
+        print(f"OK: dry-run montou as submissões no {nome_destino}; rode sem --dry-run até {prazo.get('deadline_local', '?')}")
     else:
-        print(f"OK: todos os links coletados; cadastre no Content Rewards até {prazo.get('deadline_local', '?')} (ou rode com --submit)")
+        print(f"OK: todos os links coletados; cadastre no {nome_destino} até {prazo.get('deadline_local', '?')} (ou rode com --submit)")
     return dados
 
 
@@ -1258,7 +1639,7 @@ def _resumo_plataforma(det: dict) -> str:
     perfil = det.get("perfil") or det.get("username") or ""
     conta_fmt = f"{conta}" + (f" <{perfil}>" if perfil and perfil != conta else "")
     linhas = [
-        f"  - {det.get('plataforma')}: conta={conta_fmt} (id={det.get('integration_id')})",
+        f"  - {det.get('plataforma')}: conta={conta_fmt} (id={det.get('integration_id')}) metodo={det.get('metodo') or 'postiz'}",
         f"      versao: {det.get('versao') or '?'}",
         f"      arquivo: {mp4} ({mp4_nome})",
         f"      titulo: {titulo}",
@@ -1339,9 +1720,14 @@ def cmd_post_upload(a, campanha=None) -> dict:
         tiktok_url = str(getattr(a, "tiktok_url", "") or "").strip()
         if tiktok_url:
             parts += ["--tiktok-url", tiktok_url]
-        for k in ("private", "draft", "again", "ignore_preflight"):
+        for k in ("private", "draft", "again", "ignore_preflight", "no_tiktok_browser", "no_browser_fallback"):
             if getattr(a, k, False) or (k == "again" and force_again):
                 parts += [f"--{k.replace('_', '-')}"]
+        if getattr(a, "no_parallel", False):
+            parts.append("--no-parallel")
+        _pto = float(getattr(a, "parallel_timeout", 0) or 0)
+        if _pto > 0:
+            parts += ["--parallel-timeout", str(_pto)]
         parts.append("--confirm")
         return " ".join(parts)
 
@@ -1381,6 +1767,9 @@ def cmd_post_upload(a, campanha=None) -> dict:
     print("  plataformas:")
     for det in plano.get("detalhes") or []:
         print(_resumo_plataforma(det))
+    _metodos_pu = plano.get("metodo_por_plataforma") or _metodos_rota(plano["plats"], a)
+    for _linha in _texto_rota_paralelo(plano["plats"], _metodos_pu, a):
+        print(f"  {_linha}")
 
     avisos = list(avisos_check) + [{"codigo": "aviso", "msg": m} for m in (plano.get("avisos") or [])]
     # avisos de stale/preflight já entram via check/plano; listar restantes explicitamente
@@ -1419,6 +1808,7 @@ def cmd_post_upload(a, campanha=None) -> dict:
             "plataformas": [
                 {
                     "plataforma": d.get("plataforma"),
+                    "metodo": d.get("metodo") or (plano.get("metodo_por_plataforma") or {}).get(d.get("plataforma"), "postiz"),
                     "integration_id": d.get("integration_id"),
                     "conta": d.get("nome") or d.get("perfil") or d.get("username") or "",
                     "versao": d.get("versao"),
@@ -1480,6 +1870,11 @@ def cmd_post_upload(a, campanha=None) -> dict:
         if isinstance(p, dict) and p.get("plataforma") and p.get("integracao") in enviados_ids:
             por_int[p["integracao"]] = p  # ultimo vence (again)
     reg_posts = list(por_int.values())
+    if not tiktok_url:   # TikTok publicado pelo driver browser: o link dele resolve a coleta
+        for p in reg_posts:
+            if p.get("plataforma") == "tiktok" and p.get("via") in ("browser", "browser_fallback") and p.get("url_post"):
+                tiktok_url = str(p["url_post"])
+                break
     if not reg_posts:
         prox = f"clippia contentrewards-links --campaign {a.campaign} --clip {clip_label}"
         print(f"ERRO coleta: registro sem posts para coletar em {reg_p}")
@@ -1492,6 +1887,12 @@ def cmd_post_upload(a, campanha=None) -> dict:
     except Exception:
         prazo = {}
 
+    try:  # destino p/ as mensagens da coleta (Whop/Reach x Content Rewards); best-effort, nunca derruba o fluxo
+        destino_upload = _cr_destino(a, c)
+    except (SystemExit, Exception):
+        destino_upload = None
+    nome_destino_upload = _cr_nome_destino(destino_upload)
+
     try:
         coletado = _CRN.coletar(reg_posts, consultar=_cr_listar, wait_s=wait_s, intervalo_s=intervalo_s,
                                  tiktok_url=tiktok_url, dormir=SLEEP, missing_url=_cr_missing_url)
@@ -1502,13 +1903,13 @@ def cmd_post_upload(a, campanha=None) -> dict:
         print(f"estado: envio confirmado e registro gravado; coleta releaseURL falhou")
         print(f"artefato: {reg_p}")
         if prazo.get("deadline_local"):
-            print(f"deadline CR (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
+            print(f"deadline {nome_destino_upload} (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
         print(f"proximo passo: {prox} (coleta read-only; NAO reenviar)")
         raise SystemExit(f"post-upload: envio feito mas coleta falhou ({e}); registro={reg_p}")
     plataformas, pendentes, links = coletado["plataformas"], coletado["pendentes"], coletado["links"]
     prazo = {k: coletado[k] for k in ("envio_utc", "envio_local", "deadline_utc", "deadline_local") if k in coletado}
     print("")
-    print(f"[CR] deadline (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
+    print(f"[{nome_destino_upload}] deadline (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
     for pl in sorted(plataformas):
         st = plataformas[pl]
         if st.get("url"):
@@ -1516,7 +1917,7 @@ def cmd_post_upload(a, campanha=None) -> dict:
         else:
             print(f"  {pl}: PENDENTE {pendentes.get(pl, '')}")
     if links:
-        print("links para colar no Content Rewards:")
+        print(f"links para colar no {nome_destino_upload}:")
         for pl in sorted(links):
             print(f"  {pl} {links[pl]}")
 
@@ -1541,6 +1942,8 @@ def cmd_post_upload(a, campanha=None) -> dict:
             "interval_s": intervalo_s,
         },
     }
+    if destino_upload is not None:
+        dados["destino"] = destino_upload
 
     if pendentes:
         prox = f"clippia contentrewards-links --campaign {a.campaign} --clip {clip_label}"
@@ -1549,19 +1952,19 @@ def cmd_post_upload(a, campanha=None) -> dict:
         print(f"PENDENTE coleta: {', '.join(sorted(pendentes))}")
         print(f"motivo: {motivo}")
         print(f"artefato: {reg_p}")
-        print(f"deadline CR (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
+        print(f"deadline {nome_destino_upload} (envio+30min): {prazo.get('deadline_local', '?')} ({prazo.get('deadline_utc', '?')})")
         print(f"proximo passo: {prox} (coleta read-only; NAO reenviar)")
         dados["motivo"] = motivo
         dados["proximo_passo"] = prox
         return dados
 
-    motivo = f"envio confirmado, links coletados; cadastre no CR ate {prazo.get('deadline_local', '?')}"
+    motivo = f"envio confirmado, links coletados; cadastre no {nome_destino_upload} ate {prazo.get('deadline_local', '?')}"
     print("")
     print(f"OK: {motivo}")
     print(f"artefato: {reg_p}")
-    print(f"proximo passo: cadastrar no Content Rewards ate {prazo.get('deadline_local', '?')} (submissao CR so com confirmacao explicita; Fase 3)")
+    print(f"proximo passo: cadastrar no {nome_destino_upload} ate {prazo.get('deadline_local', '?')} (submissao so com confirmacao explicita; Fase 3)")
     dados["motivo"] = motivo
-    dados["proximo_passo"] = f"cadastrar no Content Rewards ate {prazo.get('deadline_local', '?')}"
+    dados["proximo_passo"] = f"cadastrar no {nome_destino_upload} ate {prazo.get('deadline_local', '?')}"
     return dados
 
 
@@ -1591,7 +1994,7 @@ def cmd_postiz_accounts(a, campanha=None) -> None:
 
 
 def add_parser(sub) -> None:
-    u = sub.add_parser("post-upload", help="cola de postagem (Fase 1/2): check+dry-run; sem --confirm para e nada envia; com --confirm envia e coleta releaseURL (wait limitado)")
+    u = sub.add_parser("post-upload", help="cola de postagem (Fase 1/2): check+dry-run; sem --confirm para e nada envia; com --confirm envia (TikTok via browser Edge pessoal/browse ∥ demais via Postiz, fallback browser 1x em falha clara) e coleta releaseURL (wait limitado)")
     u.add_argument("--campaign", required=True)
     u.add_argument("--clip", required=True, help="ex.: C005, 005 ou 5")
     u.add_argument("--episode", default="")
@@ -1608,16 +2011,20 @@ def add_parser(sub) -> None:
     u.add_argument("--wait", type=int, default=CR_ESPERA_PADRAO_S, help=f"segundos de polling da coleta pós-envio (padrão {CR_ESPERA_PADRAO_S}; 0 = uma consulta)")
     u.add_argument("--interval", type=int, default=CR_INTERVALO_PADRAO_S, help=f"intervalo do polling em segundos (padrão {CR_INTERVALO_PADRAO_S})")
     u.add_argument("--tiktok-url", default="", help="link manual do TikTok publicado fora do Postiz (resolve pendência tiktok na coleta)")
+    u.add_argument("--no-tiktok-browser", action="store_true", help="desliga a rota browser do TikTok (Edge pessoal/browse) e volta o TikTok ao Postiz")
+    u.add_argument("--no-browser-fallback", action="store_true", help="desliga o fallback browser 1x das plataformas via Postiz (youtube/instagram/facebook/x) em falha clara do Postiz")
+    u.add_argument("--no-parallel", action="store_true", help="executa TikTok(browser) e bloco Postiz em sequência em vez de trilhas paralelas")
+    u.add_argument("--parallel-timeout", type=float, default=0.0, help="segundos máximos das trilhas paralelas (0 = sem timeout extra); estouro = paralelo_timeout nomeado, sem retry (resultado ambíguo)")
     u.set_defaults(fn=cmd_post_upload)
 
-    p = sub.add_parser("post-send", help="agenda o clipe no Postiz (DRY-RUN sem --confirm)")
+    p = sub.add_parser("post-send", help="publica o clipe: TikTok via browser (Edge pessoal/browse) ∥ demais via Postiz com fallback browser 1x em falha clara (DRY-RUN sem --confirm)")
     p.add_argument("--campaign", required=True)
     p.add_argument("--clip", required=True)
     p.add_argument("--episode", default="")
     p.add_argument("--platforms", default="", help=f"vírgula: {','.join(PLATAFORMAS)}; vazio = postiz.platforms da campanha ou todas as suportadas conectadas no grupo")
     p.add_argument("--versions", default="", help="mapa plataforma=versão do clipe, ex. youtube=n,tiktok=o,facebook=n (MP4+texto de _fontes/<letra>/); plataforma fora do mapa usa a promovida; sem a flag, tudo na promovida")
     p.add_argument("--integration", default="", help="ids de integração separados por vírgula (pula a resolução de grupo)")
-    p.add_argument("--when", default="+12m", help="+Nm/+Nh a partir de agora ou ISO 8601")
+    p.add_argument("--when", default="+12m", help="+Nm/+Nh a partir de agora ou ISO 8601 (default: +12m)")
     p.add_argument("--public", action="store_true", help="(padrão desde 2026-12-10; mantido por compatibilidade)")
     p.add_argument("--private", action="store_true", help="YouTube privado (ortogonal a --draft: vale quando o rascunho for publicado)")
     p.add_argument("--draft", action="store_true", help="cria rascunho no Postiz (-t draft) em vez de agendar; -s continua exigido pelo CLI (usa --when); sem --confirm é dry-run")
@@ -1625,26 +2032,30 @@ def add_parser(sub) -> None:
     p.add_argument("--again", action="store_true")
     p.add_argument("--ignore-preflight", action="store_true", help="posta mesmo com ERRO no pré-voo (só por decisão explícita do usuário; fica registrado)")
     p.add_argument("--via", choices=("auto", "api", "cli"), default="auto", help="auto (padrão): API 1 chamada agrupada, CLI só em recusa; api: exige API; cli: caminho antigo 1 posts:create por integração")
+    p.add_argument("--no-tiktok-browser", action="store_true", help="desliga a rota browser do TikTok (Edge pessoal/browse) e volta o TikTok ao Postiz")
+    p.add_argument("--no-browser-fallback", action="store_true", help="desliga o fallback browser 1x das plataformas via Postiz (youtube/instagram/facebook/x) em falha clara do Postiz")
+    p.add_argument("--no-parallel", action="store_true", help="executa TikTok(browser) e bloco Postiz em sequência em vez de trilhas paralelas")
+    p.add_argument("--parallel-timeout", type=float, default=0.0, help="segundos máximos das trilhas paralelas (0 = sem timeout extra); estouro = paralelo_timeout nomeado, sem retry (resultado ambíguo)")
     p.set_defaults(fn=cmd_post_send)
     q = sub.add_parser("postiz-accounts", help="lista grupos e contas conectadas do Postiz (somente leitura)")
     q.add_argument("--campaign", default="", help="com campanha: resolve o grupo dela e lista as contas; sem: lista todos os grupos")
     q.set_defaults(fn=cmd_postiz_accounts)
     for nome_cr in ("contentrewards-links", "contentrewards"):
-        r = sub.add_parser(nome_cr, help="coleta os links públicos pós-envio (somente leitura) para cadastrar no Content Rewards em até 30min")
+        r = sub.add_parser(nome_cr, help="coleta os links públicos pós-envio (somente leitura) para cadastrar no destino da campanha (Content Rewards ou Whop/Reach) em até 30min")
         r.add_argument("--campaign", required=True)
         r.add_argument("--clip", required=True, help="ex.: C005, 005 ou 5 (lê .clippia/postiz/C##.json da campanha)")
         r.add_argument("--wait", type=int, default=CR_ESPERA_PADRAO_S, help=f"segundos de polling até publicar (padrão {CR_ESPERA_PADRAO_S}; 0 = uma consulta)")
         r.add_argument("--interval", type=int, default=CR_INTERVALO_PADRAO_S, help=f"intervalo do polling em segundos (padrão {CR_INTERVALO_PADRAO_S})")
         r.add_argument("--tiktok-url", default="", help="link manual do TikTok publicado fora do Postiz (TikTok Studio) — resolve a pendência tiktok")
         r.add_argument("--browser", choices=("auto", "extension", "cdp", "profile"), default="auto",
-                       help="sessão do browser: auto (padrão, prefere extensão browse conectada; se --cr-cdp-url/env, usa CDP; senão profile) | extension (navegador real via browse, sem login dedicado) | cdp (anexa via CDP) | profile (Edge dedicado)")
-        r.add_argument("--submit", action="store_true", help="após coletar, submete cada link publicado no Content Rewards pela API dentro da página logada (sessão do browser; sem IA no loop)")
-        r.add_argument("--dry-run", action="store_true", help="com --submit (ou sozinho): só monta e imprime os POSTs que seriam enviados, sem submeter")
-        r.add_argument("--campaign-id", default="", help="UUID da campanha no Content Rewards (ou documentos/campanha.yaml: external_id/url, ou contentrewards.campaign_id/.url em campanha.json)")
-        r.add_argument("--login", action="store_true", help="login ÚNICO manual (modo profile/cdp: abre o navegador e espera você entrar; modo extension: mostra instrução para logar no navegador real — sem perfil dedicado)")
+                       help="sessão do browser: auto (padrão, prefere o Edge pessoal via extensão browse conectada; se --cr-cdp-url/env, usa CDP; senão profile legado opt-in) | extension (Edge pessoal via browse) | cdp (anexa via CDP) | profile (perfil legado opt-in)")
+        r.add_argument("--submit", action="store_true", help="após coletar, submete cada link publicado no destino da campanha (roteado por url/source em campanha.yaml/campanha.json): Content Rewards via API na página logada; Whop/Reach via DOM (Enviar clipe) na página da campanha (sessão do browser; sem IA no loop)")
+        r.add_argument("--dry-run", action="store_true", help="com --submit (ou sozinho): só monta e imprime o que seria enviado (POSTs no Content Rewards; ações DOM no Whop), sem submeter")
+        r.add_argument("--campaign-id", default="", help="id da campanha no destino (UUID no Content Rewards; prod_... no Whop/Reach) — ou documentos/campanha.yaml (external_id/url/source) ou contentrewards.*/whop.* em campanha.json")
+        r.add_argument("--login", action="store_true", help="login ÚNICO manual NO SITE DO DESTINO (Content Rewards ou Whop/Reach; modo profile/cdp: abre o navegador e espera você entrar; modo extension: mostra instrução para logar no navegador real — sem perfil dedicado)")
         r.add_argument("--login-timeout", type=int, default=180, help="segundos esperando o login manual (padrão 180; profile/cdp)")
         r.add_argument("--headless", action="store_true", help="submissão sem janela visível (exige login já feito no perfil; só profile/cdp)")
-        r.add_argument("--cr-profile", default="", help="(modo profile/cdp legado) perfil dedicado do navegador. Padrão: .clippia/edge-cr-profile do repo; exige login separado. Prefira --browser extension (navegador real).")
+        r.add_argument("--cr-profile", default="", help="(modo profile/cdp legado opt-in) perfil do navegador. Padrão: .clippia/edge-cr-profile do repo; exige login separado. Prefira --browser extension (Edge pessoal via browse).")
         r.add_argument("--cr-cdp-url", nargs="?", const="auto", default="",
                        help="usar navegador já logado via CDP (attach): anexa e abre UMA ABA NOVA temporária. Passe a porta (ex.: 9222) ou use sem valor/'auto'. Exige browser iniciado com --remote-debugging-port=9222. Env: CLIPPIA_CR_CDP_URL. Em --browser auto, cdp_url explícito seleciona modo cdp.")
         r.set_defaults(fn=cmd_contentrewards)

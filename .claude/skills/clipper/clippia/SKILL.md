@@ -7,7 +7,7 @@ description: Use SEMPRE antes de rodar qualquer comando da ferramenta Clippia ne
 
 A ferramenta já está instalada no PATH como `clippia` (instalação editável apontando para a raiz do projeto). **Todo comando deste projeto começa com `clippia`.** `app/run.py` é só o arquivo interno do entry point — não é a forma de chamada.
 
-**Sync da skill:** esta pasta no repo (`.claude/skills/clipper/clippia/`) é a fonte; a cópia global sincroniza com `install.ps1 -Apply` + `-Check` verde após editar. A sessão global só recarrega na próxima sessão.
+**Sync da skill:** esta pasta no repo (`.claude/skills/clipper/clippia/`) é a fonte; a cópia global sincroniza com `.\.claude\skills\clipper\clippia\install.ps1 -Apply` + `-Check` verde após editar. A sessão global só recarrega na próxima sessão.
 
 ## Roteamento (quem faz o quê — leia antes de montar/renderizar)
 
@@ -64,7 +64,7 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 | IA (NVIDIA direto, qualquer modelo) | `clippia llm-ping` · `clippia llm-models-refresh` · `clippia swarm run --campaign <c> [--episode <id> ou all]` · `clippia swarm metrics` (gera `documentos/moments.md`, só nota, sem portão) |
 | Produção em massa / post | `clippia swarm make --campaign <c> --ids m001,m002 [--render]` (receita `simple-plus` + `broll.md`) |
 | Pacote de postagem (título/descrição/tags) | Fonte canônica = `_fontes/post.yaml` (`post/1`), gerado por `clippia post-build --campaign <c> --clip C##` (ou `swarm post`); `post.md` é derivado — nunca edite o `.md`. `*.post.json` é legado (fallback). `post-seo` está **deprecado** (alias de `post-build`, não alimenta nada) |
-| Postar no grupo (Postiz) | **Sequência com readback:** `post-check` limpo → `post-send` **dry-run** (mostra clipe/versão/plataformas) → **OK do usuário** → `post-send --confirm --platforms youtube,instagram,facebook` (explícito!) → `contentrewards-links` (coletar + `--submit`) em ≤30 min. Sem `--platforms` vale “todas conectadas no grupo” e `--public` é o default desde 2026-12-10 — **nunca** poste às cegas |
+| Postar (Postiz × browser, em paralelo) | `post-check` limpo → `post-send` **dry-run** → **OK do usuário** → `post-send --confirm` (TikTok browser-first no Edge pessoal via browse/Bridge ∥ demais Postiz primeiro, fallback browser 1x em falha clara, ambíguo sem retry, dedupe estrito; imediato = `--when +0m` (`--again` só quando já postado)) → `contentrewards-links --submit` em **≤30 min** (roteia Whop × Content Rewards por destino; `dados.destino`) — **nunca** poste às cegas (sem `--platforms` = todas conectadas no grupo). Detalhe/flags: `referencias/comandos.md` §§Métodos de postagem + Postagem paralela + Content Rewards/Whop; fluxo TikTok: `referencias/tiktok.md` |
 | Registrar MP4 manual (Concat→Clippia) | MP4 nasce em `cortes/00# titulo/<nome da timeline>.mp4` + `_fontes/post.yaml` (`post/1`); monte com `post-build` quando houver spec, senão autoral completo validado por `post-check` (schema mora na skill `concat` §Destino do MP4 — dono único) |
 | Gatilhos da campanha | `clippia gatilhos-draft --campaign <c> [--if-needed]` (pula se `documentos/gatilhos.yaml` já válido; grava só em `.clippia/runs/`) · `clippia gatilhos-approve --campaign <c> [--run <id>] [--replace]` (sem `--run` = mais recente; comando manual do usuário) · `clippia gatilhos-show --campaign <c>` |
 

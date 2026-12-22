@@ -9,12 +9,14 @@ Fatos observados na tela/rede (2026-12-14, campanha Double Coverage x Sean O'Mal
   (`createSubmission({campaignId, submissionDraftId, url})` no bundle da página).
 
 Por que executar o fetch DENTRO da página: a sessão é cookie (provavelmente HttpOnly); extrair o
-cookie do perfil para HTTP em Python exigiria copiar segredo e descriptografar o cofre do Edge.
-Com CDP (porta de depuração do próprio Edge, perfil persistente dedicado) o navegador usa a
-sessão sozinho: nenhum cookie/token é lido, impresso ou gravado por este código.
+cookie para HTTP em Python exigiria copiar segredo e descriptografar o cofre do navegador.
+O caminho padrão é a sessão do Edge pessoal via extensão browse (`BrowseSessao`): o navegador
+usa a sessão sozinho — nenhum cookie/token é lido, impresso ou gravado por este código.
+(CDP attach e o perfil persistente são modos legados opt-in explícitos, nunca o padrão.)
 
-Login: uma única vez pelo usuário no perfil dedicado (`--login`); depois este módulo roda sozinho.
-Se o login expirar, LoginNecessario nomeia o problema e nenhum POST é tentado.
+Login: uma única vez pelo usuário no site do destino, no Edge pessoal conectado à extensão
+browse; depois este módulo roda sozinho. Se o login expirar, LoginNecessario nomeia o
+problema (site certo × modo certo) e nenhum POST é tentado.
 
 Testabilidade: LAUNCH/SLEEP e o socket do WS são trocáveis; `executar`/`planejar` recebem um
 `fetch_fn` — os testes rodam sem rede e sem navegador real.
@@ -53,6 +55,11 @@ class LoginNecessario(RuntimeError):
 class CRSubmitError(RuntimeError):
     codigo = "cr_submit_falhou"
 
+    def __init__(self, mensagem: str, *, status: int | None = None, corpo: str = ""):
+        super().__init__(mensagem)
+        self.status = status
+        self.corpo = corpo
+
 
 # ---------------------------------------------------------------- payload / plano (puro)
 def normalizar_url(url: str) -> str:
@@ -83,15 +90,40 @@ def montar_payload(campaign_id: str, url: str, submission_draft_id: str | None =
 def planejar(itens, campaign_id, servidor_norm=frozenset(), ledger_norm=frozenset()):
     """itens: [(plataforma, url)]. Decide submeter/pular sem rede. Pular = já cadastrado (servidor ou ledger local)."""
     plano = []
+    vistos = set()
     for pl, url in itens:
         chave = normalizar_url(url)
-        ja = chave in servidor_norm or chave in ledger_norm
+        ja = chave in servidor_norm or chave in ledger_norm or (bool(chave) and chave in vistos)
+        if not ja and chave:
+            vistos.add(chave)
         plano.append({
             "plataforma": pl, "url": url, "acao": "pular" if ja else "submeter",
             "motivo": "ja_cadastrado" if ja else "",
             "corpo": {} if ja else montar_payload(campaign_id, url),
         })
     return plano
+
+
+def _trecho_corpo(body, texto: str = "") -> str:
+    resumo = _resumo_erro(body, 0) if body is not None else ""
+    trecho = (resumo or str(texto or "")).replace("\n", " ").strip()
+    return trecho[:300]
+
+
+def _erro_candidate_videos(status: int, body, texto: str) -> CRSubmitError:
+    trecho = _trecho_corpo(body, texto)
+    if status == 422:
+        acao = "proxima acao: compare o corpo com o fluxo manual do OP/Reach (colar link) e confira campaignId/contrato; nao repita --submit ate nomear a validacao"
+    elif status >= 500:
+        acao = "proxima acao: servidor instavel; aguarde e rode o dry-run de novo (nenhum POST foi tentado)"
+    else:
+        acao = "proxima acao: confira sessao/campaignId no navegador e rode o dry-run de novo"
+    corpo = f" | corpo: {trecho}" if trecho and trecho != f"HTTP {status}" else ""
+    exc = CRSubmitError(
+        f"candidate-videos respondeu HTTP {status} (esperado 200 com a sessao logada){corpo}; {acao}",
+        status=status, corpo=trecho)
+    exc.codigo = "candidate_videos_falhou"
+    return exc
 
 
 def _resumo_erro(body, status) -> str:
@@ -372,7 +404,7 @@ def _http_json(url: str, metodo: str = "GET", timeout: float = 10.0):
 
 def normalizar_cdp_url(raw) -> str:
     """URL base do CDP de um navegador JÁ aberto: '9222' | '127.0.0.1:9222' | 'http://host:porta/'.
-    Vazio = modo lançamento (Edge próprio com perfil dedicado)."""
+    Vazio = modo profile legado opt-in (perfil próprio persistente; padrão = Edge pessoal via browse)."""
     u = str(raw or "").strip()
     if not u:
         return ""
@@ -390,7 +422,7 @@ class CdpSessao(BrowserSession):
 
     Com `cdp_url` (modo attach): NÃO lança processo — anexa no navegador já aberto naquela
     porta de depuração, abre uma aba nova para o trabalho e fecha SÓ essa aba no fim;
-    o navegador do usuário continua rodando. Sem `cdp_url`: lança o Edge dedicado (perfil)."""
+    o navegador do usuário continua rodando. Sem `cdp_url`: modo profile legado opt-in (perfil próprio)."""
 
     def __init__(self, perfil: Path, headless: bool = False, cdp_url: str = ""):
         self.perfil = Path(perfil)
@@ -487,8 +519,9 @@ class CdpSessao(BrowserSession):
         if self.modo == "cdp":
             return ("sessão não logada no Content Rewards (navegador anexado via CDP); "
                     "faça login no navegador aberto e rode o --submit de novo")
-        return ("sessão não logada no Content Rewards (perfil dedicado); rode uma vez "
-                "`clippia contentrewards-links --campaign <c> --clip <C##> --login` e faça login no navegador")
+        return ("sessão não logada no Content Rewards (modo profile legado opt-in); rode uma vez "
+                "`clippia contentrewards-links --campaign <c> --clip <C##> --login` e faça login no navegador "
+                "(o caminho padrão é o Edge pessoal via extensão browse)")
 
 
 # Alias compatível com testes/código legado.
@@ -596,12 +629,13 @@ class BrowseSessao(BrowserSession):
             pass
 
     def mensagem_login_necessario(self) -> str:
-        return ("sessão não logada no Content Rewards (navegador real via extensão browse); "
-                "faça login no Content Rewards no navegador real conectado à extensão browse e rode o --submit de novo")
+        return ("sessão não logada no Content Rewards (Edge pessoal via extensão browse); "
+                "faça login no Content Rewards no Edge pessoal conectado à extensão browse e rode o --submit de novo")
 
 
 def perfil_padrao(cr_profile: str = "") -> Path:
-    """Perfil persistente do Edge dedicado ao Content Rewards (login único do usuário).
+    """Perfil do modo profile legado opt-in ao Content Rewards (login único do usuário;
+    caminho padrão = sessão do Edge pessoal via extensão browse).
 
     Sem override: `.clippia/edge-cr-profile` na RAIZ do repo (este módulo mora em
     `app/factories/campaign/`, parents[3] = raiz — conferir antes de mexer)."""
@@ -658,8 +692,9 @@ def _login_necessario(sessao, cdp_url: str = ""):
     if normalizar_cdp_url(cdp_url):
         raise LoginNecessario("sessão não logada no Content Rewards (navegador anexado via CDP); "
                               "faça login no navegador aberto e rode o --submit de novo")
-    raise LoginNecessario("sessão não logada no Content Rewards (perfil dedicado); rode uma vez "
-                          "`clippia contentrewards-links --campaign <c> --clip <C##> --login` e faça login no navegador")
+    raise LoginNecessario("sessão não logada no Content Rewards (modo profile legado opt-in); rode uma vez "
+                          "`clippia contentrewards-links --campaign <c> --clip <C##> --login` e faça login no navegador "
+                          "(o caminho padrão é o Edge pessoal via extensão browse)")
 
 
 def submeter(campaign_id: str, itens, *, perfil: Path | None = None, headless: bool = False,
@@ -676,11 +711,11 @@ def submeter(campaign_id: str, itens, *, perfil: Path | None = None, headless: b
         sessao_factory = lambda: CdpSessao(Path(perfil), headless=headless, cdp_url=cdp_url)
     with sessao_factory() as s:
         s.navegar(url_camp)
-        status, body, _ = s.fetch_api("GET", API_CANDIDATOS.format(cid=campaign_id), timeout=timeout_s)
+        status, body, texto = s.fetch_api("GET", API_CANDIDATOS.format(cid=campaign_id), timeout=timeout_s)
         if _eh_login(s.href(), status):
             _login_necessario(s, cdp_url=cdp_url)
         if status != 200 or not isinstance(body, dict):
-            raise CRSubmitError(f"candidate-videos respondeu HTTP {status} (esperado 200 com a sessão logada)")
+            raise _erro_candidate_videos(status, body, texto)
         dados = body.get("data") if isinstance(body.get("data"), dict) else body
         servidor = {normalizar_url(v.get("url", "")) for v in (dados.get("videos") or [])
                     if isinstance(v, dict) and v.get("state") == "submitted_here" and v.get("url")}
@@ -696,7 +731,7 @@ def submeter(campaign_id: str, itens, *, perfil: Path | None = None, headless: b
 
 def garantir_login(campaign_id: str, *, perfil: Path | None = None, timeout_s: float = 180.0, cdp_url: str = "",
                    sessao_factory=None) -> bool:
-    """Login ÚNICO manual: abre o perfil dedicado (visível) na campanha e espera o usuário logar.
+    """Login ÚNICO manual: abre o perfil do modo profile legado (visível) na campanha e espera o usuário logar.
     Com `cdp_url`, espera o login numa aba nova do navegador já aberto (fechada ao concluir).
     Com `sessao_factory`, usa o contrato de sessão injetado.
     Retorna True quando candidate-videos responder 200 fora de página de login."""
