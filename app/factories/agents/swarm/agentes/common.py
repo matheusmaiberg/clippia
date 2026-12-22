@@ -13,7 +13,8 @@ from factories.agents.models import router
 
 RISK_CODES = ("referente_ambiguo", "pronome_sem_referente", "contexto_faltando", "sem_payoff", "imagem_negativa",
               "marca_no_texto", "patrocinio", "emenda_brusca", "abertura_host_cta", "logo_no_quadro", "apresentador_ausente", "duracao_fora", "nao_renderizavel",
-              "fala_perdida", "legenda_corrompida", "credito_bumper", "gancho_fora_da_janela", "gancho_duplicado", "outro")
+              "fala_perdida", "legenda_corrompida", "credito_bumper", "gancho_fora_da_janela", "gancho_duplicado",
+              "preflight_nao_medida", "retencao_nao_medida", "outro")
 
 
 IMG_NEG_PADRAO = ("só conta como imagem negativa o que o PRÓPRIO clipe usa para humilhar, difamar ou acusar sem lastro o convidado, o apresentador ou o programa "

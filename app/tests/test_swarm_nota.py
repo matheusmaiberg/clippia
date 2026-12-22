@@ -454,6 +454,22 @@ class NaoMedicaoTests(unittest.TestCase):
                 mock.patch.object(preflight, "findings", return_value=[]):
             self.assertEqual(nota.preflight_risks(idx, m), [])
 
+    def test_pregate_preserva_o_marcador_de_nao_medicao(self):
+        """M2: o caminho secundário (pregate.detect) também expõe preflight_nao_medida, e pregate_risks não o rebaixa para 'outro'."""
+        from factories.agents.swarm.agentes import pregate
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        m = {"u_start": "u0000", "u_end": "u0002", "overlay": []}
+        gate = object.__new__(pregate.Gate)          # detect só usa idx/names/policy/logo_cams/exige
+        gate.idx, gate.policy, gate.names, gate.stories = idx, None, [], []
+        gate.logo_cams, gate.exige = set(), False
+        with mock.patch.object(nota, "preflight_risks",
+                               return_value=[{"code": "preflight_nao_medida", "detail": "RuntimeError: boom"}]):
+            achados = gate.detect(m)
+        self.assertIn("preflight_nao_medida", [a["code"] for a in achados])
+        riscos = nota.pregate_risks({"pregate": {"anotacoes": [{"code": "preflight_nao_medida", "detalhe": "x"}]}})
+        self.assertEqual(riscos[0]["code"], "preflight_nao_medida")
+
     def test_retencao_none_no_texto_eh_nao_medida_e_ordena_como_zero(self):
         import copy
         fx = replay.load()

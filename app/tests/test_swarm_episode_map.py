@@ -185,9 +185,11 @@ class BordaJanelaTests(unittest.TestCase):
     def test_run_expoe_o_contador_nos_descartes(self):
         out, _cl, _idx, _fx = _rodar()
         self.assertIsInstance(out, dict)
+        # replay Benavidez: 6 janelas; nenhuma ficha cruza a borda estendida das próprias janelas → contador presente e zerado (asserção real, não só tipo)
         self.assertIn("fichas_fora_da_janela", out["descartes"])
-        self.assertIsInstance(out["descartes"]["fichas_fora_da_janela"], int)
-        self.assertGreaterEqual(out["descartes"]["fichas_fora_da_janela"], 0)
+        self.assertEqual(out["descartes"]["fichas_fora_da_janela"], 0)
+        for k in ("fichas_invalidas", "fichas_aparadas_regiao_bloqueada", "ganchos_invalidos"):
+            self.assertIn(k, out["descartes"])
 
 
 if __name__ == "__main__":

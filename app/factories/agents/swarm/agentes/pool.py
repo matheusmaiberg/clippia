@@ -1204,7 +1204,7 @@ def _item(ctx: Ctx, gate, origem: str, m: dict, words, rcfg: dict, hm, hmax: flo
         m2 = m
     try:
         ret = retention.retention(idx, m2, words, rcfg)
-    except (KeyError, ValueError, TypeError, IndexError) as e:   # L3: não medida ≠ 0 — score None + marcador visível
+    except Exception as e:   # L3: retenção que explode (qualquer exceção) é não medida ≠ 0 — score None + marcador visível; nunca derruba o pool
         erro = f"{type(e).__name__}: {str(e)[:200]}"
         ret = {"score": None, "components": {}, "detail": {"nao_medida": erro}}
         extra.append({"code": "retencao_nao_medida", "detail": f"retenção não medida ({erro}) — ausente não é zero", "source": "codigo"})
