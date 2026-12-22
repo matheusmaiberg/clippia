@@ -266,8 +266,11 @@ class PaceHiTests(unittest.TestCase):
         m = {"u_start": "u0000", "u_end": "u0000"}
         com250 = retention(idx, m, None, {"pace_hi": 250})["components"]["pace"]
         padrao = retention(idx, m, None, None)["components"]["pace"]
+        swarm = runner.load_graph()
         self.assertGreaterEqual(com250, 0.9)          # ~0,97 com pace_hi=250
         self.assertLess(padrao, 0.7)                  # ~0,58 com o default 290 (intocado)
+        self.assertNotIn("pace_hi", swarm.get("params", {}).get("retention", {}),
+                         "pace_hi=250 é param de piloto/campanha, nunca default global do swarm.json (blocker B1)")
 
 
 class BrollTests(unittest.TestCase):
@@ -421,10 +424,10 @@ class FaseEGolden(unittest.TestCase):
 def _legado_candidate_text(ctx, c):
     """Cópia CONGELADA de `nota.candidate_text` de antes das medidas: referência da prova byte a byte.
 
-    JUSTIFICATIVA do desvio (PRD swarm-banda-curta, RF5a): o `detail` de retenção (WPM/maior pausa) passou
-    a entrar no texto do candidato quando presente. Logo, com `c["retention"]["detail"]` presente, o texto
-    novo DIFERE desta cópia de propósito — a linha de ritmo é a única diferença. Sem detail/title/context_missing
-    seguem idênticos (ver `test_sem_detail_sem_contexto_sem_title_o_texto_eh_o_legado`)."""
+    DESVIO (PRD swarm-banda-curta, RF5a): esta cópia passou a espelhar `nota.candidate_text` ATUAL
+    (detail/title/context_missing quando presentes), então já NÃO prova byte a byte contra `origin/main`
+    para candidatos reais (todos trazem detail). Serve só como espelho comportamental; os testes
+    dedicados em CandidateTextNovoTests provam a ausência condicional e devem ser lidos com `NotIn("ritmo")`."""
     m, idx = c["moment"], ctx.idx
     r = c.get("retention") or {}
     hk = (m.get("flags") or {}).get("gancho") or {}

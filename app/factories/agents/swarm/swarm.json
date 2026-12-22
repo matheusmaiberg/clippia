@@ -24,7 +24,6 @@
   "speaker_aliases": {},
   "retention": {
    "min_score": 0.55,
-   "pace_hi": 250,
    "dur_weight": 0.0,
    "weights": {
     "pace": 0.15,
