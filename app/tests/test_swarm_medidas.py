@@ -251,6 +251,25 @@ class LoopSintetico(unittest.TestCase):
         self.assertEqual(longo["vao_min_efetivo_s"], 8.0)                   # dur>=~23s: volta o lim_considerado
 
 
+class PaceHiTests(unittest.TestCase):
+    """RF5b: pace_hi=250 efetivo SÓ via params/cfg do run; default global INTOCADO (290)."""
+
+    def _idx_248wpm(self) -> UnitIndex:
+        # ~248 WPM: 6,5s com 27 palavras
+        txt = " ".join([f"word{i}" for i in range(27)])
+        return idx_de([(6.5, txt)])
+        # pragma: no cover
+
+    def test_pace_hi_250_sobrado_248wpm(self):
+        from factories.agents.swarm.agentes.retention import retention
+        idx = self._idx_248wpm()
+        m = {"u_start": "u0000", "u_end": "u0000"}
+        com250 = retention(idx, m, None, {"pace_hi": 250})["components"]["pace"]
+        padrao = retention(idx, m, None, None)["components"]["pace"]
+        self.assertGreaterEqual(com250, 0.9)          # ~0,97 com pace_hi=250
+        self.assertLess(padrao, 0.7)                  # ~0,58 com o default 290 (intocado)
+
+
 class LoopDesempateTests(unittest.TestCase):
     """RF6: loop é o 2º desempate (após retention, antes de reacao/heat) — sem medidas a ordem é a de sempre."""
 
