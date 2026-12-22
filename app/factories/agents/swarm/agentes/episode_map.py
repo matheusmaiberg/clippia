@@ -420,25 +420,33 @@ def _window_user(mp: dict, k: int, n: int, w: dict, lo: float, hi: float, texto:
             f"Capítulos aqui: {'; '.join(t for t in w['titulos'] if t) or '-'}\n\n{texto}\n")
 
 
-def _ask_window(ctx: Ctx, mp: dict, k: int, n: int, w: dict, t_min: float, excl) -> tuple[list[dict], str | None, int]:
-    """1 chamada por janela. -> (fichas cruas dentro do trecho, erro, unidades_no_texto). BudgetExceeded sobe; qualquer outra falha vira anotação."""
+def _ask_window(ctx: Ctx, mp: dict, k: int, n: int, w: dict, t_min: float, excl) -> tuple[list[dict], str | None, int, int]:
+    """1 chamada por janela. -> (fichas dentro do trecho, erro, unidades_no_texto, fichas_fora_da_janela).
+    O 4º conta fichas VÁLIDAS descartadas por cruzar a borda do trecho pedido (L1, só observabilidade;
+    ficha inválida não conta aqui). BudgetExceeded sobe; qualquer outra falha vira anotação."""
     dim = dimensionamento.of(ctx.params)
     lo, hi = max(0.0, w["a"] - dim["sobreposicao_s"]), w["b"] + dim["sobreposicao_s"]
     texto = evidence.annotated_units(ctx.c, ctx.idx, t_min, excl, ctx.episode, t_from=lo, t_to=hi)
     ids = re.findall(r"^\[(u\d+) \|", texto, re.M)
     if not ids:
-        return [], None, 0                                  # janela sem fala útil (antes do t_min / excluída): nada a pedir
+        return [], None, 0, 0                               # janela sem fala útil (antes do t_min / excluída): nada a pedir
     try:
         res = ctx.ask("episode_fichas", "fichas", _window_user(mp, k, n, w, lo, hi, texto), check_fichas, T_MIN=f"{t_min:g}",
                       **fichas_vars(dim, w["a"], w["b"]), task=f"fichas janela {k + 1}/{n} [{w['a']:.0f}-{w['b']:.0f}]")
     except BudgetExceeded:
         raise
     except Exception as e:
-        return [], f"{type(e).__name__}: {str(e)[:260]}", len(ids)
+        return [], f"{type(e).__name__}: {str(e)[:260]}", len(ids), 0
     lo_k, hi_k = ctx.idx.pos[ids[0]], ctx.idx.pos[ids[-1]]
-    dentro = [f for f in res.data.get("stories", []) if isinstance(f, dict) and _span_ok(ctx.idx, f.get("u_start"), f.get("u_end"))
-              and lo_k <= ctx.idx.pos[f["u_start"]] and ctx.idx.pos[f["u_end"]] <= hi_k]      # só o que cabe no trecho pedido
-    return dentro, None, len(ids)
+    dentro, fora = [], 0
+    for f in res.data.get("stories", []):
+        if not (isinstance(f, dict) and _span_ok(ctx.idx, f.get("u_start"), f.get("u_end"))):
+            continue                                        # inválida ≠ borda (não entra neste contador)
+        if lo_k <= ctx.idx.pos[f["u_start"]] and ctx.idx.pos[f["u_end"]] <= hi_k:
+            dentro.append(f)                                # só o que cabe no trecho pedido
+        else:
+            fora += 1                                       # válida, mas cruza a borda estendida da janela
+    return dentro, None, len(ids), fora
 
 
 def code_hook_options(idx, i: int, j: int, n: int = 3) -> list[str]:
@@ -492,7 +500,9 @@ def run(ctx: Ctx) -> dict:
         respostas = [f.result() for f in futs]
     raw_pairs: list[tuple[int, dict]] = []
     fichas_sem_ia: list[dict] = []
-    for k, (w, (fs, erro, _n)) in enumerate(zip(wins, respostas)):
+    fichas_fora_janela = 0
+    for k, (w, (fs, erro, _n, fora)) in enumerate(zip(wins, respostas)):
+        fichas_fora_janela += fora
         if erro:
             fichas_sem_ia.append({"janela": k + 1, "faixa": [round(w["a"], 1), round(w["b"], 1)], "capitulos": w["titulos"], "motivo": erro})
         raw_pairs += [(k, f) for f in fs]
@@ -500,7 +510,8 @@ def run(ctx: Ctx) -> dict:
     d = dict(mapa, stories=raw_stories)
     stats = {"fichas_cortadas_110s": 0, "fichas_aparadas_regiao_bloqueada": 0, "fichas_invalidas": 0, "ganchos_invalidos": 0, "ganchos_por_codigo": 0, "payoff_invalido": 0, "risco_codigo_desconhecido": 0, "montagens_invalidas": 0, "nao_cortar_invalidos": 0, "montagem_motivos": {}, "nao_cortar_motivos": {}}
     stories = []
-    stats.update(fichas_borda_removidas=removidas_borda, janelas_fichas=len(wins), janelas_sem_ia=len(fichas_sem_ia))
+    stats.update(fichas_borda_removidas=removidas_borda, fichas_fora_da_janela=fichas_fora_janela,
+                 janelas_fichas=len(wins), janelas_sem_ia=len(fichas_sem_ia))
     cands: list[dict] = []
     for x in raw_stories:
         if not (isinstance(x, dict) and _span_ok(idx, x.get("u_start"), x.get("u_end"))):
