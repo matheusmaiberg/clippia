@@ -1,5 +1,5 @@
 """Agente moments_md (sem LLM, F5): momentos da nota -> `runs/<run>/moments.json` (moments/1, para `clip --run`) e
-`<campanha>/documentos/moments.md` (PRD §7.3) juntando o último run de cada episódio. Todos os momentos, nota desc, nulos no fim.
+`<campanha>/documentos/moments.md` (PRD §7.3) juntando o último run de cada episódio. Todos os momentos, na ordem da nota (`rank`; run legado sem `rank`: nota desc, nulos no fim).
 Risco só anotado. Escrita atômica; arquivo sem o cabeçalho `Gerado: ... swarm` nunca é sobrescrito."""
 from __future__ import annotations
 
@@ -75,6 +75,18 @@ def _chave(m: dict):
     return (_gate_reserva(m), nota is None, -(nota if nota is not None else 0.0), -(ret if ret is not None else 0.0))
 
 
+def _rank_valor(m: dict) -> float:
+    """`rank` carimbado pela nota; ausente/inválido (run legado) = infinito, para cair no fallback `_chave`."""
+    r = m.get("rank")
+    return float(r) if isinstance(r, (int, float)) and not isinstance(r, bool) else float("inf")
+
+
+def _ordem(m: dict):
+    """Ordem da tela = ordem da nota: gate separa lote/reserva e, dentro do grupo, manda o `rank` (já embute banda `duracao_fora`, nota desc e desempates loop/reação/heat). Sem `rank`, vale o `_chave` histórico."""
+    gate, sem_nota, nota_desc, ret_desc = _chave(m)
+    return (gate, _rank_valor(m), sem_nota, nota_desc, ret_desc)
+
+
 def _linha_g11(ep: str, g11: dict) -> str:
     """Linha informativa do G11 por episódio; `AVISO` quando o gate não passa."""
     passaram = int(g11.get("passaram") or 0)
@@ -131,7 +143,7 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
     for ep, d in docs.items():
         ms += [{**m, "_ep": ep, "_idx": d.get("idx"), "flags": m.get("flags") or {}}
                for m in d["moments"].get("moments") or []]
-    ms.sort(key=_chave)                                          # sort estavel (lote antes de reserva)
+    ms.sort(key=_ordem)                                          # sort estavel (lote antes de reserva)
     med = [n for n in medidas.REGISTRO if any((m["flags"].get("medidas") or {}).get(n) for m in ms)]   # uma coluna por medida presente; sem medidas = colunas de sempre
     colunas = BASE_COLUNAS[:-1] + tuple(med) + BASE_COLUNAS[-1:] + PROMESSA_COLUNAS
     sem_nota = sum(1 for m in ms if m["flags"].get("nota") is None)
@@ -143,7 +155,7 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
     eps = ", ".join(f"{ep} (run {runs.get(ep, SEM)})" for ep in docs) or SEM
     L = [f"# Momentos \u2014 {campanha}",
          f"Gerado: {agora} \u00b7 swarm v4 \u00b7 epis\u00f3dios: {eps}",
-         f"Nota = nota_viral da IA (0-10; {', '.join(modelos) or 'modelo n\u00e3o registrado'}) \u00b7 desempate: reten\u00e7\u00e3o do c\u00f3digo, calor do YouTube. Risco n\u00e3o altera a nota.",
+         f"Nota = nota_viral da IA (0-10; {', '.join(modelos) or 'modelo n\u00e3o registrado'}) \u00b7 ordem: gate (lote antes de reserva), dentro da banda antes de `duracao_fora`, nota desc; desempate: retenção, loop, reação, heat. Risco não altera a nota.",
          "In\u00edcio\u2013fim = janela da hist\u00f3ria; dur = dura\u00e7\u00e3o tocada pelo clipe.",
          f"Total: {len(ms)} momentos \u00b7 {removidos} removidos \u00b7 {sem_nota} sem nota da IA \u00b7 {len(lacunas)} lacuna sem IA"]
     if avaliados_gate:
@@ -179,7 +191,10 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
     ids = ",".join(dict.fromkeys(m["id"] for m in ms[:2])) or "mXXX"
     L.append(f"Renderizar: `clippia swarm make --campaign {campanha} --ids {ids} --render` (receita simple-plus; o plano de B-roll sai em _fontes/<v>/broll.md)")
     if med:
-        L.append(f"Medidas do c\u00f3digo ({', '.join(med)}): s\u00f3 informa\u00e7\u00e3o, n\u00e3o alteram a nota nem a ordem; limites s\u00e3o hip\u00f3teses (ver dimensionamento).")
+        if "loop" in med:
+            L.append(f"Medidas do código ({', '.join(med)}): o score do loop entra no desempate quando aplicável e nenhuma medida altera a nota; limites são hipóteses (ver dimensionamento).")
+        else:
+            L.append(f"Medidas do código ({', '.join(med)}): só informação, não alteram a nota nem a ordem; limites são hipóteses (ver dimensionamento).")
     def _row(i: int, m: dict) -> str:
         f = m["flags"]
         nota = f.get("nota")

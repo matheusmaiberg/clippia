@@ -71,9 +71,23 @@ class MdTests(MdBase):
         self.assertIn("Total: 3 momentos · 0 removidos · 1 sem nota da IA · 0 lacuna sem IA", self.md())
 
     def test_md_ordenado_nota_desc_nulos_no_fim(self):
-        _run(self.c, "20261201-000001_swarm", "ep1", [_m(1, 5, 10, 40), _m(2, None, 50, 90), _m(3, 8, 100, 130, ret=0.1), _m(4, 8, 140, 170, ret=0.9)])
+        # run legado (sem `rank` no moments/1): fallback histórico nota desc, nulos no fim
+        moms = [_m(1, 5, 10, 40), _m(2, None, 50, 90), _m(3, 8, 100, 130, ret=0.1), _m(4, 8, 140, 170, ret=0.9)]
+        for m in moms:
+            m.pop("rank", None)
+        _run(self.c, "20261201-000001_swarm", "ep1", moms)
         moments_md.regerar(self.c)
         self.assertEqual([_cels(l)[1] for l in self.linhas()], ["m004", "m003", "m001", "m002"])
+
+    def test_md_respeita_rank_quando_nota_inverte(self):
+        # ordem da nota manda: rank 1 dentro da banda (nota menor) antes do rank 2 `duracao_fora` (nota maior)
+        dentro = _m(1, 5, 10, 40)
+        fora = _m(2, 9, 50, 58, riscos=["duracao_fora"])
+        _run(self.c, "20261201-000001_swarm", "ep1", [fora, dentro])  # entrada invertida: quem ordena é o rank
+        moments_md.regerar(self.c)
+        self.assertEqual([_cels(l)[1] for l in self.linhas()], ["m001", "m002"])
+        self.assertNotIn("calor do YouTube", self.md())
+        self.assertIn("duracao_fora", self.md().splitlines()[2])  # cabeçalho descreve a ordem real (gate/banda → nota → desempates)
 
     def test_md_colunas_sem_vazio(self):
         _run(self.c, "20261201-000001_swarm", "ep1", [_m(1, None, 10, 40, title="", motivo=""), _m(2, 7, 50, 90, motivo="a | b", riscos=["x", "y"])])
@@ -197,7 +211,7 @@ class MdFixtureTests(MdBase):
         doc = out["_files"]["moments.json"]
         self.assertEqual(len(self.linhas()), nota["metrics"]["listados"])
         self.assertIn(f"Total: {nota['metrics']['listados']} momentos", self.md())
-        for l, m in zip(self.linhas(), sorted(doc["moments"], key=moments_md._chave)):
+        for l, m in zip(self.linhas(), sorted(doc["moments"], key=moments_md._ordem)):
             cels = _cels(l)
             self.assertEqual(len(cels), len(moments_md.COLUNAS))
             self.assertEqual(cels[1], m["id"])
