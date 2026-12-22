@@ -823,7 +823,7 @@ def fuse(idx, items: list[dict], *, sig_marks: dict[str, dict] | None = None, us
     Forma 1: ficha atrás de heurístico SOBREPOSTO com Δret <= FICHA_FUSE_EPS sobe para antes dele na ordem
     (empate dentro de ε fica com a ficha) — só intra-sobreposição; fora dela (ou Δret > ε) nada muda."""
     def _k(it):
-        ret = -it["retention"]["score"]
+        ret = -_ret_val(it)
         if not usar_no_pool or not sig_marks:
             return (ret, it["origem"] != "ficha")
         exc, n = _reaction_priority(it, idx, sig_marks, usar_no_pool)
@@ -839,7 +839,7 @@ def fuse(idx, items: list[dict], *, sig_marks: dict[str, dict] | None = None, us
         pos = next(n for n, x in enumerate(order) if x is it)
         alvo = next((n for n, x in enumerate(order[:pos])
                      if x["origem"] == "heuristico" and _sobrepoe(x, it)
-                     and 0.0 <= float(x["retention"]["score"]) - float(it["retention"]["score"]) <= FICHA_FUSE_EPS + 1e-9), None)
+                     and 0.0 <= _ret_val(x) - _ret_val(it) <= FICHA_FUSE_EPS + 1e-9), None)
         if alvo is not None:
             order.pop(pos)
             order.insert(alvo, it)
@@ -1182,6 +1182,13 @@ def _check_budget(ctx: Ctx, n: int) -> None:
 
 
 # ------------------------------------------------------------------------------------------------ run
+def _ret_val(it: dict) -> float:
+    """Score de retenção p/ ORDENAÇÃO/fusão: numérico vale ele; `None` (não medida, L3) vale 0 — o campo
+    guardado continua `None` (ausente ≠ 0); só a chave de ordenação trata como 0, como `nota.ordenar`."""
+    v = (it.get("retention") or {}).get("score") if isinstance(it, dict) else None
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+
+
 def _item(ctx: Ctx, gate, origem: str, m: dict, words, rcfg: dict, hm, hmax: float, health: dict | None = None) -> dict:
     """Momento -> item do pool: pré-portão (conserta), retenção e riscos de código. Nunca descarta."""
     idx = ctx.idx
@@ -1195,8 +1202,10 @@ def _item(ctx: Ctx, gate, origem: str, m: dict, words, rcfg: dict, hm, hmax: flo
         m2 = m
     try:
         ret = retention.retention(idx, m2, words, rcfg)
-    except (KeyError, ValueError, TypeError, IndexError):
-        ret = {"score": 0.0, "components": {}}
+    except (KeyError, ValueError, TypeError, IndexError) as e:   # L3: não medida ≠ 0 — score None + marcador visível
+        erro = f"{type(e).__name__}: {str(e)[:200]}"
+        ret = {"score": None, "components": {}, "detail": {"nao_medida": erro}}
+        extra.append({"code": "retencao_nao_medida", "detail": f"retenção não medida ({erro}) — ausente não é zero", "source": "codigo"})
     have: set[tuple] = set()
     risks: list[dict] = []
     for r in nota.code_risks(m2, idx, policy=gate.policy) + nota.pregate_risks({"moment": m2, "pregate": pinfo}) + objective_risks(ctx, m2, health=health, words=words) + extra:
@@ -1295,9 +1304,9 @@ def run(ctx: Ctx) -> dict:
     anotar_ganchos_duplicados(kept)          # depois dos ids: o risco cita o irmão; a lista não muda
 
     if usar_no_pool:
-        kept.sort(key=lambda it: (-it["retention"]["score"],) + tuple(-x for x in _reaction_priority(it, idx, sig_marks, True)) + (it["id"],))
+        kept.sort(key=lambda it: (-_ret_val(it),) + tuple(-x for x in _reaction_priority(it, idx, sig_marks, True)) + (it["id"],))
     else:
-        kept.sort(key=lambda it: (-it["retention"]["score"], it["id"]))
+        kept.sort(key=lambda it: (-_ret_val(it), it["id"]))
     cands: list[dict] = []
     for rank, it in enumerate(kept, 1):
         m = it["moment"]
