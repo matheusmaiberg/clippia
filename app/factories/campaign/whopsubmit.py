@@ -362,8 +362,13 @@ def _submeter_um(sessao, item, *, timeout_s: float = 60.0, verify_timeout_s: flo
                          "(sessão caiu ou layout mudou); nada foi enviado p/ este link",
                          "submit_botao_nao_encontrado")
     # o campo de link só surge após "Or paste a link"/"colar link"
-    _esperar_js(sessao, _JS_PASTE, timeout_s=timeout_s)
-    if not sessao.avaliar(_JS_LINK % json.dumps(url), timeout=timeout_s):
+    if not _esperar_js(sessao, _JS_PASTE, timeout_s=timeout_s):
+        raise _erro_whop("botão 'Or paste a link' não encontrado no formulário Whop "
+                         "(layout mudou?); nada foi enviado p/ este link",
+                         "submit_paste_nao_encontrado")
+    # o clique em paste retorna na hora, mas o input renderiza depois (React):
+    # poll até o campo existir em vez de uma única avaliação (corrida paste->link)
+    if not _esperar_js(sessao, _JS_LINK % json.dumps(url), timeout_s=timeout_s):
         raise _erro_whop("campo do link não encontrado após abrir 'Enviar clipe'; "
                          "nada foi enviado p/ este link", "submit_campo_link_nao_encontrado")
     _esperar_js(sessao, _JS_LINK_READY, timeout_s=timeout_s)
@@ -376,6 +381,7 @@ def _submeter_um(sessao, item, *, timeout_s: float = 60.0, verify_timeout_s: flo
                          "nada foi enviado p/ este link", "submit_botao_enviar_nao_encontrado")
     espera = float(verify_timeout_s) if verify_timeout_s else max(float(timeout_s or 15), 60.0)
     fim = time.monotonic() + espera
+    texto, hrefs_norm = "", set()
     while True:
         if eh_login_whop(_href(sessao)):
             _login_necessario(sessao)
@@ -393,13 +399,24 @@ def _submeter_um(sessao, item, *, timeout_s: float = 60.0, verify_timeout_s: flo
             break
         SLEEP(0.5)
     raise _erro_whop("sem evidência na página Whop após enviar (link listado / 'Clipe enviado' / "
-                     "'In review'); confira manual se o clipe entrou antes de repetir",
+                     "'In review'); confira manual se o clipe entrou antes de repetir "
+                     f"(done_antes={done_antes}, hrefs={len(hrefs_norm)}, trecho_final={texto[-160:]!r})",
                      "submit_sem_confirmacao")
+
+
+def _notificar_resultado(on_result, resultado) -> None:
+    """Callback por plataforma (ex.: ledger imediato no postsend): falha dele nunca aborta o envio."""
+    if on_result is None:
+        return
+    try:
+        on_result(resultado)
+    except Exception:
+        pass
 
 
 def submeter_whop(campaign_id: str, itens, *, destino=None, perfil: Path | None = None, headless: bool = False,
                   ledger_norm=frozenset(), timeout_s: float = 60.0, cdp_url: str = "",
-                  sessao_factory=None, verify_timeout_s: float | None = None) -> dict:
+                  sessao_factory=None, verify_timeout_s: float | None = None, on_result=None) -> dict:
     """Fluxo real Whop: página da campanha -> login? -> dedupe -> DOM por link -> evidência.
 
     Levanta LoginNecessario sem tentar preencher/enviar se deslogado. Resultados espelham o
@@ -425,6 +442,7 @@ def submeter_whop(campaign_id: str, itens, *, destino=None, perfil: Path | None 
                  "erro": item.get("motivo", ""), "evidencia": "", "pagina": pagina}
             if item["acao"] == "pular":
                 resultados.append(r)
+                _notificar_resultado(on_result, r)
                 continue
             try:
                 # estado limpo por link: re-navega p/ não reaproveitar diálogo/marcador de envio anterior
@@ -438,6 +456,7 @@ def submeter_whop(campaign_id: str, itens, *, destino=None, perfil: Path | None 
             except Exception as e:  # um link falhar não impede os outros
                 r.update(erro=str(e)[:300], codigo=str(getattr(e, "codigo", "") or ""))
             resultados.append(r)
+            _notificar_resultado(on_result, r)
     return {"plano": plano, "resultados": resultados, "servidor_ja_cadastrados": len(servidor),
             "destino": {"tipo": "whop", "campaign_id": campaign_id, "url_campanha": pagina,
                         "origem": urllib.parse.urlsplit(pagina).scheme + "://" + urllib.parse.urlsplit(pagina).netloc

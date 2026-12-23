@@ -549,6 +549,7 @@ def submeter(campaign_id: str, itens, *, destino=None, transporte=None, perfil=N
         transporte = crsubmit.submeter
         if "sessao_factory" not in kw:
             kw.setdefault("perfil", perfil_padrao())
+    kw.pop("on_result", None)  # callback por plataforma é do DOM Whop; transporte CR não o aceita
     return transporte(campaign_id, _normalizar_itens(itens), **kw)
 
 

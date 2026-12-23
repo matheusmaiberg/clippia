@@ -211,6 +211,21 @@ class FakeSessao:
         return None
 
 
+class FakeSessaoInputAtrasado(FakeSessao):
+    """Input só existe depois de N avaliações do :link (render assíncrono pós-paste, como no DOM real)."""
+
+    def __init__(self, *args, atraso=2, **kw):
+        super().__init__(*args, **kw)
+        self._atraso, self._chamadas_link = atraso, 0
+
+    def avaliar(self, expr, timeout=60):
+        if ":link" in expr and ":link-ready" not in expr:
+            self._chamadas_link += 1
+            if self._chamadas_link <= self._atraso:
+                return False
+        return super().avaliar(expr, timeout)
+
+
 class SubmeterFake(unittest.TestCase):
     def setUp(self):
         self._sleep = WS.SLEEP
@@ -278,6 +293,32 @@ class SubmeterFake(unittest.TestCase):
         self.assertFalse(res["resultados"][0]["ok"])
         self.assertIn("sem evidência", res["resultados"][0]["erro"])
         self.assertEqual(res["resultados"][0].get("codigo"), "submit_sem_confirmacao")
+
+    def test_input_atrasado_pos_paste_ainda_submete(self):
+        # regressão da corrida paste->link: clique retorna na hora, input renderiza depois;
+        # o poll do _JS_LINK tem de insistir em vez de falhar na 1ª avaliação
+        fake = FakeSessaoInputAtrasado(atraso=2)
+        res = self._roda(fake, itens=(("youtube", YT),))
+        self.assertTrue(res["resultados"][0]["ok"])
+        self.assertEqual(fake.enviados, [YT])
+        self.assertGreaterEqual(fake._chamadas_link, 3)
+
+    def test_on_result_chamado_por_plataforma_durante_o_loop(self):
+        # ledger imediato: callback recebe cada resultado assim que o link fecha,
+        # inclusive o pular — morte do processo no meio não perde os anteriores
+        vistos = []
+        fake = FakeSessao()
+        self._roda(fake, on_result=vistos.append)
+        self.assertEqual([r["plataforma"] for r in vistos], ["youtube", "instagram"])
+        self.assertEqual([r["ok"] for r in vistos], [True, True])
+
+    def test_sem_evidencia_traz_diagnostico_no_erro(self):
+        fake = FakeSessao(confirmar=False)
+        res = self._roda(fake, itens=(("youtube", YT),))
+        erro = res["resultados"][0]["erro"]
+        self.assertIn("done_antes=", erro)
+        self.assertIn("hrefs=", erro)
+        self.assertIn("trecho_final=", erro)
 
     def test_garantir_login_whop_espera_sair_do_redirect(self):
         fake = FakeSessao(href_seq=["https://whop.com/login", URL_WHOP])
