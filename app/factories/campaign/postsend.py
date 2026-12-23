@@ -1556,6 +1556,24 @@ def cmd_contentrewards(a, campanha=None) -> dict:
             try:
                 submit_kw = dict(transporte=CR_SUBMIT, perfil=_cr_perfil(a), destino=destino,
                                  headless=bool(getattr(a, "headless", False)), ledger_norm=ledger_norm)
+                if destino.get("tipo") == "whop":
+                    # ledger por plataforma DURANTE o loop DOM: se o processo morrer
+                    # depois de um Enviar, o OK já está gravado (não só no retorno).
+                    def _ledger_agora(r, _ledger=ledger, _reg=reg, _reg_p=reg_p, _cid=cid, _destino=destino):
+                        if not (r.get("ok") and r.get("acao") == "submeter"):
+                            return
+                        chave = (r.get("plataforma"), crsubmit.normalizar_url(r.get("url", "")))
+                        if chave in {(x.get("plataforma"), crsubmit.normalizar_url(x.get("url", "")))
+                                     for x in _ledger if isinstance(x, dict) and x.get("url")}:
+                            return
+                        _ledger.append({"plataforma": r["plataforma"], "url": r["url"], "ok": True,
+                                        "submission_id": r.get("submission_id", ""), "http": r.get("http", 0),
+                                        "campaign_id": _cid, "destino": _destino.get("tipo", ""),
+                                        "em": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+                        _reg["contentrewards_submissoes"] = _ledger
+                        from core import atomicio
+                        atomicio.write_json(_reg_p, _reg, indent=2)
+                    submit_kw["on_result"] = _ledger_agora
                 if sessao_factory is not None:
                     submit_kw["sessao_factory"] = sessao_factory
                 elif cdp_url:
