@@ -133,7 +133,7 @@ def register(sub) -> None:
     cmds = {"status": (cmd_status, "pronto/falta/manual por fase e o próximo comando"),
             "run": (cmd_run, "executa as fases não prontas e não manuais; para na manual ou falha"),
             "phase": (cmd_phase, "roda uma fase (manual: só imprime o comando)"),
-            "make": (cmd_make, "swarm make --ids (clip.json + B-roll + pré-voo); render só com --render"),
+            "make": (cmd_make, "LEGADO (recipes/swarm make, sob demanda explícita): swarm make --ids (clip.json + B-roll + pré-voo); render só com --render. Caminho principal de clipe novo = Concat (fases 1-9, manual, fora do workflow run)"),
             "upload": (cmd_upload, "cola de postagem (Fase 1/2): post-check + dry-run; sem --confirm para; com --confirm envia e coleta releaseURL (wait limitado)")}
     sps = {}
     for nome, (fn, ajuda) in cmds.items():
