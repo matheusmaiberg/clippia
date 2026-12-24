@@ -1009,6 +1009,53 @@ def gap_chunks(idx, ch: dict, t_min: float) -> list[tuple[float, float, str]]:
     return out
 
 
+GAP_TEMPORAL_MIN_S = 180.0   # RF8: trecho descoberto com >= 180 s de fala e zero candidates vira lacuna de LLM
+
+
+def find_temporal_gaps(ctx: Ctx, chs: list[dict], cands: list[dict], ja: list[dict]) -> list[dict]:
+    """RF8: lacuna por cobertura temporal. A lacuna por capítulo (find_gaps) não enxerga cauda descoberta
+    DENTRO de capítulo coberto — no Howard ep5 NEW, `capitulos_cobertos=7/7` com `lacunas=0` escondia um
+    deserto de 421 s (3010–3431 s) sem nenhum candidate. Aqui: união dos intervalos dos kept; trecho
+    descoberto com >= 180 s de FALA (soma das durações das units) vira lacuna com ch_idx/ch_id do capítulo
+    de sobreposição majoritária; trechos que tocam lacuna de capítulo já listada são descartados (mesma
+    chamada não se repete)."""
+    t_min = float(ctx.params.get("t_min", 0.0))
+    idx = ctx.idx
+    if not idx.units:
+        return []
+    lo = min(float(u.start) for u in idx.units)
+    hi = max(float(u.end) for u in idx.units)
+    ivs = sorted((float(m["start"]), float(m["end"])) for c in cands
+                 if isinstance((m := c.get("moment") or {}), dict)
+                 and isinstance(m.get("start"), (int, float)) and isinstance(m.get("end"), (int, float))
+                 and m["end"] > m["start"])
+    desc = []
+    ponta = lo
+    for a, b in ivs:
+        if a > ponta:
+            desc.append((ponta, a))
+        ponta = max(ponta, b)
+    if ponta < hi:
+        desc.append((ponta, hi))
+    out = []
+    for a, b in desc:
+        if any(a < g["end"] and g["start"] < b for g in ja):    # já vira lacuna de capítulo: não duplicar
+            continue
+        fala = sum(u.end - u.start for u in idx.units if a <= u.start < b and u.start >= t_min)
+        if fala < GAP_TEMPORAL_MIN_S:
+            continue
+        best_k, best_ov = None, 0.0
+        for k, ch in enumerate(chs):
+            ov = min(b, float(ch["end"])) - max(a, float(ch["start"]))
+            if ov > best_ov:
+                best_k, best_ov = k, ov
+        if best_k is None:
+            continue
+        out.append({"ch_idx": best_k, "ch_id": f"c{best_k + 1:02d}", "title": chs[best_k].get("title"),
+                    "start": a, "end": b, "fala_s": round(fala, 1), "gap_tipo": "temporal"})
+    return out
+
+
 def find_gaps(ctx: Ctx, chs: list[dict], cands: list[dict]) -> list[dict]:
     """Capítulos com fala >= 20 s e nenhum momento listado."""
     t_min = float(ctx.params.get("t_min", 0.0))
@@ -1163,7 +1210,8 @@ def _ask_gap(ctx: Ctx, gap: dict, a: float, b: float, texto: str, mp: dict, stor
     t_min = float(ctx.params.get("t_min", 0.0))
     brief = episode_map.brief({"chapters": [{"u_start": "", "u_end": "", "title": gap["title"] or "", "tone": "", "summary": ""}],
                                "people": mp.get("people") or [], "brands": mp.get("brands") or [], "tone": mp.get("tone") or "", "candidates": []})
-    user = f"# Mapa do episodio (contexto)\n{brief}\n## Capítulo {gap['ch_idx'] + 1} «{gap['title']}» ({a:.0f}–{b:.0f}s)\n{texto}\n"
+    _rotulo = "Trecho descoberto" if gap.get("gap_tipo") == "temporal" else "Capítulo"
+    user = f"# Mapa do episodio (contexto)\n{brief}\n## {_rotulo} {gap['ch_idx'] + 1} «{gap['title']}» ({a:.0f}–{b:.0f}s)\n{texto}\n"
     try:
         res = ctx.ask("moments_window", "moment_finder", user, _check, T_MIN=f"{t_min:g}", CH_IDX=gap["ch_idx"] + 1,
                       CAP_START=f"{gap['start']:.0f}", CAP_END=f"{gap['end']:.0f}", WINDOW_START=f"{a:.0f}", WINDOW_END=f"{b:.0f}",
@@ -1265,7 +1313,7 @@ def run(ctx: Ctx) -> dict:
     usar_no_pool = bool(sig_meta.get("usar_no_pool")) and bool(sig_marks)
     if sig_meta.get("ativado"):
         clog.info("pool: sinais acústicos ativos", gritos=sig_meta.get("gritos"), reacoes=sig_meta.get("reacoes"), unidades=sig_meta.get("unidades"), marks=sig_meta.get("marks"), usar_no_pool=usar_no_pool)
-    for m in heuristic.find_moments(idx, min_dur=lo, max_dur=hi, dur_alvo=alvo, t_min=t_min, exclude=evidence.exclude_ranges(ctx.c), top=k_heur, signals=sig_marks, reacao_weight=sig_reacao_weight):
+    for m in heuristic.find_moments(idx, min_dur=lo, max_dur=hi, dur_alvo=alvo, t_min=t_min, exclude=evidence.exclude_ranges(ctx.c), top=k_heur, signals=sig_marks, reacao_weight=sig_reacao_weight, band_s=600.0):   # RF8: resgate por faixa de 600 s (0 LLM)
         brutos.append(("heuristico", m))
 
     items = [_item(ctx, gate, origem, m, words, rcfg, hm, hmax, health) for origem, m in brutos]
@@ -1274,11 +1322,14 @@ def run(ctx: Ctx) -> dict:
     _label(chs, items)
     kept, fundidos = fuse(idx, items, sig_marks=sig_marks, usar_no_pool=usar_no_pool)
 
-    # ---- lacunas: capítulo com fala e sem momento -> 1 chamada por capítulo (2 metades se passar de 4 000 tokens)
-    lacunas = find_gaps(ctx, chs, kept)
+    # ---- lacunas: capítulo com fala e sem momento -> 1 chamada por capítulo (2 metades se passar de 4 000 tokens);
+    #      RF8: + trecho descoberto >= 180 s de fala dentro de capítulo coberto (mesma maquinaria de gap_chunks)
+    _lac_cap = find_gaps(ctx, chs, kept)
+    lacunas = _lac_cap + find_temporal_gaps(ctx, chs, kept, _lac_cap)
     pedidos: list[tuple[dict, float, float, str]] = []
     for g in lacunas:
-        for a, b, texto in gap_chunks(idx, chs[g["ch_idx"]], t_min):
+        faixa = g if g.get("gap_tipo") == "temporal" else chs[g["ch_idx"]]   # temporal: pedaço no range descoberto
+        for a, b, texto in gap_chunks(idx, faixa, t_min):
             pedidos.append((g, a, b, texto))
     _check_budget(ctx, len(pedidos))
     sem_ia: list[dict] = []
