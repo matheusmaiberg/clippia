@@ -1,6 +1,5 @@
-"""Fase OPCIONAL `medidas` do swarm (só código, 0 requisição): roda as medidas listadas em `dimensionamento.medidas` (padrão `["loop"]`) sobre os momentos do pool e grava
-`medidas.json` à parte (por id de momento). A nota LÊ (uma linha por momento no prompt) e o moments.md ganha uma coluna por medida; nada filtra nem remove, mas o `loop.score` entra no desempate da ordenação (nunca altera a nota).
-Sem a fase no grafo, ou com `medidas: []`, nota e moments.md saem byte a byte como antes. Medida nova = um módulo com `medir(idx, momento, lim)`, `resumo(dict)`, `FRASE_NOTA` + uma linha em REGISTRO."""
+"""Biblioteca de medidas do swarm (só código, 0 requisição), chamada pela nota — sem fase própria no grafo: roda as medidas listadas em `dimensionamento.medidas` (padrão `["loop"]`) sobre os momentos do pool; a nota grava o `medidas.json` a partir dela (por id de momento). A nota insere uma linha por momento no prompt e o moments.md ganha uma coluna por medida; nada filtra nem remove, mas o `loop.score` entra no desempate da ordenação (nunca altera a nota).
+Com `medidas: []`/`nenhuma`, nada é computado nem gravado e nota e moments.md saem byte a byte como antes. Medida nova = um módulo com `medir(idx, momento, lim)`, `resumo(dict)`, `FRASE_NOTA` + uma linha em REGISTRO."""
 from __future__ import annotations
 
 from . import broll, loop
