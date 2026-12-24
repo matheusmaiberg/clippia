@@ -245,19 +245,50 @@ def preroll_tts_limit(regras_text: str) -> float:
     return 0.0
 
 
+def exclusoes_de(c) -> dict:
+    """Único leitor de `exclusoes.json`: devolve o dict cru ({} se ausente).
+
+    Fase 3 do PRD de avisos: `CampaignPolicy.exclusoes` e o `evidence` do swarm
+    liam o mesmo arquivo por conta própria. Aqui a leitura é uma só — mas NADA é
+    convertido aqui: ranges só viram tuplas em `ranges_de`, invocado por cada
+    consumidor na mesma posição em que convertia antes, e `chapter_patterns` nem
+    é tocado neste leitor. Config inválida editada à mão é no-op por contrato:
+    a FilePolicy sempre ignorou `chapter_patterns` (null/int inofensivos) e o
+    evidence só o iterava preguiçosamente por capítulo (zero capítulos = valor
+    nunca tocado; pattern ruim estoura antes de range ruim). Converter eager
+    aqui quebrava as duas semânticas.
+    """
+    exc_p = c.config("exclusoes.json")
+    if not exc_p.exists():
+        return {}
+    return read_json(exc_p)
+
+
+def ranges_de(exc) -> tuple[tuple[float, float], ...]:
+    """Ranges de um `exclusoes.json` cru -> tuplas (float, float), na ordem do arquivo.
+
+    Conversão única compartilhada pelos dois consumidores, chamada por cada um
+    na posição antiga: FilePolicy logo após ler o arquivo; evidence só depois
+    do loop de patterns.
+    """
+    return tuple((float(r["start"]), float(r["end"])) for r in exc.get("ranges", []))
+
+
 class FilePolicy:
     """Adapter filesystem: lê os três arquivos da campanha, se existirem."""
 
-    def load(self, c) -> CampaignPolicy:
+    def load(self, c, cfg=None) -> CampaignPolicy:
+        """`cfg` = `campanha.json` já lido pelo chamador (composição de leitura
+        única em `campaign_cfg.load`); None = lê aqui, como sempre."""
         nomes = _settings().naming.documentos
         cfg_p = c.config("campanha.json")
         regras_p = c.documento(nomes["regras"])
         exc_p = c.config("exclusoes.json")
         fontes_p = c.documento(nomes["fontes"])
-        cfg = read_json(cfg_p) if cfg_p.exists() else {}
+        if cfg is None:
+            cfg = read_json(cfg_p) if cfg_p.exists() else {}
         regras = regras_p.read_text(encoding="utf-8-sig") if regras_p.exists() else ""
-        exc = read_json(exc_p) if exc_p.exists() else {}
-        ranges = tuple((float(r["start"]), float(r["end"])) for r in exc.get("ranges", []))
+        ranges = ranges_de(exclusoes_de(c))
         mapa_fontes, mapa_offsets = sources.policy_fontes(c)
         fontes = tuple((k, v) for k, v in mapa_fontes.items())
         offsets = tuple((k, v) for k, v in mapa_offsets.items())

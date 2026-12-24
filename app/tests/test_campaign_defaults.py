@@ -1,4 +1,4 @@
-﻿"""Testes do comportamento de `defaults` de receita na campanha (campanha.json).
+"""Testes do comportamento de `defaults` de receita na campanha (campanha.json).
 
 Precedência: recipe < campaign defaults < spec.overrides.
 """

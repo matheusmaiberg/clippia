@@ -37,11 +37,9 @@ def _fmt_range(a: float, b: float) -> str:
 
 
 def _load_json_transcript(c: Campaign, ep: str) -> dict | None:
-    p = c.transcricao / f"{ep}.json"
-    if not p.exists():
-        # fallback: some campaigns use transcript() path
-        p2 = c.transcript(ep)
-        p = p2 if p2.exists() else p
+    from core.units_index import platform_transcript_path
+
+    p = platform_transcript_path(c, ep)   # plataforma primeiro; Whisper é reserva
     if not p.exists():
         return None
     try:

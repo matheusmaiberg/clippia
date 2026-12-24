@@ -274,6 +274,50 @@ class Submit(unittest.TestCase):
         corpo_yt = [s for s in cm.exception.dados["submissoes"] if s["plataforma"] == "youtube"][0]
         self.assertEqual(corpo_yt["acao"], "pular")
 
+    def test_submit_candidate_422_loga_proxima_acao_sem_secretos(self):
+        from factories.campaign import crsubmit
+
+        class Erro422(crsubmit.CRSubmitError):
+            pass
+
+        def fake_422(cid, itens, **kw):
+            exc = Erro422("candidate-videos respondeu HTTP 422 | corpo: validation_failed campaignId invalido; proxima acao: compare com o fluxo manual do OP/Reach",
+                          status=422, corpo="validation_failed campaignId invalido")
+            exc.codigo = "candidate_videos_falhou"
+            raise exc
+
+        PS.CR_SUBMIT = fake_422
+        with contextlib.redirect_stdout(io.StringIO()) as o, self.assertRaises(SystemExit) as cm:
+            PS.cmd_contentrewards(self.args(submit=True), self.c)
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(cm.exception.dados["erro_submissao_codigo"], "candidate_videos_falhou")
+        self.assertEqual(cm.exception.dados["erro_submissao_status"], 422)
+        self.assertIn("validation_failed", cm.exception.dados["erro_submissao_corpo"])
+        self.assertIn("proxima acao", str(cm.exception.dados["erro_submissao"]))
+        self.assertIn("proxima acao", o.getvalue())
+
+    def test_postsend_sintetiza_tiktok_do_tiktok_url_no_plano(self):
+        def fake_submit(cid, itens, **kw):
+            plano = [{"plataforma": p, "url": u, "acao": "submeter", "motivo": "", "corpo": {"campaignId": cid, "url": u}} for p, u in itens]
+            return {"plano": plano, "resultados": [
+                {"plataforma": p, "url": u, "acao": "submeter", "ok": True, "http": 201,
+                 "submission_id": f"sub-{p}", "erro": ""} for p, u in itens]}
+
+        capturado = {}
+        real_fake = fake_submit
+
+        def fake_submit_cap(cid, itens, **kw):
+            capturado["itens"] = list(itens)
+            return real_fake(cid, itens, **kw)
+
+        PS.CR_SUBMIT = fake_submit_cap
+        reg = json.loads(self.reg_p.read_text(encoding="utf-8"))
+        reg["posts"] = [p for p in reg["posts"] if p["plataforma"] != "tiktok"]
+        self.reg_p.write_text(json.dumps(reg), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            PS.cmd_contentrewards(self.args(submit=True, tiktok_url="https://www.tiktok.com/@casts/video/123"), self.c)
+        self.assertIn(("tiktok", "https://www.tiktok.com/@casts/video/123"), capturado["itens"])
+
     def test_submit_login_expirado_exit1_nomeado(self):
         from factories.campaign import crsubmit
         def fake_login(cid, itens, **kw):

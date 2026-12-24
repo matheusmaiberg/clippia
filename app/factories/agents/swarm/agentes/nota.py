@@ -1,5 +1,5 @@
 """Agente nota: UMA rodada de nota por espectador frio sobre os momentos do pool, SEM veredito, sem árbitro, sem portão. O modelo devolve `{id, nota_viral 0-10, motivo <= 140, riscos[]}` por momento
-(lotes de `dimensionamento.lote_nota` (10; teto global `max_momentos_prompt`), `concorrencia` em paralelo; `critic_cold_viewer`); o código mede e ordena: nota desc, nulos no fim, empate por `params.nota.desempate`. Lote que falha -> `nota: null` + `sem_nota_ia`
+(lotes de `dimensionamento.lote_nota` (10; teto global `max_momentos_prompt`), `concorrencia` em paralelo; `critic_cold_viewer`); o código mede e ordena: nota desc, nulos no fim, empate por `params.nota.desempate`. Lote que falha (parse/reparo; `BudgetExceeded` sobe) é re-perguntado UMA vez como 2 sub-lotes pela metade, em paralelo; sub-lote que falha de novo -> `nota: null` + `sem_nota_ia` + `lotes_falhos`
 (o momento continua na lista). Riscos de código entram sempre (fonte `codigo`). Nada é removido ou bloqueado: o usuário escolhe os ids em `documentos/moments.md`. Saída `nota/1`.
 """
 from __future__ import annotations
@@ -11,10 +11,27 @@ from .. import dimensionamento
 from . import episode_map, evidence, medidas
 from .common import RISK_CODES, Ctx, played, script_lines
 
-VERSION = "4"
+VERSION = "5"
 PROMPTS = ["nota", "dur_rule"]
 SCHEMA = "nota/1"
 PREFLIGHT_CODES = ("pronome_sem_referente", "referente_ambiguo", "patrocinio")
+
+
+def _lore_dep(v) -> int | None:
+    """`lore_dep` da nota (0|1|2), tolerante como o resto do parsing: int puro ou inteiro via texto; bool/None/fora de 0–2 = None = não avaliado (ausente nunca vira 0). Sem teto/gate automático nesta rodada."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v if 0 <= v <= 2 else None
+    if isinstance(v, float):
+        return int(v) if v == int(v) and 0 <= v <= 2 else None
+    if isinstance(v, str):
+        try:
+            n = int(v.strip())
+        except ValueError:
+            return None
+        return n if 0 <= n <= 2 else None
+    return None
 
 
 def _risks(raw) -> list[dict]:
@@ -28,7 +45,7 @@ def _risks(raw) -> list[dict]:
 
 def preflight_risks(idx, m: dict, policy=None) -> list[dict]:
     """Mesmas regras do pré-voo (`edit/preflight.findings`) sobre o roteiro tocado: pronome sem dono, referente ambíguo, patrocínio.
-    `policy` (CampaignPolicy): os nomes de `falantes` contam como pessoa nomeada, igual ao pré-voo/render. Falha = sem achado (nunca inventa)."""
+    `policy` (CampaignPolicy): os nomes de `falantes` contam como pessoa nomeada, igual ao pré-voo/render. Falha = marcador `preflight_nao_medida` (L3: nunca inventa achado, nunca finge ausência — sem medição ≠ sem problema)."""
     try:
         from core.findings import from_preflight_dict, to_swarm_risk
         from factories.edit.api import people, preflight
@@ -44,8 +61,10 @@ def preflight_risks(idx, m: dict, policy=None) -> list[dict]:
                 seen.add(f["codigo"])
                 out.append(to_swarm_risk(from_preflight_dict(f, domain="preflight")))
         return out
-    except Exception:
-        return []
+    except Exception as e:
+        return [{"code": "preflight_nao_medida",
+                 "detail": f"pré-voo não medido ({type(e).__name__}: {str(e)[:200]}) — ausência de achado aqui não é ausência de problema",
+                 "source": "codigo"}]
 
 
 def code_risks(m: dict, idx=None, policy=None) -> list[dict]:
@@ -72,13 +91,27 @@ def candidate_text(ctx: Ctx, c: dict) -> str:
     m, idx = c["moment"], ctx.idx
     r = c.get("retention") or {}
     hk = (m.get("flags") or {}).get("gancho") or {}
+    _rs = r.get('score', '?')
+    _rs_txt = "não medida" if _rs is None else _rs          # L3: retenção não medida (None) nunca vira número inventado
     L = [f"## {c['id']} | origem {c.get('origem', '-')} | categoria {m.get('category', '-')}",
          f"medidas do código (não discuta segundos): duração {m.get('dur', m['end'] - m['start']):.0f}s | gancho {hk.get('hook_s', '?')}s{' (' + hk['aviso'] + ')' if hk.get('aviso') else ''} | "
-         f"retenção {r.get('score', '?')} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
+         f"retenção {_rs_txt} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
          f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
          f"origem do momento: {m.get('reason', '')}"]
     if c.get("medidas"):                                      # só quando a fase `medidas` rodou: uma linha genérica, o resumo de cada medida presente
         L.insert(2, "medidas: " + " | ".join(f"{n}: {t}" for n, t in medidas.resumos(c["medidas"]).items()))
+    det = r.get("detail") or {}                                 # RF5a: o detail (WPM/maior pausa) EXISTE no pool; só entra quando presente e numérico
+    try:
+        _wpm, _pausa = float(det["wpm"]), float(det["maior_pausa_s"])
+    except (KeyError, TypeError, ValueError):
+        _wpm = _pausa = None
+    if _wpm is not None and _pausa is not None:
+        L[1] += f" | ritmo {_wpm:.0f} WPM (maior pausa {_pausa:.2f}s)"
+    if m.get("title"):                                          # RF8: título do momento quando existir — nunca inventar
+        L.append(f"título: {m['title']}")
+    _cm = m.get("context_missing")                              # RF3: o que a ficha diz que falta ao espectador frio (só quando a ficha declarou)
+    if _cm:
+        L.append(f"contexto que falta (ficha): {_cm}")
     pg = c.get("pregate") or {}
     if pg.get("acoes"):
         L.append("o pré-portão de código JÁ consertou: " + "; ".join(f"{a['achado']}: {a['acao']}" for a in pg["acoes"]))
@@ -91,15 +124,22 @@ def candidate_text(ctx: Ctx, c: dict) -> str:
     return "\n".join(L)
 
 
+def _review_valido(x) -> bool:
+    """Um review presta se é objeto com `nota_viral` número (não bool) de 0 a 10 — o mesmo critério de antes, item a item."""
+    if not isinstance(x, dict):
+        return False
+    n = x.get("nota_viral")
+    return not isinstance(n, bool) and isinstance(n, (int, float)) and 0 <= float(n) <= 10
+
+
 def _validate_reviews(d) -> str | None:
+    """Validação frouxa item a item (padrão episode_map): basta >= 1 review válido — os inválidos são descartados na
+    extração e os seus momentos seguem `sem_nota_ia`, em vez de o lote inteiro queimar reparo/cadeia por um item só.
+    Sem nenhum válido, o reparo guiado do cliente tenta de novo como antes."""
     if not isinstance(d, dict) or not isinstance(d.get("reviews"), list) or not d["reviews"]:
         return "campo 'reviews' (lista não vazia) ausente"
-    for x in d["reviews"]:
-        if not isinstance(x, dict):
-            return "cada review precisa ser um objeto {id, nota_viral, motivo, riscos}"
-        n = x.get("nota_viral")
-        if isinstance(n, bool) or not isinstance(n, (int, float)) or not (0 <= float(n) <= 10):
-            return f"nota_viral de {x.get('id')!r} precisa ser número de 0 a 10"
+    if not any(_review_valido(x) for x in d["reviews"]):
+        return "nenhum review válido {id, nota_viral 0-10, motivo, riscos}"
     return None
 
 
@@ -115,17 +155,34 @@ def _gate_reserva(c: dict) -> bool:
     return gate.get("status") != "pass"
 
 
+def _duracao_fora(c: dict) -> bool:
+    """True quando o candidato tem o risco `duracao_fora` (informativo: fora da banda da campanha)."""
+    for r in c.get("risks") or []:
+        if r == "duracao_fora" or (isinstance(r, dict) and r.get("code") == "duracao_fora"):
+            return True
+    for r in c.get("code_risks") or []:
+        if r == "duracao_fora" or (isinstance(r, dict) and r.get("code") == "duracao_fora"):
+            return True
+    return False
+
+
 def ordenar(cands: list[dict], desempate: list[str] | None = None) -> list[dict]:
-    """lote (gate pass) antes de reserva, depois nota desc, nulos no fim; empate pelas chaves de `desempate` (retention, heat), desc; id estável."""
+    """lote (gate pass) antes de reserva; camada `duracao_fora` (dentro da banda antes, fora depois — sem remover nem mudar a nota); depois nota desc, nulos no fim; empate pelas chaves de `desempate` (retention, loop, reacao, heat), desc; id estável."""
     desempate = desempate or ["retention", "heat"]
 
     def val(c: dict, k: str) -> float:
         if k == "retention":
             return float((c.get("retention") or {}).get("score") or 0.0)
+        if k == "loop":                                           # RF6: score da medida (0/0,5/1); sem medida = 0 (ordem de sempre)
+            v = ((c.get("medidas") or {}).get("loop") or {}).get("score")
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+        if k == "reacao":                                         # RF4: reusa o sinal do pool (sinais.excitacao_max); sem sinais = 0, ordem idêntica
+            v = ((c.get("sinais") or {}).get("excitacao_max") if isinstance(c.get("sinais"), dict) else None)
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
         v = c.get(k)
         return float(v) if isinstance(v, (int, float)) else 0.0
 
-    return sorted(cands, key=lambda c: (_gate_reserva(c), c.get("nota") is None, -(c.get("nota") or 0.0), *[-val(c, k) for k in desempate], str(c["id"])))
+    return sorted(cands, key=lambda c: (_gate_reserva(c), _duracao_fora(c), c.get("nota") is None, -(c.get("nota") or 0.0), *[-val(c, k) for k in desempate], str(c["id"])))
 
 
 def _check_budget(ctx: Ctx, n: int) -> None:
@@ -158,30 +215,63 @@ def run(ctx: Ctx) -> dict:
     batches = _chunks(cands_prompt, dimensionamento.lote_nota(dim))
     _check_budget(ctx, len(batches))
 
-    def lote(bi: int) -> tuple[dict, str | None, str | None]:
-        batch = batches[bi]
+    def _pedir(batch: list, task: str) -> tuple[dict, str | None]:
+        """Uma pergunta de nota para `batch` -> (reviews válidos por id, modelo). Falha sobe para quem chama decidir
+        (bisect na 1ª, registro na 2ª); `BudgetExceeded` sempre sobe. Item inválido é descartado aqui (validação frouxa).
+        Resposta sem NENHUM válido dos ids do lote (ex.: só ids estranhos) é falha da chamada, nunca lote vazio em silêncio."""
         ids = [c["id"] for c in batch]
+        res = ctx.ask("critic_cold_viewer", "nota", head + "\n# Momentos\n\n" + "\n\n".join(candidate_text(ctx, c) for c in batch) + "\n",
+                      _validate_reviews, models=ctx.ranked("critic_cold_viewer"), task=task,
+                      MEDIDAS=medidas.frase_nota({x["id"]: x["medidas"] for x in batch if x.get("medidas")}))
+        reviews = {x["id"]: x for x in res.data["reviews"] if _review_valido(x) and x.get("id") in ids}
+        if not reviews:
+            raise ValueError(f"resposta sem nenhum review válido para os ids do lote {ids}")
+        return reviews, res.model
+
+    def lote(bi: int) -> tuple[dict, str | None, str | None]:
         try:
-            res = ctx.ask("critic_cold_viewer", "nota", head + "\n# Momentos\n\n" + "\n\n".join(candidate_text(ctx, c) for c in batch) + "\n",
-                          _validate_reviews, models=ctx.ranked("critic_cold_viewer"), task=f"nota_lote{bi + 1}",
-                          MEDIDAS=medidas.frase_nota({x["id"]: x["medidas"] for x in batch if x.get("medidas")}))
+            rv, model = _pedir(batches[bi], f"nota_lote{bi + 1}")
+            return rv, model, None
         except BudgetExceeded:
             raise
-        except Exception as e:                                           # lote que falha não remove ninguém: nota null + sem_nota_ia
+        except Exception as e:                                           # falha de parse/reparo: o bisect re-pergunta pela metade
             return {}, None, f"{type(e).__name__}: {str(e)[:240]}"
-        return {x["id"]: x for x in res.data["reviews"] if isinstance(x, dict) and x.get("id") in ids}, res.model, None
+
+    def sub_lote(alvo: tuple[int, int, list]) -> tuple[dict, str | None, str | None]:
+        bi, si, batch = alvo
+        try:
+            rv, model = _pedir(batch, f"nota_lote{bi + 1}_{si + 1}")
+            return rv, model, None
+        except BudgetExceeded:
+            raise
+        except Exception as e:
+            return {}, None, f"{type(e).__name__}: {str(e)[:240]}"
 
     with ThreadPoolExecutor(max_workers=dim["concorrencia"]) as ex:
         resp = [f.result() for f in [clog.submit(ex, lote, bi) for bi in range(len(batches))]]
+        subs_por_lote: dict[int, list[tuple[list, dict, str | None, str | None]]] = {}
+        falhados = [bi for bi, (_, _, erro) in enumerate(resp) if erro]
+        if falhados:                                                     # retry-bissect: 1 rodada só, cada lote falho vira 2 sub-lotes pela metade, em paralelo (mesmo executor/teto)
+            alvos = [(bi, si, sb) for bi in falhados for si, sb in enumerate(_chunks(batches[bi], (len(batches[bi]) + 1) // 2))]
+            sub_resp = [f.result() for f in [clog.submit(ex, sub_lote, alvo) for alvo in alvos]]
+            for (bi, _, sb), (srv, smodel, serro) in zip(alvos, sub_resp):
+                subs_por_lote.setdefault(bi, []).append((sb, srv, smodel, serro))
     reviews: dict[str, dict] = {}
     modelos: list[str] = []
     falhas: list[dict] = []
     for bi, (rv, model, erro) in enumerate(resp):
-        reviews.update(rv)
-        if model and model not in modelos:
-            modelos.append(model)
-        if erro:
-            falhas.append({"lote": bi + 1, "ids": [c["id"] for c in batches[bi]], "motivo": erro})
+        if not erro:
+            reviews.update(rv)
+            if model and model not in modelos:
+                modelos.append(model)
+            continue
+        for sb, srv, smodel, serro in subs_por_lote.get(bi, []):
+            if serro:                                                    # sub-lote que falhou de novo: registrado como lote falho, seus momentos seguem sem nota
+                falhas.append({"lote": bi + 1, "ids": [c["id"] for c in sb], "motivo": serro})
+            else:
+                reviews.update(srv)
+                if smodel and smodel not in modelos:
+                    modelos.append(smodel)
     out = []
     for c in cands:
         rv = reviews.get(c["id"])
@@ -202,6 +292,13 @@ def run(ctx: Ctx) -> dict:
             item["viewer_promise"] = vp
         item.update(nota=nota, motivo=str((rv or {}).get("motivo", ""))[:140], risks=risks, code_risks=[r["code"] for r in cr_code[c["id"]]],
                     sem_nota_ia=rv is None)
+        _med = por_medida.get(c["id"])
+        if _med:                                                # RF6: o score do loop desempata — viaja no item (a FASE medidas continua dona do medidas.json)
+            item["medidas"] = _med
+        ld = _lore_dep((rv or {}).get("lore_dep")) if isinstance(rv, dict) else None
+        if ld is not None:                                      # avaliado: preserva no item E no momento (moments.md lê o momento); ausente = NÃO presumir 0
+            item["lore_dep"] = ld
+            item["moment"]["lore_dep"] = ld
         out.append(item)
     out = ordenar(out, (ctx.params.get("nota") or {}).get("desempate"))
     for rank, c in enumerate(out, 1):

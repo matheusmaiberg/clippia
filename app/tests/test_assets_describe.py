@@ -96,7 +96,7 @@ class DescribeTests(unittest.TestCase):
             self.assertEqual(v["focus"], {"x": 0.5, "y": 0.4})
         # chamada certa: prompt do arquivo, cache ligado, sha1 da imagem nos params (entra na key do cache), bytes da imagem
         c = fake.calls[0]
-        self.assertEqual(c["prompt_id"], "asset_describe_v2")
+        self.assertEqual(c["prompt_id"], "asset_describe_v3")   # P4: prompt v3 vigente
         self.assertTrue(c["use_cache"])
         self.assertEqual({x["image_sha1"] for x in fake.calls}, {self.sha(a), self.sha(b)})
         self.assertEqual(c["params"]["image_sha1"], c["image_sha1"])   # sha1 da imagem entra nos params (key do cache)
@@ -237,10 +237,11 @@ class DescribeTests(unittest.TestCase):
         res = describe.run(root=self.root, client=self.fake_ok(a), log=lambda *x: None)
         self.assertEqual(res["total"], 1)
 
-    def test_prompt_v2_e_o_usado(self):
+    def test_prompt_v3_e_o_usado(self):
+        # P4: v3 segmenta a folha por tempo (grade+windows); imagem única continua 1 segmento
         from core import prompt_store
         p = prompt_store.load(describe.PROMPT_ID, describe.PROMPT_VERSION)
-        self.assertEqual((p.id, p.version, p.path.name), ("asset_describe", 2, "asset_describe_v2.md"))
+        self.assertEqual((p.id, p.version, p.path.name), ("asset_describe", 3, "asset_describe_v3.md"))
         self.assertEqual(prompt_store.problems(p.path), [])
         self.assertIn('"domains"', p.text)
         self.assertIn('"not_for"', p.text)
@@ -248,7 +249,7 @@ class DescribeTests(unittest.TestCase):
         fake = self.fake_ok(a)
         describe.run(root=self.root, client=fake, log=lambda *x: None)
         c = fake.calls[0]
-        self.assertEqual(c["prompt_id"], "asset_describe_v2")
+        self.assertEqual(c["prompt_id"], "asset_describe_v3")   # P4: v3 (segmentação por tempo na folha)
         self.assertEqual(c["prompt_sha1"], p.sha1)
 
     def test_resposta_com_domains_invalidos_e_filtrada(self):

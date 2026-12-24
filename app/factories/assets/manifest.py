@@ -44,7 +44,7 @@ def s3_key(folder: str, sha1: str, ext: str) -> str:
 
 
 def probe(path: Path) -> dict[str, Any]:
-    """Duração e dimensões via ffprobe; vazio se não houver ffprobe ou o arquivo não abrir."""
+    """Duração, dimensões e fps/codec/has_audio/orientation via ffprobe; vazio se não houver ffprobe ou o arquivo não abrir."""
     from core.media_probe import probe_video
     d = probe_video(path, timeout=30, tolerant=True)
     if not d:
@@ -54,6 +54,9 @@ def probe(path: Path) -> dict[str, Any]:
         out["duration_s"] = round(float(d["dur"]), 3)
     if d.get("w"):
         out["width"], out["height"] = d["w"], d["h"]
+    for k in ("fps", "codec", "has_audio", "orientation"):
+        if k in d:
+            out[k] = d[k]
     return out
 
 

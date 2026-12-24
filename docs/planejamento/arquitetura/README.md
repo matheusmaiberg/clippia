@@ -15,7 +15,7 @@ Lar canônico da arquitetura do `app/`, um documento por tema (~22). Cada docume
 | 02 | `02-ia-provedor-e-cliente.md` | IA passo 1: provedor, cliente e cache | **movido (2026-12-14)** |
 | 03 | `03-swarm.md` | Swarm v4: pool, lacunas, nota, `moments.md` | **movido (2026-12-14)** |
 | 04 | `04-sinais-de-audio.md` | Motor de áudio: gritos e reações | **movido (2026-12-14)** |
-| 05 | `05-transcricao-saude-e-reparo.md` | Saúde da transcrição + Reparo das lacunas | **movido (2026-12-14)** |
+| 05 | `05-transcricao-saude-e-reparo.md` | Saúde da transcrição + Reparo das lacunas + Capítulos/legenda do YouTube (2026-12-19) | **movido (2026-12-14)** |
 | 06 | `06-principios-e-portas.md` | Princípios (JSON versionado, nome de artefato, `edit/api.py`, orquestrador, fontes de config) | **movido (2026-12-14)** |
 | 07 | `07-arvore-do-app.md` | Árvore do app (FINAL) | **movido (2026-12-14)** |
 | 08 | `08-momentos-e-prevoo.md` | Momentos MONTADOS + Pré-voo + Auditoria de erros | **movido (2026-12-14)** |

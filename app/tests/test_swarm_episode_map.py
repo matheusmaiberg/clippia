@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -71,6 +72,10 @@ class DoisEstagios(unittest.TestCase):
         self.assertEqual(out["schema"], "episode_map/3")
         self.assertEqual(len(out["stories"]), len(fx["episode_map"]["stories"]))        # 19 fichas cruas -> 18 (1 duplicada na borda removida)
         self.assertEqual(out["descartes"]["fichas_borda_removidas"], 1)
+        self.assertIn("montagens_invalidas", out["descartes"])          # agregado antigo preservado
+        self.assertIn("nao_cortar_invalidos", out["descartes"])
+        self.assertIsInstance(out["descartes"]["montagem_motivos"], dict)   # telemetria por regra violada
+        self.assertIsInstance(out["descartes"]["nao_cortar_motivos"], dict)
         self.assertEqual([s["id"] for s in out["stories"]], [f"s{k + 1:02d}" for k in range(len(out["stories"]))])
         self.assertEqual(out["chapters"], fx["episode_map"]["chapters"])
         self.assertEqual(len(out["candidates"]), len(out["stories"]))
@@ -152,6 +157,39 @@ class Janelas(unittest.TestCase):
         idx = UnitIndex.from_doc(fx["units"])
         w = em.plan_windows(em._chapters_seconds(idx, fx["episode_map"]["chapters"]), idx.units[-1].end)
         self.assertEqual(len(w), 6)
+
+
+class BordaJanelaTests(unittest.TestCase):
+    """L1 (só observabilidade): ficha válida que cruza a borda ESTENDIDA da janela é descartada CONTADA
+    em `descartes.fichas_fora_da_janela` — contador distinto de `fichas_borda_removidas` (dedupe na fusão)."""
+
+    def test_ficha_cruzando_a_borda_eh_contada_e_nao_aceita(self):
+        fx = replay.load()
+        with tempfile.TemporaryDirectory(prefix="em-borda-") as td:
+            c = replay._campaign(Path(td), fx)
+            idx = UnitIndex.from_doc(fx["units"])
+            dentro = {"u_start": idx.units[112].uid, "u_end": idx.units[114].uid}
+            cruzando = {"u_start": idx.units[0].uid, "u_end": idx.units[113].uid}
+            invalida = {"u_start": "u9998", "u_end": "u9999"}
+            ctx = types.SimpleNamespace(
+                c=c, idx=idx, episode=replay.EPISODE,
+                params={**replay._params(runner.load_graph(), "episode_map", c), "check_speakers": False},
+                ask=lambda *a, **k: types.SimpleNamespace(data={"stories": [dentro, cruzando, invalida]}))
+            mp = {"chapters": [], "people": [], "brands": [], "tone": ""}
+            w = {"a": idx.units[110].start, "b": idx.units[115].end, "titulos": ["x"]}
+            fs, erro, _n, fora = em._ask_window(ctx, mp, 0, 1, w, 0.0, [])
+        self.assertIsNone(erro)
+        self.assertEqual(fs, [dentro])                            # semântica intacta: cruzante NÃO entra
+        self.assertEqual(fora, 1)                                 # ...mas agora conta (inválida não é borda)
+
+    def test_run_expoe_o_contador_nos_descartes(self):
+        out, _cl, _idx, _fx = _rodar()
+        self.assertIsInstance(out, dict)
+        # replay Benavidez: 6 janelas; nenhuma ficha cruza a borda estendida das próprias janelas → contador presente e zerado (asserção real, não só tipo)
+        self.assertIn("fichas_fora_da_janela", out["descartes"])
+        self.assertEqual(out["descartes"]["fichas_fora_da_janela"], 0)
+        for k in ("fichas_invalidas", "fichas_aparadas_regiao_bloqueada", "ganchos_invalidos"):
+            self.assertIn(k, out["descartes"])
 
 
 if __name__ == "__main__":

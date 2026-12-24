@@ -46,6 +46,29 @@ def _norm(items: list[dict]) -> list[dict]:
     return out
 
 
+META_KEYS = ("id", "title", "channel", "channel_id", "uploader", "duration",
+             "upload_date", "view_count", "webpage_url", "chapters", "heatmap")
+
+
+def slim_meta(info: dict) -> dict:
+    """Recorte do info.json do yt-dlp no formato de transcricao/yt_meta.json (o que os leitores consomem)."""
+    out = {k: info.get(k) for k in META_KEYS if info.get(k) is not None}
+    out["chapters"] = [{"title": ch.get("title"), "start_time": ch.get("start_time"),
+                        "end_time": ch.get("end_time")}
+                       for ch in info.get("chapters") or []
+                       if isinstance(ch, dict) and ch.get("start_time") is not None and ch.get("end_time") is not None]
+    out["heatmap"] = info.get("heatmap") or []
+    return out
+
+
+def write_meta(c: Campaign, info: dict) -> Path:
+    """Grava transcricao/yt_meta.json (capítulos/duração do YouTube) para os leitores atuais."""
+    from .atomicio import write_json
+    p = Path(c.transcricao) / "yt_meta.json"
+    write_json(p, slim_meta(info), indent=1)
+    return p
+
+
 def youtube(c: Campaign) -> list[dict]:
     """Capítulos publicados no YouTube: `.clippia/yt_raw.json` (UTF-16) ou `transcricao/yt_meta.json`."""
     p = Path(c.interno) / "yt_raw.json"
