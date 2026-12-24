@@ -39,22 +39,21 @@ DEFAULTS = {"hashtags_base": [], "marcas_bloqueadas": [], "injetar_regras": Fals
 
 
 def load(c) -> dict:
-    """Compat: dict para o swarm, com fonte única `Campaign.config` + `FilePolicy`/`CampaignPolicy`.
+    """Compat: dict para o swarm, composição explícita sobre a fonte canônica.
 
-    Não lê `c.root/campanha.json` direto: `Campaign.config` decide `.clippia/` ou legado.
-    Todos os campos conhecidos da `CampaignPolicy` são mesclados, não só o subconjunto
-    histórico do swarm.
+    Uma leitura só de `campanha.json`: o dict cru alimenta as chaves só-do-swarm
+    (perfil, swarm, dur_*, sinais...) e é passado à `FilePolicy`, que normaliza
+    os campos da `CampaignPolicy` por cima (`t_min` ausente vira 0.0 da policy,
+    nunca 434; `resolve_t_min` resolve explícito vs policy). Não lê
+    `c.root/campanha.json` direto: `Campaign.config` decide `.clippia/` ou legado.
     """
     from core.policy import CampaignPolicy, FilePolicy
 
     cfg_p = c.config("campanha.json")
     raw_cfg = read_json(cfg_p) if cfg_p.exists() else {}
     cfg = {**DEFAULTS, **raw_cfg}
-    policy = FilePolicy().load(c)
-    policy_cfg = _policy_as_dict(policy)
-    cfg.update(policy_cfg)
-    # `t_min` ausente não vira 434 nem inventa campanha; `resolve_t_min` resolve explicit vs policy.
-    cfg["t_min"] = policy.t_min
+    policy = FilePolicy().load(c, cfg=raw_cfg)
+    cfg.update(_policy_as_dict(policy))
     return cfg
 
 
@@ -79,10 +78,13 @@ def _policy_as_dict(policy: CampaignPolicy) -> dict:
 
 
 def regras_text(c) -> str:
-    """REGRAS.md da campanha, se `injetar_regras`; '' caso contrário."""
-    from core.policy import FilePolicy
+    """REGRAS.md da campanha, se `injetar_regras`; '' caso contrário.
 
-    return FilePolicy().load(c).regras_text if load(c)["injetar_regras"] else ""
+    Uma composição só: texto e flag vêm do mesmo `load(c)` (antes eram duas
+    leituras da policy, que podiam divergir entre si).
+    """
+    cfg = load(c)
+    return cfg["regras_text"] if cfg["injetar_regras"] else ""
 
 
 def _merge(a: dict, b: dict) -> dict:
