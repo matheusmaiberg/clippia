@@ -171,6 +171,32 @@ class LacunasTests(unittest.TestCase):
         self.assertEqual(gaps2[0]["ch_id"], "c02")   # deserto inteiro dentro do 2º capítulo
         self.assertEqual(gaps2[0]["ch_idx"], 1)
 
+    def test_temporal_subtrai_range_de_capitulo_e_preserva_cauda(self):   # fix revisão: subtrair, não descartar
+        idx = self._idx_fala()
+        ctx = self._CtxFake(idx)
+        chs = [{"title": "a", "start": 0.0, "end": 300.0}, {"title": "b", "start": 300.0, "end": 600.0}]
+        ja = [{"ch_idx": 0, "ch_id": "c01", "title": "a", "start": 0.0, "end": 300.0, "fala_s": 300.0}]
+        gaps = pool.find_temporal_gaps(ctx, chs, [], ja)   # descoberto 0-600; capítulo cobre 0-300; cauda 300-600 fica
+        self.assertEqual(len(gaps), 1)
+        self.assertEqual((round(gaps[0]["start"]), round(gaps[0]["end"])), (300, 600))
+        self.assertEqual(gaps[0]["ch_id"], "c02")
+
+    def test_temporal_teto_registra_excedente_sem_abortar(self):   # fix revisão: teto/prioridade no run()
+        # integração: com o teto zerado, toda lacuna temporal existente (se houver deserto) vira
+        # lacunas_sem_ia "teto de lacunas temporais" sem abortar o pool nem gastar requisição.
+        antes = pool.GAP_TEMPORAL_MAX_PEDIDOS
+        try:
+            pool.GAP_TEMPORAL_MAX_PEDIDOS = 0
+            doc, _, _ = _rodar(client=TransporteLacuna(_idx()))
+        finally:
+            pool.GAP_TEMPORAL_MAX_PEDIDOS = antes
+        self.assertEqual(doc["metrics"]["removidos"], 0)                       # pool não abortou
+        teto = [x for x in doc["lacunas_sem_ia"] if x["motivo"] == "teto de lacunas temporais"]
+        for x in teto:
+            self.assertEqual(x["gap_tipo"], "temporal")
+        lac_temp = [g for g in doc["lacunas"] if g.get("gap_tipo") == "temporal"]
+        self.assertEqual(len(teto), len(lac_temp))                             # teto=0: todos os temporais registrados
+
     def test_codigo_antigo_fora(self):
         base = APP / "factories" / "agents" / "swarm" / "agentes"
         self.assertFalse((base / "moment_finder.py").exists())

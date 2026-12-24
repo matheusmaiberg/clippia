@@ -1015,10 +1015,10 @@ GAP_TEMPORAL_MIN_S = 180.0   # RF8: trecho descoberto com >= 180 s de fala e zer
 def find_temporal_gaps(ctx: Ctx, chs: list[dict], cands: list[dict], ja: list[dict]) -> list[dict]:
     """RF8: lacuna por cobertura temporal. A lacuna por capítulo (find_gaps) não enxerga cauda descoberta
     DENTRO de capítulo coberto — no Howard ep5 NEW, `capitulos_cobertos=7/7` com `lacunas=0` escondia um
-    deserto de 421 s (3010–3431 s) sem nenhum candidate. Aqui: união dos intervalos dos kept; trecho
-    descoberto com >= 180 s de FALA (soma das durações das units) vira lacuna com ch_idx/ch_id do capítulo
-    de sobreposição majoritária; trechos que tocam lacuna de capítulo já listada são descartados (mesma
-    chamada não se repete)."""
+    deserto de 421 s (3010–3431 s) sem nenhum candidate. Aqui: união dos intervalos dos kept MENOS os
+    ranges das lacunas de capítulo (`ja`) — subtrair (não descartar o trecho que encosta nela) preserva a
+    cauda fora do capítulo; o pedaço restante com >= 180 s de FALA (soma das durações das units) vira
+    lacuna com ch_idx/ch_id do capítulo de sobreposição majoritária."""
     t_min = float(ctx.params.get("t_min", 0.0))
     idx = ctx.idx
     if not idx.units:
@@ -1037,10 +1037,20 @@ def find_temporal_gaps(ctx: Ctx, chs: list[dict], cands: list[dict], ja: list[di
         ponta = max(ponta, b)
     if ponta < hi:
         desc.append((ponta, hi))
+    for g in ja:    # subtrai os ranges de lacuna de capítulo: a parte coberta por ela não repete a chamada
+        ga, gb = float(g["start"]), float(g["end"])
+        novo = []
+        for a, b in desc:
+            if gb <= a or ga >= b:
+                novo.append((a, b))
+                continue
+            if ga > a:
+                novo.append((a, ga))
+            if gb < b:
+                novo.append((gb, b))
+        desc = novo
     out = []
     for a, b in desc:
-        if any(a < g["end"] and g["start"] < b for g in ja):    # já vira lacuna de capítulo: não duplicar
-            continue
         fala = sum(u.end - u.start for u in idx.units if a <= u.start < b and u.start >= t_min)
         if fala < GAP_TEMPORAL_MIN_S:
             continue
@@ -1236,6 +1246,17 @@ def _check_budget(ctx: Ctx, n: int) -> None:
         raise SystemExit(f"orçamento insuficiente para as lacunas do pool: previstas {n} requisições, restam {restam}; use --session-limit")
 
 
+def _budget_restantes(ctx: Ctx) -> int | None:
+    """Requisições restantes no orçamento da sessão; None = sem orçamento checável (pede tudo)."""
+    budget = getattr(getattr(ctx, "client", None), "budget", None)
+    if budget is None or not hasattr(budget, "restantes"):
+        return None
+    return budget.restantes()
+
+
+GAP_TEMPORAL_MAX_PEDIDOS = 4   # teto de pedidos de lacuna temporal (prioridade abaixo das de capítulo)
+
+
 # ------------------------------------------------------------------------------------------------ run
 def _ret_val(it: dict) -> float:
     """Score de retenção p/ ORDENAÇÃO/fusão: numérico vale ele; `None` (não medida, L3) vale 0 — o campo
@@ -1325,14 +1346,28 @@ def run(ctx: Ctx) -> dict:
     # ---- lacunas: capítulo com fala e sem momento -> 1 chamada por capítulo (2 metades se passar de 4 000 tokens);
     #      RF8: + trecho descoberto >= 180 s de fala dentro de capítulo coberto (mesma maquinaria de gap_chunks)
     _lac_cap = find_gaps(ctx, chs, kept)
-    lacunas = _lac_cap + find_temporal_gaps(ctx, chs, kept, _lac_cap)
+    _lac_temp = find_temporal_gaps(ctx, chs, kept, _lac_cap)
+    lacunas = _lac_cap + _lac_temp
+    sem_ia: list[dict] = []   # excedente de teto temporal entra aqui antes da execução (fix de ordem)
     pedidos: list[tuple[dict, float, float, str]] = []
-    for g in lacunas:
-        faixa = g if g.get("gap_tipo") == "temporal" else chs[g["ch_idx"]]   # temporal: pedaço no range descoberto
-        for a, b, texto in gap_chunks(idx, faixa, t_min):
+    for g in _lac_cap:    # capítulo tem prioridade de orçamento (comportamento histórico, aborto claro)
+        for a, b, texto in gap_chunks(idx, chs[g["ch_idx"]], t_min):
             pedidos.append((g, a, b, texto))
     _check_budget(ctx, len(pedidos))
-    sem_ia: list[dict] = []
+    pedidos_temp: list[tuple[dict, float, float, str]] = []
+    for g in _lac_temp:   # temporal: pedaço no range descoberto; teto + sobra de orçamento, nunca aborta o pool
+        faixa = g
+        for a, b, texto in gap_chunks(idx, faixa, t_min):
+            pedidos_temp.append((g, a, b, texto))
+    restam = _budget_restantes(ctx)
+    teto = GAP_TEMPORAL_MAX_PEDIDOS if restam is None else max(0, min(GAP_TEMPORAL_MAX_PEDIDOS, restam - len(pedidos)))
+    if len(pedidos_temp) > teto:
+        clog.warn(f"pool: lacunas temporais além do teto ({len(pedidos_temp)} pedidos, teto {teto}); excedente registrado em lacunas_sem_ia", teto=teto)
+        for g, a, _b, _t in pedidos_temp[teto:]:
+            sem_ia.append({"ch_id": g["ch_id"], "capitulo": g["title"], "faixa": [round(a, 1), round(_b, 1)],
+                           "motivo": "teto de lacunas temporais", "gap_tipo": "temporal"})
+        pedidos_temp = pedidos_temp[:teto]
+    pedidos += pedidos_temp
     novos: list[dict] = []
     lacuna_truncados = 0                                   # L2: momentos além do teto de 5 por lacuna, somados
     if pedidos:
