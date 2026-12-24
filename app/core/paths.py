@@ -247,6 +247,10 @@ class Campaign:
     def rotulos(self) -> Path:
         return self.avaliacao / "rotulos.jsonl"
 
+    @property
+    def retencao(self) -> Path:
+        return self.avaliacao / "retencao.jsonl"
+
     def episode_id(self, episode: str = "") -> str:
         """Episódio EFETIVO: o default 'episodio' vira o id da única live de fontes.yaml.
 

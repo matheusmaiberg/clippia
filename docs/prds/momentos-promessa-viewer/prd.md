@@ -1,6 +1,6 @@
 # PRD ? Momentos por promessa/efeito no viewer (poucos, por?m bons)
 
-Status: em andamento (Fase 0/1 implementada e validada em A/B mike-tyson ep001 pos-T5: 14/33 lote, 0 contrato_invalido, casos críticos preservados; calibração fina pendente). Fase 3 clip-variants alinhada em código (contrato completo quando declarado + `--init` template do spec vigente). Prioridade 1 do pipeline.
+Status: em andamento (Fase 0/1 implementada e validada em A/B mike-tyson ep001 pos-T5: 14/33 lote, 0 contrato_invalido, casos críticos preservados; calibração fina pendente). Fase 3 clip-variants alinhada em código (contrato completo quando declarado + `--init` template do spec vigente). Prioridade 1 do pipeline. Calibracao fina do gate implementada (ancora forte no texto percebido para context_ok placeholder; replay benavidez 4/22 antes/depois sem mudanca); A/B real mike-tyson 33 pendente de dados no repo.
 Data: 2026-12-18.
 Base: elicita??o em sess?o (Hindsight/Pre-mortem, Red Team vs Blue Team, Tree of Thoughts, Escape Room) + diagn?stico 62% stayed-to-watch + an?lise LLEO 500M views.
 
@@ -125,5 +125,5 @@ Heur?sticas m?nimas de "promessa concreta" (determin?sticas, aviso/ERRO conforme
 - [ ] Prompt `nota_v4` duplicou instru??o final "Responda apenas com JSON..." (ru?do menor).
 - [ ] `pool.viewer_promise()` n?o adiciona reason humano quando `context_ok=false` expl?cito sem ERRO.
 - [ ] Dead param `hook_text` em `infer_viewer_effect` (n?o usado).
-- [ ] Cobrir com teste: caso misto (avaliado + legado sem gate) no moments_md; propaga??o top-level no `run()`.
+- [x] Cobrir com teste: caso misto (avaliado + legado sem gate) no moments_md (test_swarm_viewer_promise) e propagacao top-level no `run()`; propaga??o top-level no `run()`.
 - [ ] Repetir A/B real ap?s calibra??o e registrar compara??o.
