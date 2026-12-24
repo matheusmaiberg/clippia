@@ -315,7 +315,7 @@ class PendenciasMakeIdsIntegracao(unittest.TestCase):
                         "hook": m.get("overlay", []), "title": m.get("title", ""), "tags": [], "triggers": [], "id": ns.id, "nome": ns.name}
                 return spec, recipe, fx["words"], []
 
-            def preflight_fn(c, spec, recipe):
+            def preflight_fn(c, spec, recipe, escopo="completo"):
                 return {"rc": 0, "erros": [], "avisos": [], "md": str(spec.parent / "preflight.md"), "falha": ""}
 
             original = EDIT_API.pendencias.gerar_e_gravar
