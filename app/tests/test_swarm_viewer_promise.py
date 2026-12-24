@@ -120,6 +120,24 @@ class PoolViewerPromiseTests(unittest.TestCase):
         self.assertEqual(vp["gate"]["reason_codes"], [])
         self.assertTrue(vp["gate"]["pass"])
 
+    def test_pool_gate_emite_warnings_via_decide(self):
+        # Avisos do gate (avisos F2) sao emitidos via core.findings.decide():
+        # o AVISO contexto_faltando_sem_nota nao se perde na borda do pool.
+        idx = self.idx
+        m = {"hook": "I had too much pride to go out there and work.", "start": 10.0, "end": 40.0,
+             "u_start": idx.units[0].uid, "u_end": idx.units[min(10, len(idx.units)-1)].uid,
+             "overlay": [],
+             "viewer_effect": "admiracao",
+             "promise_1s": "Tyson tinha tanto orgulho que parou de roubar depois de comecar a boxear",
+             "payoff_proof": "Tyson admits he stopped robbing after boxing",
+             "context_ok": False}
+        vp = pool.viewer_promise(idx, m)
+        self.assertEqual(vp["gate"]["status"], "reserva")
+        warnings = vp["gate"]["warnings"]
+        self.assertTrue(any(
+            w["codigo"] == "contexto_faltando_sem_nota" and w["nivel"] == "AVISO" and "msg" in w
+            for w in warnings))
+
 
 class NotaViewerPromiseTests(unittest.TestCase):
     def test_nota_preserva_viewer_promise(self):
@@ -197,7 +215,10 @@ class MomentsMdViewerPromiseTests(unittest.TestCase):
         self.assertIn("reserva", self.cels(linhas[1])[15])
 
     def test_md_sem_gate_mantem_tabela_unica_legado(self):
-        _run(self.c, "20261201-000001_swarm", "ep1", [_m(1, 5, 10, 40), _m(2, 8, 50, 90)])
+        moms = [_m(1, 5, 10, 40), _m(2, 8, 50, 90)]
+        for m in moms:
+            m.pop("rank", None)  # run legado sem rank: vale o fallback nota desc (o _m carimba rank=i como momento novo)
+        _run(self.c, "20261201-000001_swarm", "ep1", moms)
         moments_md.regerar(self.c)
         md = self.md()
         self.assertNotIn("## Lote (passou gate)", md)

@@ -24,6 +24,13 @@ MERGE_FORMAT = "mp4"
 MAX_RES = 1080  # lado menor em px (mesma semântica do download-episode)
 YTDLP_TIMEOUT_S = 1800
 _IGNORAR_SUFIXOS = {".json", ".part", ".ytdl", ".tmp"}
+_PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+
+
+def _env_sem_proxy() -> dict[str, str]:
+    """Env do subprocesso yt-dlp sem proxy: via proxy do ambiente o player API
+    do YouTube responde 403 e só sobra storyboard (nenhum formato de vídeo)."""
+    return {k: v for k, v in os.environ.items() if k not in _PROXY_VARS}
 
 
 def url_canonica(video_id: str) -> str:
@@ -31,12 +38,16 @@ def url_canonica(video_id: str) -> str:
 
 
 def build_command(url: str, out_template: str) -> list[str]:
-    return [
+    cmd = [
         "yt-dlp", "-f", FORMATO, "-S", f"res:{MAX_RES}",
         "--no-playlist", "--no-warnings", "--no-progress",
         "--write-info-json", "-o", out_template,
-        "--merge-output-format", MERGE_FORMAT, url,
+        "--merge-output-format", MERGE_FORMAT,
     ]
+    if shutil.which("node"):
+        # yt-dlp atual só habilita deno por padrão; sem JS runtime os formatos somem.
+        cmd += ["--js-runtimes", "node"]
+    return cmd + [url]
 
 
 class YoutubeDownloader:
@@ -65,6 +76,7 @@ class YoutubeDownloader:
                     build_command(url, str(tmp / "dl.%(ext)s")),
                     capture_output=True, text=True, encoding="utf-8",
                     errors="replace", timeout=self._timeout_s,
+                    env=_env_sem_proxy(),
                 )
             except FileNotFoundError as exc:
                 raise DownloadError(

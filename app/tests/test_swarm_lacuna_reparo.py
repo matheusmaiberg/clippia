@@ -72,6 +72,32 @@ class ReparoLacuna(unittest.TestCase):
         self.assertEqual(ms, [])
         self.assertEqual(st["sem_unidade"], 2)
 
+    def test_sete_validos_trunca_em_cinco_e_conta_dois(self):
+        # L2 (só observabilidade): o teto `out[:5]` continua; o que passou dele vira stats["truncados"]
+        raws = [{"u_start": f"u{100 + i:04d}", "u_end": f"u{112 + i:04d}",
+                 "hook": self.idx.units[100 + i].text, "reason": "", "category": "historia", "title": "T"} for i in range(7)]
+        ms, st = self._gap(raws)
+        self.assertEqual(len(ms), 5)
+        self.assertEqual(st["truncados"], 2)
+
+    def test_sem_truncamento_contador_zera(self):
+        _ms, st = self._gap([{"u_start": "u0100", "u_end": "u0112", "hook": "So I was I looked like a nine year old.", "reason": "", "category": "historia", "title": "T"}])
+        self.assertEqual(st["truncados"], 0)
+
+    def test_ask_gap_propaga_truncados_e_pool_expoe_nas_metricas(self):
+        import types as _t
+        from tests.test_swarm_pool import _rodar
+        raws = [{"u_start": f"u{100 + i:04d}", "u_end": f"u{112 + i:04d}",
+                 "hook": self.idx.units[100 + i].text, "reason": "", "category": "historia", "title": "T"} for i in range(7)]
+        ctx = _t.SimpleNamespace(c=self.ctx.c, idx=self.idx, params=self.ctx.params, episode=replay.EPISODE,
+                                 ask=lambda *a, **k: _t.SimpleNamespace(data={"moments": raws}))
+        gap = {"title": "Cap", "ch_idx": 0, "ch_id": "c01", "start": A, "end": B}
+        dentro, erro, trunc = pool._ask_gap(ctx, gap, A, B, "texto", {}, [], None, [])
+        self.assertIsNone(erro)
+        self.assertEqual((len(dentro), trunc), (5, 2))
+        doc, _cl, _idx = _rodar(params={"_chapters": [{"title": "tudo", "start": 0.0, "end": 1484.0}]})
+        self.assertEqual(doc["metrics"]["lacuna_truncados"], 0)   # sem lacuna de LLM: chave presente, zero honesto
+
     def test_momento_valido_sai_sem_reparo(self):
         r = {"u_start": "u0100", "u_end": "u0112", "hook": "So I was I looked like a nine year old.", "reason": "", "category": "historia", "title": "T"}
         ms, st = self._gap([r])

@@ -99,11 +99,26 @@ def load_nvidia(cache_llm: Path) -> dict[str, dict]:
     return read_json(p).get("models", {})
 
 
+def _nvidia_raw_entry(raw: dict) -> dict:
+    """Entrada crua do GET /models NVIDIA -> metadados que a API de fato devolve
+    (`model_type`, `context_window`, `supported_endpoints`, `supports_*`)."""
+    return {
+        "model_type": raw.get("model_type"),
+        "context_window": raw.get("context_window"),
+        "supported_endpoints": list(raw.get("supported_endpoints") or []),
+        "supports_tools": raw.get("supports_tools"),
+        "supports_thinking": raw.get("supports_thinking"),
+        "supports_structured_output": raw.get("supports_structured_output"),
+    }
+
+
 def fetch_nvidia(transport: Callable, url: str = NVIDIA_CATALOG_URL, timeout: float = 30.0, api_key: str = "") -> dict[str, dict]:
     """GET catálogo NVIDIA (ids reais) e completa metadados com o registro embutido.
 
-    A API só devolve `id/object/created/owned_by`; contexto, modalidades e preço vêm do registro
-    embutido. Sem chave ou em falha de rede, devolve só o registro embutido (sem ids inventados).
+    O payload cru traz `model_type`/`context_window`/`supports_*` — mesclados na entrada
+    (`vlm` promove `image` nas modalidades; `context_window` vira `context_length` quando o
+    registro local não tem). Contexto, modalidades e preço restantes vêm do registro embutido.
+    Sem chave ou em falha de rede, devolve só o registro embutido (sem ids inventados).
     """
     builtin = _nvidia_builtin_catalog()
     if not api_key:
@@ -115,19 +130,28 @@ def fetch_nvidia(transport: Callable, url: str = NVIDIA_CATALOG_URL, timeout: fl
             return builtin
         text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
         data = (json.loads(text) or {}).get("data") or []
-        ids = [e.get("id") for e in data if isinstance(e, dict) and e.get("id")]
+        raws = {e.get("id"): e for e in data if isinstance(e, dict) and e.get("id")}
     except Exception:
         return builtin
-    if not ids:
+    if not raws:
         return builtin
     out: dict[str, dict] = {}
-    for mid in ids:
-        out[mid] = dict(builtin[mid]) if mid in builtin else {
+    for mid, raw in raws.items():
+        entry = dict(builtin[mid]) if mid in builtin else {
             "id": mid, "name": mid, "context_length": 0, "input_modalities": ["text"],
             "output_modalities": ["text"], "supported_parameters": [], "max_completion_tokens": None,
             "pricing": {"prompt": None, "completion": None},
             "description": "Listado pela API NVIDIA sem metadados locais; chame por --model.",
         }
+        # payload parcial não apaga o que o builtin já sabe: só chaves presentes e não-None
+        entry.update({k: v for k, v in _nvidia_raw_entry(raw).items() if v not in (None, [], "")})
+        mods = list(entry.get("input_modalities") or [])
+        if str(raw.get("model_type") or "").lower() == "vlm" and "image" not in mods:
+            mods.append("image")
+            entry["input_modalities"] = mods
+        if raw.get("context_window") and not entry.get("context_length"):
+            entry["context_length"] = raw["context_window"]
+        out[mid] = entry
     return out
 
 
@@ -189,6 +213,17 @@ def _nvidia_builtin_catalog() -> dict[str, dict]:
             "max_completion_tokens": 8192,
             "pricing": {"prompt": 0.00003, "completion": 0.00003},
             "description": "Modelo compacto com capacidades de raciocínio"
+        },
+        "qwen/qwen4-35b-a3b": {
+            "id": "qwen/qwen4-35b-a3b",
+            "name": "Qwen 4 35B A3B",
+            "context_length": 1048576,
+            "input_modalities": ["text", "image"],
+            "output_modalities": ["text"],
+            "supported_parameters": ["temperature", "max_tokens", "top_p", "stream"],
+            "max_completion_tokens": 8192,
+            "pricing": {"prompt": None, "completion": None},
+            "description": "VLM (model_type=vlm no catálogo NVIDIA); backup de visão quando o Nemotron VL volta 503"
         }
     }
     return {k: dict(v, fetched_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())) for k, v in models.items()}

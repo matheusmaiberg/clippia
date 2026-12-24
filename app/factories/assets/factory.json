@@ -17,11 +17,14 @@
     "assets-scan",
     "assets-check",
     "assets-describe",
+    "assets-describe-episode",
     "assets-find",
     "assets-fetch",
     "assets-index",
     "assets-migrate",
     "assets-migrate-schema",
-    "assets-catalog"
+    "assets-catalog",
+    "assets-stage",
+    "assets-adopt"
   ]
 }

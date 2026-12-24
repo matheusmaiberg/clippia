@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 from core.atomicio import read_json
+from core.policy import exclusoes_de, ranges_de
 
 from factories.moments import heuristic
 
@@ -32,13 +33,16 @@ def chapter_list(c) -> list[tuple[str, float, float]]:
 
 def exclude_ranges(c, pattern: str = "") -> list[tuple[float, float]]:
     """Faixas (s do episódio) fora da descoberta: capítulos cujo título casa `pattern` + `<campanha>/exclusoes.json`
-    ({"chapter_patterns": [...], "ranges": [{"start", "end", "motivo"}]}), p.ex. barra com logos de terceiros que a campanha proíbe."""
+    ({"chapter_patterns": [...], "ranges": [{"start", "end", "motivo"}]}), p.ex. barra com logos de terceiros que a campanha proíbe.
+    O arquivo vem do leitor único `core.policy.exclusoes_de` (a mesma leitura de
+    `CampaignPolicy.exclusoes`), mas patterns/ranges são consumidos aqui nas
+    posições de sempre: o loop de patterns sobre o valor cru primeiro (preguiçoso
+    por capítulo — zero capítulos nunca toca o valor), ranges depois via
+    `ranges_de`. É o que preserva exceções/ordem em config inválida."""
     out = [(a, b) for t, a, b in chapter_list(c) if pattern and re.search(pattern, t, re.I)]
-    f = c.config("exclusoes.json")
-    if f.exists():
-        cfg = read_json(f)
-        out += [(a, b) for t, a, b in chapter_list(c) for pat in cfg.get("chapter_patterns", []) if re.search(pat, t, re.I)]
-        out += [(float(r["start"]), float(r["end"])) for r in cfg.get("ranges", [])]
+    exc = exclusoes_de(c)
+    out += [(a, b) for t, a, b in chapter_list(c) for pat in exc.get("chapter_patterns", []) if re.search(pat, t, re.I)]
+    out += list(ranges_de(exc))
     return sorted(set(out))
 
 

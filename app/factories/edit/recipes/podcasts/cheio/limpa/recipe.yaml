@@ -54,7 +54,7 @@ layers:
     crf: 20
     preset: fast
 music:
-  enabled: true
+  enabled: false
   fade_s: 1.5
   file: C:/Users/mathe/Music/Musiques/Musiques générales/j cole - she knows (slowed + reverb + bass).mp3
   start_s: 0
@@ -76,7 +76,7 @@ tracking:
   preset: agil
 tts_preroll:
   dur_s: 3.0
-  enabled: true
+  enabled: false
   start_s: 0.0
   video: asset:17b42e367cb9
   voice: ''

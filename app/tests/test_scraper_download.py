@@ -390,6 +390,30 @@ class YoutubeAdapterTests(unittest.TestCase):
             # nenhuma pasta temporária sobrou ao lado do destino
             self.assertEqual([p.name for p in Path(tmp).iterdir()], ["saida.tmp"])
 
+    def test_js_runtime_node_e_env_sem_proxy(self):
+        # Regressão Howard Lutnick: com proxy do ambiente o player API dá 403
+        # e o yt-dlp só enxerga storyboard; node resolve os JS challenges.
+        import os
+
+        seen = {}
+
+        class Runner(FakeRunnerYtDlp):
+            def __call__(self, cmd, **kwargs):
+                seen.update(kwargs)
+                return super().__call__(cmd, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "saida.tmp"
+            runner = Runner()
+            dl = YoutubeDownloader(runner=runner)
+            with mock.patch("scraper.download.youtube.shutil.which",
+                            return_value=r"C:\node\node.exe"), \
+                    mock.patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:1"}):
+                dl.download(DownloadRef(kind="youtube", video_id=YT, url=""), dest)
+            cmd = runner.cmds[0]
+            self.assertEqual(cmd[cmd.index("--js-runtimes") + 1], "node")
+            self.assertNotIn("HTTP_PROXY", seen.get("env") or {})
+
     def test_url_fornecida_tem_precedencia_sobre_canonica(self):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "saida.tmp"

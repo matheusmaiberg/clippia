@@ -203,9 +203,11 @@ class TPostSendTracking(unittest.TestCase):
         return ok("{}")
 
     def args(self, **kw):
+        # Tracking do Postiz p/ as duas: TikTok só via Postiz com --no-tiktok-browser
+        # (padrão é o método 2 browser; sem fake aqui, nada de navegador real no teste).
         base = dict(campaign="x", clip="C20", episode="", platforms="youtube,tiktok", integration="",
                     when="2026-12-20T12:00:00Z", public=False, private=False, confirm=True,
-                    again=False, ignore_preflight=False, draft=True)
+                    again=False, ignore_preflight=False, draft=True, no_tiktok_browser=True)
         return Namespace(**{**base, **kw})
 
     def roda(self, **kw):

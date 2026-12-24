@@ -1,6 +1,6 @@
 """Agente episode_map v5, em DOIS estágios (rev. 6 do PRD swarm-simplificacao): a chamada única (mapa + 14-20 fichas, saída 6-9k tokens) estourava o read timeout.
 Estágio 1 "mapa" (capacidade `episode_map`, prompt `episode_map_v4`): 1 chamada com o episódio inteiro, saída curta (chapters, people, brands, tone).
-Estágio 2 "fichas" (capacidade `episode_fichas`, prompt `fichas_v1`): 1 chamada por JANELA de capítulos (~4-6 min, 30 s de sobreposição), em paralelo (3), 2 a 4 fichas cada.
+Estágio 2 "fichas" (capacidade `episode_fichas`, prompt `fichas` v3 — `prompt_store.load` pega a maior versão): 1 chamada por JANELA de capítulos (~4-6 min, 30 s de sobreposição), em paralelo (3), 2 a 4 fichas cada.
 Fusão por código: junta, remove sobreposição >= 50 % entre janelas, reordena e renumera `sNN`. Janela sem resposta = sem fichas dali (status `parcial`, `fichas_sem_ia[]`; o pool por código cobre);
 falha total do estágio 1 = erro claro. Orçamento conferido ANTES da rede (estimado antes do mapa; exato antes das fichas). Saída `episode_map/3` (consumidores do `brief` não mudam):
 chapters, people, brands, tone, candidates (SEMPRE); `stories` só com `with_stories`. O código CONFERE tudo sem LLM: IDs existentes/dentro da faixa; nome de cada pessoa na unidade `first_uid`;
@@ -23,6 +23,7 @@ PROMPTS = ["episode_map", "fichas", "dur_rule"]
 STORY_CAP_S = STORY_MAX_S - 10.0       # ficha acima disto é cortada pelo código (o finder copiava a faixa da ficha e estourava a regra de 120 s entre as pontas)
 STORY_TAIL = 2                         # unidades depois do payoff que a ficha cortada ainda leva
 OVERLAP_MIN = 0.5                      # fração das unidades (da menor) em comum para duas fichas de janelas diferentes serem a mesma
+MONTAGEM_ROLES = ("setup", "tension", "payoff")   # corpo da montagem proposta pela IA (hook fica fora: cold-open continua intercambiável)
 
 
 def blocked_ranges(ctx: Ctx) -> list[tuple[float, float]]:
@@ -84,6 +85,204 @@ def _span_ok(idx, a, b) -> bool:
 
 def _inside(idx, u, a, b) -> bool:
     return uid_ok(idx, u) and idx.pos[a] <= idx.pos[u] <= idx.pos[b]
+
+
+def _validar_montagem(idx, montagem, a: str, b: str, pay: str | None, motivos: dict | None = None) -> tuple[list[dict] | None, int]:
+    """Valida a `montagem` da ficha item a item (padrão dos ganchos) com REPARO LOCAL seguro: range com role
+    inválido, ID inexistente/fora do span aparado [a, b] ou invertido é descartado e contado, sem derrubar a ficha.
+    Ranges são ordenados por posição; sobreposição e papel regressivo (setup->tension->payoff só avança) descartam
+    só o range ofensor. Payoff: range que contém o `payoff_uid` começando antes é aparado para começar nele (cauda
+    > STORY_TAIL+1 é truncada no teto, payoff_uid..+STORY_TAIL); payoff ausente/deslocado/duplicado é substituído por
+    UM payoff derivado do `payoff_uid` válido dentro do span (payoff_uid..min(+STORY_TAIL, fim do span)), removendo
+    extras e qualquer range que sobreponha o derivado — payoff_uid nunca é inventado. Sem payoff_uid válido, None.
+    Só vale como montagem a estrutura final sã: ordenada, sem sobreposição, papéis não decrescentes e exatamente um
+    payoff no fim, começando no `payoff_uid` com no máximo STORY_TAIL+1 unidades; senão None (a ficha segue —RF2/RF3).
+    Telemetria: `motivos` (dict opcional, mesclado) conta por ocorrência payoff_start_divergente, payoff_nao_ultimo,
+    payoff_duplicado, papel_regressivo, overlap, fora_span, payoff_largo, range_invalido e payoff_ausente.
+    -> (ranges normalizados | None, invalidos = itens descartados + itens reparados). Campo ausente = (None, 0)."""
+    cont: dict[str, int] = {}
+
+    def mark(code: str, n: int = 1) -> None:
+        cont[code] = cont.get(code, 0) + n
+
+    def done(out, inv: int):
+        if isinstance(motivos, dict):
+            for k, v in cont.items():
+                motivos[k] = motivos.get(k, 0) + v
+        return out, inv
+
+    if montagem is None:
+        return done(None, 0)
+    if not isinstance(montagem, list) or not montagem:
+        mark("range_invalido")
+        return done(None, 1)
+    if a not in idx.pos or b not in idx.pos or idx.pos[a] > idx.pos[b]:
+        mark("range_invalido")
+        return done(None, 1)
+    a_k, b_k = idx.pos[a], idx.pos[b]
+    pay_k = idx.pos[pay] if isinstance(pay, str) and pay in idx.pos and a_k <= idx.pos[pay] <= b_k else None
+    rank = {role: n for n, role in enumerate(MONTAGEM_ROLES)}
+    parsed, invalidos = [], 0
+    for r in montagem:
+        if not isinstance(r, dict) or r.get("role") not in rank:
+            mark("range_invalido")
+            invalidos += 1
+            continue
+        us, ue = r.get("u_start"), r.get("u_end")
+        if us not in idx.pos or ue not in idx.pos or not (a_k <= idx.pos[us] <= b_k and a_k <= idx.pos[ue] <= b_k):
+            mark("fora_span")
+            invalidos += 1
+            continue
+        if idx.pos[us] > idx.pos[ue]:
+            mark("range_invalido")
+            invalidos += 1
+            continue
+        parsed.append({"role": r["role"], "u_start": us, "u_end": ue, "_s": idx.pos[us], "_e": idx.pos[ue]})
+    if not parsed:
+        return done(None, invalidos or 1)
+    parsed.sort(key=lambda r: (r["_s"], r["_e"], rank[r["role"]]))
+    nao_ultimos = sum(1 for r in parsed[:-1] if r["role"] == "payoff")
+    if nao_ultimos:
+        mark("payoff_nao_ultimo", nao_ultimos)
+    kept: list[dict] = []
+    prev_end, prev_rank = -1, -1
+    for r in parsed:
+        if r["_s"] <= prev_end:
+            mark("overlap")
+            invalidos += 1
+            continue
+        if rank[r["role"]] < prev_rank:
+            mark("papel_regressivo")
+            invalidos += 1
+            continue
+        kept.append(r)
+        prev_end, prev_rank = r["_e"], rank[r["role"]]
+    if pay_k is None:                                   # sem payoff_uid válido: nunca inventar um
+        payoffs = [r for r in kept if r["role"] == "payoff"]
+        if payoffs:
+            mark("payoff_start_divergente", len(payoffs))
+            invalidos += len(payoffs)
+        else:
+            mark("payoff_ausente")
+        return done(None, invalidos or 1)
+    payoff_ranges = [r for r in kept if r["role"] == "payoff"]
+    chosen: dict | None = None
+    if payoff_ranges:
+        if len(payoff_ranges) > 1:
+            mark("payoff_duplicado", len(payoff_ranges) - 1)
+        perfeitos = [r for r in payoff_ranges if r["_s"] == pay_k and r["_e"] - r["_s"] + 1 <= STORY_TAIL + 1]
+        contidos = [r for r in payoff_ranges if r["_s"] <= pay_k <= r["_e"]]
+        src = perfeitos[0] if perfeitos else (contidos[0] if contidos else None)
+        if src is not None:
+            invalidos += len(payoff_ranges) - 1        # extras duplicados descartados
+            chosen = dict(src)
+            reparado = False
+            if chosen["_s"] < pay_k:                    # começa antes mas contém: apara a cabeça
+                mark("payoff_start_divergente")
+                chosen.update(_s=pay_k, u_start=idx.units[pay_k].uid)
+                reparado = True
+            if chosen["_e"] - chosen["_s"] + 1 > STORY_TAIL + 1:   # cauda larga: trunca no teto
+                mark("payoff_largo")
+                chosen.update(_e=min(pay_k + STORY_TAIL, b_k))
+                chosen["u_end"] = idx.units[chosen["_e"]].uid
+                reparado = True
+            if reparado:
+                invalidos += 1
+            kept = [chosen if r is src else r for r in kept if r is src or r["role"] != "payoff"]
+        else:                                           # deslocado (não contém o payoff_uid): sai, deriva abaixo
+            mark("payoff_start_divergente", len(payoff_ranges))
+            invalidos += len(payoff_ranges)
+            kept = [r for r in kept if r["role"] != "payoff"]
+    if chosen is None:                                  # deriva UM payoff final do payoff_uid válido
+        if not payoff_ranges:
+            mark("payoff_ausente")
+            invalidos += 1
+        der_e = min(pay_k + STORY_TAIL, b_k)
+        chosen = {"role": "payoff", "u_start": idx.units[pay_k].uid, "u_end": idx.units[der_e].uid, "_s": pay_k, "_e": der_e}
+        antes: list[dict] = []
+        for r in kept:
+            if r["_e"] < pay_k:
+                antes.append(r)
+            elif r["_s"] <= der_e:
+                mark("overlap")
+                invalidos += 1
+            else:
+                mark("papel_regressivo")
+                invalidos += 1
+        kept = antes + [chosen]
+    pos_chosen = next((n for n, r in enumerate(kept) if r is chosen), None)
+    if pos_chosen is None or pos_chosen != len(kept) - 1:   # payoff tem de ser o último
+        if pos_chosen is not None:
+            mark("papel_regressivo", len(kept) - 1 - pos_chosen)
+            invalidos += len(kept) - 1 - pos_chosen
+            kept = kept[:pos_chosen + 1]
+        else:
+            return done(None, invalidos or 1)
+    out = [{"role": r["role"], "u_start": r["u_start"], "u_end": r["u_end"]} for r in kept]
+    sanidade = True
+    payoffs = [(r["_s"], r["_e"]) for r in kept if r["role"] == "payoff"]
+    prev_end, prev_rank = -1, -1
+    for r in kept:
+        if r["_s"] <= prev_end or rank[r["role"]] < prev_rank or not (a_k <= r["_s"] <= r["_e"] <= b_k):
+            sanidade = False
+            break
+        prev_end, prev_rank = r["_e"], rank[r["role"]]
+    if (not sanidade or len(payoffs) != 1 or kept[-1]["role"] != "payoff" or payoffs[0][0] != pay_k
+            or payoffs[0][1] - payoffs[0][0] + 1 > STORY_TAIL + 1):
+        return done(None, invalidos or 1)
+    return done(out, invalidos)
+
+
+def _validar_nao_cortar(idx, nao_cortar, montagem: list[dict] | None, a: str | None = None, b: str | None = None,
+                        motivos: dict | None = None) -> tuple[list[str], int]:
+    """`nao_cortar` item a item: só uids existentes, sem repetição, no máximo 5. Conjunto permitido = ranges da
+    montagem validada; SEM montagem válida, cai para o span aparado [a, b] quando informado (run: u_start/u_end da
+    ficha) — uids dentro do span sobrevivem em vez de sumirem em cascata. Sem montagem e sem span (chamada legada):
+    uid existente é descartado por cascata. Telemetria em `motivos`: nao_cortar_cascata (sem montagem/span),
+    nao_cortar_fora (existe, fora do conjunto permitido), nao_cortar_invalido (inexistente/repetido/excedente/não-lista).
+    -> (uids válidos, descartados). Campo ausente = ([], 0)."""
+    cont: dict[str, int] = {}
+
+    def mark(code: str, n: int = 1) -> None:
+        cont[code] = cont.get(code, 0) + n
+
+    def done(out, inv: int):
+        if isinstance(motivos, dict):
+            for k, v in cont.items():
+                motivos[k] = motivos.get(k, 0) + v
+        return out, inv
+
+    if nao_cortar is None:
+        return done([], 0)
+    if not isinstance(nao_cortar, list):
+        mark("nao_cortar_invalido")
+        return done([], 1)
+    dentro: set[int] | None = None
+    if montagem:
+        dentro = set()
+        for r in montagem:
+            if isinstance(r, dict) and r.get("u_start") in idx.pos and r.get("u_end") in idx.pos:
+                dentro.update(range(idx.pos[r["u_start"]], idx.pos[r["u_end"]] + 1))
+    elif a in idx.pos and b in idx.pos and idx.pos[a] <= idx.pos[b]:
+        dentro = set(range(idx.pos[a], idx.pos[b] + 1))          # fallback: span aparado da ficha
+    out, invalidos = [], 0
+    for u in nao_cortar:
+        if not uid_ok(idx, u) or u in out:
+            mark("nao_cortar_invalido")
+            invalidos += 1
+        elif dentro is None:
+            mark("nao_cortar_cascata")
+            invalidos += 1
+        elif idx.pos[u] not in dentro:
+            mark("nao_cortar_fora")
+            invalidos += 1
+        else:
+            out.append(u)
+    if len(out) > 5:
+        mark("nao_cortar_invalido", len(out) - 5)
+        invalidos += len(out) - 5
+        out = out[:5]
+    return done(out, invalidos)
 
 
 def check(idx):
@@ -221,25 +420,33 @@ def _window_user(mp: dict, k: int, n: int, w: dict, lo: float, hi: float, texto:
             f"Capítulos aqui: {'; '.join(t for t in w['titulos'] if t) or '-'}\n\n{texto}\n")
 
 
-def _ask_window(ctx: Ctx, mp: dict, k: int, n: int, w: dict, t_min: float, excl) -> tuple[list[dict], str | None, int]:
-    """1 chamada por janela. -> (fichas cruas dentro do trecho, erro, unidades_no_texto). BudgetExceeded sobe; qualquer outra falha vira anotação."""
+def _ask_window(ctx: Ctx, mp: dict, k: int, n: int, w: dict, t_min: float, excl) -> tuple[list[dict], str | None, int, int]:
+    """1 chamada por janela. -> (fichas dentro do trecho, erro, unidades_no_texto, fichas_fora_da_janela).
+    O 4º conta fichas VÁLIDAS descartadas por cruzar a borda do trecho pedido (L1, só observabilidade;
+    ficha inválida não conta aqui). BudgetExceeded sobe; qualquer outra falha vira anotação."""
     dim = dimensionamento.of(ctx.params)
     lo, hi = max(0.0, w["a"] - dim["sobreposicao_s"]), w["b"] + dim["sobreposicao_s"]
     texto = evidence.annotated_units(ctx.c, ctx.idx, t_min, excl, ctx.episode, t_from=lo, t_to=hi)
     ids = re.findall(r"^\[(u\d+) \|", texto, re.M)
     if not ids:
-        return [], None, 0                                  # janela sem fala útil (antes do t_min / excluída): nada a pedir
+        return [], None, 0, 0                               # janela sem fala útil (antes do t_min / excluída): nada a pedir
     try:
         res = ctx.ask("episode_fichas", "fichas", _window_user(mp, k, n, w, lo, hi, texto), check_fichas, T_MIN=f"{t_min:g}",
                       **fichas_vars(dim, w["a"], w["b"]), task=f"fichas janela {k + 1}/{n} [{w['a']:.0f}-{w['b']:.0f}]")
     except BudgetExceeded:
         raise
     except Exception as e:
-        return [], f"{type(e).__name__}: {str(e)[:260]}", len(ids)
+        return [], f"{type(e).__name__}: {str(e)[:260]}", len(ids), 0
     lo_k, hi_k = ctx.idx.pos[ids[0]], ctx.idx.pos[ids[-1]]
-    dentro = [f for f in res.data.get("stories", []) if isinstance(f, dict) and _span_ok(ctx.idx, f.get("u_start"), f.get("u_end"))
-              and lo_k <= ctx.idx.pos[f["u_start"]] and ctx.idx.pos[f["u_end"]] <= hi_k]      # só o que cabe no trecho pedido
-    return dentro, None, len(ids)
+    dentro, fora = [], 0
+    for f in res.data.get("stories", []):
+        if not (isinstance(f, dict) and _span_ok(ctx.idx, f.get("u_start"), f.get("u_end"))):
+            continue                                        # inválida ≠ borda (não entra neste contador)
+        if lo_k <= ctx.idx.pos[f["u_start"]] and ctx.idx.pos[f["u_end"]] <= hi_k:
+            dentro.append(f)                                # só o que cabe no trecho pedido
+        else:
+            fora += 1                                       # válida, mas cruza a borda estendida da janela
+    return dentro, None, len(ids), fora
 
 
 def code_hook_options(idx, i: int, j: int, n: int = 3) -> list[str]:
@@ -293,15 +500,18 @@ def run(ctx: Ctx) -> dict:
         respostas = [f.result() for f in futs]
     raw_pairs: list[tuple[int, dict]] = []
     fichas_sem_ia: list[dict] = []
-    for k, (w, (fs, erro, _n)) in enumerate(zip(wins, respostas)):
+    fichas_fora_janela = 0
+    for k, (w, (fs, erro, _n, fora)) in enumerate(zip(wins, respostas)):
+        fichas_fora_janela += fora
         if erro:
             fichas_sem_ia.append({"janela": k + 1, "faixa": [round(w["a"], 1), round(w["b"], 1)], "capitulos": w["titulos"], "motivo": erro})
         raw_pairs += [(k, f) for f in fs]
     raw_stories, removidas_borda = merge_fichas(idx, raw_pairs)
     d = dict(mapa, stories=raw_stories)
-    stats = {"fichas_cortadas_110s": 0, "fichas_aparadas_regiao_bloqueada": 0, "fichas_invalidas": 0, "ganchos_invalidos": 0, "ganchos_por_codigo": 0, "payoff_invalido": 0, "risco_codigo_desconhecido": 0}
+    stats = {"fichas_cortadas_110s": 0, "fichas_aparadas_regiao_bloqueada": 0, "fichas_invalidas": 0, "ganchos_invalidos": 0, "ganchos_por_codigo": 0, "payoff_invalido": 0, "risco_codigo_desconhecido": 0, "montagens_invalidas": 0, "nao_cortar_invalidos": 0, "montagem_motivos": {}, "nao_cortar_motivos": {}}
     stories = []
-    stats.update(fichas_borda_removidas=removidas_borda, janelas_fichas=len(wins), janelas_sem_ia=len(fichas_sem_ia))
+    stats.update(fichas_borda_removidas=removidas_borda, fichas_fora_da_janela=fichas_fora_janela,
+                 janelas_fichas=len(wins), janelas_sem_ia=len(fichas_sem_ia))
     cands: list[dict] = []
     for x in raw_stories:
         if not (isinstance(x, dict) and _span_ok(idx, x.get("u_start"), x.get("u_end"))):
@@ -338,10 +548,20 @@ def run(ctx: Ctx) -> dict:
                 risks.append({"code": code, "detail": str(r.get("detail", ""))[:240]})
         refs = [{"pronoun": str(r.get("pronoun", ""))[:8], "refers_to": str(r.get("refers_to", "?"))[:60], "at_uid": r.get("at_uid") if uid_ok(idx, r.get("at_uid")) else None}
                 for r in x.get("referents") or [] if isinstance(r, dict)]
+        motivos_mont: dict = {}
+        montagem, invalidos_mont = _validar_montagem(idx, x.get("montagem"), a, b, pay, motivos_mont)
+        stats["montagens_invalidas"] += invalidos_mont
+        for _cod, _n in motivos_mont.items():
+            stats["montagem_motivos"][_cod] = stats["montagem_motivos"].get(_cod, 0) + _n
+        motivos_nc: dict = {}
+        nao_cortar, invalidos_nc = _validar_nao_cortar(idx, x.get("nao_cortar"), montagem, a, b, motivos_nc)
+        stats["nao_cortar_invalidos"] += invalidos_nc
+        for _cod, _n in motivos_nc.items():
+            stats["nao_cortar_motivos"][_cod] = stats["nao_cortar_motivos"].get(_cod, 0) + _n
         stories.append({"id": f"s{len(stories) + 1:02d}", "u_start": a, "u_end": b, "ajuste_codigo": [i for i in (tinfo, cinfo) if i] or None, "kind": str(x.get("kind", "outro")), "why": str(x.get("why", ""))[:300],
                         "narrator": str(x.get("narrator", ""))[:60], "referents": refs, "context_missing": str(x.get("context_missing", ""))[:300],
                         "hook_options": hooks[:3], "hook_words": x.get("hook_words") if isinstance(x.get("hook_words"), list) else None,
-                        "hook_source": src, "payoff_uid": pay, "risks": risks})
+                        "hook_source": src, "payoff_uid": pay, "montagem": montagem, "nao_cortar": nao_cortar, "risks": risks})
     # conferência do narrador x câmera (código; 0 requisição) - só se with_stories
     aliases = dict(ctx.params.get("speaker_aliases") or {})
     track = {}

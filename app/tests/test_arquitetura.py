@@ -161,9 +161,15 @@ class TestDependencias(unittest.TestCase):
         self.assertEqual([r for r in ruins if r not in EXCECOES], [])
 
     def test_edit_nao_importa_swarm(self):
-        """G4.3: dependência de mão única (swarm -> edit)."""
+        """G4.3: dependência de mão única (swarm -> edit).
+        Exceção única e nomeada: o import lazy de `swarm.postpack` dentro de
+        `edit/cli.py::_post_gerar_conteudo` (IA-first do post-build, com fallback
+        determinístico se o swarm/IA falhar); nada de import em nível de módulo."""
         ruins = [f"{p.relative_to(APP)} -> {m}" for p in py_files(APP / "factories" / "edit") for m in imports_of(p, APP)
                  if m.startswith("factories.agents.swarm")]
+        permitidos = {"factories.agents.swarm", "factories.agents.swarm.postpack"}
+        ruins = [r for r in ruins if not (r.split(" -> ")[0].replace("\\", "/") == "factories/edit/cli.py"
+                                          and r.split(" -> ")[1] in permitidos)]
         self.assertEqual(ruins, [])
 
     def test_edit_nao_importa_effects_core(self):

@@ -7,6 +7,7 @@ o novo (`001 Título/`) é lido e escrito por esta porta.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 import hashlib
@@ -997,9 +998,14 @@ def load_episode_manifest(campaign_root: Path, episode: str) -> dict:
 
 
 def save_episode_manifest(campaign_root: Path, episode: str, manifest: dict) -> None:
-    """Salva o manifesto do episódio em episode-assets/2 (chaves em inglês)."""
+    """Salva o manifesto do episódio em episode-assets/2 (chaves em inglês).
+
+    Carimba `updated` (agora) na gravação: o `load_index` do catálogo compara o `updated`
+    do índice com o das fontes e trata fonte mais nova como stale (fallback visível);
+    sem carimbo, backfill/describe salvavam sem `updated` e o índice stale passava silencioso."""
     from core.atomicio import write_json
     from core import asset_schema as AS
+    manifest = {**(manifest or {}), "updated": datetime.now().isoformat(timespec="seconds")}
     manifest_path = episode_manifest_dir(campaign_root, episode) / "manifesto.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     write_json(manifest_path, AS.normalize_episode_manifest(manifest), indent=1)
