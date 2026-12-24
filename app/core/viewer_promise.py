@@ -1,4 +1,4 @@
-﻿"""Contrato da promessa do viewer (1s) + avaliacao deterministica pura.
+"""Contrato da promessa do viewer (1s) + avaliacao deterministica pura.
 
 Sem I/O, sem LLM. Define o shape serializavel do PRD momentos-promessa-viewer
 (viewer_effect/promise_1s/payoff_proof/context_ok) e heuristicas minimas de
@@ -167,6 +167,32 @@ def _has_concrete_anchor(text: str, overlay_text: str = "") -> bool:
         # So aceita quando nao e sujeito generico e ha sinal de frase concreta (acao em minusculas depois).
         rest = words[1:]
         if any(w[0].islower() for w in rest):
+            return True
+    return False
+
+
+def _has_strong_anchor(text: str, overlay_text: str = "") -> bool:
+    """Ancora forte/especifica no texto percebido (abertura ou overlay de tela).
+
+    Mais estrita que `_has_concrete_anchor`: so satisfaz com numero (digito ou
+    por extenso), acronimo ou entidade nomeada no overlay (2+ tokens
+    nao-genericos). Nome capitalizado isolado/"Team Tyson" nao basta aqui —
+    defesa da calibracao fina (§12) contra softening de context_ok placeholder.
+    Aspas NAO contam: o regex QUOTED casa pares de apostrofos de contracoes
+    ("don't ... he'd") e salvaria hook confessional vago.
+    """
+    blob = f"{text} {overlay_text}".strip()
+    if not blob:
+        return False
+    if NUMBER.search(blob):
+        return True
+    if re.search(r"\b[A-Z]{2,6}\b", text) or re.search(r"\b(?:hundred|thousand|million|billion)\b", text, re.I):
+        return True
+    for line in str(overlay_text).splitlines():
+        toks = [w for w in re.findall(r"[A-Za-zÀ-ÿ']+", line) if len(w) >= 3]
+        name_like = [w for w in toks if w[0].isupper() and _name_like(w)]
+        non_generic = [w for w in name_like if w.lower() not in _OVERLAY_GENERIC]
+        if len(name_like) >= 2 and len(non_generic) >= 2:
             return True
     return False
 
@@ -438,30 +464,25 @@ def gate(data: dict[str, Any], *, opening_text: str = "", payoff_text: str = "",
     ctx = normalize_context_ok(data.get("context_ok") if isinstance(data, dict) else None)
     # context_ok=false sem nota explicativa (placeholder do LLM) = evidencia fraca:
     # o LLM marcou false mas nao explicou. Soften so quando a clareza deterministica
-    # passa (sem ERRO), o par tem ancora e ha sinal concreto de emocao/identificacao:
-    # efeito forte != curiosidade, OU hook com ancora especifica (nome/numero/acronimo,
-    # nao so 1a palavra capitalizada), OU confessional em 1a pessoa (I...).
-    # Nota real/deterministica continua bloqueando (ex.: fallback: risco ...).
+    # passa (sem ERRO), o par tem ancora E o texto percebido pelo viewer (abertura
+    # ouvida ou overlay de tela) tem ancora forte (entidade/numero/acronimo).
+    # Calibracao fina (PRD §12, pos-T5 14/33 -> meta 8-12/33): emocao forte e
+    # confessional em 1a pessoa NAO bastam mais — nesses casos a ancora vinha so
+    # da promise_1s (resumo do LLM, nao percebido) ou de palavra capitalizada.
+    # Bordas fracas m651/m831/m186 (hook/promise vagos, confessional 1a pessoa)
+    # caem neste ramo. Nota real/deterministica continua bloqueando.
     ctx_note = str(ctx.get("note") or "").strip().lower()
-    hook_text = opening or promise_text
-    # Sinais de emocao/identificacao no hook (norte de calibracao: retencao).
-    hook_strong_anchor = bool(
-        NUMBER.search(hook_text)
-        or re.search(r"\b[A-Z]{2,6}\b", hook_text)
-        or re.search(r"\b(?:hundred|thousand|million|billion)\b", hook_text, re.I)
-    )
-    hook_first_person = bool(re.match(r"^I\b", hook_text))
-    effect = str(data.get("viewer_effect") or "").strip().lower() if isinstance(data, dict) else ""
-    strong_emotion = effect in {"tensao", "surpresa", "admiracao", "indignacao", "empatia", "alivio"}
+    perceived_text = opening or promise_text
+    perceived_anchor = _has_strong_anchor(perceived_text, overlay_text)
     ctx_unexplained_false = (
         ctx["ok"] is False
         and ctx_note == "context_ok=false (sem nota do llm)"
         and not reasons
         and any_anchor
-        and (strong_emotion or hook_strong_anchor or hook_first_person)
+        and perceived_anchor
     )
     if ctx["ok"] is False and ctx_note == "context_ok=false (sem nota do llm)":
-        msg = ("context_ok=false sem nota explicativa do LLM (nao bloqueia sozinho: clareza+ancora+emocao ok)"
+        msg = ("context_ok=false sem nota explicativa do LLM (nao bloqueia sozinho: clareza+ancora forte na abertura ok)"
                if ctx_unexplained_false
                else "context_ok=false sem nota explicativa do LLM (mantido em reserva: evidencia insuficiente)")
         findings.append({"nivel": "AVISO", "codigo": "contexto_faltando_sem_nota", "t": 0.0, "msg": msg})

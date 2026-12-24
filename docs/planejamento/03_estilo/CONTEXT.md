@@ -29,6 +29,7 @@
 - `python docs/planejamento/_tools/links.py --graph` → links de `03_estilo/CONTEXT.md` para `metas.json`, `marcas_bloqueadas.json`, `guia-de-estilo.md` válidos
 
 ## Próximas Stages
+- **Estilo pessoal do editor**: `../../clipper/estilo-edicao.md` (Concat/densidade) + `../../clipper/retencao-brainrot.md` (sinais, manchetes, comentários). Títulos seguem `titulos-cadeia-de-pensamento.md` desta pasta.
 - **Edição**: [04_edicao](../04_edicao/CONTEXT.md) — 4 passos, recipe.json, preflight.md, clip-audit, clip-score
 - **Interlúdios**: [05_interludios](../05_interludios/CONTEXT.md) — catálogo + tipos integrados via recipe.json
 - **Advanced**: [07_avancado](../07_avancado/CONTEXT.md) — style pack papel-meio-tom, 3 camadas

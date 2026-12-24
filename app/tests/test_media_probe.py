@@ -72,10 +72,59 @@ class ProbeVideoDurationTests(unittest.TestCase):
         payload = {"streams": [{"width": 1920, "height": 1080, "r_frame_rate": "30000/1001", "start_time": "0.04"}],
                    "format": {"duration": "12.5"}}
         with mock.patch("core.media_probe.subprocess.run", side_effect=self._fake_json(payload)):
-            self.assertEqual(probe_video(Path("v.mp4")), {"w": 1920, "h": 1080, "dur": 12.5})
+            # RF3: chaves novas aditivas sempre que disponíveis (fps arredondado a 3 casas)
+            self.assertEqual(probe_video(Path("v.mp4")),
+                             {"w": 1920, "h": 1080, "dur": 12.5, "fps": 29.97,
+                              "has_audio": False, "orientation": "horizontal"})
             d = probe_video(Path("v.mp4"), with_fps=True, with_start=True)
-            self.assertAlmostEqual(d["fps"], 30000 / 1001, places=6)
+            self.assertAlmostEqual(d["fps"], 30000 / 1001, places=6)   # with_fps: exato, sem arredondar
             self.assertEqual(d["start"], 0.04)
+
+    def test_probe_video_codec_audio_orientacao_e_fps_zero(self):
+        # avg_frame_rate vence r_frame_rate; stream de áudio -> has_audio; h>w -> vertical
+        payload = {"streams": [
+            {"codec_type": "video", "codec_name": "h264", "width": 720, "height": 1280,
+             "avg_frame_rate": "30000/1001", "r_frame_rate": "30/1", "start_time": "0"},
+            {"codec_type": "audio", "codec_name": "aac"}],
+            "format": {"duration": "5.0"}}
+        with mock.patch("core.media_probe.subprocess.run", side_effect=self._fake_json(payload)):
+            d = probe_video(Path("v.mp4"))
+            self.assertEqual(d["fps"], 29.97)
+            self.assertEqual(d["codec"], "h264")
+            self.assertIs(d["has_audio"], True)
+            self.assertEqual(d["orientation"], "vertical")
+        # "0/0" ignorado (sem fps) e quadrado omite orientation
+        payload = {"streams": [{"codec_type": "video", "codec_name": "h264", "width": 100, "height": 100,
+                                "avg_frame_rate": "0/0", "r_frame_rate": "0/0", "start_time": "0"}],
+                   "format": {"duration": "1.0"}}
+        with mock.patch("core.media_probe.subprocess.run", side_effect=self._fake_json(payload)):
+            d = probe_video(Path("v.mp4"))
+            self.assertNotIn("fps", d)
+            self.assertNotIn("orientation", d)
+            self.assertEqual(d["codec"], "h264")
+            self.assertIs(d["has_audio"], False)
+
+    def test_with_fps_sempre_presente_exato_ou_zero(self):
+        # Retrocompat (review loop): with_fps=True -> chave fps SEMPRE presente (track/reference
+        # indexam d["fps"] direto): exata sem arredondar se válida; 0.0 se 0/0/inválida.
+        # Sem with_fps vale o contrato RF3: arredondado a 3 casas, omitido se inválido.
+        invalido = {"streams": [{"codec_type": "video", "codec_name": "h264", "width": 640, "height": 360,
+                                 "avg_frame_rate": "0/0", "r_frame_rate": "0/0", "start_time": "0.04"}],
+                    "format": {"duration": "3.0"}}
+        with mock.patch("core.media_probe.subprocess.run", side_effect=self._fake_json(invalido)):
+            d = probe_video(Path("v.mp4"), with_fps=True, with_start=True)   # mesmo gesto do track.probe
+            self.assertIn("fps", d)
+            self.assertEqual(d["fps"], 0.0)
+            self.assertNotIn("fps", probe_video(Path("v.mp4")))
+            from factories.reference.reference import probe as ref_probe     # chamador real: round(d["fps"], 2)
+            self.assertEqual(ref_probe(Path("v.mp4"))["fps"], 0.0)
+        valido = {"streams": [{"codec_type": "video", "codec_name": "h264", "width": 640, "height": 360,
+                               "avg_frame_rate": "30000/1001", "r_frame_rate": "30000/1001", "start_time": "0"}],
+                  "format": {"duration": "3.0"}}
+        with mock.patch("core.media_probe.subprocess.run", side_effect=self._fake_json(valido)):
+            d = probe_video(Path("v.mp4"), with_fps=True)
+            self.assertAlmostEqual(d["fps"], 30000 / 1001, places=6)
+            self.assertEqual(probe_video(Path("v.mp4"))["fps"], 29.97)
 
     def test_probe_duration_e_tolerante(self):
         fake = lambda cmd, **kw: SimpleNamespace(returncode=0, stdout="12.5\n", stderr="")  # noqa: E731
@@ -93,7 +142,10 @@ class ProbeVideoDurationTests(unittest.TestCase):
         # timeout=30 repassado ao subprocesso
         payload = {"streams": [{"width": 640, "height": 360, "r_frame_rate": "30/1"}], "format": {"duration": "3.25"}}
         with mock.patch("core.media_probe.subprocess.run", side_effect=self._fake_json(payload)) as run:
-            self.assertEqual(manifest_probe(Path("a.mp4")), {"duration_s": 3.25, "width": 640, "height": 360})
+            # RF3: manifest.probe repassa fps/has_audio/orientation quando presentes
+            self.assertEqual(manifest_probe(Path("a.mp4")),
+                             {"duration_s": 3.25, "width": 640, "height": 360, "fps": 30.0,
+                              "has_audio": False, "orientation": "horizontal"})
             self.assertEqual(run.call_args.kwargs.get("timeout"), 30)
 
 

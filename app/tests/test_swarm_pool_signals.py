@@ -1,4 +1,4 @@
-﻿"""Fase 1 (signals-swarm): pool consome sinais acústicos de forma desacoplada (no-op por default)."""
+"""Fase 1 (signals-swarm): pool consome sinais acústicos de forma desacoplada (no-op por default)."""
 from __future__ import annotations
 
 import sys

@@ -1,5 +1,7 @@
 # CONTEXT.md — Fluxo de Edição Assistida (04_edicao)
 
+> **Caminho principal (2026-12-20):** edição fina de clipe novo = **Concat via skill `concat`** (`.claude/skills/clipper/concat/`); este fluxo (fábrica/receitas) é o **legado opcional congelado** — ver `../../prds/apoio-ao-editor/prd.md` (D1). O MP4 editado no Concat volta pela ponte (`cortes/00# titulo/` + `_fontes/post.yaml`) e fecha com `clippia post-send`/`contentrewards-links`.
+
 ## Inputs
 - **Comandos (via skill `/clippia`):** `clippia clip --campaign <c> --id C## ... --recipe podcasts/split --preflight-only` → ler `_fontes/preflight.md` (`/clip-preflight`) → `clippia render --campaign <c> --spec <clip.json> --recipe <receita>` → `clippia clip-score --campaign <c> --clip C##`
 - Referência só para desenhar estilo/nível novo: `processo-replicavel-A.resumo.md`, `processo-replicavel-B.resumo.md` (não os originais de 46/41 KB)
@@ -8,6 +10,7 @@
 - `cortes/C##/_fontes/preflight.md` — storyboard do clipe (roteiro como espectador frio vê)
 - `app/factories/edit/recipes/<receita>/recipe.json` — receita (engine, stages, params, interludes)
 - `docs/planejamento/03_estilo/guia-de-estilo.md` — shelf (medianas + qualitativo)
+- `docs/clipper/estilo-edicao.md` + `retencao-brainrot.md` — manual do editor no Concat (densidade, manchetes, legendas, comentários de reação); ponteiro em `03_estilo/CONTEXT.md`
 - `.clippia/campanha.json` — regras da campanha (marca_dagua, t_min, checklist, imagem_negativa_criterio)
 
 ## Processo (4 passos)

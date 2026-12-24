@@ -120,6 +120,8 @@ class Gate:
                     out.append({"code": "referente_ambiguo", "uids": [], "detail": r["detail"]})
                 elif r["code"] == "patrocinio" and not sp:
                     out.append({"code": "patrocinio", "uids": [], "detail": r["detail"]})
+                elif r["code"] == "preflight_nao_medida":
+                    out.append({"code": "preflight_nao_medida", "uids": [], "detail": r["detail"]})  # L3: não-medição do pré-voo também é anotação visível aqui
         except Exception:
             pass
         if self.logo_cams or self.exige:

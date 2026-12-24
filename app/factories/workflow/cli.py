@@ -23,14 +23,22 @@ def _achados(c, ep: str, padrao: str) -> list[Path]:
     swarm = pasta == "runs" and resto.startswith("*_swarm/")            # run de outro episódio (ou sem episódio gravado) não conta
     return [p for p in achados if _ep_do_run(p.parent) == ep] if swarm else achados
 def _pronta(c, ep: str, f: dict) -> tuple[bool, str]:
-    """Pronta = todos os `gera` existem e não são mais velhos que os `precisa`; `gera` vazio = não detectável = não pronta."""
+    """Pronta = todos os `gera` existem e não são mais velhos que os `precisa`; `gera` vazio = não detectável = não pronta.
+    `gera`/`precisa` como lista de listas = QUALQUER grupo serve (ex.: transcrição de plataforma OU Whisper)."""
     if not f["gera"]:
         return False, "pronta não detectável (tratada como não pronta)"
-    saidas = [_achados(c, ep, g) for g in f["gera"]]
-    if not all(saidas):
+    def _grupos(padroes):
+        return [any(_achados(c, ep, g) for g in grupo) if isinstance(grupo, list) else bool(_achados(c, ep, grupo))
+                for grupo in padroes]
+    if not all(_grupos(f["gera"])):
         return False, "artefato ausente"
-    entradas = [p for g in f["precisa"] for p in _achados(c, ep, g)]
-    if entradas and min(p.stat().st_mtime for s in saidas for p in s) < max(p.stat().st_mtime for p in entradas):
+    entradas = [] if f.get("sem_frescor") else [p for grupo in f["precisa"] for g in (grupo if isinstance(grupo, list) else [grupo])
+                for p in _achados(c, ep, g)]
+    saidas = [p for grupo in f["gera"] for g in (grupo if isinstance(grupo, list) else [grupo]) for p in _achados(c, ep, g)]
+    freshness = [max(p.stat().st_mtime for p in _achados(c, ep, g)) for grupo in f["gera"]  # grupo QUALQUER: só a 1ª alternativa existente
+                 for g in (grupo if isinstance(grupo, list) else [grupo]) if _achados(c, ep, g)][:1]
+    ent_relevantes = [p for p in entradas if p not in saidas]
+    if entradas and freshness and min(freshness) < max((p.stat().st_mtime for p in (ent_relevantes or entradas)), default=0):
         return False, "desatualizada (entrada mais nova que a saída)"
     return True, "artefato existe"
 def _argv(f: dict, a, ep: str, ids: str = "", render: bool = False) -> list[str]:
@@ -126,7 +134,7 @@ def register(sub) -> None:
             "run": (cmd_run, "executa as fases não prontas e não manuais; para na manual ou falha"),
             "phase": (cmd_phase, "roda uma fase (manual: só imprime o comando)"),
             "make": (cmd_make, "swarm make --ids (clip.json + B-roll + pré-voo); render só com --render"),
-            "upload": (cmd_upload, "cola de postagem (Fase 1): post-check + dry-run completo; para pedindo confirmacao; nada enviado")}
+            "upload": (cmd_upload, "cola de postagem (Fase 1/2): post-check + dry-run; sem --confirm para; com --confirm envia e coleta releaseURL (wait limitado)")}
     sps = {}
     for nome, (fn, ajuda) in cmds.items():
         sp = sps[nome] = ws.add_parser(nome, help=ajuda)

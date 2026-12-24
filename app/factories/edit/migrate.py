@@ -496,10 +496,11 @@ def build_migration_plan(campaign: Campaign, clip_ref: str | None = None) -> Mig
         plan.total_new_files += len(clip_plan.files)
         plan.total_orphans += len(clip_plan.orphans)
 
-    # Calcula SHA1 do plano para confirmação
+    # Calcula SHA1 do plano para confirmação. O timestamp NÃO entra no hash:
+    # ele é o id da pasta do diário na aplicação, não conteúdo do plano — com
+    # ele, dois dry-runs idênticos (GP3.2) divergem a cada virada de segundo.
     plan_json = json.dumps({
         "campaign": plan.campaign,
-        "timestamp": plan.timestamp,
         "clips": [
             {
                 "legacy_number": cp.legacy_number,
