@@ -210,6 +210,9 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     fs += [{**f, "t": 0.0} for f in RD1.audio_findings(recipe, tl, c)]      # cue/bed: a mesma fonte do render (G-FONTE)
     fs += preflight.logo_findings(spec, tl, recipe, read_json(cams) if cams.exists() else {})
     _, idx = units_for(c, c.episode_id(spec.get("episode", "")))
+    if getattr(idx, "transcript_source", None) == "plataforma":      # RF2: wi-fi do drift — tempos de plataforma podem derivar; align fino é follow-up (PRD Q2)
+        fs.append({"nivel": "AVISO", "codigo": "transcript_source_plataforma", "t": 0.0,
+                   "msg": "a transcrição de plataforma venceu (units/1.transcript_source=plataforma): os tempos podem ter drift em relação ao áudio; confira as emendas de ouvido"})
     segs_t = [tuple(s) for s in spec["segments"]]
     for (s0, e0) in segs_t:
         for (s1, e1) in policy.exclusoes:
@@ -220,15 +223,17 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     fs += chg_f + preflight.structural_findings(script, segs_t, words, tl.final_dur)
     fs += preflight.camera_findings(segs_t, spec.get("cameras", []), cams.exists())
     fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur, recipe)
-    fs += achados_plano
+    _escopo = getattr(a, "escopo", "completo") if getattr(a, "preflight_only", False) else "completo"          # RF1: roteiro só no gate --preflight-only; no render direto vale completo (senão afrouxa a trava de B-roll como --ignore-broll)
+    if _escopo != "roteiro":                            # achados do plano são de material (broll_pendente etc.): fora do escopo roteiro (Review Focus nº 3)
+        fs += achados_plano
     if not recipe.get("broll", {}).get("enabled"):
         fs += preflight.broll_findings(spec, recipe, tl.final_dur)         # só `broll_receita_sem_suporte` (B-roll no spec de uma receita sem suporte)
-    else:
+    elif _escopo != "roteiro":
         from . import broll_planner, broll_slots
         pl = broll_planner.planejar(words, tl, recipe, spec_b, reg_efetiva, gatilhos=gatilhos, sufixo=sufixo, convidado=convidado)
         seams = [pl_z[0] + broll_slots.params(recipe)["seam_guard_s"] for pl_z in pl["zonas"][2:]]
         fs += preflight.broll_findings(spec_b, recipe, tl.final_dur, broll_planner.formatar_sugestoes(pl), seams, pl["gancho_s"])
-    if recipe.get("broll", {}).get("enabled") and spec_b.get("broll"):
+    if _escopo != "roteiro" and recipe.get("broll", {}).get("enabled") and spec_b.get("broll"):
         from .render import output_root, resolve_broll_file
         clip_dir = output_root(out_dir)
         fs += preflight.broll_source_findings(spec_b, lambda n: resolve_broll_file(n, c, clip_dir, spec.get("episode", "")))

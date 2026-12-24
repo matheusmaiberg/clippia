@@ -84,9 +84,12 @@ class Base(unittest.TestCase):
                 "hook": m.get("overlay", []), "title": m.get("title", ""), "tags": [], "triggers": [], "id": ns.id, "nome": ns.name}
         return spec, recipe, self.fx["words"], []
 
-    def preflight_fn(self, c, spec, recipe):
-        """Faz o papel do pré-voo para o gate: lê o plano da versão e acusa `broll_pendente`."""
+    def preflight_fn(self, c, spec, recipe, escopo="completo"):
+        """Faz o papel do pré-voo para o gate: lê o plano da versão e acusa `broll_pendente`.
+        No escopo roteiro (RF1) o material de B-roll não reprova — só o pré-voo completo acusa."""
         self.pre_chamadas.append(spec)
+        if escopo == "roteiro":
+            return {"rc": 0, "erros": [], "avisos": [], "md": str(spec.parent.parent / "preflight.md"), "falha": ""}
         pl = BP.carregar(spec.parent / "broll.md")
         erros = [f"pré-voo ERRO [{f['codigo']}] {f['t']:.1f}s: {f['msg']}" for f in pl["achados"] if f["nivel"] == "ERRO"]
         return {"rc": 0, "erros": erros, "avisos": [], "md": str(spec.parent.parent / "preflight.md"), "falha": ""}

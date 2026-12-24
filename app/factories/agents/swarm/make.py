@@ -114,9 +114,10 @@ def app_cmd(*args: str, timeout: int = 3600) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=str(PROJECT_ROOT))
 
 
-def preflight(c: Campaign, spec: Path, recipe: str) -> dict:
-    """O render grava o pré-voo ao lado do spec, em cortes/<id>/<metadados>/; nenhuma flag de saída."""
-    p = app_cmd("render", "--campaign", c.name, "--spec", str(spec), "--recipe", recipe, "--preflight-only", timeout=900)
+def preflight(c: Campaign, spec: Path, recipe: str, escopo: str = "completo") -> dict:
+    """O render grava o pré-voo ao lado do spec, em cortes/<id>/<metadados>/; nenhuma flag de saída.
+    RF1: escopo "roteiro" roda o subprocesso com `--escopo roteiro` (gate antes de gastar B-roll/visual)."""
+    p = app_cmd("render", "--campaign", c.name, "--spec", str(spec), "--recipe", recipe, "--preflight-only", "--escopo", escopo, timeout=900)
     lines = [x.strip() for x in (p.stdout or "").splitlines() if "pré-voo" in x]
     errs = [x for x in lines if "pré-voo ERRO" in x]
     pasta = spec.parent.parent if spec.parent.parent.name == settings().naming.clipes["metadados"] else spec.parent        # `_fontes/<v>/clip.json` -> o pré-voo grava em `_fontes/`
@@ -215,6 +216,13 @@ def make_one(c: Campaign, ctx, client, item: dict, a, run: Path, log=print) -> d
         res["passos"][name] = r
         write_json(stf, st, indent=1)
         return r
+    pfr = step("preflight_roteiro", lambda: {"ok": True, **preflight(c, spec, recipe, escopo="roteiro")})      # RF1: roteiro reprovado não gasta visual_plan/B-roll
+    if not pfr.get("ok") or pfr.get("rc") not in (0, None):
+        res["status"], res["motivos"] = "falhou", res["motivos"] + [f"pré-voo de roteiro não rodou: {pfr.get('falha', '')[:300]}"]
+        return _finish(res, st, stf, client, r0)
+    if pfr["erros"]:
+        res["status"], res["motivos"] = "reprovado_no_preflight", res["motivos"] + pfr["erros"][:6]
+        return _finish(res, st, stf, client, r0)
     if adv:
         pl = step("visual_plan", lambda: {"ok": True, **write_plan(c, ctx, cid, a.candidates, draft, run, log)})
         if not pl.get("ok") or not pl.get("spec"):
@@ -523,8 +531,8 @@ def _material_broll_render(c: Campaign, spec: dict, recipe: dict, folder: Path, 
 
 
 def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflight_fn=None, render_fn=None, score_fn=None, spec_fn=None, indice=None, log=print) -> list[dict]:
-    """`swarm make --ids`: por momento, clip.json `simple-plus` por código + `broll.md` + pré-voo (+ render e clip-score só sem ERRO). Um clipe nunca derruba os outros.
-    `ctx_for(ep, run)` devolve o Ctx do episódio (só é chamado quando o plano precisa da IA). Injetáveis (testes sem subprocesso/rede): `preflight_fn(c, spec, recipe)`, `render_fn(c, spec, recipe, versao, cid)`, `score_fn(c, cid, rn)`, `spec_fn(c, ns, momento)`, `indice` (biblioteca)."""
+    """`swarm make --ids`: por momento, clip.json `simple-plus` por código + pré-voo de roteiro (gate RF1) + `broll.md` + pré-voo completo (+ render e clip-score só sem ERRO). Um clipe nunca derruba os outros.
+    `ctx_for(ep, run)` devolve o Ctx do episódio (só é chamado quando o plano precisa da IA). Injetáveis (testes sem subprocesso/rede): `preflight_fn(c, spec, recipe, escopo="completo")`, `render_fn(c, spec, recipe, versao, cid)`, `score_fn(c, cid, rn)`, `spec_fn(c, ns, momento)`, `indice` (biblioteca)."""
     from argparse import Namespace
     from core.cliplayout import artifact, clip_dir, parse_clip_ref, safe_title
     from factories.edit.api import broll_plan as BP, montar as ecli, pendencias as PEND, recipe as R, render as RD
@@ -605,44 +613,51 @@ def make_ids(c: Campaign, a, resolvidos: list[dict], client, ctx_for, *, preflig
             # avança quando o render correspondente é gravado (junto de `render`/`score`).
             render_key_anterior = st.get("render_key")
             md = artifact(folder, cid, versao, "broll.md")
-            pb = BP.montar_plano_broll(c, lambda pts: BP.textos_do_plano(ctx_for(ep, run).ask, pts), spec, recipe, words, md, cid=cid, mid=mid, titulo=titulo, versao=versao, numero=num, receita=recipe_nome, indice=indice)
-            render_key = sha1_json({"spec": spec, "recipe": recipe_nome, "version": versao,
-                                    "broll": _material_broll_render(c, spec, recipe, folder, md, ep)})
-            res["passos"]["broll_plan"] = {"ok": True, **pb}
+            pf = preflight_fn(c, spec_p, recipe_nome, escopo="roteiro")      # RF1: gate de roteiro ANTES de montar_plano_broll (reprovado não gasta B-roll; no skip, pf=roteiro alimenta as pendências abaixo)
+            res["passos"]["preflight_roteiro"] = {"ok": True, **pf}
             res["clip_dir"], res["spec"], res["broll_md"] = str(folder), str(spec_p), str(md)
             res["label"] = f"{mid} {titulo}"
-            pf = preflight_fn(c, spec_p, recipe_nome)
-            res["passos"]["preflight"] = {"ok": True, **pf}
             if pf.get("rc") not in (0, None):
-                res["status"], res["motivos"] = "falhou", res["motivos"] + [f"pré-voo não rodou: {pf.get('falha', '')[:300]}"]
+                res["status"], res["motivos"] = "falhou", res["motivos"] + [f"pré-voo de roteiro não rodou: {pf.get('falha', '')[:300]}"]
             elif pf.get("erros"):
                 res["status"], res["motivos"] = "reprovado_no_preflight", res["motivos"] + pf["erros"][:6]
             else:
-                res["status"] = "aprovado_no_preflight"
-                if getattr(a, "render", False):
-                    cached_rd = st.get("render") or {}
-                    if (cached_rd.get("ok") and cached_rd.get("mp4") and Path(cached_rd["mp4"]).is_file()
-                            and render_key_anterior == render_key):
-                        rd = {**cached_rd, "cache": True}
-                        res["passos"]["render"] = rd
-                        res["status"], res["mp4"], res["md"] = "renderizado", rd["mp4"], rd.get("md")
-                        sc = st.get("score") or score_fn(c, cid, rd["rn"])
-                        res["passos"]["score"] = {**sc, "cache": bool(st.get("score"))}
-                        if sc.get("ok") and sc.get("fora_da_meta"):
-                            res["motivos"] += [f"score: {x}" for x in sc["fora_da_meta"]]
-                    else:
-                        rd = render_fn(c, spec_p, recipe_nome, versao, cid)
-                        res["passos"]["render"] = rd
-                        if not rd.get("ok"):
-                            res["status"], res["motivos"] = "falhou_no_render", res["motivos"] + [rd.get("falha", "")[-300:]]
-                        else:
+                pb = BP.montar_plano_broll(c, lambda pts: BP.textos_do_plano(ctx_for(ep, run).ask, pts), spec, recipe, words, md, cid=cid, mid=mid, titulo=titulo, versao=versao, numero=num, receita=recipe_nome, indice=indice)
+                render_key = sha1_json({"spec": spec, "recipe": recipe_nome, "version": versao,
+                                        "broll": _material_broll_render(c, spec, recipe, folder, md, ep)})
+                res["passos"]["broll_plan"] = {"ok": True, **pb}
+                pf = preflight_fn(c, spec_p, recipe_nome)
+                res["passos"]["preflight"] = {"ok": True, **pf}
+                if pf.get("rc") not in (0, None):
+                    res["status"], res["motivos"] = "falhou", res["motivos"] + [f"pré-voo não rodou: {pf.get('falha', '')[:300]}"]
+                elif pf.get("erros"):
+                    res["status"], res["motivos"] = "reprovado_no_preflight", res["motivos"] + pf["erros"][:6]
+                else:
+                    res["status"] = "aprovado_no_preflight"
+                    if getattr(a, "render", False):
+                        cached_rd = st.get("render") or {}
+                        if (cached_rd.get("ok") and cached_rd.get("mp4") and Path(cached_rd["mp4"]).is_file()
+                                and render_key_anterior == render_key):
+                            rd = {**cached_rd, "cache": True}
+                            res["passos"]["render"] = rd
                             res["status"], res["mp4"], res["md"] = "renderizado", rd["mp4"], rd.get("md")
-                            sc = score_fn(c, cid, rd["rn"])
-                            res["passos"]["score"] = sc
+                            sc = st.get("score") or score_fn(c, cid, rd["rn"])
+                            res["passos"]["score"] = {**sc, "cache": bool(st.get("score"))}
                             if sc.get("ok") and sc.get("fora_da_meta"):
                                 res["motivos"] += [f"score: {x}" for x in sc["fora_da_meta"]]
-                            st.update({"render": rd, "score": sc, "render_key": render_key})
-                            write_json(stf, st, indent=1)
+                        else:
+                            rd = render_fn(c, spec_p, recipe_nome, versao, cid)
+                            res["passos"]["render"] = rd
+                            if not rd.get("ok"):
+                                res["status"], res["motivos"] = "falhou_no_render", res["motivos"] + [rd.get("falha", "")[-300:]]
+                            else:
+                                res["status"], res["mp4"], res["md"] = "renderizado", rd["mp4"], rd.get("md")
+                                sc = score_fn(c, cid, rd["rn"])
+                                res["passos"]["score"] = sc
+                                if sc.get("ok") and sc.get("fora_da_meta"):
+                                    res["motivos"] += [f"score: {x}" for x in sc["fora_da_meta"]]
+                                st.update({"render": rd, "score": sc, "render_key": render_key})
+                                write_json(stf, st, indent=1)
             try:
                 pf_md = Path(pf["md"]) if isinstance(pf, dict) and pf.get("md") else None
             except (Exception, SystemExit):

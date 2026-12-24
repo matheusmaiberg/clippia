@@ -1,7 +1,6 @@
 """`workflow`: status/run/phase/make sobre `fases.json`. Só chama `clippia <cmd>` por subprocesso; fase manual só imprime o comando."""
 from __future__ import annotations
-import json
-import subprocess
+import json, subprocess
 from pathlib import Path
 BLOQUEADOS = {"clip-review", "gatilhos-approve", "render"}      # nunca executados
 PLACEHOLDERS = {"{campaign}", "{episode}", "{ids}"}
@@ -80,7 +79,7 @@ def cmd_status(a) -> dict:
     from . import doctor
     linhas, ep = _linhas(a)
     achados = doctor.verificar(_campanha(a)[0], ep)
-    print(f"=== workflow status (episódio {ep}) ===")
+    print(f"=== workflow status (episódio {ep}) ===\n  Caminho principal: {json.loads(Path(__file__).with_name('fases.json').read_text(encoding='utf-8')).get('nota', '')}")  # declaracao do ramo principal (Concat, aceite (c))
     for l in linhas:
         print(f"  [{l['estado']:<6}] {l['fase']:<12}" + ("" if l["estado"] == "pronta" else f" — {l['motivo'] if l['manual'] else l['porque']}"))
     for d in achados: print(f"  [doctor] {d['codigo']}: {d.get('arquivos') or ''} — {d.get('acao', '')}")
@@ -133,7 +132,7 @@ def register(sub) -> None:
     cmds = {"status": (cmd_status, "pronto/falta/manual por fase e o próximo comando"),
             "run": (cmd_run, "executa as fases não prontas e não manuais; para na manual ou falha"),
             "phase": (cmd_phase, "roda uma fase (manual: só imprime o comando)"),
-            "make": (cmd_make, "swarm make --ids (clip.json + B-roll + pré-voo); render só com --render"),
+            "make": (cmd_make, "LEGADO (recipes/swarm make, sob demanda explícita): swarm make --ids (clip.json + B-roll + pré-voo); render só com --render. Caminho principal de clipe novo = Concat (fases 1-9, manual, fora do workflow run)"),
             "upload": (cmd_upload, "cola de postagem (Fase 1/2): post-check + dry-run; sem --confirm para; com --confirm envia e coleta releaseURL (wait limitado)")}
     sps = {}
     for nome, (fn, ajuda) in cmds.items():

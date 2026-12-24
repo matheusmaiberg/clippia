@@ -98,7 +98,7 @@ def candidate_text(ctx: Ctx, c: dict) -> str:
          f"retenção {_rs_txt} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
          f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
          f"origem do momento: {m.get('reason', '')}"]
-    if c.get("medidas"):                                      # só quando a fase `medidas` rodou: uma linha genérica, o resumo de cada medida presente
+    if c.get("medidas"):                                      # só quando a nota computou medidas: uma linha genérica, o resumo de cada medida presente
         L.insert(2, "medidas: " + " | ".join(f"{n}: {t}" for n, t in medidas.resumos(c["medidas"]).items()))
     det = r.get("detail") or {}                                 # RF5a: o detail (WPM/maior pausa) EXISTE no pool; só entra quando presente e numérico
     try:
@@ -206,12 +206,13 @@ def run(ctx: Ctx) -> dict:
     if fin is None:
         raise SystemExit("nota: fase pool não encontrada nas entradas")
     cands = list(fin.get("candidates") or [])
-    por_medida = (ctx.inputs.get("medidas") or {}).get("por_momento") or {}          # sem a fase (ou medidas: []) = tudo como antes
+    dim = dimensionamento.of(ctx.params)
+    med_doc = medidas.run(ctx)["_files"]["medidas.json"] if dim["medidas"] else None   # medidas dentro da nota (sem fase no grafo); []/nenhuma = sem medidas.json
+    por_medida = (med_doc or {}).get("por_momento") or {}
     cands_prompt = [dict(c, medidas=por_medida[c["id"]]) if c["id"] in por_medida else c for c in cands]
     head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"
     pol = FilePolicy().load(ctx.c)                                        # falantes da campanha contam como pessoa nomeada
     cr_code = {c["id"]: list(c.get("code_risks") or code_risks(c["moment"], ctx.idx, policy=pol)) for c in cands}
-    dim = dimensionamento.of(ctx.params)
     batches = _chunks(cands_prompt, dimensionamento.lote_nota(dim))
     _check_budget(ctx, len(batches))
 
@@ -293,7 +294,7 @@ def run(ctx: Ctx) -> dict:
         item.update(nota=nota, motivo=str((rv or {}).get("motivo", ""))[:140], risks=risks, code_risks=[r["code"] for r in cr_code[c["id"]]],
                     sem_nota_ia=rv is None)
         _med = por_medida.get(c["id"])
-        if _med:                                                # RF6: o score do loop desempata — viaja no item (a FASE medidas continua dona do medidas.json)
+        if _med:                                                # RF6: o score do loop desempata — viaja no item (o medidas.json sai via _files desta fase)
             item["medidas"] = _med
         ld = _lore_dep((rv or {}).get("lore_dep")) if isinstance(rv, dict) else None
         if ld is not None:                                      # avaliado: preserva no item E no momento (moments.md lê o momento); ausente = NÃO presumir 0
@@ -310,7 +311,10 @@ def run(ctx: Ctx) -> dict:
         clog.warn(f"nota parcial: {len(falhas)} lote(s) sem resposta, {sem} momentos sem nota (continuam na lista)", janelas_falhas=len(falhas))
     clog.step(f"nota concluída: {len(out)} momentos, {len(out) - sem} com nota")
     clog.metric("phase_duration_s", round(dt, 3), phase="nota", momentos=len(out), sem_nota=sem)
-    return {"schema": SCHEMA, "version": VERSION, "status": status, "model": modelos[0] if modelos else None, "models": modelos,
-            "n_candidatos": len(out), "candidates": out, "lotes_falhos": falhas,
-            "metrics": {"listados": len(out), "com_nota": len(out) - sem, "sem_nota_ia": sem, "lotes": len(batches), "janelas_falhas": len(falhas),
-                        "removidos": len(cands) - len(out), "wall_s": round(dt, 3)}}
+    doc = {"schema": SCHEMA, "version": VERSION, "status": status, "model": modelos[0] if modelos else None, "models": modelos,
+           "n_candidatos": len(out), "candidates": out, "lotes_falhos": falhas,
+           "metrics": {"listados": len(out), "com_nota": len(out) - sem, "sem_nota_ia": sem, "lotes": len(batches), "janelas_falhas": len(falhas),
+                       "removidos": len(cands) - len(out), "wall_s": round(dt, 3)}}
+    if med_doc is not None:                                       # runner grava medidas.json junto do wrapper da nota
+        doc["_files"] = {"medidas.json": med_doc}
+    return doc

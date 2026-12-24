@@ -264,7 +264,7 @@ class MdFixtureTests(MdBase):
         self.assertIn(f"Total: {nota['metrics']['listados']} momentos", self.md())
         for l, m in zip(self.linhas(), sorted(doc["moments"], key=moments_md._ordem)):
             cels = _cels(l)
-            self.assertEqual(len(cels), len(moments_md.COLUNAS))
+            self.assertEqual(len(cels), len(moments_md.COLUNAS) + 1)   # + coluna `loop` (medidas computadas na nota, default do grafo)
             self.assertEqual(cels[1], m["id"])
             p = [int(x) for x in cels[4].split(":")]
             self.assertLessEqual(abs(p[-2] * 60 + p[-1] + (p[0] * 3600 if len(p) == 3 else 0) - m["start"]), 0.5)

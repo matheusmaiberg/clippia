@@ -100,7 +100,7 @@ class TestWorkflow(Base):
 
     def test_g91_cobre_fases_do_mapa(self):
         nomes = [f["nome"] for f in W._fases()]
-        for n in ("download", "captions", "transcribe", "units", "episode_map", "pool", "medidas", "nota", "moments", "clip_json", "broll", "preflight", "render"):
+        for n in ("download", "captions", "transcribe", "units", "episode_map", "pool", "nota", "moments", "clip_json", "broll", "preflight", "render"):
             self.assertIn(n, nomes)
 
     def test_g91_artefato_velho_nao_e_pronto(self):
@@ -125,7 +125,7 @@ class TestWorkflow(Base):
         r, out = self.rodar(W.cmd_run, self.args())
         self.assertEqual(self.chamadas[0][0], "units")
         ate = [c[3] for c in self.chamadas if c[:2] == ["swarm", "run"] and "--until" in c]
-        self.assertEqual(ate, ["episode_map", "pool", "medidas", "nota"])
+        self.assertEqual(ate, ["episode_map", "pool", "nota"])
         self.assertEqual(self.chamadas[-1][:2], ["swarm", "run"])          # moments (sem --until)
         self.assertEqual(r["parou_em"], "gatilhos")
         self.assertIn("comando que falta: clippia gatilhos-approve", out)

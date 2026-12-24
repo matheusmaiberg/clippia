@@ -39,5 +39,7 @@ def units_for(c: Campaign, episode: str, force: bool = False):
     """
     if not registered("units"):
         raise RuntimeError("estágio 'units' não registrado: faça `from factories import stages` no código que chama units_for")
-    r = run_stage("units", {"transcript": platform_transcript_path(c, episode)}, {}, c.cache, force=force)
+    path = platform_transcript_path(c, episode)
+    source = "plataforma" if path.name.endswith(PLATAFORMA_SUFFIXES) else "whisper"
+    r = run_stage("units", {"transcript": path}, {"transcript_source": source}, c.cache, force=force)
     return r, UnitIndex.from_doc(r.load())

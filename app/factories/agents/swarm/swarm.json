@@ -1,6 +1,6 @@
 {
  "schema": "swarm/1",
- "nota": "Grafo de fases do swarm v4 (so nota, sem portao humano). fase -> agente (modulo em agentes/) -> capacidade do roteador -> entradas (fases anteriores; 'units' e implicita). Uma fase so roda se as entradas existem; `optional: true` so roda com `swarm run --with <fase>` (hoje nenhuma). O swarm run termina em `moments` (moments.json com todos os momentos em ordem de nota). A fase `medidas` (so codigo, 0 requisicao; entre pool e nota) e OPCIONAL no sentido de que o grafo funciona sem ela: tirar a fase e as entradas `medidas` de nota/moments, ou `--set medidas=nenhuma`, devolve nota e moments.md identicos aos de antes. Clipes (`swarm make --ids`, `post`, `visual-plan`, `visual`) sao comandos, nao fases.",
+ "nota": "Grafo de fases do swarm v4 (so nota, sem portao humano). fase -> agente (modulo em agentes/) -> capacidade do roteador -> entradas (fases anteriores; 'units' e implicita). Uma fase so roda se as entradas existem; `optional: true` so roda com `swarm run --with <fase>` (hoje nenhuma). O swarm run termina em `moments` (moments.json com todos os momentos em ordem de nota). As medidas de codigo (so codigo, 0 requisicao) nao tem fase propria: sao computadas dentro da fase `nota`, que grava `medidas.json` quando `dimensionamento.medidas` nao esta vazio (o `loop.score` entra no desempate e o moments.md ganha a coluna); com `--set medidas=nenhuma`, nota e moments.md saem identicos aos de antes, sem medidas. Clipes (`swarm make --ids`, `post`, `visual-plan`, `visual`) sao comandos, nao fases. Subetapas internas do pool (sem fase propria): sinais de audio na fronteira (`_signal_context`) -> heuristico (`heuristic.find_moments` com `signals=`) -> pregate (`pregate.Gate.process` por item) -> `viewer_promise()`/gate (por candidato); `clippia find`/`clippia signals` sao debug manual declarado, nao consumidos pelo workflow.",
  "params": {
   "t_min": 0.0,
   "dimensionamento": {
@@ -62,21 +62,12 @@
    ]
   },
   {
-   "id": "medidas",
-   "agent": "medidas",
-   "capability": null,
-   "inputs": [
-    "pool"
-   ]
-  },
-  {
    "id": "nota",
    "agent": "nota",
    "capability": "critic_cold_viewer",
    "inputs": [
     "episode_map",
-    "pool",
-    "medidas"
+    "pool"
    ]
   },
   {
@@ -85,8 +76,7 @@
    "capability": null,
    "inputs": [
     "pool",
-    "nota",
-    "medidas"
+    "nota"
    ]
   }
  ]

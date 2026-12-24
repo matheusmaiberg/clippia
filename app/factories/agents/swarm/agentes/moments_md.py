@@ -347,7 +347,7 @@ def run(ctx: Ctx) -> dict:
     t0 = time.perf_counter()
     nota = ctx.inputs["nota"]
     moments = []
-    por_medida = (ctx.inputs.get("medidas") or {}).get("por_momento") or {}
+    por_medida = {cd["id"]: cd["medidas"] for cd in nota["candidates"] if cd.get("medidas")}   # medidas viajam no item da nota (sem fase/input próprios)
     for rank, cd in enumerate(nota["candidates"], 1):               # todos, na ordem da nota (nulos no fim); o usuário escolhe os ids depois
         m = dict(cd["moment"])
         score = m.get("score")

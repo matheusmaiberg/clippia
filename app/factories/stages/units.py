@@ -53,9 +53,10 @@ def build_units(transcript: dict, max_dur: float, gap: float, min_words: int) ->
     return out
 
 
-@stage("units", version="1")
+@stage("units", version="2")
 def units_stage(inputs: dict[str, Path], params: dict[str, Any]) -> dict:
     p = {**DEFAULTS, **params}
     tr = read_json(inputs["transcript"])
-    return {"schema": SCHEMA_UNITS, "source_sha1": sha1_file(inputs["transcript"]), "params": p,
-            "duration": tr.get("duration"), "units": build_units(tr, **p)}
+    return {"schema": SCHEMA_UNITS, "source_sha1": sha1_file(inputs["transcript"]),
+            "transcript_source": p.get("transcript_source"), "params": p,
+            "duration": tr.get("duration"), "units": build_units(tr, **{k: p[k] for k in DEFAULTS})}
