@@ -71,16 +71,30 @@ class MdTests(MdBase):
         self.assertIn("Total: 3 momentos · 0 removidos · 1 sem nota da IA · 0 lacuna sem IA", self.md())
 
     def test_md_ordenado_nota_desc_nulos_no_fim(self):
-        _run(self.c, "20261201-000001_swarm", "ep1", [_m(1, 5, 10, 40), _m(2, None, 50, 90), _m(3, 8, 100, 130, ret=0.1), _m(4, 8, 140, 170, ret=0.9)])
+        # run legado (sem `rank` no moments/1): fallback histórico nota desc, nulos no fim
+        moms = [_m(1, 5, 10, 40), _m(2, None, 50, 90), _m(3, 8, 100, 130, ret=0.1), _m(4, 8, 140, 170, ret=0.9)]
+        for m in moms:
+            m.pop("rank", None)
+        _run(self.c, "20261201-000001_swarm", "ep1", moms)
         moments_md.regerar(self.c)
         self.assertEqual([_cels(l)[1] for l in self.linhas()], ["m004", "m003", "m001", "m002"])
+
+    def test_md_respeita_rank_quando_nota_inverte(self):
+        # ordem da nota manda: rank 1 dentro da banda (nota menor) antes do rank 2 `duracao_fora` (nota maior)
+        dentro = _m(1, 5, 10, 40)
+        fora = _m(2, 9, 50, 58, riscos=["duracao_fora"])
+        _run(self.c, "20261201-000001_swarm", "ep1", [fora, dentro])  # entrada invertida: quem ordena é o rank
+        moments_md.regerar(self.c)
+        self.assertEqual([_cels(l)[1] for l in self.linhas()], ["m001", "m002"])
+        self.assertNotIn("calor do YouTube", self.md())
+        self.assertIn("duracao_fora", self.md().splitlines()[2])  # cabeçalho descreve a ordem real (gate/banda → nota → desempates)
 
     def test_md_colunas_sem_vazio(self):
         _run(self.c, "20261201-000001_swarm", "ep1", [_m(1, None, 10, 40, title="", motivo=""), _m(2, 7, 50, 90, motivo="a | b", riscos=["x", "y"])])
         moments_md.regerar(self.c)
         for l in self.linhas():
             cels = _cels(l)
-            self.assertEqual(len(cels), 16, l)
+            self.assertEqual(len(cels), 18, l)  # +lore_dep (RF3) e +contexto_ficha (item 1) no fim das colunas de promessa
             self.assertTrue(all(cels), l)
         header = [l for l in self.md().splitlines() if l.startswith("| # |")][0]
         cols = _cels(header)
@@ -94,6 +108,57 @@ class MdTests(MdBase):
         self.assertEqual(by_id["m002"][cols.index("nota")], "7")
         self.assertEqual(by_id["m002"][cols.index("motivo")], "a / b")
         self.assertEqual(by_id["m002"][cols.index("origem")], "ficha")
+
+    def test_contexto_ficha_coluna_no_fim_trunca_e_ausente_eh_travessao(self):
+        # Item 1: `context_missing` da ficha em coluna NOVA no fim (eixo separado de `contexto`/`context_ok`)
+        longo = "Viewer needs to know " + "detalhe " * 40
+        m1 = _m(1, 5, 10, 40)
+        m1["context_missing"] = longo
+        m2 = _m(2, 6, 50, 90)                                     # ausente: nunca inventar
+        m3 = _m(3, 7, 100, 130)
+        m3["flags"]["context_missing"] = "só via flags"           # leitura tolerante às duas casas
+        _run(self.c, "20261201-000001_swarm", "ep1", [m1, m2, m3])
+        moments_md.regerar(self.c)
+        header = [l for l in self.md().splitlines() if l.startswith("| # |")][0]
+        cols = _cels(header)
+        self.assertEqual(cols[-1], "contexto_ficha")
+        self.assertEqual(cols[-2], "lore_dep")                    # append no FIM: posições antigas intactas
+        rows = {_cels(l)[1]: _cels(l) for l in self.linhas()}
+        cel1 = rows["m001"][cols.index("contexto_ficha")]
+        self.assertTrue(cel1.startswith("Viewer needs to know"))
+        self.assertLessEqual(len(cel1), 120)
+        self.assertEqual(rows["m002"][cols.index("contexto_ficha")], "—")
+        self.assertEqual(rows["m003"][cols.index("contexto_ficha")], "só via flags")
+
+    def test_loop_score_so_na_celula_do_moments_md(self):
+        # Item 2: sufixo `· score X` SÓ na célula do moments.md (nunca em `loop.resumo()`, que vaza p/ o prompt)
+        base = {"tipo": "pergunta", "abre_s": 2.0, "fecha_s": 31.0, "fecha_tipo": "marcador",
+                "fecha_dentro": True, "spoiler": False, "aninhado": False, "final_aberto": False}
+        m1 = _m(1, 5, 10, 40)
+        m1["flags"]["medidas"] = {"loop": {**base, "score": 1.0}}
+        m2 = _m(2, 6, 50, 90)
+        m2["flags"]["medidas"] = {"loop": {**base, "fecha_tipo": "payoff", "score": 0.5}}
+        m3 = _m(3, 7, 100, 130)
+        m3["flags"]["medidas"] = {"loop": dict(base)}             # run legado sem score: omite o sufixo
+        _run(self.c, "20261201-000001_swarm", "ep1", [m1, m2, m3])
+        moments_md.regerar(self.c)
+        header = [l for l in self.md().splitlines() if l.startswith("| # |")][0]
+        cols = _cels(header)
+        rows = {_cels(l)[1]: _cels(l) for l in self.linhas()}
+        self.assertEqual(rows["m001"][cols.index("loop")], "2s→31s pergunta · score 1")
+        self.assertIn("score 0.5", rows["m002"][cols.index("loop")])
+        self.assertNotIn("score", rows["m003"][cols.index("loop")])
+
+    def test_multi_episodio_intercala_por_rank_eh_decisao(self):
+        # Item 3b: `_ordem` é rank-major global: rank 1 de cada episódio antes do rank 2 de qualquer um
+        # (decisão explícita — topo de cada episódio primeiro p/ escolha), mesmo com nota maior no rank 2.
+        a1, a2 = _m(1, 5, 10, 40), _m(2, 10, 50, 90)
+        b1, b2 = _m(1, 9, 20, 60), _m(2, 1, 70, 110)
+        a1["id"], a2["id"], b1["id"], b2["id"] = "a001", "a002", "b001", "b002"
+        _run(self.c, "20261201-000001_swarm", "ep1", [a1, a2])
+        _run(self.c, "20261201-000002_swarm", "ep2", [b1, b2])
+        moments_md.regerar(self.c)
+        self.assertEqual([_cels(l)[1] for l in self.linhas()], ["b001", "a001", "a002", "b002"])
 
     def test_md_mmss_bate_com_segundos(self):
         moms = [_m(1, 5, 356.4, 397.2), _m(2, 4, 3725.0, 3790.0)]
@@ -197,9 +262,9 @@ class MdFixtureTests(MdBase):
         doc = out["_files"]["moments.json"]
         self.assertEqual(len(self.linhas()), nota["metrics"]["listados"])
         self.assertIn(f"Total: {nota['metrics']['listados']} momentos", self.md())
-        for l, m in zip(self.linhas(), sorted(doc["moments"], key=moments_md._chave)):
+        for l, m in zip(self.linhas(), sorted(doc["moments"], key=moments_md._ordem)):
             cels = _cels(l)
-            self.assertEqual(len(cels), 16)
+            self.assertEqual(len(cels), len(moments_md.COLUNAS))
             self.assertEqual(cels[1], m["id"])
             p = [int(x) for x in cels[4].split(":")]
             self.assertLessEqual(abs(p[-2] * 60 + p[-1] + (p[0] * 3600 if len(p) == 3 else 0) - m["start"]), 0.5)

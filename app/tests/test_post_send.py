@@ -250,7 +250,8 @@ class TPostizV2(unittest.TestCase):
             self.assertIn("] " + pl + " id=", out)
 
     def test_tiktok_settings_e_sem_comentario_fixado(self):
-        self.roda(confirm=True, platforms="tiktok")
+        # Rota TikTok->Postiz só com --no-tiktok-browser (padrão é o método 2 browser).
+        self.roda(confirm=True, platforms="tiktok", no_tiktok_browser=True)
         tt = next(c for c in self.chamadas if c[0] == "posts:create")
         st = json.loads(tt[tt.index("--settings") + 1])
         self.assertEqual(st["privacy_level"], "PUBLIC_TO_EVERYONE")
@@ -427,7 +428,7 @@ class TVersoesPorPlataforma(unittest.TestCase):
         self.assertNotIn("Credit:", textos["youtube"]["texto"])
 
     def test_draft_posts_create_usa_tipo_draft_e_registro_marca_estado(self):
-        self.roda(confirm=True, draft=True, versions="youtube=n,tiktok=o,facebook=n")
+        self.roda(confirm=True, draft=True, versions="youtube=n,tiktok=o,facebook=n", no_tiktok_browser=True)
         creates = [c for c in self.chamadas if c[0] == "posts:create"]
         self.assertEqual(len(creates), 3)
         for c in creates:
@@ -655,7 +656,7 @@ class TApiPostiz(unittest.TestCase):
         self.assertEqual(len([1 for m, u in self.http if u.endswith("/groups")]), 2)
 
     def test_draft_vai_no_payload_e_tiktok_sem_comentario(self):
-        self.roda(confirm=True, draft=True, platforms="tiktok")
+        self.roda(confirm=True, draft=True, platforms="tiktok", no_tiktok_browser=True)
         p = self.payloads[0]
         self.assertEqual(p["type"], "draft")
         tt = p["posts"][0]

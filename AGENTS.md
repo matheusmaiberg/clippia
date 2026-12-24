@@ -27,6 +27,7 @@ Português (Brasil), direto, sem suavizar. Carregado em toda sessão: só segura
 ## 3. Clipes
 - Antes de renderizar ou entregar clipe novo/alterado (e reentregar o criticado): skill `/clip-preflight`; ERRO do pré-voo bloqueia, `--ignore-preflight` só com decisão explícita; leia o `preflight.md`, não o exit code.
 - Sem receita padrão obrigatória: a receita vem da campanha/decisão do usuário (`simple-plus` para os momentos do swarm). Sem marca escrita na tela, sem IA, sem japonês no texto. Detalhe: `arquitetura/23` §§3-4 e `arquitetura/19-receitas-podcast-e-regras.md`.
+- B-roll só via `clippia download-asset` (grava URL/trecho no manifesto `assets/<ep>/_manifest/` e alimenta o catálogo da biblioteca); proibido baixar com yt-dlp direto para `assets/` — o link se perde. O `assets-catalog build` varre órfãos como rede de segurança, mas sem URL.
 - Dúvida de escopo: plano curto e esperar OK. Corte final com recodificação. Fechar com caminhos e pendências.
 
 Histórico (não ativo): `docs/planejamento/_archive/`.

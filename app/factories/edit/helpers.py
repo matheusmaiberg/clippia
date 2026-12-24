@@ -54,29 +54,21 @@ def _plano_broll(c: Campaign, spec: dict, recipe: dict, out_dir: Path, broll_md:
 
 def _ids_referentes(refs: list[str], registro: dict[str, dict], policy=None) -> list[str] | None:
     """Nomes da ficha do momento (`spec.referents[].refers_to`) -> ids de pessoa do registro (o próprio id vale; `convidado` se for o nome do convidado).
-    Sem `referents` (ou nenhum reconhecido) devolve None: o pré-voo roda como antes.
-    Se não resolver no registro, mantém o rótulo literal declarado (ex.: "the kid") para que o autor
-    possa desambiguar pronomes genéricos sem enfraquecer a regra global."""
+    Sem `referents` (ou nenhum reconhecido) devolve None: o pré-voo roda como antes."""
     from factories.edit import people
     from factories.edit.scorecard import guest_names
     gnames, out = guest_names(policy), set()
     for r in refs:
         toks = set(people.tok(r))
-        matched = False
         exatos = {pid for pid, p in registro.items() if r == pid or any(toks and toks == set(people.tok(n)) for n in p["nomes"])}   # "Tyson Fury" não puxa o "Mike Tyson"
         if exatos:
             out |= exatos
-            matched = True
         else:
             for pid, p in registro.items():
                 if any(toks and (toks <= set(people.tok(n)) or set(people.tok(n)) <= toks) for n in p["nomes"] if people.tok(n)):
                     out.add(pid)
-                    matched = True
         if any(g in " ".join(people.tok(r)) for g in gnames):
             out.add("convidado")
-            matched = True
-        if not matched and str(r).strip():
-            out.add(str(r).strip())
     return sorted(out) or None
 
 

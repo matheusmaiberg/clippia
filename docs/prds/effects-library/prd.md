@@ -1110,3 +1110,43 @@ O custo é atrasar a F1 em 1-2 sessões, o que é aceitável porque o efeito par
 3. **Apelido `david-benavidez` em `settings/campaigns.yaml`**: a pasta foge do padrão `.../campanhas/<nome>`. Criar o apelido (e mover a pasta para o padrão) é decisão de layout do usuário; o PRD só precisa que `--campaign david-benavidez` resolva sem ambiguidade.
 4. **`shannon-briggs` no legado `content/`**: as 4 pastas em `Cortes\...\shannon-briggs\cortes` estão vazias e os clipes reais estão no legado (`content/podcast/double-coverage/campanhas/shannon-briggs/cuts`, 11 pastas [V]; também `content/streams/Emiru/campanhas/fortnite-creative/cuts`, 5 pastas), somente leitura. A migração não toca `content/`. Trazer esses clipes para `Cortes\` é uma cópia que só o usuário pode autorizar.
 5. **Janela de migração**: a P3 move pastas que o usuário abre à mão. Ela precisa rodar com o Explorer fechado nessas pastas e sem render em andamento: o usuário escolhe quando.
+
+---
+
+## 18. Encaixe automático de música e SFX (80/20) — 2026-12-18
+
+### 18.1 Estado atual [V]
+
+- Música sob a fala já duck automaticamente: no legado, `sidechaincompress` sobre voz+SFX em `app/factories/edit/graph.py`; o efeito `audio.music.bed-ducked@1` existe (`app/factories/effects/lib/audio/music/bed-ducked/build.py`), mas **nenhuma receita usa** `music_bed` nem `sfx_cues` (varredura em `app/factories/edit/recipes/`, 2026-12-18).
+- SFX legado tem tempo fixo (`sfx[].at_s` → `adelay` em `graph.py`). O `sfx_bus.build_bus` aceita eventos `{som, t, ganho_db}` com lead de 0,03 s, mas é o bus avançado (overlay/interlúdio), não o caminho principal do render simples.
+- O spec do clipe já aceita override por clipe: `spec.music` mescla sobre a receita e `spec.sfx` **substitui** a lista da receita (`app/factories/edit/render.py`) — substituir seco apagaria as cues da receita.
+- O `montar` já calcula as fases do momento (hook → setup/tension → payoff) e a `Timeline.to_final()` converte tempo de palavra da origem para o tempo final, speed incluída (`app/factories/edit/timeline.py`).
+- Nenhum dos dois caminhos de música faz loop: faixa curta demais (`start_s` + restante < duração final) termina antes do fim do clipe [V leitura dos dois builds].
+- Os 18 SFX novos estão catalogados em `content/assets/` (2026-12-18), mas `license`/`source`/`ai_generated` ainda precisam ser completados — valor desconhecido bloqueia o `assets-check`. As músicas categorizadas pelo usuário ainda não estão no manifesto consultável [V: índice da biblioteca só tinha vídeo na checagem].
+
+### 18.2 Decisão D20 — encaixe no spec, IA só sugere intenção
+
+O encaixe automático acontece ao montar o spec, não no `graph.py` e não por timestamp livre da IA:
+
+- **IA sugere só a intenção** no momento: `music_mood` (categoria da trilha) e `payoff_type` (`reveal`/`achievement`/`humor`/`neutro`); ausente = neutro. A IA nunca escreve segundos.
+- **Resolver determinístico** (no `montar`, junto de fases/spec) converte estrutura em cues em tempo final: início do hook → riser; entrada de B-roll (− `swoosh_lead_s`) → whoosh; primeira virada para tensão → riser curto/swell; início do payoff → som por `payoff_type` (ding/boom/awkward curto); palavra com número/dinheiro → ding/coin/cash em `to_final(palavra) − 0,03 s`. Tetos: prioridade hook > B-roll > payoff > número, gap mínimo de 2–2,5 s entre cues, volume fixo por tipo. `spec.sfx` = base da receita + cues automáticos (merge com dedupe por tempo+arquivo).
+- **Música:** categoria → arquivo do manifesto, com a regra `duração − start_s ≥ duração final do clipe`; `start_s` seguro derivado por seed do clipe dentro do intervalo válido; volume por categoria. Gravado como `spec.music` (o merge no render já existe).
+- **Formato legado único no MVP:** `music` + `music_bed` juntos, ou `sfx` + `sfx_cues` juntos, no mesmo clipe = ERRO no pré-voo (os dois slots somariam ducking/mix). Migração para o formato novo é projeto separado, com golden dedicado.
+- **Usuário não escolhe segundos:** o pré-voo lista cada cue (`t`, arquivo, motivo) a partir do mesmo caminho que o render lê (`audio_findings` em `render.py`) e valida bounds `[0, final_dur]`, densidade e formato único. Revisar a lista é o ponto de controle humano.
+
+### 18.3 Passos (ordem 80/20)
+
+0. Completar `license`/`source`/`ai_generated` dos 18 SFX até o `assets-check` ficar verde (manifesto em `content/assets/`).
+1. Resolver de cues no `montar.py` (a partir de `phases_for_parts` + B-roll + palavras via `Timeline.to_final()`) e tabela evento → arquivo em `content/assets/sons/…`; gravar `spec.sfx` mesclado.
+2. Importar/indexar as músicas categorizadas no manifesto e ligar o seletor por categoria no `montar` (grava `spec.music` com a regra de duração).
+3. Tags de intenção (`music_mood`, `payoff_type`) no schema/prompt do momento do swarm, default neutro — o resolver consome, a IA não escreve segundos.
+4. Pré-voo: listar cues com motivo e validar bounds/densidade/formato único (`app/factories/edit/preflight.py`, via `audio_findings`).
+5. Piloto: variante nova sobre `podcasts/cheio/limpa` com o resolver ligado; validar 1 clipe ponta a ponta **sem tocar `graph.py`**.
+
+### 18.4 Fora de escopo (YAGNI) e gatilhos para revisitar
+
+Beat-sync/BPM, loop (`-stream_loop`) no engine, migração para `music_bed`/`sfx_cues`, IA com timestamps livres, SFX semântico por palavra (humor/ironia da fala) e loudness individual por faixa além do loudnorm final. Revisitar loop se as trilhas categorizadas forem sistematicamente curtas; migrar de formato só com suíte golden própria.
+
+### 18.5 Critério de pronto do piloto
+
+`assets-check` verde; spec congelado com `spec.music`/`spec.sfx` gerados pelo resolver; pré-voo listando cues coerentes com hook/B-roll/payoff; 1 clipe piloto renderizado e aprovado pelo usuário (a aprovação continua só do usuário — D16/R17).

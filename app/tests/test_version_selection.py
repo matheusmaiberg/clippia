@@ -97,6 +97,10 @@ class PromotedSelectionTests(unittest.TestCase):
         args = Namespace(campaign="tmp", clip="C02", episode="", platforms="instagram", integration="",
                          when="+12m", public=False, private=False, confirm=False, again=False, ignore_preflight=False)
         with mock.patch.object(PS, "_canais", return_value={"ig1": "instagram"}), \
+             mock.patch.object(PS, "_canais_detalhados", return_value={
+                 "canais": {"ig1": "instagram"},
+                 "detalhes": [{"id": "ig1", "plataforma": "instagram", "nome": "", "perfil": "", "username": ""}],
+                 "grupo": {"id": "g1", "name": "Temp"}, "avisos": []}), \
              contextlib.redirect_stdout(io.StringIO()) as out:
             PS.cmd_post_send(args, self.c)
         text = out.getvalue()

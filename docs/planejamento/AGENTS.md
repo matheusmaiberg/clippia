@@ -1,5 +1,5 @@
 # AGENTS.md — Roteamento ICM docs/planejamento/
-> **Como usar:** Agente frio lê este arquivo → sabe em ≤2 reads onde ir para qualquer tarefa. Máx 60 linhas. Sem conteúdo, só ponteiros. **Regra de tokens:** leia o `.resumo.md`/índice ANTES do original; abra o original só com `Read offset/limit` na seção indicada. **Atualização ICM:** mudou comportamento/contrato/fluxo/comando? atualize o doc NN dono (`arquitetura/README.md` = índice e regra).
+> **Como usar:** Agente frio lê este arquivo → sabe em ≤2 reads onde ir para qualquer tarefa. Máx 60 linhas. Sem conteúdo, só ponteiros. **Regra de tokens:** leia o `.resumo.md`/índice ANTES do original; abra o original só com `Read offset/limit` na seção indicada. **Atualização ICM:** mudou comportamento/contrato/fluxo/comando? atualize o doc NN dono (`arquitetura/README.md` = índice e regra). **Edição de clipe novo = Concat via skill `concat` (caminho principal); fábrica/receitas = legado opcional congelado** — ver `../prds/apoio-ao-editor/prd.md` (D1).
 ## Digests (arquivos > 40 KB — nunca ler inteiros)
 | Original | Leia antes |
 |---|---|
@@ -20,7 +20,8 @@
 | Extrair cuts de episódio | `01_extracao/CONTEXT.md` | Transcrição 1×, sinais, LLM top-30 IDs, snap/padding, C## |
 | Exportar para LosslessCut/DaVinci/CapCut | `02_exportacao/CONTEXT.md` | Pivô JSON → CSV/.llc/OTIO/FCPXML/SRT/draft_content.json |
 | Definir/atualizar estilo da campanha | `03_estilo/CONTEXT.md` | Estudo referência → guia-de-estilo.md (medianas + qualitativo) |
-| Editar clipe (preflight → render → audit → score) | `04_edicao/CONTEXT.md` | 4 passos, recipe.json, preflight.md, clip-audit, clip-score |
+| Estilo pessoal do editor (Concat, brainrot, manchetes, comentários) | `../../clipper/README.md` | `estilo-edicao.md` (execução) + `retencao-brainrot.md` (sinais/manchetes/share); títulos seguem `03_estilo/titulos-cadeia-de-pensamento.md` |
+| Editar clipe (preflight → render → audit → score) | `04_edicao/CONTEXT.md` | 4 passos, recipe.json, preflight.md, clip-audit, clip-score. **Caminho principal p/ clipe novo = Concat (skill `concat`); fábrica acima é o legado** — `../prds/apoio-ao-editor/prd.md` |
 | Postagem/SEO do clipe (`post.yaml`, `post-build`/`post-check`, `swarm post`) | `arquitetura/21-seo-postagem.md` | fonte única `_fontes/post.yaml` (post/1); `post.md` derivado; `post-seo` alias deprecado |
 | Usar/criar interlúdio reutilizável | `05_interludios/catalogo.md` | 5 tipos + `tipos/*.md` (stat-counter, quote-torn, photo-collage, headline-stack, timeline-ruler) |
 | Rodar o fluxo de ponta a ponta / saber o próximo passo | `arquitetura/06-principios-e-portas.md` (seção "Orquestrador `clippia workflow`") + `../prds/workflow-desacoplado/prd.md` | `clippia workflow status`; fases em `app/factories/workflow/fases.json`; regra de nome `<id>.phase.json`; porta `edit/api.py`. Reduzir minutos humanos por vídeo: `../prds/workflow-eficiencia/plano-implementacao.md`. **Testar campanha real até `moments.md`, registrar bug do workflow, pegar item da fila de subagentes: `../prds/workflow-eficiencia/workflow-vivo.md`** (protocolo de rodada, bugs `WV-xx`, fila `V-xx` por faixa de arquivo, cronômetro, PRs abertos) |
