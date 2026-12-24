@@ -223,7 +223,7 @@ def _preflight(c: Campaign, spec: dict, recipe: dict, words: list[dict], out_dir
     fs += chg_f + preflight.structural_findings(script, segs_t, words, tl.final_dur)
     fs += preflight.camera_findings(segs_t, spec.get("cameras", []), cams.exists())
     fs += preflight.narrative_findings(spec, script, segs_t, words, tl.final_dur, recipe)
-    _escopo = getattr(a, "escopo", "completo")          # "roteiro" (RF1): gate antes de gastar B-roll/visual — pula o bloco de material; broll_receita_sem_suporte continua
+    _escopo = getattr(a, "escopo", "completo") if getattr(a, "preflight_only", False) else "completo"          # RF1: roteiro só no gate --preflight-only; no render direto vale completo (senão afrouxa a trava de B-roll como --ignore-broll)
     if _escopo != "roteiro":                            # achados do plano são de material (broll_pendente etc.): fora do escopo roteiro (Review Focus nº 3)
         fs += achados_plano
     if not recipe.get("broll", {}).get("enabled"):
