@@ -18,6 +18,22 @@ LEGENDA = ("Marcas entre chaves (do motor antigo, por regra de texto/tempo; pode
            "calor pico/alto = trecho entre os mais reassistidos do vídeo no YouTube (heatmap real; só aparece quando o vídeo tem heatmap). "
            "grito/reacao = reação ACÚSTICA medida no áudio (motor de eventos; só quando a campanha ativa `sinais`), com `pico +Nd B` = quanto o pico "
            "da unidade se ergue acima da base de fala do próprio episódio.")
+
+# RF7 (prompt cego da nota): marcas de SCORE de código (heat do YouTube, pausa medida) não entram
+# no prompt do critic — ele ancorava nelas. Ficam as marcas factuais (texto/acústicas).
+TAGS_CEGAS_FORA = ("calor pico", "calor alto")
+import re as _re_cega
+_RE_PAUSA_TAG = _re_cega.compile(r"^pausa \d+(?:\.\d+)?s$")
+
+
+def tags_cegas(idx, c=None, episode: str | None = None) -> dict[str, str]:
+    """tags() sem calor/pausa (RF7). episode_map e anotação seguem com as tags completas."""
+    out = {}
+    for uid, t in tags(idx, c, episode).items():
+        toks = [x for x in t.strip("{}").split(",") if x and x not in TAGS_CEGAS_FORA and not _RE_PAUSA_TAG.match(x)]
+        if toks:
+            out[uid] = "{" + ",".join(toks) + "}"
+    return out
 PAUSE_MIN_S = 1.5
 PICO_MARK_DB = 5.0
 NOME = {"excl": "excl", "intense": "forte", "laugh": "risada", "story": "hist", "sponsor": "PATROCINIO"}

@@ -1342,14 +1342,19 @@ def run(ctx: Ctx) -> dict:
         for (g, a, b, _t), (moments, erro, trunc) in zip(pedidos, respostas):
             lacuna_truncados += trunc
             if erro:
-                sem_ia.append({"ch_id": g["ch_id"], "capitulo": g["title"], "faixa": [round(a, 1), round(b, 1)], "motivo": erro})
+                sem_ia.append({"ch_id": g["ch_id"], "capitulo": g["title"], "faixa": [round(a, 1), round(b, 1)], "motivo": erro,
+                                **({"gap_tipo": "temporal"} if g.get("gap_tipo") == "temporal" else {})})
                 continue
             novos += [_item(ctx, gate, "lacuna_llm", m, words, rcfg, hm, hmax, health) for m in moments]
         gerados += len(novos)
         _label(chs, novos)
         kept, f2 = fuse(idx, kept + novos, sig_marks=sig_marks, usar_no_pool=usar_no_pool)
         fundidos += f2
-    lacunas_sem_ia = [x for x in sem_ia if not any(it.get("ch_id") == x["ch_id"] for it in kept)]    # metade que falhou com a outra respondendo não deixa o capítulo aberto
+    # metade que falhou com a outra respondendo não deixa o CAPÍTULO aberto — mas lacuna temporal só existe
+    # DENTRO de capítulo coberto: filtrar por ch_id a apagaria sempre (RF8 fix: temporal fica na lista)
+    lacunas_sem_ia = [x for x in sem_ia
+                      if x.get("gap_tipo") == "temporal"
+                      or not any(it.get("ch_id") == x["ch_id"] for it in kept)]
 
     prev = {}
     mids = (ctx.run_dir / "moment_ids.json") if getattr(ctx, "run_dir", None) else None

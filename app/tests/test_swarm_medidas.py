@@ -456,7 +456,7 @@ def _legado_candidate_text(ctx, c):
     i = idx.pos[m["u_start"]]
     L.append("contexto ANTERIOR à história (o espectador NÃO ouve):")
     L += [f"  [{u.uid}] {u.text}" for u in idx.units[max(i - 3, 0):i]]
-    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags(idx, ctx.c, ctx.episode))]
+    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags_cegas(idx, ctx.c, ctx.episode))]   # RF7: tags cegas espelham nota; o assert de ausência vive nos testes de nota
     return "\n".join(L)
 
 

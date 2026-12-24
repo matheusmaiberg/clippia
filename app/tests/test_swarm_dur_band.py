@@ -194,6 +194,20 @@ class FindMomentsBandTests(unittest.TestCase):
         obtido = [(m["id"], m["u_start"], m["u_end"], m["score"], m["dur"], m["hook"]) for m in ms]
         self.assertEqual(obtido, GOLDEN_FIND_MOMENTS)
 
+    def test_band_s_resgata_faixa_sem_pick(self):   # RF8: 1200 s em 2 bandas de 600 s; top=1 cobre só a 1ª
+        units, t = [], 0.0
+        for i in range(240):
+            units.append(Unit(f"u{i:04d}", i, i, t, t + 5.0, "This is the first story of the night and it starts right now."))
+            t += 5.0
+        idx = UnitIndex(units)
+        sem = heuristic.find_moments(idx, min_dur=25.0, max_dur=60.0, top=1)
+        self.assertEqual(len(sem), 1)
+        com = heuristic.find_moments(idx, min_dur=25.0, max_dur=60.0, top=1, band_s=600.0)
+        self.assertEqual(len(com), 2)                                   # 1 global + 1 resgate da 2ª faixa
+        self.assertEqual((com[0]["u_start"], com[0]["u_end"]), (sem[0]["u_start"], sem[0]["u_end"]))
+        self.assertEqual(int(com[1]["start"] // 600), 1)                # o resgate começa na faixa descoberta
+        self.assertTrue(com[1]["end"] <= com[0]["start"] or com[1]["start"] >= com[0]["end"])   # não-sobreposto
+
     def test_com_alvo_30_prefere_30s_ao_de_45s(self):
         idx = _indice_neutro()
         padrao = heuristic.find_moments(idx, min_dur=25.0, max_dur=60.0, top=1)

@@ -117,6 +117,60 @@ class LacunasTests(unittest.TestCase):
         self.assertEqual(len(partes), 2)
         self.assertEqual(len(pool.gap_chunks(idx, ch, 0.0)), 2)  # episódio inteiro passa de 4 000 tokens
 
+    # ---- RF8: lacuna temporal (deserto dentro de capítulo coberto) ----
+
+    class _CtxFake:
+        def __init__(self, idx, t_min=0.0):
+            self.idx, self.params = idx, {"t_min": t_min}
+
+    def _idx_fala(self, n_b01=60, n_b10=60, dur=5.0):
+        """120 units de 5 s (600 s): bloco 0-300 s + bloco 300-600 s, sem fala entre eles não — o
+        deserto é por AUSÊNCIA de candidates, não de fala: unidades contínuas de 0 a 600 s."""
+        from core.contracts import Unit, UnitIndex
+        units, t = [], 0.0
+        for i in range(n_b01 + n_b10):
+            units.append(Unit(f"u{i:04d}", i, i, t, t + dur, "fala qualquer do episódio aqui."))
+            t += dur
+        return UnitIndex(units)
+
+    def _cand(self, idx, a_s, b_s):
+        us = [u for u in idx.units if a_s <= u.start and u.end <= b_s]
+        return {"ch_id": "c01", "moment": {"u_start": us[0].uid, "u_end": us[-1].uid, "start": us[0].start, "end": us[-1].end}}
+
+    def test_temporal_dispara_em_deserto_de_180s_de_fala(self):
+        idx = self._idx_fala()
+        ctx = self._CtxFake(idx)
+        chs = [{"title": "tudo", "start": 0.0, "end": 600.0}]
+        gaps = pool.find_temporal_gaps(ctx, chs, [self._cand(idx, 0, 420)], [])
+        self.assertEqual(len(gaps), 1)
+        self.assertEqual(gaps[0]["gap_tipo"], "temporal")
+        self.assertEqual((round(gaps[0]["start"]), round(gaps[0]["end"])), (420, 600))
+        self.assertGreaterEqual(gaps[0]["fala_s"], 180.0)
+
+    def test_temporal_nao_dispara_abaixo_de_180s_nem_com_tudo_coberto(self):
+        idx = self._idx_fala()
+        ctx = self._CtxFake(idx)
+        chs = [{"title": "tudo", "start": 0.0, "end": 600.0}]
+        self.assertEqual(pool.find_temporal_gaps(ctx, chs, [self._cand(idx, 0, 430)], []), [])   # 170 s de fala
+        self.assertEqual(pool.find_temporal_gaps(ctx, chs, [self._cand(idx, 0, 600)], []), [])   # coberto
+
+    def test_temporal_nao_duplica_lacuna_de_capitulo(self):
+        idx = self._idx_fala()
+        ctx = self._CtxFake(idx)
+        chs = [{"title": "tudo", "start": 0.0, "end": 600.0}]
+        ja = [{"ch_idx": 0, "ch_id": "c01", "title": "tudo", "start": 0.0, "end": 600.0, "fala_s": 600.0}]
+        self.assertEqual(pool.find_temporal_gaps(ctx, chs, [self._cand(idx, 0, 420)], ja), [])
+
+    def test_temporal_respeita_t_min_e_atribui_capitulo_majoritario(self):
+        idx = self._idx_fala()
+        chs = [{"title": "a", "start": 0.0, "end": 300.0}, {"title": "b", "start": 300.0, "end": 600.0}]
+        gaps = pool.find_temporal_gaps(self._CtxFake(idx, t_min=500.0), chs, [self._cand(idx, 0, 300)], [])
+        self.assertEqual(gaps, [])          # descoberto 300-600, mas fala >= t_min (500) = 100 s < 180 s
+        gaps2 = pool.find_temporal_gaps(self._CtxFake(idx), chs, [self._cand(idx, 0, 300)], [])
+        self.assertEqual(len(gaps2), 1)
+        self.assertEqual(gaps2[0]["ch_id"], "c02")   # deserto inteiro dentro do 2º capítulo
+        self.assertEqual(gaps2[0]["ch_idx"], 1)
+
     def test_codigo_antigo_fora(self):
         base = APP / "factories" / "agents" / "swarm" / "agentes"
         self.assertFalse((base / "moment_finder.py").exists())

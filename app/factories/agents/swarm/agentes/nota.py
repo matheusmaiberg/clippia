@@ -111,7 +111,7 @@ def candidate_text(ctx: Ctx, c: dict) -> str:
     i = idx.pos[m["u_start"]]
     L.append("contexto ANTERIOR à história (o espectador NÃO ouve):")
     L += [f"  [{u.uid}] {u.text}" for u in idx.units[max(i - 3, 0):i]]
-    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags(idx, ctx.c, ctx.episode))]
+    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags_cegas(idx, ctx.c, ctx.episode))]   # RF7: sem calor/pausa no critic
     return "\n".join(L)
 
 
@@ -201,7 +201,7 @@ def run(ctx: Ctx) -> dict:
     med_doc = medidas.run(ctx)["_files"]["medidas.json"] if dim["medidas"] else None   # medidas dentro da nota (sem fase no grafo); []/nenhuma = sem medidas.json
     por_medida = (med_doc or {}).get("por_momento") or {}
     cands_prompt = [dict(c, medidas=por_medida[c["id"]]) if c["id"] in por_medida else c for c in cands]
-    head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"
+    head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"   # legenda completa (há calor/pausa nela) tolerável: o roteiro cego não carrega essas marcas
     pol = FilePolicy().load(ctx.c)                                        # falantes da campanha contam como pessoa nomeada
     cr_code = {c["id"]: list(c.get("code_risks") or code_risks(c["moment"], ctx.idx, policy=pol)) for c in cands}
     batches = _chunks(cands_prompt, dimensionamento.lote_nota(dim))

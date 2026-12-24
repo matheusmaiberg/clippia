@@ -399,6 +399,13 @@ class CandidateTextNovoTests(unittest.TestCase):
         self.assertEqual(raw.get("context_missing"), story["context_missing"])
         self.assertTrue(textos, "pool real do replay devia propagar context_missing de alguma ficha")
 
+    def test_tags_calor_e_pausa_fora_do_prompt_cego(self):   # RF7 fix pós-revisão: tags de score filtradas
+        ctx, c = self._ctx_c()
+        txt = nota.candidate_text(ctx, c)
+        self.assertNotIn("calor", txt)
+        self.assertNotIn("pausa ", txt)
+        self.assertNotIn("heat", txt.lower())
+
     def test_detail_nao_entra_no_prompt_cego(self):   # RF7: retention/detail fora do prompt do critic
         ctx, c = self._ctx_c()
         txt = nota.candidate_text(ctx, c)
