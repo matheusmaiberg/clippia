@@ -74,9 +74,109 @@ def clean(raw: dict, env: PostEnv, ev: set[str]) -> dict:
             "avisos": sg["avisos"], "descartes": drops}
 
 
-def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run_dir: Path, episode: str = "episodio", log=print) -> dict:
-    from factories.edit.api import post, post_io, recipe as R
+def _spec_versao(spec_path: Path) -> str:
+    pai = spec_path.parent.name
+    return pai if re.fullmatch(r"([a-z]|v\d+)", pai) else ""
+
+
+def _base_de(spec: dict, spec_path: Path) -> dict:
+    from factories.edit.api import post
     from core.hashing import sha1_file
+    return {"versao": _spec_versao(spec_path), "clip_json": spec_path.name, "clip_json_sha1": sha1_file(spec_path),
+            "texto_sha1": post.texto_sha1(spec), "campos_sha1": post.campos_sha1(spec), "trechos": post.trechos(spec)}
+
+
+def _post_result(post: dict, info: dict, clip_folder: Path, spec_path: Path, cid: str, req0: int, session_reqs: int) -> dict:
+    from factories.edit.api import post_io
+    md_path = clip_folder / "post.md"
+    origem = post.get("origem") or {}
+    src = info.get("pk") or {}
+    pk = {"titles": src.get("titles") or [post.get("titulo", ""), *(post.get("titulos_alt") or [])],
+          "cta_question": src.get("cta_question") or (post.get("cta") or {}).get("pergunta", ""),
+          "tags": src.get("tags") or list(post.get("tags_yt") or []),
+          "caption_short": src.get("caption_short") or post.get("legenda_curta", ""),
+          "youtube_description": src.get("youtube_description") or post.get("descricao_yt", ""),
+          "keywords": src.get("keywords") or list(post.get("tags_yt") or []),
+          "hashtags": src.get("hashtags") or list(post.get("hashtags") or []),
+          "avisos": info.get("avisos", []), "descartes": info.get("descartes", []),
+          "clip": cid, "spec": spec_path.name, "model": origem.get("modelo", ""), "generated": origem.get("em", ""),
+          "requisicoes": session_reqs - req0, "prompt": origem.get("prompt", "creator_v2")}
+    pk["md"], pk["pacote"] = str(md_path), str(post_io.post_path(clip_folder))
+    pk["requisicoes_nesta_execucao"] = session_reqs - req0
+    return pk
+
+
+def _fallback_deterministico(c: Campaign, spec: dict, spec_path: Path, clip_folder: Path, existente: dict | None,
+                             words: list[dict] | None = None, episode: str = "episodio", log=print) -> dict:
+    """Semeia post/1 determinístico (seo.compose + post.seed). Fallback quando a IA falha/indisponível."""
+    from factories.edit.api import post, recipe as R
+    from core.policy import FilePolicy
+    from core.hashing import sha1_file
+    policy = FilePolicy().load(c)
+    recipe = R.load(spec["recipe"]) if spec.get("recipe") else {}
+    base = {"versao": _spec_versao(spec_path), "clip_json": spec_path.name, "clip_json_sha1": sha1_file(spec_path)}
+    creditos = copy.deepcopy((existente or {}).get("creditos") or [])
+    if words is None:
+        try:
+            from factories.edit.api import resolve as RS
+            words = RS.load_words(c, spec.get("episode") or episode)
+        except Exception:
+            words = []
+    semeado = post.seed(spec, policy, words=list(words or []), creditos=creditos, base=base,
+                        agora=datetime.now().isoformat(timespec="seconds"), recipe=recipe, gerado_por="render")
+    achados = post.validate(semeado, policy)
+    erros = [a for a in achados if a.get("nivel") == "ERRO"]
+    if erros:
+        raise SystemExit(f"post determinístico reprovado pelo validate: {[e.get('codigo') for e in erros]}")
+    log(f"[post-fallback] {spec.get('id', spec_path.stem)}: post semeado deterministicamente (origem=render)")
+    return semeado
+
+
+def _ai_generate(c: Campaign, cid: str, spec: dict, spec_path: Path, clip_folder: Path, episode: str,
+                 client, catalog, run_dir: Path, log, existente: dict | None) -> tuple[dict, dict]:
+    """Gera post/1 via IA (creator/postpack). Retorna (novo_post, info). Levanta em falha."""
+    from factories.edit.api import post, recipe as R
+    from core.policy import FilePolicy
+    ctx = make.make_ctx(c, client, catalog, run_dir, spec.get("episode") or episode)
+    recipe = R.load(spec["recipe"])
+    env = PostEnv(ctx, spec, recipe)
+    mp = make.load_episode_map(c, run_dir)
+    t0, t1 = min(a for a, _ in env.segs), max(b for _, b in env.segs)
+    stories = seo.stories_overlapping(env.idx, (mp or {}).get("stories") or [], t0, t1)
+    ev = seo.evidence_tokens(env.played, stories, mp, campaign_cfg.load(c), t0, t1, env.idx)
+    policy = FilePolicy().load(c)
+    creditos = copy.deepcopy((existente or {}).get("creditos") or [])
+    base = _base_de(spec, spec_path)
+    retry, pk, model, novo = None, {}, "", None
+    for tentativa in (1, 2):
+        res = ctx.ask("creator", "creator", user_message(env, spec, mp, stories, retry), _validate, task="post")
+        model = res.model
+        raw = next(x for x in res.data["packages"] if isinstance(x, dict) and x.get("id") == "post")
+        pk = clean(raw, env, ev)
+        if pk["youtube_description"] and pk["titles"] and pk["caption_short"]:
+            origem = {"gerado_por": "ia", "modelo": model, "prompt": "creator_v2",
+                      "em": datetime.now().isoformat(timespec="seconds"), "run": run_dir.name}
+            cand = post.to_post(pk, spec, policy, creditos=creditos, base=base, origem=origem)
+            erros = [a for a in post.validate(cand, policy) if a["nivel"] == "ERRO"]
+            if not erros:
+                novo = cand
+                break
+            retry = [{"campo": a["caminho"], "msg": a["msg"]} for a in erros]
+            pk["descartes"] += retry
+        else:
+            bad = [d for d in pk["descartes"] if d["campo"] in ("youtube_description", "caption_short", "title")]
+            retry = bad or [{"campo": "pacote", "motivo": "título, legenda curta ou descrição vazios"}]
+        log(f"[{cid}] tentativa {tentativa} reprovada no código: {[d['campo'] for d in retry]}")
+    if novo is None:
+        raise SystemExit(f"{cid}: pacote de postagem reprovado pelo código (validate post/1) após 1 reparo: "
+                         f"{[d['campo'] for d in retry or []]}; _fontes/post.yaml NÃO foi gravado")
+    info = {"avisos": pk.get("avisos", []), "descartes": pk.get("descartes", []), "model": model,
+            "prompt": "creator_v2", "via": "ia", "pk": pk}
+    return novo, info
+
+
+def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run_dir: Path, episode: str = "episodio", log=print) -> dict:
+    from factories.edit.api import post, post_io
     if spec_name:
         p = Path(spec_name)
         if p.name != spec_name or p.is_absolute() or ".." in p.parts or "/" in spec_name or "\\" in spec_name:
@@ -108,61 +208,35 @@ def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run
             log(f"[{cid}] post.yaml existente (origem ia) em {post_io.post_path(clip_folder)} (use --regen para refazer; 0 requisição)")
             runfile = run_dir / f"post-{cid}.json"
             extra = read_json(runfile) if runfile.exists() else {}
-            pk = {"titles": [existente.get("titulo", ""), *(existente.get("titulos_alt") or [])],
-                  "cta_question": (existente.get("cta") or {}).get("pergunta", ""), "tags": list(existente.get("tags_yt") or []),
-                  "caption_short": existente.get("legenda_curta", ""), "youtube_description": existente.get("descricao_yt", ""),
-                  "keywords": list(existente.get("tags_yt") or []), "hashtags": list(existente.get("hashtags") or []),
-                  "avisos": extra.get("avisos", []), "descartes": extra.get("descartes", []),
-                  "clip": cid, "spec": spec_path.name, "model": origem_ex.get("modelo", ""), "generated": origem_ex.get("em", ""),
-                  "requisicoes": 0, "prompt": origem_ex.get("prompt", "creator_v2")}
-            pk["md"], pk["pacote"] = str(md_path), str(post_io.post_path(clip_folder))
+            pk = _post_result(existente, {"avisos": extra.get("avisos", []), "descartes": extra.get("descartes", [])},
+                              clip_folder, spec_path, cid, req0, client.budget.session)
             pk["requisicoes_nesta_execucao"] = client.budget.session - req0
             return pk
-    ctx = make.make_ctx(c, client, catalog, run_dir, spec.get("episode") or episode)
-    recipe = R.load(spec["recipe"])
-    env = PostEnv(ctx, spec, recipe)
-    mp = make.load_episode_map(c, run_dir)
-    t0, t1 = min(a for a, _ in env.segs), max(b for _, b in env.segs)
-    stories = seo.stories_overlapping(env.idx, (mp or {}).get("stories") or [], t0, t1)
-    ev = seo.evidence_tokens(env.played, stories, mp, campaign_cfg.load(c), t0, t1, env.idx)
-    from core.policy import FilePolicy
-    policy = FilePolicy().load(c)
-    creditos = copy.deepcopy((existente or {}).get("creditos") or [])
-    # `base` descreve o spec do qual o texto derivou (o escolhido), todo do mesmo `spec_path`:
-    # versão é o nome do pai quando ele é `<v>` ([a-z]|v\d+); spec direto em metadados => "".
-    _pai = spec_path.parent.name
-    versao = _pai if re.fullmatch(r"([a-z]|v\d+)", _pai) else ""
-    base = {"versao": versao, "clip_json": spec_path.name, "clip_json_sha1": sha1_file(spec_path),
-            "texto_sha1": post.texto_sha1(spec), "campos_sha1": post.campos_sha1(spec), "trechos": post.trechos(spec)}
-    retry, pk, model, novo = None, None, "", None
-    for tentativa in (1, 2):
-        res = ctx.ask("creator", "creator", user_message(env, spec, mp, stories, retry), _validate, task="post")
-        model = res.model
-        raw = next(x for x in res.data["packages"] if isinstance(x, dict) and x.get("id") == "post")
-        pk = clean(raw, env, ev)
-        if pk["youtube_description"] and pk["titles"] and pk["caption_short"]:
-            origem = {"gerado_por": "ia", "modelo": model, "prompt": "creator_v2",
-                      "em": datetime.now().isoformat(timespec="seconds"), "run": run_dir.name}
-            cand = post.to_post(pk, spec, policy, creditos=creditos, base=base, origem=origem)
-            erros = [a for a in post.validate(cand, policy) if a["nivel"] == "ERRO"]
-            if not erros:
-                novo = cand
-                break
-            retry = [{"campo": a["caminho"], "msg": a["msg"]} for a in erros]
-            pk["descartes"] += retry
-        else:
-            bad = [d for d in pk["descartes"] if d["campo"] in ("youtube_description", "caption_short", "title")]
-            retry = bad or [{"campo": "pacote", "motivo": "título, legenda curta ou descrição vazios"}]
-        log(f"[{cid}] tentativa {tentativa} reprovada no código: {[d['campo'] for d in retry]}")
-    if novo is None:
-        raise SystemExit(f"{cid}: pacote de postagem reprovado pelo código (validate post/1) após 1 reparo: "
-                         f"{[d['campo'] for d in retry or []]}; _fontes/post.yaml NÃO foi gravado")
-    pk.update({"clip": cid, "spec": spec_path.name, "model": model, "generated": datetime.now().isoformat(timespec="seconds"),
-               "requisicoes": client.budget.session - req0, "prompt": "creator_v2"})
+
+    ai_erro = None
+    try:
+        novo, info = _ai_generate(c, cid, spec, spec_path, clip_folder, episode, client, catalog, run_dir, log, existente)
+    except SystemExit as e:
+        if "reprovado pelo código" in str(e) and "após 1 reparo" in str(e):
+            raise  # contrato: falha de validação após reparo
+        ai_erro = e
+    except Exception as e:
+        ai_erro = e
+
+    if ai_erro is not None:
+        # IA indisponível/erro de runtime: fallback determinístico (não trava o fluxo).
+        log(f"[{cid}] IA indisponível para post ({type(ai_erro).__name__}); fallback determinístico: {ai_erro}")
+        novo = _fallback_deterministico(c, spec, spec_path, clip_folder, existente, words=None,
+                                        episode=spec.get("episode") or episode, log=log)
+        info = {"avisos": [f"fallback_deterministico: {type(ai_erro).__name__}: {ai_erro}"], "descartes": [], "model": "", "prompt": "", "via": "deterministico"}
+
+    from factories.edit.api import post_io
     pacote = post_io.save_post(clip_folder, novo)
     post_io.write_md(clip_folder, novo)
     run_dir.mkdir(parents=True, exist_ok=True)
-    write_json(run_dir / f"post-{cid}.json", {"descartes": pk["descartes"], "avisos": pk["avisos"]}, indent=1)
+    write_json(run_dir / f"post-{cid}.json", {"descartes": info.get("descartes", []), "avisos": info.get("avisos", []),
+                                               "via": info.get("via", "ia")}, indent=1)
+    pk = _post_result(novo, info, clip_folder, spec_path, cid, req0, client.budget.session)
     pk["md"], pk["pacote"] = str(md_path), str(pacote)
     pk["requisicoes_nesta_execucao"] = client.budget.session - req0
     return pk

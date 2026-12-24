@@ -8,6 +8,10 @@ def cmd_download_episode(a) -> None:
     from .episode import download_episode
     r = download_episode(Campaign.find(a.campaign), a.url, a.arquivo, max_res=a.max_res)
     print(f"episódio baixado: {r['arquivo']}\n  título: {r['titulo']} | canal: {r['canal']} | id: {r['id']}")
+    if r.get("meta"):
+        print(f"  meta: {r['meta']} | capítulos: {r['capitulos']}")
+    elif r.get("meta_erro"):
+        print(f"  AVISO: yt_meta.json não gravado: {r['meta_erro']}")
     print(f"  declare em documentos/fontes.yaml:  fontes:\n    <id>:\n      arquivo: {r['arquivo'].name}\n      offset_s: 0\n      tipo: download")
 
 
@@ -38,7 +42,7 @@ def register(sub) -> None:
     sp.add_argument("--url", required=True)
     sp.add_argument("--start", type=float, required=True)
     sp.add_argument("--dur", type=float, required=True)
-    sp.add_argument("--note", default="", help="o que aparece no trecho (rascunho de visual.acao)")
+    sp.add_argument("--note", default="", help="o que aparece no trecho (nota do operador; NÃO vira descrição — pendente fica com visual vazio)")
     sp.add_argument("--no-describe", action="store_true",
-                    help="não describer a folha de quadros com o modelo de visão (item fica com visual vazio)")
+                    help="bypass explícito: NÃO descrever a folha com o modelo de visão; o item fica pendente explícito (describe_status=pending, visual sem read_by/tags) e o comando sucede. Sem esta flag a visão é obrigatória e falha = erro")
     sp.set_defaults(fn=cmd_download_asset)

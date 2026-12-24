@@ -77,6 +77,7 @@ _RULES: dict[str, dict[str, str]] = {
     "marcador_orfao": {"domain": "preflight", "severity": "AVISO", "blocking": BLOCK_NEVER, "categoria": "factual"},
     "corte_em_palavra_incerta": {"domain": "preflight", "severity": "AVISO", "blocking": BLOCK_NEVER, "categoria": "factual"},
     "emendas_demais": {"domain": "preflight", "severity": "AVISO", "blocking": BLOCK_NEVER, "categoria": "factual"},
+    "filler_candidato": {"domain": "preflight", "severity": "AVISO", "blocking": BLOCK_NEVER, "categoria": "factual"},
     "sem_janela_camera": {"domain": "preflight", "severity": "AVISO", "blocking": BLOCK_NEVER, "categoria": "estrutural"},
     "camera_refs_faltantes": {"domain": "preflight", "severity": "AVISO", "blocking": BLOCK_HARD, "categoria": "estrutural"},
     "final_incompleto": {"domain": "preflight", "severity": "ERRO", "blocking": BLOCK_OVERRIDABLE, "categoria": "factual"},

@@ -1,12 +1,14 @@
-"""Comandos da factory assets: assets-scan, assets-check, assets-find, assets-fetch, assets-index, assets-migrate, assets-migrate-schema, assets-catalog."""
+"""Comandos da factory assets: assets-scan, assets-check, assets-find, assets-fetch, assets-index, assets-migrate, assets-migrate-schema, assets-catalog, assets-stage, assets-adopt."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from core.asset_schema import DOMAINS
 from core.paths import ASSETS_ROOT, PROJECT_ROOT
 from core.settings import campaign_domain
 from core.settings import load as settings
+from . import backfill as assets_backfill
 from . import catalog as assets_catalog
 from . import describe as assets_describe
 from . import manifest as assets_manifest
@@ -99,6 +101,18 @@ def cmd_assets_check(a) -> None:
     print(f"{ok}/{len(itens)} liberados para uso" + ("  [via _catalogo/index.json]" if idx is not None else ""))
     for rel in assets_meta.pending(root, itens, index=idx):
         print(f"  SEM MANIFESTO VISUAL (ler a imagem e preencher 'visual'): {rel}")
+    # P8: % ricos por episódio (manifesto de episódio) + divergência manifesto×catálogo
+    for r in assets_catalog.resumo_episodios():
+        print(f"  episódio {r['episode']}: {r['ricos']}/{r['total']} ricos ({r['pct_ricos']:.1f}%), "
+              f"{r['magros']} pendente(s)/magro(s), {r['divergencias']} divergência(s) "
+              f"manifesto-magro×catálogo-rico")
+
+
+def _caminho_abs(it: dict) -> str:
+    cam = it.get("caminho")
+    if isinstance(cam, Path):
+        return cam.as_posix()
+    return str(cam or it.get("path") or "")
 
 
 def cmd_assets_find(a) -> None:
@@ -106,7 +120,44 @@ def cmd_assets_find(a) -> None:
 
     Lê `_catalogo/index.json` quando presente e válido (0 aberturas de sidecar); senão, manifesto + sidecars.
     Filtro de domínio (Q5): --domain X filtra; com --campaign usa o domínio da campanha (campaigns.yaml);
-    sem os dois = general = sem filtro; --all-domains ignora o filtro."""
+    sem os dois = general = sem filtro; --all-domains ignora o filtro.
+
+    Com --video (RF5): busca sobre a projeção do catálogo (vídeos com arquivo existente),
+    saída com caminho absoluto; --json imprime SOMENTE um array JSON. Sem --video, o
+    comportamento de imagem acima fica intocado."""
+    if getattr(a, "video", False):
+        dom = _dominio_ativo(a)
+        res = assets_catalog.buscar_videos(
+            assets_catalog.projection(), assets_meta.terms(" ".join(a.q)),
+            dominio=dom, caminho_contem=(a.campaign or ""), folder=a.folder, limit=a.limit)
+        if getattr(a, "json", False):
+            out = [{"sha1": str(it.get("sha1") or ""), "name": str(it.get("name") or it.get("nome") or ""),
+                    "path_abs": _caminho_abs(it), "duration_s": it.get("duration_s"),
+                    "orientation": it.get("orientation") or "", "tags": list(it.get("tags") or []),
+                    "license": it.get("license"), "ai_generated": it.get("ai_generated")}
+                   for _sc, it in res]
+            print(json.dumps(out, ensure_ascii=False))
+            return
+        for sc, it in res:
+            extras: list[str] = []
+            dur = it.get("duration_s")
+            if isinstance(dur, (int, float)):
+                extras.append(f"{float(dur):.1f}s")
+            if it.get("orientation"):
+                extras.append(str(it["orientation"]))
+            tags = it.get("tags") or []
+            if tags:
+                extras.append(", ".join(str(t) for t in tags))
+            linha = f"  {sc:4.1f}  {it.get('name') or it.get('nome') or ''}  {_caminho_abs(it)}"
+            if extras:
+                linha += f"  ({' | '.join(extras)})"
+            print(linha)
+        rotulo_v = f" | domínio {dom}" if dom and dom != "general" else ""
+        if res:
+            print(f"{len(res)} resultado(s){rotulo_v}")
+        else:
+            print(f"0 resultado(s): nenhum vídeo encontrado{rotulo_v}")
+        return
     itens = assets_manifest.load(ASSETS_ROOT)
     dom = _dominio_ativo(a)
     res = assets_meta.find(ASSETS_ROOT, itens, assets_meta.terms(" ".join(a.q)), folder=a.folder, allow_blocked=a.blocked, limit=a.limit, domain=dom)
@@ -167,6 +218,91 @@ def cmd_assets_describe(a) -> None:
                               limit=a.limit, model=a.model, client=client)
     if res["erros"]:
         print(f"PARCIAL: {len(res['erros'])} imagem(ns) falharam (detalhe acima); rode de novo com --pending para tentar só elas")
+
+
+def cmd_assets_describe_episode(a) -> None:
+    """Backfill de visão em manifestos de EPISÓDIO (assets/<ep>/_manifest/manifesto.json):
+    re-descreve itens magros/pendentes a partir da folha .frames.jpg via Nemotron
+    (factories.assets.describe.describe_image, cache por sha1 da folha) e, com
+    --adopt-orphans, adota vídeos órfãos da pasta do episódio (sem mover, sem inventar URL).
+    Sem --episode: todos os episódios com manifesto da campanha. Nada é escrito em
+    bruto/ nem em .clippia/; manifesto existente ganha backup datado antes da 1ª escrita."""
+    camp = Campaign.find(a.campaign)
+    from .backfill import _backup as _bf_backup, _dirs as _bf_dirs, _marca_pendente as _bf_pendente, eh_magro as _bf_magro
+    from core.cliplayout import load_episode_manifest as _bf_load, save_episode_manifest as _bf_save
+    if a.mark_pending_only:
+        # Marca pendente explícito SEM chamar a visão (ex.: rota de imagem em 503 sistêmico):
+        # visual vazio honesto nos magros, backup datado, 0 requisição. Não descreve nada.
+        episodios_mp = [a.episode] if a.episode else assets_backfill.list_episodes(camp.root)
+        for ep in episodios_mp:
+            _bdir, mdir = _bf_dirs(camp.root, ep)
+            man = _bf_load(camp.root, ep)
+            marcados = 0
+            for it in (man.get("items") or {}).values():
+                if _bf_magro(it):
+                    _bf_pendente(it, "marcado pendente sem redescrição (--mark-pending-only)")
+                    marcados += 1
+            if marcados:
+                bak = _bf_backup(mdir / "manifesto.json")
+                _bf_save(camp.root, ep, man)
+                print(f"episódio {ep}: {marcados} item(ns) marcado(s) pendente explícito "
+                      f"(visual vazio, describe_status=pending); backup: {bak}")
+            else:
+                print(f"episódio {ep}: nenhum magro; nada escrito")
+        return
+    episodios = [a.episode] if a.episode else assets_backfill.list_episodes(camp.root)
+    if not episodios:
+        raise SystemExit(f"campanha {a.campaign}: nenhum episódio com manifesto em "
+                         f"{camp.root}/assets/<ep>/_manifest/manifesto.json")
+    erros_total = 0
+    escreveu = False
+    for ep in episodios:
+        res = assets_backfill.backfill_episode(
+            camp.root, ep, model=a.model, force=a.force, limit=a.limit, dry_run=a.dry_run)
+        escreveu = escreveu or bool(res["descritas"] or res["erros"])
+        erros_total += len(res["erros"])
+        if res["parou_em_erro"]:
+            print(f"PAROU no episódio {ep} (falha de visão/cota); episódios seguintes NÃO foram "
+                  f"processados — rode de novo quando a visão responder")
+            break
+        if a.adopt_orphans:
+            from core.cliplayout import episode_assets_dir
+            from core.settings import load as settings
+            assets_dir = camp.root / settings().paths.pastas.get("assets", "assets")
+            if a.orphan_dir:
+                # pasta legada plana explícita (ex.: jake-paul assets/001 Frank Sanchez.../):
+                # só caminho RELATIVO sob a campanha, nunca bruto/ nem .clippia/
+                rel = Path(a.orphan_dir)
+                if rel.is_absolute() or rel.drive or ".." in rel.parts:
+                    raise SystemExit(f"--orphan-dir não aceita caminho absoluto nem '..': {a.orphan_dir!r}")
+                fonte = (camp.root / rel).resolve()
+                if not fonte.is_relative_to(camp.root.resolve()):
+                    raise SystemExit(f"--orphan-dir fora da campanha: {a.orphan_dir!r}")
+                if any(p in (".clippia", "bruto") for p in fonte.parts):
+                    raise SystemExit(f"--orphan-dir em pasta somente-leitura: {a.orphan_dir!r}")
+            else:
+                # layout oficial broll/ primeiro; pasta plana legada do episódio como fallback
+                fonte = episode_assets_dir(camp.root, ep)
+                if not fonte.is_dir():
+                    fonte = assets_dir / ep
+            r2 = assets_backfill.adotar_orfaos_episodio(
+                camp.root, ep, fonte, model=a.model, limit=a.limit, dry_run=a.dry_run)
+            escreveu = escreveu or bool(r2["adotados"] or r2["erros"])
+            erros_total += len(r2["erros"])
+            if r2["parou_em_erro"]:
+                print(f"PAROU na adoção do episódio {ep} (falha de visão/cota)")
+                break
+    # P3: houve escrita (descrita/pendente/adotada) -> refresh do catálogo na mesma execução
+    # (índice nunca fica stale silencioso); falha do refresh é aviso nomeado, não derruba o lote.
+    if escreveu and not a.dry_run:
+        try:
+            assets_catalog.refresh_projection()
+            print("projeção do catálogo atualizada (assets-catalog build)")
+        except Exception as e:
+            print(f"aviso: projeção do catálogo NÃO atualizada: {e}; rode `clippia assets-catalog build`")
+    if erros_total:
+        raise SystemExit(f"assets-describe-episode: {erros_total} erro(s) (detalhe acima); "
+                         f"itens falhos ficam pendentes — rode de novo para tentar só eles")
 
 
 def _validate_full_sha1_cli(sha1: str) -> str:
@@ -338,13 +474,37 @@ def cmd_assets_catalog_build(a) -> None:
 def cmd_assets_catalog_check(a) -> None:
     """Valida o catálogo contra o disco: entradas, sha1, órfãos, sidecars pendentes de domains."""
     problemas = assets_catalog.check()
-    for p in problemas:
-        print(f"  {p}")
     erros = [p for p in problemas if p.startswith("ERRO")]
+    pend_sem = [p for p in problemas if p.startswith("PENDENTE sem manifesto")]
+    outros = [p for p in problemas if not p.startswith("ERRO") and not p.startswith("PENDENTE sem manifesto")]
+    for p in erros + outros:
+        print(f"  {p}")
+    if pend_sem:                                    # RF8: seção própria, não erro nem invisível
+        print("Pendentes (sem manifesto):")
+        for p in pend_sem:
+            print(f"  {p}")
     pend = len(problemas) - len(erros)
     print(f"{len(problemas)} problema(s): {len(erros)} erro(s), {pend} pendente(s)")
     if erros:
         raise SystemExit(1)
+
+
+def cmd_assets_stage(a) -> dict:
+    """RF6: copia mp4 (+ folha e sidecar de proveniência) do catálogo para a pasta do editor."""
+    r = assets_catalog.stage(a.to, sha=getattr(a, "sha", ""), query=getattr(a, "query", ""))
+    for p in r["copiados"]:
+        print(f"  copiado: {p}")
+    print(f"  {r['asset_id']} -> {r['destino']}")
+    return r
+
+
+def cmd_assets_adopt(a) -> dict:
+    """RF7: registra arquivo fora de assets/ por sha1 (sem mover/copiar) e refresca o catálogo."""
+    r = assets_catalog.adopt(a.arquivo, note=getattr(a, "note", "") or "")
+    assets_catalog.build()
+    print(f"  {r['sha1']}  {r['asset_id']}  {r['path_abs']}")
+    print(f"  registro: {r['registro']}")
+    return r
 
 
 def cmd_assets_catalog_export(a) -> None:
@@ -433,11 +593,34 @@ def register(sub) -> None:
     sp.add_argument("--limit", type=int, default=0, help="máx. de imagens processadas (0 = todas)")
     sp.add_argument("--model", default=assets_describe.DEFAULT_MODEL, help="modelo vision-language do catálogo NVIDIA")
     sp.set_defaults(fn=cmd_assets_describe)
+    sp = sub.add_parser("assets-describe-episode", help="backfill de visão (Nemotron) nos manifestos de episódio assets/<ep>/_manifest/manifesto.json: re-descreve itens magros/pendentes a partir da folha .frames.jpg; --adopt-orphans adota vídeos órfãos da pasta do episódio sem mover nem inventar URL")
+    sp.add_argument("--campaign", required=True, help="apelido/sufixo da campanha")
+    sp.add_argument("--episode", default="", help="episódio (padrão: todos com manifesto na campanha)")
+    sp.add_argument("--force", action="store_true", help="re-descreve também itens já ricos (cache por sha1 da folha: 0 requisição nova)")
+    sp.add_argument("--limit", type=int, default=0, help="máx. de itens por episódio (0 = todos)")
+    sp.add_argument("--dry-run", action="store_true", help="só lista os alvos; não escreve nada")
+    sp.add_argument("--adopt-orphans", action="store_true", help="adota vídeos órfãos da pasta do episódio (folha+visão+item com origem_legada)")
+    sp.add_argument("--mark-pending-only", action="store_true", dest="mark_pending_only", help="SEM chamar a visão: marca os magros como pendente explícito (visual vazio honesto, backup datado); p/ quando a rota de imagem está em 503")
+    sp.add_argument("--orphan-dir", default="", help="com --adopt-orphans: pasta legada dos órfãos RELATIVA à campanha (ex.: 'assets/001 Frank Sanchez Hits Harder Than Anthony Joshua'); sem isso vale assets/<ep>/broll/")
+    sp.add_argument("--model", default=assets_describe.DEFAULT_MODEL, help="modelo vision-language do catálogo NVIDIA")
+    sp.set_defaults(fn=cmd_assets_describe_episode)
     sp = sub.add_parser("assets-find"); sp.set_defaults(fn=cmd_assets_find)
     sp.add_argument("q", nargs="+"); sp.add_argument("--folder", default=""); sp.add_argument("--blocked", action="store_true"); sp.add_argument("--limit", type=int, default=8)
     sp.add_argument("--campaign", default="", help="apelido da campanha (settings/campaigns.yaml): usa o domínio declarado em domains: por padrão")
     sp.add_argument("--domain", default="", choices=DOMAINS, help="domínio ativo do filtro (enum DOMAINS); default = domínio da campanha com --campaign, senão general (sem filtro)")
     sp.add_argument("--all-domains", action="store_true", help="ignora o filtro de domínio (mostra assets de todos os domínios)")
+    sp.add_argument("--video", action="store_true", help="busca vídeos na projeção do catálogo (nome/nota/tags/descrição, caminho absoluto) em vez de imagens")
+    sp.add_argument("--json", action="store_true", help="com --video: imprime somente um array JSON no stdout")
+    sp = sub.add_parser("assets-stage", help="copia mp4 (+folha+sidecar) do catálogo para a pasta de projeto do editor; nunca sobrescreve")
+    sp.add_argument("--to", required=True, help="pasta de destino do projeto (criada se não existir)")
+    grupo_stage = sp.add_mutually_exclusive_group(required=True)
+    grupo_stage.add_argument("--sha", default="", help="prefixo hex (>=8 chars) do sha1 do asset")
+    grupo_stage.add_argument("--query", default="", help="texto livre (mesma busca de assets-find --video; empate no topo pede --sha)")
+    sp.set_defaults(fn=cmd_assets_stage)
+    sp = sub.add_parser("assets-adopt", help="registra arquivo fora de assets/ na biblioteca por sha1 (sem mover/copiar), como pendente sem manifesto")
+    sp.add_argument("arquivo", help="arquivo de vídeo/imagem a registrar")
+    sp.add_argument("--note", default="", help="nota livre do registro")
+    sp.set_defaults(fn=cmd_assets_adopt)
     sp = sub.add_parser("assets-fetch"); sp.set_defaults(fn=cmd_assets_fetch)
     sp.add_argument("--q", action="append", required=True, help="busca no Commons (repetível)")
     sp.add_argument("--dest", required=True, help="pasta relativa a content/assets/, ex.: imagens/pessoas/mike-tyson")

@@ -21,6 +21,7 @@ class Fonte:
     arquivo: Path
     offset_s: float
     tipo: str
+    url: str = ""
 
 
 def _dados(c) -> dict[str, Any]:
@@ -56,7 +57,8 @@ def load(c) -> tuple[Fonte, ...]:
                     f"fontes.yaml: {key!r} é '{tipo}', então o arquivo deve se chamar {canonico} "
                     f"(veja settings/naming.yaml); veio {nome!r}"
                 )
-            encontradas[str(key)] = Fonte(str(key), bruto / nome, offset, tipo)
+            encontradas[str(key)] = Fonte(str(key), bruto / nome, offset, tipo,
+                                          url=str(raw.get("url") or "").strip())
     else:
         cfg_p = c.config("campanha.json")
         cfg = read_json(cfg_p) if cfg_p.is_file() else {}

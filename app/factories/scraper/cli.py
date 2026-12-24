@@ -996,12 +996,13 @@ def cmd_submit(a, *, provider=None, config_path=None, provider_factory=None) -> 
     """Rodada guillaume (P1): submete UM link público no Content Rewards.
 
     `external_id` vem de `documentos/campanha.yaml` da campanha resolvida por
-    `--campaign`; provider live é o mesmo do tick/collect via
-    ``_construir_provider_live`` (``provider``/``provider_factory`` são costura
-    de teste, não flag). Sem provider = erro nomeado ``browser_indisponivel``
-    (nunca finge envio). Sucesso só com "Clipe enviado" no DOM; janela de
-    30 min/conta barrada = códigos nomeados do `scraper.submit`. TikTok upload
-    direto continua manual (app Postiz não aprovado) — aqui só o link entra.
+    `--campaign`. Sessão do browser via contrato `crsubmit` (auto/extension/cdp/profile):
+    `--browser auto` (padrão) prefere extensão browse conectada (navegador real); sem ela,
+    cai no provider live CDP/Edge dedicado (`_construir_provider_live`).
+    `provider`/`provider_factory` são costura de teste, não flag. Sem provider utilizável =
+    erro nomeado `browser_indisponivel` (nunca finge envio). Sucesso só com "Clipe enviado"
+    no DOM; janela de 30 min/conta barrada = códigos nomeados do `scraper.submit`. TikTok
+    upload direto continua manual (app Postiz não aprovado) — aqui só o link entra.
     """
     from core.paths import Campaign
     from core.settings import SETTINGS_ROOT
@@ -1022,25 +1023,60 @@ def cmd_submit(a, *, provider=None, config_path=None, provider_factory=None) -> 
             f"scraper submit: --url deve ser o link público do post (veio {url_post!r}); "
             "nada foi enviado"
         )
-    caminho_cfg = Path(config_path) if config_path is not None else SETTINGS_ROOT / "scraper.yaml"
-    try:
-        config = load_scraper_config(caminho_cfg)
-    except (ScraperConfigError, OSError) as exc:
-        raise SystemExit(f"scraper submit: {exc}") from exc
+    browser_modo = str(getattr(a, "browser", "auto") or "auto").strip().lower()
     provedor = provider
     proprio = False
+    modo_resolvido = browser_modo
     if provedor is None:
-        fabrica = provider_factory or _construir_provider_live
-        try:
-            provedor = fabrica(config)
-        except Exception as exc:
-            codigo = str(getattr(exc, "code", "") or type(exc).__name__)
-            raise SystemExit(
-                f"scraper submit: browser_indisponivel: {codigo} "
-                "(Edge dedicado da porta CDP não subiu/anexou; rode `clippia scraper login` "
-                "se a sessão do CR expirou); nada foi enviado"
-            ) from exc
-        proprio = True
+        if provider_factory is not None:
+            fabrica = provider_factory
+            caminho_cfg = Path(config_path) if config_path is not None else SETTINGS_ROOT / "scraper.yaml"
+            try:
+                config = load_scraper_config(caminho_cfg)
+            except (ScraperConfigError, OSError) as exc:
+                raise SystemExit(f"scraper submit: {exc}") from exc
+            try:
+                provedor = fabrica(config)
+            except Exception as exc:
+                codigo = str(getattr(exc, "code", "") or type(exc).__name__)
+                raise SystemExit(f"scraper submit: browser_indisponivel: {codigo}") from exc
+            proprio = True
+        else:
+            from factories.campaign.crsubmit import browse_conectado, BrowseSessao
+            if browser_modo in ("extension", "browse"):
+                modo_resolvido = "extension"
+            elif browser_modo == "auto" and browse_conectado():
+                modo_resolvido = "extension"
+            elif browser_modo == "auto":
+                modo_resolvido = "cdp"
+            else:
+                modo_resolvido = browser_modo
+            if modo_resolvido == "extension":
+                try:
+                    provedor = BrowseSessao()
+                except Exception as exc:
+                    codigo = str(getattr(exc, "code", "") or type(exc).__name__)
+                    raise SystemExit(
+                        f"scraper submit: browser_indisponivel: {codigo} "
+                        "(extensão browse não conectada; abra o Edge com a extensão browse ativa ou use --browser cdp/profile)") from exc
+                proprio = True
+            else:
+                caminho_cfg = Path(config_path) if config_path is not None else SETTINGS_ROOT / "scraper.yaml"
+                try:
+                    config = load_scraper_config(caminho_cfg)
+                except (ScraperConfigError, OSError) as exc:
+                    raise SystemExit(f"scraper submit: {exc}") from exc
+                fabrica = _construir_provider_live
+                try:
+                    provedor = fabrica(config)
+                except Exception as exc:
+                    codigo = str(getattr(exc, "code", "") or type(exc).__name__)
+                    raise SystemExit(
+                        f"scraper submit: browser_indisponivel: {codigo} "
+                        "(Edge dedicado da porta CDP não subiu/anexou; rode `clippia scraper login` "
+                        "se a sessão do CR expirou); nada foi enviado"
+                    ) from exc
+                proprio = True
     try:
         resultado = run_submit(provedor, external_id, url_post)
     except SubmitError as exc:
@@ -1058,10 +1094,12 @@ def cmd_submit(a, *, provider=None, config_path=None, provider_factory=None) -> 
     print(f"  url: {url_post}")
     print(f"  página: {resultado['pagina']}")
     print(f"  confirmação: {resultado['confirmacao']}")
+    print(f"  modo_browser: {modo_resolvido}")
     return {
         "campanha": str(root),
         "external_id": external_id,
         "url": url_post,
+        "modo_browser": modo_resolvido,
         **resultado,
     }
 
@@ -1549,6 +1587,8 @@ def register(sub) -> None:
     )
     psubmit.add_argument("--campaign", required=True, help="apelido da campanha em settings/campaigns.yaml (external_id de documentos/campanha.yaml)")
     psubmit.add_argument("--url", required=True, help="link público do post já publicado (YouTube/TikTok/...)")
+    psubmit.add_argument("--browser", choices=("auto", "extension", "cdp", "profile"), default="auto",
+                         help="sessão do browser: auto (padrão, prefere extensão browse conectada; senão CDP/Edge dedicado) | extension (navegador real via browse) | cdp/profile (Edge dedicado/CDP)")
     psubmit.set_defaults(fn=cmd_submit)
     plogin = subs.add_parser(
         "login",

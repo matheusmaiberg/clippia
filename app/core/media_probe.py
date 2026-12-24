@@ -1,7 +1,8 @@
 """Probes de mídia únicos: ffprobe (vídeo/duração) e ebur128 (LUFS integrado).
 
 - `probe_video(path, *, with_fps=False, with_start=False, timeout=None, tolerant=False)`
-  -> {"w", "h", "dur"} (+fps/start opt-in). Estrito por default (levanta como
+  -> {"w", "h", "dur", "has_audio"} (+ "fps"/"codec"/"orientation" quando disponíveis;
+  "start" opt-in via `with_start`). Estrito por default (levanta como
   `render.probe_video`); `tolerant=True` -> {} em qualquer falha (manifest).
 - `probe_duration(path, *, timeout=None)` -> float.
 - `measure_ebur128(mp4, *, timeout=120)` -> {"lufs_i", "tp"}: parser ÚNICO da
@@ -18,21 +19,64 @@ import subprocess
 
 def _ffprobe_json(path, entries: str, *, timeout=None) -> dict:
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", entries, "-of", "json", str(path)],
+        ["ffprobe", "-v", "error", "-show_entries", entries, "-of", "json", str(path)],
         capture_output=True, text=True, check=True, timeout=timeout,
     ).stdout
     return json.loads(out)
 
 
+def _fps_de(s: dict) -> float | None:
+    """`avg_frame_rate`/`r_frame_rate` fracionário ("30000/1001") -> float exato (sem arredondar); "0/0" e inválido -> None.
+
+    Quem arredonda é o chamador: o caminho RF3 (catálogo) arredonda a 3 casas; `with_fps=True`
+    devolve o exato (grade do track)."""
+    for k in ("avg_frame_rate", "r_frame_rate"):
+        v = s.get(k)
+        if not isinstance(v, str) or not v.strip():
+            continue
+        try:
+            if "/" in v:
+                num, den = v.split("/", 1)
+                num, den = float(num), float(den)
+                if den == 0 or num == 0:
+                    continue
+                return num / den
+            f = float(v)
+            if f > 0:
+                return f
+        except ValueError:
+            continue
+    return None
+
+
 def probe_video(path, *, with_fps: bool = False, with_start: bool = False, timeout=None, tolerant: bool = False) -> dict:
-    """Largura, altura e duração do primeiro stream de vídeo (ffprobe)."""
+    """Largura, altura e duração do primeiro stream de vídeo (ffprobe).
+
+    Além disso, quando disponíveis: `fps`, `codec` (vídeo), `has_audio` (há stream de áudio;
+    False quando o probe abriu e não há) e `orientation` (omitido se quadrado). Retrocompat:
+    com `with_fps=True` a chave `fps` vem SEMPRE (exata sem arredondar; 0.0 se o rate é
+    inválido) — chamadores como track/reference indexam `d["fps"]` direto; sem `with_fps`
+    vale o contrato RF3 (arredondado a 3 casas, omitido se inválido)."""
     try:
-        d = _ffprobe_json(path, "stream=width,height,r_frame_rate,start_time:format=duration", timeout=timeout)
-        s = d["streams"][0]
-        out = {"w": int(s["width"]), "h": int(s["height"]), "dur": float(d["format"]["duration"])}
+        d = _ffprobe_json(path, "stream=codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,start_time:format=duration", timeout=timeout)
+        streams = d.get("streams") or []
+        s = next((x for x in streams if x.get("codec_type") == "video"), None)
+        if s is None:
+            s = streams[0]          # payload sem codec_type: o primeiro stream é o vídeo
+        w, h = int(s["width"]), int(s["height"])
+        out = {"w": w, "h": h, "dur": float(d["format"]["duration"])}
+        fps = _fps_de(s)
         if with_fps:
-            num, den = s["r_frame_rate"].split("/")
-            out["fps"] = float(num) / float(den) if float(den) else 0.0
+            out["fps"] = fps if fps is not None else 0.0
+        elif fps is not None:
+            out["fps"] = round(fps, 3)
+        if isinstance(s.get("codec_name"), str) and s["codec_name"]:
+            out["codec"] = s["codec_name"]
+        out["has_audio"] = any(x.get("codec_type") == "audio" for x in streams)
+        if w > h:
+            out["orientation"] = "horizontal"
+        elif h > w:
+            out["orientation"] = "vertical"
         if with_start:
             out["start"] = float(s.get("start_time") or 0.0)
         return out

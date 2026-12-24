@@ -32,6 +32,7 @@
     "post-check",
     "clip-rename",
     "cortes-migrate",
-    "clip-review"
+    "clip-review",
+    "handoff"
   ]
 }

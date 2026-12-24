@@ -32,6 +32,7 @@
 | 15 | Riscos R1-R27 | 1046 |
 | 16 | Decisões D1-D19 | 1080 |
 | 17 | Perguntas em aberto | 1106 |
+| 18 | Encaixe automático de música e SFX 80/20 (resolver no spec/`montar`) | 1116 |
 
 ## Decisões principais
 - **D1:** pasta + `effect.json` + `build.py` puro.
@@ -47,6 +48,7 @@
 - **D16:** `clip-review/1` escrito só pelo usuário.
 - **D18:** pasta `NNN Título` que congela; o id `C##` continua.
 - **D19:** a trilha de caminhos vem antes da F1.
+- **D20 (§18):** encaixe automático de música/SFX no spec via resolver no `montar` (IA só sugere intenção); legado único no MVP, sem tocar o `graph.py` no piloto.
 
 ## Fases (detalhe em `plano-implementacao.md`)
 Ordem: F0 → P1 → P2 → (P3, P4 [dados do usuário] em paralelo com F1-F8) → R1 → F9 → F10 → P5.

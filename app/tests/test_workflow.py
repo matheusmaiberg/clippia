@@ -74,11 +74,11 @@ class TestWorkflow(Base):
         self.assertEqual(estados["transcribe"], "pronta")
         self.assertEqual(estados["units"], "falta")          # sem cache/units/*.json: conservador
         self.assertEqual(estados["gatilhos"], "manual")
-        self.assertIn("próximo: clippia units --campaign camp --episode ep1", out)
+        self.assertIn("próximo: clippia units --campaign camp --episode ep1", out)   # captions ja pronta (plataforma)
 
     def test_units_pronta_com_cache_mais_novo_que_a_transcricao(self):
         self.touch("transcricao/ep1.json", time.time() - 500)
-        self.touch("cache/units/deadbeefcafe.json", time.time() - 100)      # estágio roda para c.cache/stages/units/
+        self.touch("cache/units/deadbeefcafe.json", time.time() - 100)
         r, _ = self.rodar(W.cmd_status, self.args())
         self.assertEqual({l["fase"]: l["estado"] for l in r["fases"]}["units"], "pronta")
 
@@ -88,9 +88,19 @@ class TestWorkflow(Base):
         r, _ = self.rodar(W.cmd_status, self.args())
         self.assertEqual({l["fase"]: l["estado"] for l in r["fases"]}["units"], "falta")
 
+    def test_transcricao_plataforma_conta_como_pronta(self):
+        self.touch("bruto/a.mp4")
+        self.touch("transcricao/ep1.yt.json")
+        r, _ = self.rodar(W.cmd_status, self.args())
+        estados = {l["fase"]: l["estado"] for l in r["fases"]}
+        self.assertEqual(estados["captions"], "pronta")
+        self.assertEqual(estados["transcribe"], "pronta")   # plataforma OU whisper
+        self.assertNotEqual({l["fase"]: l["comando"] for l in r["fases"]}["transcribe"],
+                            {l["fase"]: l["comando"] for l in r["fases"]}["captions"])
+
     def test_g91_cobre_fases_do_mapa(self):
         nomes = [f["nome"] for f in W._fases()]
-        for n in ("download", "transcribe", "units", "episode_map", "pool", "medidas", "nota", "moments", "clip_json", "broll", "preflight", "render"):
+        for n in ("download", "captions", "transcribe", "units", "episode_map", "pool", "medidas", "nota", "moments", "clip_json", "broll", "preflight", "render"):
             self.assertIn(n, nomes)
 
     def test_g91_artefato_velho_nao_e_pronto(self):

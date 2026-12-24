@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlparse
 from core.ids import UUID_RE as _UUID_RE  # noqa: F401  (alias histórico do módulo)
 from core.ids import external_id_from_url, extract_uuid  # noqa: F401
 
-from ..models import Campaign, Episode
+from ..models import Campaign, Episode, _NumeroJson
 from ..parse.campaign import SubmissionsSummary, detect_locale, parse_campaign
 from ..parse.embedded import diagnostico_extracao, extract_queries_with_warnings
 from ..parse.episodes import (
@@ -168,6 +168,17 @@ def _detalhe_api_valido(dados: Mapping, external_id: str) -> bool:
     return True
 
 
+def _decimais_exatos(value: Any) -> Any:
+    """Provider devolve decimais como float (json.loads comum); o snapshot exige decimal exato."""
+    if isinstance(value, float):
+        return _NumeroJson(repr(value))
+    if isinstance(value, Mapping):
+        return {key: _decimais_exatos(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_decimais_exatos(item) for item in value]
+    return value
+
+
 def _resolve_target(target: str, base_url: str) -> tuple[str, str, bool]:
     """(external_id, url canônica, grouped) a partir de URL ou UUID puro."""
     text = (target or "").strip()
@@ -291,7 +302,7 @@ class ContentRewardsCollector:
             # campaigns/detail (o _last_mapping do parse o prefere).
             document = self._browser.html()
             queries, _ = extract_queries_with_warnings(document)
-            queries["campaigns/detail"] = [detalhe_api]
+            queries["campaigns/detail"] = [_decimais_exatos(detalhe_api)]
         else:
             # Poll do payload embedded (smoke 2026-12-15: payload RSC pode
             # entrar depois do wait_for_text). Reextrai a cada ~350ms até
