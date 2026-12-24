@@ -436,23 +436,14 @@ class FaseEGolden(unittest.TestCase):
 
 
 def _legado_candidate_text(ctx, c):
-    """Cópia CONGELADA de `nota.candidate_text` de antes das medidas: referência da prova byte a byte.
-
-    DESVIO (PRD swarm-banda-curta, RF5a): esta cópia passou a espelhar `nota.candidate_text` ATUAL
-    (detail/title/context_missing quando presentes), então já NÃO prova byte a byte contra `origin/main`
-    para candidatos reais (todos trazem detail). Serve só como espelho comportamental; os testes
-    dedicados em CandidateTextNovoTests provam a ausência condicional e devem ser lidos com `NotIn("ritmo")`."""
+    """Espelho comportamental de `nota.candidate_text` pós-RF7 (prompt cego): id/duração/hook/
+    overlay + title/context_missing/pregate/contexto/roteiro quando presentes; retention/heat/
+    ritmo/medidas NUNCA entram (provado pelos testes de ausência em CandidateTextNovoTests)."""
     m, idx = c["moment"], ctx.idx
-    r = c.get("retention") or {}
-    hk = (m.get("flags") or {}).get("gancho") or {}
-    L = [f"## {c['id']} | origem {c.get('origem', '-')} | categoria {m.get('category', '-')}",
-         f"medidas do código (não discuta segundos): duração {m.get('dur', m['end'] - m['start']):.0f}s | gancho {hk.get('hook_s', '?')}s{' (' + hk['aviso'] + ')' if hk.get('aviso') else ''} | "
-         f"retenção {r.get('score', '?')} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
-         f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
-         f"origem do momento: {m.get('reason', '')}"]
-    det = r.get("detail") or {}
-    if det.get("wpm") is not None and det.get("maior_pausa_s") is not None:
-        L[1] += f" | ritmo {float(det['wpm']):.0f} WPM (maior pausa {float(det['maior_pausa_s']):.2f}s)"
+    _dur = m.get("dur")
+    _dur = float(_dur) if isinstance(_dur, (int, float)) and not isinstance(_dur, bool) else float(m["end"] - m["start"])
+    L = [f"## {c['id']}", f"duração {_dur:.0f}s",
+         f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}"]
     if m.get("title"):
         L.append(f"título: {m['title']}")
     if m.get("context_missing"):
@@ -465,7 +456,7 @@ def _legado_candidate_text(ctx, c):
     i = idx.pos[m["u_start"]]
     L.append("contexto ANTERIOR à história (o espectador NÃO ouve):")
     L += [f"  [{u.uid}] {u.text}" for u in idx.units[max(i - 3, 0):i]]
-    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags(idx, ctx.c, ctx.episode))]
+    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags_cegas(idx, ctx.c, ctx.episode))]   # RF7: tags cegas espelham nota; o assert de ausência vive nos testes de nota
     return "\n".join(L)
 
 
@@ -520,7 +511,7 @@ class SemMedidasIdentico(unittest.TestCase):
         self.assertNotIn("{MEDIDAS}", ca.systems[0])
         self.assertNotIn("spoiler", ca.systems[0].lower())
 
-    def test_com_medidas_uma_linha_por_momento_e_frase_na_ancora_sem_mudar_a_nota(self):
+    def test_com_medidas_prompt_cego_identico_sem_mudar_a_nota(self):   # RF7: medidas não vão ao prompt
         a, ca, _ = self._nota(com_medidas=False)
         b, cb, _ = self._nota()                                    # medidas computadas dentro da nota (default loop)
         self.assertEqual([(x["id"], x["nota"]) for x in a["candidates"]], [(x["id"], x["nota"]) for x in b["candidates"]])     # nada reordena nem filtra
@@ -530,13 +521,11 @@ class SemMedidasIdentico(unittest.TestCase):
         self.assertIn("medidas", b["candidates"][0])
         self.assertIn("score", b["candidates"][0]["medidas"]["loop"])
         self.assertNotIn("medidas", b["candidates"][0]["moment"])
-        linhas = [l for u in cb.users for l in u.splitlines() if l.startswith("medidas: ")]
-        self.assertEqual(len(linhas), len(self.pool["candidates"]))
-        self.assertTrue(all(l.startswith("medidas: loop: ") for l in linhas))
-        self.assertIn("proxy estrutural por regex", cb.systems[0])
-        sem = [re.sub(r"^medidas: .*\n", "", u, flags=re.M) for u in cb.users]
-        self.assertEqual(sorted(sem), sorted(ca.users))                                  # a única diferença no user é a linha `medidas:` (lotes em paralelo: ordem varia)
-        self.assertEqual(cb.systems[0].replace(medidas.frase_nota({"x": {"loop": {}}}), ""), ca.systems[0])
+        # RF7 (prompt cego): com ou sem medidas o prompt é IDÊNTICO — nenhum score de código ancora o critic
+        self.assertEqual(sorted(cb.users), sorted(ca.users))
+        self.assertEqual(sorted(cb.systems), sorted(ca.systems))
+        self.assertNotIn("proxy estrutural por regex", cb.systems[0])
+        self.assertTrue(all("medidas: loop:" not in u for u in cb.users))
 
     def test_prompt_nota_declara_o_placeholder(self):
         p = prompt_store.load("nota")

@@ -174,9 +174,12 @@ def find_moments(idx: UnitIndex, *, min_dur: float = 25.0, max_dur: float = 60.0
                  exclude: Sequence[Range] = (), top: int = 10, subjects: Sequence[str] = (),
                  feedback: dict[str, Any] | None = None, quality: bool = True,
                  signals: dict[str, dict] | None = None, reacao_weight: float | None = None,
-                 dur_alvo: float | None = None) -> list[dict]:
+                 dur_alvo: float | None = None, band_s: float | None = None) -> list[dict]:
     """Janelas pontuadas pela heurística. `dur_alvo` = alvo da banda da campanha (pico do `dur_bonus`):
-    sem ele, o alvo é o máximo da banda (monótono, como sempre)."""
+    sem ele, o alvo é o máximo da banda (monótono, como sempre). `band_s` (opt-in RF8): além do top
+    global não-sobreposto, resgata a melhor janela de cada faixa de `band_s`s com fala sem nenhum pick
+    — sem isso, o top global pode deixar uma faixa inteira do episódio sem heurístico (deserto de 421 s
+    no Howard ep5 NEW). Sem `band_s` = comportamento histórico idêntico."""
     us, W = idx.units, WEIGHTS
     feats = [unit_features(u.text) for u in us]
     uscore = [sum(W[k] * v for k, v in f.items() if k in W) for f in feats]
@@ -225,8 +228,19 @@ def find_moments(idx: UnitIndex, *, min_dur: float = 25.0, max_dur: float = 60.0
         scored.append((s, i, j, q))
 
     by_span = {(i, j): q for _, i, j, q in scored}
+    picks = pick_non_overlapping([(s, a, b) for s, a, b, _ in scored], top)
+    if band_s:
+        def _band(t: float) -> int:
+            return int((t - t_min) // band_s) if band_s else 0
+        cobertas = {_band(us[a].start) for _, a, _b in picks}
+        for sc, i, j, _q in sorted(scored, key=lambda x: -x[0]):
+            if _band(us[i].start) in cobertas:
+                continue
+            if all(j < a or i > b for _, a, b in picks):
+                picks.append((sc, i, j))                       # 1 resgate por faixa: não-sobreposto com os picks
+                cobertas.add(_band(us[i].start))
     out = []
-    for rank, (sc, i, j) in enumerate(pick_non_overlapping([(s, a, b) for s, a, b, _ in scored], top), start=1):
+    for rank, (sc, i, j) in enumerate(picks, start=1):
         qq = by_span.get((i, j), {})
         agg: dict[str, float] = {}
         for f in feats[i:j + 1]:

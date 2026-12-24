@@ -88,25 +88,16 @@ def pregate_risks(c: dict) -> list[dict]:
 
 
 def candidate_text(ctx: Ctx, c: dict) -> str:
+    """Prompt cego (emenda RF7): só conteúdo factual do moment — id, duração, hook, texto de
+    tela, título, contexto que falta declarado pela ficha, ações/anotações do pregate, contexto
+    anterior e roteiro com tags. Scores de código NÃO entram (retention/heat/ritmo/medidas):
+    o critic ancorava neles — caso controlado m540 (momento idêntico, nota 7,0→3,0 só com o
+    rótulo loop=0 no prompt). Medidas seguem computadas (medidas.json/coluna/desempate)."""
     m, idx = c["moment"], ctx.idx
-    r = c.get("retention") or {}
-    hk = (m.get("flags") or {}).get("gancho") or {}
-    _rs = r.get('score', '?')
-    _rs_txt = "não medida" if _rs is None else _rs          # L3: retenção não medida (None) nunca vira número inventado
-    L = [f"## {c['id']} | origem {c.get('origem', '-')} | categoria {m.get('category', '-')}",
-         f"medidas do código (não discuta segundos): duração {m.get('dur', m['end'] - m['start']):.0f}s | gancho {hk.get('hook_s', '?')}s{' (' + hk['aviso'] + ')' if hk.get('aviso') else ''} | "
-         f"retenção {_rs_txt} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
-         f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
-         f"origem do momento: {m.get('reason', '')}"]
-    if c.get("medidas"):                                      # só quando a nota computou medidas: uma linha genérica, o resumo de cada medida presente
-        L.insert(2, "medidas: " + " | ".join(f"{n}: {t}" for n, t in medidas.resumos(c["medidas"]).items()))
-    det = r.get("detail") or {}                                 # RF5a: o detail (WPM/maior pausa) EXISTE no pool; só entra quando presente e numérico
-    try:
-        _wpm, _pausa = float(det["wpm"]), float(det["maior_pausa_s"])
-    except (KeyError, TypeError, ValueError):
-        _wpm = _pausa = None
-    if _wpm is not None and _pausa is not None:
-        L[1] += f" | ritmo {_wpm:.0f} WPM (maior pausa {_pausa:.2f}s)"
+    _dur = m.get("dur")
+    _dur = float(_dur) if isinstance(_dur, (int, float)) and not isinstance(_dur, bool) else float(m["end"] - m["start"])
+    L = [f"## {c['id']}", f"duração {_dur:.0f}s",
+         f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}"]
     if m.get("title"):                                          # RF8: título do momento quando existir — nunca inventar
         L.append(f"título: {m['title']}")
     _cm = m.get("context_missing")                              # RF3: o que a ficha diz que falta ao espectador frio (só quando a ficha declarou)
@@ -120,7 +111,7 @@ def candidate_text(ctx: Ctx, c: dict) -> str:
     i = idx.pos[m["u_start"]]
     L.append("contexto ANTERIOR à história (o espectador NÃO ouve):")
     L += [f"  [{u.uid}] {u.text}" for u in idx.units[max(i - 3, 0):i]]
-    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags(idx, ctx.c, ctx.episode))]
+    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags_cegas(idx, ctx.c, ctx.episode))]   # RF7: sem calor/pausa no critic
     return "\n".join(L)
 
 
@@ -210,7 +201,7 @@ def run(ctx: Ctx) -> dict:
     med_doc = medidas.run(ctx)["_files"]["medidas.json"] if dim["medidas"] else None   # medidas dentro da nota (sem fase no grafo); []/nenhuma = sem medidas.json
     por_medida = (med_doc or {}).get("por_momento") or {}
     cands_prompt = [dict(c, medidas=por_medida[c["id"]]) if c["id"] in por_medida else c for c in cands]
-    head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"
+    head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"   # legenda completa (há calor/pausa nela) tolerável: o roteiro cego não carrega essas marcas
     pol = FilePolicy().load(ctx.c)                                        # falantes da campanha contam como pessoa nomeada
     cr_code = {c["id"]: list(c.get("code_risks") or code_risks(c["moment"], ctx.idx, policy=pol)) for c in cands}
     batches = _chunks(cands_prompt, dimensionamento.lote_nota(dim))
@@ -223,7 +214,7 @@ def run(ctx: Ctx) -> dict:
         ids = [c["id"] for c in batch]
         res = ctx.ask("critic_cold_viewer", "nota", head + "\n# Momentos\n\n" + "\n\n".join(candidate_text(ctx, c) for c in batch) + "\n",
                       _validate_reviews, models=ctx.ranked("critic_cold_viewer"), task=task,
-                      MEDIDAS=medidas.frase_nota({x["id"]: x["medidas"] for x in batch if x.get("medidas")}))
+                      MEDIDAS="")   # RF7: prompt cego — medidas não ancoram o critic (seguem em medidas.json/desempate)
         reviews = {x["id"]: x for x in res.data["reviews"] if _review_valido(x) and x.get("id") in ids}
         if not reviews:
             raise ValueError(f"resposta sem nenhum review válido para os ids do lote {ids}")
