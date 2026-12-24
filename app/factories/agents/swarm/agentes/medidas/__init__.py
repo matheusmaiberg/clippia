@@ -61,5 +61,5 @@ def run(ctx) -> dict:
     if falhas:
         clog.warn(f"medidas: {falhas} medida(s) falharam (momentos sem essa medida)", falhas=falhas)
     clog.step(f"medidas concluídas: {nomes or 'nenhuma'} em {len(por)} momentos")
-    clog.metric("phase_duration_s", round(time.perf_counter() - t0, 3), phase="medidas", momentos=len(por))
+    clog.metric("phase_duration_s", round(time.perf_counter() - t0, 3), phase="nota", momentos=len(por))
     return {**doc, "_files": {"medidas.json": doc}}
