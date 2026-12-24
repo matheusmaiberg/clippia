@@ -77,16 +77,19 @@ def _linhas(a) -> tuple[list[dict], str]:
 def _para_manual(f: dict, cmd: str) -> None:
     print(f"PARA em '{f['nome']}' (manual): {f['motivo']}\n  comando que falta: {cmd}")
 def cmd_status(a) -> dict:
-    from . import doctor
+    from . import doctor, pendencias_status
     linhas, ep = _linhas(a)
-    achados = doctor.verificar(_campanha(a)[0], ep)
+    c = _campanha(a)[0]
+    achados = doctor.verificar(c, ep)
+    pends = pendencias_status.gate(c)
     print(f"=== workflow status (episódio {ep}) ===")
     for l in linhas:
         print(f"  [{l['estado']:<6}] {l['fase']:<12}" + ("" if l["estado"] == "pronta" else f" — {l['motivo'] if l['manual'] else l['porque']}"))
     for d in achados: print(f"  [doctor] {d['codigo']}: {d.get('arquivos') or ''} — {d.get('acao', '')}")
+    for p in pends: print(f"  [pendencias] {p['clip']}: pronto pra revisão humana: {p['veredito']} — {p['motivo']} (ver {p['arquivo']})")
     prox = next((l for l in linhas if l["estado"] != "pronta"), None)
     print("próximo: " + (prox["comando"] + (" (manual)" if prox["manual"] else "") if prox else "nada falta"))
-    return {"episodio": ep, "fases": linhas, "proximo": prox and prox["fase"], "doctor": achados}
+    return {"episodio": ep, "fases": linhas, "proximo": prox and prox["fase"], "doctor": achados, "pendencias": pends}
 def cmd_run(a) -> dict:
     c, ep = _campanha(a)
     a.until and _fase(a.until)
