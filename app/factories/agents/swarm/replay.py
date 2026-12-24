@@ -77,11 +77,11 @@ def _first_id(doc: dict) -> str:
     return ""
 
 
-_BATCH_ID = re.compile(r"^## (\S+) \|", re.M)
+_BATCH_ID = re.compile(r"^## (\S+)\s*$", re.M)   # RF7: cabeçalho cego é só "## {id}"
 
 
 def _batch_ids(user: str | None) -> set[str]:
-    """ids dos candidatos citados no prompt do lote (linha `## k001 | ...`)."""
+    """ids dos candidatos citados no prompt do lote (linha `## k001`)."""
     return set(_BATCH_ID.findall(user or ""))
 
 

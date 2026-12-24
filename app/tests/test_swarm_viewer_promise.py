@@ -374,7 +374,7 @@ class NotaMergeContractTests(unittest.TestCase):
             def complete_chain(self, models, **kw):
                 self.n += 1
                 import re
-                ids = re.findall(r"^## (\S+) \|", kw["user"], re.M)
+                ids = re.findall(r"^## (\S+)\s*$", kw["user"], re.M)   # RF7: cabeçalho cego "## {id}"
                 self.batches.append(ids)
                 revs = []
                 for i in ids:

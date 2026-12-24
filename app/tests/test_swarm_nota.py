@@ -25,7 +25,7 @@ from factories.agents.swarm.agentes import nota  # noqa: E402
 from factories.agents.swarm.agentes.common import Ctx  # noqa: E402
 from tests.test_swarm_pool import MODELO, _SemRede, _rodar  # noqa: E402
 
-RE_ID = re.compile(r"^## (\S+) \|", re.M)
+RE_ID = re.compile(r"^## (\S+)\s*$", re.M)   # RF7: cabeçalho cego é só "## {id}" (sem origem/categoria)
 UM_CAPITULO = {"_chapters": [{"title": "tudo", "start": 0.0, "end": 1484.0}]}      # sem lacuna: o pool não chama modelo
 
 
@@ -399,13 +399,14 @@ class CandidateTextNovoTests(unittest.TestCase):
         self.assertEqual(raw.get("context_missing"), story["context_missing"])
         self.assertTrue(textos, "pool real do replay devia propagar context_missing de alguma ficha")
 
-    def test_detail_wpm_e_maior_pausa_quando_existir(self):
+    def test_detail_nao_entra_no_prompt_cego(self):   # RF7: retention/detail fora do prompt do critic
         ctx, c = self._ctx_c()
         txt = nota.candidate_text(ctx, c)
         det = c["retention"]["detail"]
-        self.assertIn("ritmo", txt)
-        self.assertIn(f"{det['wpm']:.0f} WPM", txt)
-        self.assertIn(f"maior pausa {det['maior_pausa_s']:.2f}s", txt)
+        self.assertNotIn("ritmo", txt)
+        self.assertNotIn(f"{det['wpm']:.0f} WPM", txt)
+        self.assertNotIn("maior pausa", txt)
+        self.assertNotIn("retenção", txt)
 
     def test_title_quando_existir_e_ausente_nao_inventa(self):
         ctx, c = self._ctx_c(title="How Hard Did He Hit Him?! KNOCKED OUT")
@@ -470,7 +471,7 @@ class NaoMedicaoTests(unittest.TestCase):
         riscos = nota.pregate_risks({"pregate": {"anotacoes": [{"code": "preflight_nao_medida", "detalhe": "x"}]}})
         self.assertEqual(riscos[0]["code"], "preflight_nao_medida")
 
-    def test_retencao_none_no_texto_eh_nao_medida_e_ordena_como_zero(self):
+    def test_retencao_none_fora_do_prompt_cego_e_ordena_como_zero(self):
         import copy
         fx = replay.load()
         idx = UnitIndex.from_doc(fx["units"])
@@ -478,8 +479,8 @@ class NaoMedicaoTests(unittest.TestCase):
         c = copy.deepcopy(_pool_doc()["candidates"][0])
         c["retention"] = {"score": None, "components": {}}
         txt = nota.candidate_text(ctx, c)
-        self.assertIn("não medida", txt)
-        self.assertNotIn("retenção None", txt)
+        self.assertNotIn("não medida", txt)        # RF7 cego: retention (None ou não) não vai ao prompt
+        self.assertNotIn("retenção", txt)
         xs = [{"id": "a", "nota": 7.0, "retention": {"score": None}, "heat": 0.9},
               {"id": "b", "nota": 7.0, "retention": {"score": 0.1}, "heat": 0.0}]
         self.assertEqual([x["id"] for x in nota.ordenar(xs, ["retention", "heat"])], ["b", "a"])
