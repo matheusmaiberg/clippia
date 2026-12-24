@@ -1,6 +1,6 @@
 """Contratos entre estágios. Regra central: método de descoberta devolve IDs de unidade, nunca segundos.
 
-units/1    {schema, source_sha1, params, units:[{uid,w0,w1,start,end,text}]}
+units/1    {schema, source_sha1, transcript_source, params, units:[{uid,w0,w1,start,end,text}]}
 moments/1  {schema, episode, units_sha1, method{name,version,executor,prompt_sha1,params},
             created, moments:[{id,rank,u_start,u_end,start,end,score,hook,reason,category,flags}]}
 Momento MONTADO (clipper): `parts` = partes na ordem de reprodução [{role: hook|setup|tension|payoff, u_start, u_end, drop?}],
@@ -73,8 +73,9 @@ class Unit:
 class UnitIndex:
     """Acesso O(1) por uid e O(log n) por tempo."""
 
-    def __init__(self, units: list[Unit]):
+    def __init__(self, units: list[Unit], transcript_source: str | None = None):
         self.units = units
+        self.transcript_source = transcript_source
         self.pos = {u.uid: i for i, u in enumerate(units)}
         self._starts = [u.start for u in units]
         self._ends = [u.end for u in units]
@@ -82,7 +83,7 @@ class UnitIndex:
     @classmethod
     def from_doc(cls, doc: dict[str, Any]) -> "UnitIndex":
         check_schema(doc, SCHEMA_UNITS, "doc de unidades")
-        return cls([Unit(**u) for u in doc["units"]])
+        return cls([Unit(**u) for u in doc["units"]], transcript_source=doc.get("transcript_source"))
 
     def __len__(self) -> int:
         return len(self.units)
