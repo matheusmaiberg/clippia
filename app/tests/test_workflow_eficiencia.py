@@ -71,7 +71,9 @@ class DedupeDownload(unittest.TestCase):
                 "url": "https://www.youtube.com/shorts/Re20_92NPlk",
                 "clip": {"requested": {"start_s": 15.95, "dur_s": 1.8}, "actual": {"duration_s": 1.8}},
                 "frames": "clip.mp4.frames.jpg",
-                "visual": {"read_by": "fake-vision 2026-12-13"}, "used_in": []}
+                "visual": {"description": "homem treinando no ringue", "tags": ["treino"],
+                           "tone": ["animado"], "framing": "close-up", "scene": "ring",
+                           "read_by": "fake-vision 2026-12-13"}, "used_in": []}
         (mf / "manifesto.json").write_text(json.dumps(
             {"schema": "episode-assets/2", "episode": "ep1", "items": {sha: item}}), encoding="utf-8")
 

@@ -1,5 +1,5 @@
 """Ajustador DETERMINÍSTICO de duração (0 requisição): leva um momento fora da BANDA de duração para dentro da janela; a IA nunca participa e o resultado passa por validate_moment.
-LONGO: corta enrolação do menor valor ao maior sem quebrar a história (nunca toca em `hook`/`payoff`, em unidade com negação/ressalva nem na 1ª que cita cada pessoa); máximo `max_drops` cortes; 1ª passada só em emenda limpa.
+LONGO: corta enrolação do menor valor ao maior sem quebrar a história (nunca toca em `hook`/`payoff`, em unidade com negação/ressalva, na 1ª que cita cada pessoa nem nas marcadas `nao_cortar` pela IA da ficha); máximo `max_drops` cortes; 1ª passada só em emenda limpa.
 CURTO: estende com unidades vizinhas coerentes (sem pausa > gap_max_s, sem patrocínio, mesma história), escolhendo o passo que mantém a nota de retenção; termina o payoff em frase completa.
 Cada ajuste vira um registro (`acoes`) com a unidade, o motivo e a nota de retenção antes/depois.
 BANDA: a janela é a da CAMPANHA (`banda` = min, max, alvo; fonte única `campaign_cfg.banda_dur`). Sem banda = contrato global (25-60/alvo 60) e o comportamento é o de sempre.
@@ -15,7 +15,7 @@ from factories.moments import features
 
 from . import retention
 
-VERSION = "2"
+VERSION = "3"
 PROMPTS: list[str] = []
 DEFAULTS = {"target_max": DUR_MAX - 0.5, "target_min": DUR_MIN + 1.0, "max_drops": 6, "stretch_to": DUR_MAX - 2.0, "gap_max_s": 1.5, "stretch": True}
 NEGATION = re.compile(r"\b(?:not|never|no|nobody|nothing|none|neither|nor|but|however|except|unless|although|though|only if|didn't|couldn't|wouldn't|can't|won't|don't|wasn't|isn't|aren't|weren't|hadn't|haven't|shouldn't)\b|n't\b|^(?:but|however|unless|except)\b", re.I)
@@ -114,11 +114,24 @@ def _flat(idx, parts: list[dict]) -> list[int]:
     return [k for p in parts for k in part_indices(idx, p)]
 
 
-def _protected(idx, parts: list[dict], names: list[str]) -> set[int]:
+def _nao_cortar_de(m: dict | None) -> list:
+    """Unidades intocáveis declaradas pela IA na ficha, viajando no momento cru (`flags.nao_cortar`, espelho do campo da ficha)."""
+    if not isinstance(m, dict):
+        return []
+    v = m.get("nao_cortar") or (m.get("flags") or {}).get("nao_cortar")
+    return list(v) if isinstance(v, (list, tuple, set)) else []
+
+
+def _protected(idx, parts: list[dict], names: list[str], nao_cortar=None) -> set[int]:
     prot: set[int] = set()
     for p in parts:
         if p.get("role") in ("hook", "payoff"):
             prot |= set(part_indices(idx, p))
+    for u in nao_cortar or []:                       # RF4: a IA marcou; o código só confere que o ID existe
+        if isinstance(u, str) and u in idx.pos:
+            prot.add(idx.pos[u])
+        elif isinstance(u, int) and not isinstance(u, bool) and 0 <= u < len(idx.units):
+            prot.add(u)
     seen: set[str] = set()
     for k in _flat(idx, parts):
         t = idx.units[k].text
@@ -145,10 +158,10 @@ def _clean(idx, k: int, played: set[int]) -> bool:
 
 
 def shorten(idx, parts: list[dict], words, cfg: dict, cfg_ret: dict, names: list[str], m0: dict,
-            banda: tuple[float, float, float] | None = None) -> tuple[list[dict] | None, dict]:
+            banda: tuple[float, float, float] | None = None, nao_cortar=None) -> tuple[list[dict] | None, dict]:
     parts = [dict(p) for p in parts]
     _lo, hi, _alvo = _banda(banda)
-    prot = _protected(idx, parts, names)
+    prot = _protected(idx, parts, names, nao_cortar if nao_cortar is not None else _nao_cortar_de(m0))
     acoes, drops = [], 0
     for relaxed in (False, True):
         while parts_duration(idx, parts) > cfg["target_max"] and drops < cfg["max_drops"]:
@@ -257,7 +270,7 @@ def extend(idx, parts: list[dict], words, cfg: dict, cfg_ret: dict, t_min: float
 
 
 def fit_parts(idx, m: dict, words, cfg_in: dict | None = None, cfg_ret: dict | None = None, names: list[str] | None = None, t_min: float = 0.0,
-              banda: tuple[float, float, float] | None = None) -> tuple[dict | None, dict]:
+              banda: tuple[float, float, float] | None = None, nao_cortar=None) -> tuple[dict | None, dict]:
     """Momento (moments/1 ou cru com `parts`) -> (momento ajustado | None, info{estado: dentro|ajustado|falhou, acoes, dur_antes, dur_depois, retencao_antes/depois}).
     `banda` = (min, max, alvo) da CAMPANHA (fonte: `campaign_cfg.banda_dur`): a janela do ajuste e a validação.
     Sem banda = contrato global (25-60/alvo 60) -> os alvos e o resultado são os de sempre, byte a byte.
@@ -273,11 +286,14 @@ def fit_parts(idx, m: dict, words, cfg_in: dict | None = None, cfg_ret: dict | N
         d0 = parts_duration(idx, parts)
     except (KeyError, ValueError, TypeError):
         return m, {"estado": "nao_aplicavel", "motivo": "ids inválidos"}
+    nc = list(nao_cortar) if nao_cortar is not None else _nao_cortar_de(m)
     info = {"dur_antes": round(d0, 1)}
+    if nc:
+        info["nao_cortar"] = nc
     if lo <= d0 <= hi:
         return m, {**info, "estado": "dentro", "acoes": []}
     r0 = _ret(idx, parts, words, cfg_ret, m)
-    new, det = (shorten(idx, parts, words, cfg, cfg_ret, names or [], m, banda) if d0 > hi
+    new, det = (shorten(idx, parts, words, cfg, cfg_ret, names or [], m, banda, nao_cortar=nc) if d0 > hi
                 else extend(idx, parts, words, cfg, cfg_ret, t_min, m, banda))
     info.update(det, retencao_antes=r0)
     if new is None:

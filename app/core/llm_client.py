@@ -58,9 +58,12 @@ class NotFreeModel(LLMError):
 
 
 class LLMHTTPError(LLMError):
-    def __init__(self, status: int, msg: str):
+    def __init__(self, status: int, msg: str, requests_rede: int = 0):
         super().__init__(f"HTTP {status}: {msg}")
         self.status = status
+        # requisições de rede REALMENTE gastas até a falha (retries inclusos) — quem
+        # conta custo/fallback lê daqui em vez de assumir 1 por tentativa de modelo.
+        self.requests_rede = requests_rede
 
 
 def read_env_key(env_path: Path, name: str = "OPENROUTER_API_KEY") -> str:
@@ -256,15 +259,15 @@ class LLMClient:
             if code in RETRY_STATUS or code == 0 or code in (429, 500, 502, 503, 504):
                 self._record_failure(model)
             if code in (401, 403):
-                raise LLMHTTPError(code, f"{msg} (chave inválida, sem permissão ou bloqueio de moderação)")
+                raise LLMHTTPError(code, f"{msg} (chave inválida, sem permissão ou bloqueio de moderação)", spent)
             if code == 402:
-                raise LLMHTTPError(402, f"{msg} (crédito/limite: o cliente só usa modelos gratuitos)")
+                raise LLMHTTPError(402, f"{msg} (crédito/limite: o cliente só usa modelos gratuitos)", spent)
             if code == 404:
-                raise LLMHTTPError(404, f"{msg} (modelo sem provedor disponível; com data_collection=deny alguns :free somem)")
-            raise LLMHTTPError(code or 0, msg)
+                raise LLMHTTPError(404, f"{msg} (modelo sem provedor disponível; com data_collection=deny alguns :free somem)", spent)
+            raise LLMHTTPError(code or 0, msg, spent)
         # Se esgotou retries, registrar falha
         self._record_failure(model)
-        raise LLMHTTPError(0, last)
+        raise LLMHTTPError(0, last, spent)
 
     # --- API ------------------------------------------------------------------------------------------------------------
     def complete(self, *, tentativa: int = 1, **kw) -> LLMResult:

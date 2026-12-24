@@ -40,7 +40,7 @@ def _run_render(findings: list[dict], interludes: bool = False, recipe_extra: di
         iseq = [] if not interludes else [{"id": "i0", "type": "x", "t0": 0.0, "t1": 1.0}]
         inter_info = {"nivel_entregue": "N2", "avisos": [{"codigo": "fx_som_desconhecido", "msg": "inter"}]}
         validar = SimpleNamespace(validate_clip=lambda s: [], validate_recipe=lambda r: [], fmt=str)
-        policy = SimpleNamespace(marca_dagua="nenhuma")
+        policy = SimpleNamespace(marca_dagua="nenhuma", defaults={})
         with ExitStack() as st:
             st.enter_context(mock.patch.object(render, "output_root", lambda p: p))
             st.enter_context(mock.patch.object(render, "layout_of", lambda p: "legado"))
@@ -81,7 +81,7 @@ def _run_render_real(findings: list[dict], loudnorm: bool = False) -> dict:
         recipe["post"] = {"title_max": 100, "base_tags": []}
         if loudnorm:
             recipe["audio"] = {"loudnorm": {"I": -14, "TP": -1, "LRA": 11}}
-        policy = SimpleNamespace(marca_dagua="nenhuma")
+        policy = SimpleNamespace(marca_dagua="nenhuma", defaults={})
 
         def fake_call(cmd, cwd=None):
             Path(cmd[-1]).write_bytes(b"mp4")
@@ -369,7 +369,7 @@ def _run_render_em(root: Path, out_dir: Path, spec: dict, version_letter: str, l
     """Molde de `_run_render_real` num `root`/`out_dir` dados (permite renders repetidos na mesma pasta)."""
     recipe = dict(RECIPE)
     recipe["post"] = {"title_max": 100, "base_tags": []}
-    policy = SimpleNamespace(marca_dagua="nenhuma")
+    policy = SimpleNamespace(marca_dagua="nenhuma", defaults={})
 
     def fake_call(cmd, cwd=None):
         Path(cmd[-1]).write_bytes(b"mp4")
@@ -421,7 +421,7 @@ class TestRenderGravaPostYaml(unittest.TestCase):
 
     def test_render_grava_post_yaml_e_md_derivado_sem_sobrescrever(self):
         from factories.edit import post, post_io
-        policy = SimpleNamespace(marca_dagua="nenhuma")
+        policy = SimpleNamespace(marca_dagua="nenhuma", defaults={})
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             out_dir = root / "clipe"
@@ -451,7 +451,7 @@ class TestRenderGravaPostYaml(unittest.TestCase):
         """
         from core.hashing import sha1_file
         from factories.edit import post, post_io
-        policy = SimpleNamespace(marca_dagua="nenhuma")
+        policy = SimpleNamespace(marca_dagua="nenhuma", defaults={})
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             out_dir = root / "clipe"

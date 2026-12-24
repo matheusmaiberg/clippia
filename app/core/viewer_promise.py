@@ -1,4 +1,4 @@
-﻿"""Contrato da promessa do viewer (1s) + avaliacao deterministica pura.
+"""Contrato da promessa do viewer (1s) + avaliacao deterministica pura.
 
 Sem I/O, sem LLM. Define o shape serializavel do PRD momentos-promessa-viewer
 (viewer_effect/promise_1s/payoff_proof/context_ok) e heuristicas minimas de

@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
@@ -119,6 +121,55 @@ class PoolTests(unittest.TestCase):
         fichas = [c for c in doc["candidates"] if c["origem"] == "ficha"]
         self.assertEqual(len(fichas), 1)
         self.assertEqual(doc["metrics"]["removidos"], 0)
+
+
+class _GateLimpo:
+    policy = None
+
+    def process(self, m, words):
+        return m, {"estado": "limpo", "acoes": [], "anotacoes": []}
+
+
+class RetencaoNaoMedidaTests(unittest.TestCase):
+    """L3: retenção que levanta exceção é `score=None` + marcador (ausente ≠ 0); fusão/ordenação toleram None."""
+
+    def test_excecao_na_retencao_vira_none_e_marcador(self):
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        m = {"u_start": "u0000", "u_end": "u0005", "start": idx.units[0].start, "end": idx.units[5].end,
+             "dur": idx.units[5].end - idx.units[0].start, "hook": "x", "overlay": []}
+        ctx = types.SimpleNamespace(idx=idx)
+        with mock.patch.object(pool.retention, "retention", side_effect=KeyError("kaboom")), \
+                mock.patch.object(pool.nota, "code_risks", return_value=[]), \
+                mock.patch.object(pool.nota, "pregate_risks", return_value=[]), \
+                mock.patch.object(pool, "objective_risks", return_value=[]):
+            item = pool._item(ctx, _GateLimpo(), "heuristico", m, [], {}, [], 1.0, None)
+        self.assertIsNone(item["retention"]["score"])
+        self.assertIn("kaboom", str(item["retention"]["detail"]))
+        codigos = [r["code"] for r in item["code_risks"]]
+        self.assertIn("retencao_nao_medida", codigos)
+        ok = {"origem": "heuristico", "moment": dict(m, u_start="u0010", u_end="u0015"),
+              "retention": {"score": 0.5}, "variantes": [], "_set": set()}
+        kept, fundidos = pool.fuse(idx, [item, ok])
+        self.assertEqual(fundidos, 0)
+        self.assertIs(kept[0], ok)                                # None ordena como 0 na fusão, sem quebrar
+        self.assertIs(kept[1], item)
+
+    def test_attributeerror_na_retencao_tambem_vira_nao_medida(self):
+        """Correção da verificação: AttributeError/ZeroDivisionError (ex.: shape inesperado de índice) também é não-medição."""
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        m = {"u_start": "u0000", "u_end": "u0005", "start": idx.units[0].start, "end": idx.units[5].end,
+             "dur": idx.units[5].end - idx.units[0].start, "hook": "x", "overlay": []}
+        ctx = types.SimpleNamespace(idx=idx)
+        for exc in (AttributeError("sem shape"), ZeroDivisionError("div0")):
+            with mock.patch.object(pool.retention, "retention", side_effect=exc), \
+                    mock.patch.object(pool.nota, "code_risks", return_value=[]), \
+                    mock.patch.object(pool.nota, "pregate_risks", return_value=[]), \
+                    mock.patch.object(pool, "objective_risks", return_value=[]):
+                item = pool._item(ctx, _GateLimpo(), "heuristico", m, [], {}, [], 1.0, None)
+            self.assertIsNone(item["retention"]["score"], exc)
+            self.assertIn("retencao_nao_medida", [r["code"] for r in item["code_risks"]], exc)
 
 
 if __name__ == "__main__":

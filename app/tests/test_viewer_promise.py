@@ -1,4 +1,4 @@
-﻿"""Contrato + avaliacao deterministica da promessa do viewer (PRD momentos-promessa-viewer, Fase 1)."""
+"""Contrato + avaliacao deterministica da promessa do viewer (PRD momentos-promessa-viewer, Fase 1)."""
 from __future__ import annotations
 
 import json

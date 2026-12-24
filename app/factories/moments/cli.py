@@ -44,9 +44,9 @@ def _chapter_ranges(c: Campaign, pattern: str | None) -> list[tuple[float, float
 
 def _save_run(c: Campaign, run_dir: Path, units_res, method: dict, moments: list[dict], executor: str,
               script: Path, wall_s: float, extra_metrics: dict | None = None,
-              min_dur: float = 25.0, max_dur: float = 60.0) -> None:
+              min_dur: float = 25.0, max_dur: float = 60.0, episode: str = "") -> None:
     idx = UnitIndex.from_doc(units_res.load())
-    doc = make_moments_doc(c.transcript().stem, units_res.key, method, moments)
+    doc = make_moments_doc(c.transcript(episode).stem, units_res.key, method, moments)
     errs = validate_moments_doc(doc, idx, min_dur=min_dur, max_dur=max_dur)
     if errs:
         raise SystemExit("moments.json inválido:\n  " + "\n  ".join(errs))
@@ -200,7 +200,7 @@ def cmd_find(a) -> None:
         run_dir = c.new_run_dir("phrases")
         _save_run(c, run_dir, ures, method, moments, "codigo", script, time.perf_counter() - t0,
                   {k: v for k, v in met.items() if k not in ("beats",)}, min_dur=p_lo,
-                  max_dur=p_hi)
+                  max_dur=p_hi, episode=a.episode)
         logevt.step("run salvo", run=run_dir.name, momentos=len(moments))
         print(f"{run_dir.name}: {len(moments)} momentos (de {met['candidatos']} frases candidatas) -> {run_dir / 'moments.json'}")
         print(f"  beats: {met['beats']} | duração mediana {met['duracao_mediana']}s | VAD {'on' if met['vad'] else 'off'}")
@@ -233,7 +233,7 @@ def cmd_find(a) -> None:
                 registros=fb_meta.get("registros"), bloqueio=fb_meta.get("bloqueio"))
     run_dir = c.new_run_dir(a.method)
     _save_run(c, run_dir, ures, method, moments, "codigo", script, time.perf_counter() - t0,
-              min_dur=lo, max_dur=hi)
+              min_dur=lo, max_dur=hi, episode=a.episode)
     logevt.step("run salvo", run=run_dir.name, momentos=len(moments))
     for m in moments:
         logevt.info("momento", id=m.get("id", ""), inicio=round(m["start"], 2), fim=round(m["end"], 2),
@@ -319,17 +319,16 @@ def _split_batches(idx: UnitIndex, batch_s: float) -> list[tuple[int, list, floa
 
 
 def _verifica_episodio(c: Campaign, episode: str) -> Path:
-    """Valida que o episódio existe e tem transcrição pronta antes de gerar lotes.
+    """Valida que o episódio tem transcrição pronta (plataforma OU Whisper) antes de gerar lotes."""
+    from core.units_index import platform_transcript_path
 
-    Devolve o caminho de <campanha>/transcricao/<episode>.json ou encerra com
-    mensagem clara dizendo para rodar `transcribe` primeiro.
-    """
-    ep = c.transcript(episode)
+    ep = platform_transcript_path(c, episode)
     if not ep.exists():
         raise SystemExit(
             f"episódio {episode!r} sem transcrição pronta em {c.transcricao}:\n"
-            f"  falta {ep.name}\n"
-            f"  rode primeiro: clippia transcribe --campaign {c.name} --episode {episode}"
+            f"  falta {ep.name} (plataforma) ou {c.transcript(episode).name}\n"
+            f"  rode primeiro: clippia captions --campaign {c.name} --episode {episode} "
+            f"(ou clippia transcribe, se a plataforma não tiver legenda)"
         )
     return ep
 
@@ -338,7 +337,7 @@ def cmd_llm_prepare(a) -> None:
     c = Campaign.find(a.campaign)
     if a.check:
         _verifica_episodio(c, a.episode)
-        print(f"check OK: {c.name}/{a.episode} tem transcrição pronta ({c.transcript(a.episode)})")
+        print(f"check OK: {c.name}/{a.episode} tem transcrição pronta ({_verifica_episodio(c, a.episode)})")
     _, idx = units_for(c, a.episode)
     cuts = llc.read_cuts(llc.find_llc(c.bruto)) if llc.find_llc(c.bruto) else []
     run_dir = c.new_run_dir("llm")
@@ -346,7 +345,9 @@ def cmd_llm_prepare(a) -> None:
     prompt = llm.render_prompt(t_min, c)          # com a campanha: a banda de duração entra no prompt
     write_text(run_dir / "prompt.md", prompt)
 
-    duration = read_json(c.transcript(a.episode)).get("duration")
+    from core.units_index import platform_transcript_path
+
+    duration = read_json(platform_transcript_path(c, a.episode)).get("duration")
     batch_s = a.batch_min * 60.0
     batches = _split_batches(idx, batch_s)
 
@@ -405,7 +406,7 @@ def cmd_llm_ingest(a) -> None:
                   "params": {"t_min": meta["t_min"], "top": meta["top"], "descartes": {k: v for k, v in stats.items() if k != "erros"}}}
         _save_run(c, run_dir, ures, method, moments, a.executor, Path(llm.__file__), time.perf_counter() - t0,
                   {"descartes": {k: v for k, v in stats.items() if k not in ("erros", "recebidos")}},
-                  min_dur=lo, max_dur=hi)
+                  min_dur=lo, max_dur=hi, episode=a.episode)
         print(f"{a.run}: {len(moments)} válidos de {stats['recebidos']} | descartes: "
               f"{ {k: v for k, v in stats.items() if k not in ('erros', 'recebidos')} }")
         for e in stats["erros"][:8]:

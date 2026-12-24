@@ -215,7 +215,10 @@ class MomentsMdViewerPromiseTests(unittest.TestCase):
         self.assertIn("reserva", self.cels(linhas[1])[15])
 
     def test_md_sem_gate_mantem_tabela_unica_legado(self):
-        _run(self.c, "20261201-000001_swarm", "ep1", [_m(1, 5, 10, 40), _m(2, 8, 50, 90)])
+        moms = [_m(1, 5, 10, 40), _m(2, 8, 50, 90)]
+        for m in moms:
+            m.pop("rank", None)  # run legado sem rank: vale o fallback nota desc (o _m carimba rank=i como momento novo)
+        _run(self.c, "20261201-000001_swarm", "ep1", moms)
         moments_md.regerar(self.c)
         md = self.md()
         self.assertNotIn("## Lote (passou gate)", md)

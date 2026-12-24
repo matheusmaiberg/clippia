@@ -18,6 +18,20 @@ def _validar_nome(valor: str, flag: str) -> str:
     return v
 
 
+def _hook_contexto_pos_transcribe(a, *, reason: str = "pos-transcricao") -> None:
+    """Gera contexto-<ep>.md (best-effort). Nunca levanta: falha s? avisa."""
+    try:
+        from core.paths import Campaign
+        from factories.context.context import run_best_effort
+        c = Campaign.find(a.campaign)
+        ep = getattr(a, "episode", "episodio")
+        run_best_effort(c, ep, reason=reason, log=print)
+    except SystemExit as e:
+        print(f"[context] aviso: hook {reason} ignorado: {e}")
+    except Exception as e:
+        print(f"[context] aviso: hook {reason} ignorado: {type(e).__name__}: {e}")
+
+
 def resolve_paths(a) -> tuple[Path, Path, Path | None, str]:
     """Argumentos -> (wav, pasta de saída, pasta de blocos ou None, nome-base). Puro: não toca em disco."""
     from core.paths import Campaign
@@ -70,6 +84,7 @@ def cmd_transcribe(a) -> None:
                   f"(backup em {name}.v1.json).")
         else:
             print(f"APLICADO: backup {r['backup']}; transcrição reescrita. O units será regenerado pelo sha1.")
+            _hook_contexto_pos_transcribe(a, reason="pos-repair-gaps")
         return r
     if not wav.exists():
         raise SystemExit(
@@ -81,6 +96,8 @@ def cmd_transcribe(a) -> None:
     from core.hashing import sha1_file
     r = T.run(wav, out, blocks_dir=bdir, name=name, model=a.model, threads=a.threads, batched=a.batched, limit=a.limit,
               hotwords=a.hotwords, block=a.block, tag=a.tag, fp=sha1_file(wav))
+    if not a.tag and not a.limit:
+        _hook_contexto_pos_transcribe(a, reason="pos-transcricao")
     return {"entrada": str(wav), "saida": str(out), "nome": name,
             "segmentos": r["segments"], "duracao_s": round(r["duration"], 2)}
 

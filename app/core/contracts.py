@@ -132,7 +132,7 @@ def parts_duration(idx: UnitIndex, parts: list[dict]) -> float:
 def make_moment(idx: UnitIndex, mid: str, rank: int, u_start: str, u_end: str, score: float,
                 hook: str, reason: str, category: str = "outro", flags: dict | None = None,
                 parts: list[dict] | None = None, overlay: list[str] | None = None, title: str = "",
-                sense_check: str = "") -> dict:
+                sense_check: str = "", context_missing: str | None = None) -> dict:
     """Momento contíguo (sem `parts`) ou montado (com `parts`: lista na ORDEM DE REPRODUÇÃO, cada parte com role
     hook|setup|tension|payoff, u_start, u_end e `drop` opcional). Com `parts`, u_start/u_end são os limites da HISTÓRIA
     (a menor e a maior unidade tocada) e start/end o intervalo dela em segundos; `dur` é sempre a duração realmente
@@ -155,6 +155,8 @@ def make_moment(idx: UnitIndex, mid: str, rank: int, u_start: str, u_end: str, s
         m["overlay"] = overlay
     if title:
         m["title"] = title
+    if context_missing:
+        m["context_missing"] = context_missing  # RF3: o que a ficha declara faltar ao espectador frio (lido pela nota)
     return m
 
 

@@ -6,3 +6,4 @@ Módulo de descoberta/coleta de campanhas em `app/scraper/` (layout por subpacot
 
 - Desenho: PRD `scraper-campanhas` §7.12 — [`../../prds/scraper-campanhas/prd.md`](../../prds/scraper-campanhas/prd.md).
 - Uso por fase: [`app/scraper/README.md`](../../../app/scraper/README.md).
+- Mapa de requisições do Content Rewards (onde ficam + o que retornam): [`docs/scraper/content-rewards-requisicoes.md`](../../scraper/content-rewards-requisicoes.md).
