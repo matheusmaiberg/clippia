@@ -320,5 +320,134 @@ class ReparoLacuna(unittest.TestCase):
             self.assertIn("split_resgate", b["flags"])
 
 
+class SplitEstruturalFichaTests(unittest.TestCase):
+    """RF9.2: bloco contíguo de FICHA acima da banda divide como o do resgate (fronteira estrutural,
+    não o rótulo de origem). Com parts ou dentro da banda, NÃO divide."""
+
+    def _idx_sintetico(self, textos_durs):
+        units, t = [], 0.0
+        for i, (txt, d) in enumerate(textos_durs):
+            units.append(Unit(f"u{i:04d}", i, i, t, t + d, txt))
+            t += d
+        return UnitIndex(units)
+
+    def _momento_contiguo(self, idx, a, b, hook=None):
+        return {"u_start": idx.units[a].uid, "u_end": idx.units[b].uid,
+                "start": idx.units[a].start, "end": idx.units[b].end,
+                "dur": round(idx.units[b].end - idx.units[a].start, 3),
+                "hook": hook if hook is not None else idx.units[a].text.strip(),
+                "reason": "x", "category": "historia", "title": "T", "flags": {}, "overlay": []}
+
+    def test_ficha_contigua_longa_divide_em_beats(self):
+        # 8 chunks de 12s sem pontuação (plataforma) = 96s > hi=60 -> 2 beats chunk em [25,60]
+        idx = self._idx_sintetico([(f"chunk numero {i} sem pontuacao final", 12.0) for i in range(8)])
+        m = self._momento_contiguo(idx, 0, 7)
+        beats = pool._split_contiguo(idx, m, 25.0, 60.0)   # fronteira estrutural reutilizada (RF9.2)
+        self.assertGreaterEqual(len(beats), 2)
+        for b in beats:
+            self.assertTrue(25.0 <= b["dur"] <= 60.0, b["dur"])
+            self.assertEqual(b["flags"].get("parent_span"), [idx.units[0].uid, idx.units[7].uid])
+        # pai fora: nenhum beat cobre o span inteiro
+        self.assertFalse(any(b["u_start"] == idx.units[0].uid and b["u_end"] == idx.units[7].uid for b in beats))
+
+    def test_ficha_com_parts_nao_divide_via_expansao(self):
+        # I4 vigia: guarda de parts testada NO helper de expansão (não só no _split_contiguo).
+        idx = self._idx_sintetico([("frase um.", 12.0)] * 8)
+        m = self._momento_contiguo(idx, 0, 7)
+        m["parts"] = [{"role": "setup", "u_start": idx.units[0].uid, "u_end": idx.units[3].uid},
+                      {"role": "payoff", "u_start": idx.units[4].uid, "u_end": idx.units[7].uid}]
+        expandido, meta = pool._expandir_split_estrutural(idx, [("ficha", m)], 25.0, 60.0)
+        self.assertEqual(len(expandido), 1)
+        self.assertIs(expandido[0][1], m)
+        self.assertEqual(meta["split_tentativas_ficha"], 0)
+
+    def test_expansao_de_ficha_no_pool(self):
+        # RF9.2 no helper de expansão: contíguo longo (ficha) -> beats; curto -> intacto; heurístico >hi NÃO entra (I/M1).
+        idx = self._idx_sintetico([(f"chunk numero {i} sem pontuacao final", 12.0) for i in range(16)])
+        longo = self._momento_contiguo(idx, 0, 7)          # 96s
+        curto = self._momento_contiguo(idx, 8, 11)         # 48s (dentro da banda)
+        heur = self._momento_contiguo(idx, 12, 15)         # 48s... usar span longo p/ heurístico:
+        heur = self._momento_contiguo(idx, 8, 15)          # 96s com origem heurístico
+        expandido, meta = pool._expandir_split_estrutural(idx, [("ficha", longo), ("ficha", curto), ("heuristico", heur)], 25.0, 60.0)
+        self.assertEqual(len(expandido), 4)                # 2 beats (ficha longa) + curto + heurístico intacto
+        self.assertEqual(meta, {"split_tentativas_ficha": 1, "split_sem_particao_ficha": 0})
+        beats = [mm for _o, mm in expandido if str((mm.get("flags") or {}).get("split_resgate") or "").startswith("beat ")]
+        self.assertEqual(len(beats), 2)
+        for b in beats:
+            self.assertTrue(25.0 <= b["dur"] <= 60.0, b["dur"])
+            self.assertEqual(b["flags"].get("parent_span"), [idx.units[0].uid, idx.units[7].uid])
+
+    def test_sem_particao_conta_na_meta(self):
+        # I1/I4: span sem partição em [lo,hi] -> bloco mantido com flag + contador sem_particao (nunca some).
+        idx = self._idx_sintetico([("chunk unico gigante sem pontuacao", 90.0), ("resto", 5.0)])
+        m = self._momento_contiguo(idx, 0, 1)              # 95s: chunk de 90s não cabe em [25,60]
+        expandido, meta = pool._expandir_split_estrutural(idx, [("ficha", m)], 25.0, 60.0)
+        self.assertEqual(len(expandido), 1)
+        self.assertEqual((expandido[0][1].get("flags") or {}).get("split_resgate"), "sem_particao_dp")
+        self.assertEqual(meta["split_sem_particao_ficha"], 1)
+
+    def test_banda_curta_jake_variavel(self):
+        # I3 vigia: caso motivador — banda [15,25] com chunks variáveis de plataforma (~8-14s).
+        durs = [11.0, 9.0, 13.0, 10.0, 12.0, 8.0, 14.0, 10.0]   # 8 chunks, total 87s
+        idx = self._idx_sintetico([(f"falando {i} sem pontuacao", d) for i, d in enumerate(durs)])
+        m = self._momento_contiguo(idx, 0, 7)
+        expandido, meta = pool._expandir_split_estrutural(idx, [("ficha", m)], 15.0, 25.0)
+        beats = [mm for _o, mm in expandido if str((mm.get("flags") or {}).get("split_resgate") or "").startswith("beat ")]
+        self.assertGreaterEqual(len(beats), 2)
+        for b in beats:
+            self.assertTrue(15.0 <= b["dur"] <= 25.0, b["dur"])
+        # cobertura exata do pai (sem buraco p/ find_gaps)
+        self.assertEqual(expandido[0][1]["u_start"], idx.units[0].uid)
+        self.assertEqual(expandido[-1][1]["u_end"], idx.units[7].uid)
+
+    def test_variante_preserva_proveniencia_split(self):
+        # I2 vigia: beat absorvido na fusão mantém split_resgate/split_fronteira/parent_span na variante.
+        idx = self._idx_sintetico([(f"chunk {i} sobreposto aqui", 12.0) for i in range(8)])
+        def _it(m, origem, ret):
+            return {"origem": origem, "moment": m, "pregate": {}, "retention": {"score": ret},
+                    "code_risks": [], "dur": m["dur"], "heat": None, "variantes": [], "_set": pool._played_set(idx, m)}
+        pai = self._momento_contiguo(idx, 0, 7)
+        beats = pool._split_contiguo(idx, pai, 25.0, 60.0)
+        self.assertGreaterEqual(len(beats), 2)
+        heur = self._momento_contiguo(idx, 0, 3)           # sobrepõe o beat 1 (mesmo _set)
+        # heurístico com retenção bem maior absorve o beat (Δret > FICHA_FUSE_EPS: sem subida da ficha)
+        kept, fund = pool.fuse(idx, [_it(beats[0], "ficha", 0.1), _it(heur, "heuristico", 0.9)])
+        self.assertEqual(fund, 1)
+        absorvidas = [v for k in kept for v in k["variantes"] if v["origem"] == "ficha"]
+        self.assertEqual(len(absorvidas), 1)               # o BEAT virou variante do heurístico
+        vf = absorvidas[0]["flags"]
+        self.assertTrue(str(vf.get("split_resgate") or "").startswith("beat "), vf)
+        self.assertEqual(vf.get("parent_span"), [idx.units[0].uid, idx.units[7].uid])
+
+    def test_pool_run_ficha_longa_vira_beats(self):
+        # I4 vigia: ponta a ponta pelo pool.run — story longa contígua de ficha -> beats origem ficha,
+        # pai ausente, métrica split_beats_ficha presente. (infra _rodar/mutate de test_swarm_pool)
+        from tests.test_swarm_pool import _rodar, _SemRede
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        # story sintética sobre unidades reais contíguas longas: u0000..u0040 cobre >> hi=60
+        # (unidades do replay têm ~2s; o span verificado abaixo garante >60s antes de rodar).
+        # hook_options=[payoff] -> hook_spoiler -> fallback CONTÍGUO sem parts (o caso-alvo do RF9.2;
+        # com hook válido a ficha ganha parts e corretamente NÃO divide).
+        def muta(mp):
+            mp["stories"] = [{"u_start": "u0000", "u_end": "u0040", "payoff_uid": "u0040",
+                              "hook_options": ["u0040"], "reason": "historia longa", "category": "historia",
+                              "title": "Longa", "context_missing": ""}]
+        self.assertGreater(idx.units[40].end - idx.units[0].start, 60.0)
+        doc, _c, _i = _rodar(mutate=muta, client=_SemRede())
+        met = doc["metrics"]
+        self.assertGreaterEqual(met["split_tentativas_ficha"], 1)
+        self.assertGreaterEqual(met["split_beats_ficha"], 1)
+        beats = [c for c in doc["candidates"] if c["origem"] == "ficha"
+                 and str((c["moment"].get("flags") or {}).get("split_resgate") or "").startswith("beat ")]
+        self.assertTrue(beats)
+        for b in beats:
+            self.assertLessEqual(b["dur"], 60.0)
+        # pai (span inteiro u0000..u0040 como candidato ficha) não está na lista
+        self.assertFalse(any(c["origem"] == "ficha" and c["moment"]["u_start"] == "u0000"
+                             and c["moment"]["u_end"] == "u0040" and not c["moment"].get("parts")
+                             for c in doc["candidates"]))
+
+
 if __name__ == "__main__":
     unittest.main()
