@@ -1,4 +1,4 @@
-"""Agente nota: UMA rodada de nota por espectador frio sobre os momentos do pool, SEM veredito, sem árbitro, sem portão. O modelo devolve `{id, nota_viral 0-10, motivo <= 140, riscos[]}` por momento
+"""Agente nota: UMA rodada de nota por espectador frio sobre os momentos do pool, SEM veredito, sem árbitro, sem portão. RF10a: o modelo devolve os EIXOS absolutos `{id, hook/emocao/payoff 0-10, entrega_a_resolucao, motivo <= 140, riscos[]}` por momento e o CÓDIGO deriva a nota (média dos 3 eixos completos; eixos parciais -> fallback `nota_viral` legada quando presente — replay/golden). Sem os 3 eixos e sem legada válida, o review não presta (item descartado).
 (lotes de `dimensionamento.lote_nota` (10; teto global `max_momentos_prompt`), `concorrencia` em paralelo; `critic_cold_viewer`); o código mede e ordena: nota desc, nulos no fim, empate por `params.nota.desempate`. Lote que falha (parse/reparo; `BudgetExceeded` sobe) é re-perguntado UMA vez como 2 sub-lotes pela metade, em paralelo; sub-lote que falha de novo -> `nota: null` + `sem_nota_ia` + `lotes_falhos`
 (o momento continua na lista). Riscos de código entram sempre (fonte `codigo`). Nada é removido ou bloqueado: o usuário escolhe os ids em `documentos/moments.md`. Saída `nota/1`.
 """
@@ -11,7 +11,7 @@ from .. import dimensionamento
 from . import episode_map, evidence, medidas
 from .common import RISK_CODES, Ctx, played, script_lines
 
-VERSION = "5"
+VERSION = "6"   # RF10a: prompt nota_v5 (eixos absolutos sem cota por lote) + média no código
 PROMPTS = ["nota", "dur_rule"]
 SCHEMA = "nota/1"
 PREFLIGHT_CODES = ("pronome_sem_referente", "referente_ambiguo", "patrocinio")
@@ -31,6 +31,56 @@ def _lore_dep(v) -> int | None:
         except ValueError:
             return None
         return n if 0 <= n <= 2 else None
+    return None
+
+
+EIXOS = ("hook", "emocao", "payoff")   # RF10a: eixos absolutos do prompt nota_v5
+
+
+def _eixo(v) -> float | None:
+    """Um eixo da nota (0–10), tolerante como `_lore_dep`: número ou texto numérico; bool/None/fora de 0–10/NaN = None (ausente nunca vira 0)."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        f = float(v)
+    elif isinstance(v, str):
+        try:
+            f = float(v.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    return f if 0 <= f <= 10 else None
+
+
+def _nota_eixos(rv) -> dict:
+    """Eixos do review: SÓ o conjunto completo (hook+emocao+payoff válidos) é persistível (I1 do vigia RF10a —
+    parcial+legada criaria duas verdades; parcial sem legada nem chega aqui, é descartado na validação).
+    `entrega_a_resolucao` (bool de verdade; string/1 descartados) viaja junto quando presente."""
+    if not isinstance(rv, dict):
+        return {}
+    out = {}
+    for k in EIXOS:
+        e = _eixo(rv.get(k))
+        if e is None:
+            return {}
+        out[k] = e
+    if isinstance(rv.get("entrega_a_resolucao"), bool):
+        out["entrega_a_resolucao"] = rv["entrega_a_resolucao"]
+    return out
+
+
+def _nota_final(rv) -> float | None:
+    """Nota do review: RF10a — média dos 3 eixos completos (o código agrega, o modelo não dá nota final);
+    eixos incompletos -> `nota_viral` legada válida (replay/golden); sem nenhum dos dois = None (não presta)."""
+    if not isinstance(rv, dict):
+        return None
+    ex = _nota_eixos(rv)
+    if len(ex) >= len(EIXOS):   # conjunto completo (dict de _nota_eixos só volta cheio)
+        return round(sum(ex[k] for k in EIXOS) / 3, 2)
+    n = rv.get("nota_viral")
+    if not isinstance(n, bool) and isinstance(n, (int, float)) and 0 <= float(n) <= 10:
+        return round(float(n), 2)
     return None
 
 
@@ -116,11 +166,8 @@ def candidate_text(ctx: Ctx, c: dict) -> str:
 
 
 def _review_valido(x) -> bool:
-    """Um review presta se é objeto com `nota_viral` número (não bool) de 0 a 10 — o mesmo critério de antes, item a item."""
-    if not isinstance(x, dict):
-        return False
-    n = x.get("nota_viral")
-    return not isinstance(n, bool) and isinstance(n, (int, float)) and 0 <= float(n) <= 10
+    """Um review presta se é objeto com nota derivável: 3 eixos completos (RF10a) OU `nota_viral` legada número (não bool) de 0 a 10 — item a item."""
+    return isinstance(x, dict) and _nota_final(x) is not None
 
 
 def _validate_reviews(d) -> str | None:
@@ -130,7 +177,7 @@ def _validate_reviews(d) -> str | None:
     if not isinstance(d, dict) or not isinstance(d.get("reviews"), list) or not d["reviews"]:
         return "campo 'reviews' (lista não vazia) ausente"
     if not any(_review_valido(x) for x in d["reviews"]):
-        return "nenhum review válido {id, nota_viral 0-10, motivo, riscos}"
+        return "nenhum review válido {id, hook/emocao/payoff 0-10 ou nota_viral 0-10, motivo, riscos}"
     return None
 
 
@@ -270,7 +317,7 @@ def run(ctx: Ctx) -> dict:
         risks = [dict(r) for r in cr_code[c["id"]]]
         have = {r["code"] for r in risks}
         risks += [dict(r, source="modelo") for r in _risks((rv or {}).get("riscos")) if r["code"] not in have]
-        nota = round(float(rv["nota_viral"]), 2) if rv else None
+        nota = _nota_final(rv) if rv else None   # RF10a: média dos eixos (fallback legada); review sem nota derivável já foi descartado
         llm_contract = extract_contract_fields(rv) if isinstance(rv, dict) else {}
         moment = dict(c["moment"])
         vp = c.get("viewer_promise")
@@ -287,6 +334,10 @@ def run(ctx: Ctx) -> dict:
         _med = por_medida.get(c["id"])
         if _med:                                                # RF6: o score do loop desempata — viaja no item (o medidas.json sai via _files desta fase)
             item["medidas"] = _med
+        ex = _nota_eixos(rv) if isinstance(rv, dict) else {}
+        if ex:                                        # RF10a: conjunto completo viaja no item E no momento (moment['hook'] é texto — eixo mora em nota_eixos); parcial NÃO persiste (I1)
+            item["nota_eixos"] = ex
+            item["moment"]["nota_eixos"] = ex
         ld = _lore_dep((rv or {}).get("lore_dep")) if isinstance(rv, dict) else None
         if ld is not None:                                      # avaliado: preserva no item E no momento (moments.md lê o momento); ausente = NÃO presumir 0
             item["lore_dep"] = ld

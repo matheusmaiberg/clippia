@@ -239,7 +239,7 @@ class NotaTests(unittest.TestCase):
         self.assertTrue(all(f["lote"] == 1 and f["motivo"].startswith("ValueError") for f in doc["lotes_falhos"]))
 
     def test_versao_da_fase_bumpada(self):
-        self.assertEqual(nota.VERSION, "5")                             # entra no fingerprint do runner: run reusado não pode repetir o comportamento v4
+        self.assertEqual(nota.VERSION, "6")                             # RF10a: eixos agregados no código; entra no fingerprint (run reusado não repete nota_viral do modelo)
 
     def test_nota_omitida_pelo_modelo_vira_sem_nota(self):
         alvo = self.pool["candidates"][0]["id"]
@@ -530,6 +530,137 @@ class AprovarTests(unittest.TestCase):
         self.assertIsNone(r)                                            # sem SystemExit: exit 0
         self.assertIn("swarm make --ids", out.getvalue())
         self.assertIn("moments.md", out.getvalue())
+
+
+class TransporteEixos(TransporteNota):
+    """RF10a: devolve eixos hook/emocao/payoff (+entrega_a_resolucao) por id; `legada` opcional."""
+
+    def __init__(self, eixos, entrega="AUSENTE", legada="AUSENTE"):
+        super().__init__()
+        self.eixos, self.entrega, self.legada = eixos, entrega, legada
+
+    def complete_chain(self, models, **kw):
+        ids = RE_ID.findall(kw["user"])
+        revs = []
+        for i in ids:
+            r = {"id": i, "motivo": "m", "riscos": [], **(self.eixos or {})}
+            if self.entrega != "AUSENTE":
+                r["entrega_a_resolucao"] = self.entrega
+            if self.legada != "AUSENTE":
+                r["nota_viral"] = self.legada
+            revs.append(r)
+        return LLMResult("{}", {"reviews": revs}, models[0], "fake"), []
+
+
+class EixosRF10Tests(unittest.TestCase):
+    """RF10(a): nota derivada dos eixos absolutos no código (média), fallback legado, sem teto por binário."""
+
+    def test_eixo_tolerante(self):
+        self.assertEqual(nota._eixo(7), 7.0)
+        self.assertEqual(nota._eixo(7.5), 7.5)
+        self.assertEqual(nota._eixo("7.5"), 7.5)
+        self.assertEqual(nota._eixo(0), 0.0)
+        self.assertEqual(nota._eixo(10), 10.0)
+        self.assertIsNone(nota._eixo(True))
+        self.assertIsNone(nota._eixo(11))
+        self.assertIsNone(nota._eixo(-1))
+        self.assertIsNone(nota._eixo("oito"))
+        self.assertIsNone(nota._eixo(None))
+        self.assertIsNone(nota._eixo(float("nan")))
+
+    def test_review_valido_com_eixos_sem_nota_viral(self):
+        ok = {"id": "a", "hook": 9, "emocao": 6, "payoff": 3}
+        self.assertTrue(nota._review_valido(ok))
+        self.assertIsNone(nota._validate_reviews({"reviews": [ok]}))
+        self.assertFalse(nota._review_valido({"id": "a", "hook": 9, "emocao": 6}))     # parcial sem legada não presta
+        self.assertFalse(nota._review_valido({"id": "a", "motivo": "m"}))
+
+    def test_nota_final_media_dos_eixos_vence_legada(self):
+        rv = {"nota_viral": 2.0, "hook": 9, "emocao": 6, "payoff": 3}
+        self.assertEqual(nota._nota_final(rv), 6.0)
+        self.assertEqual(nota._nota_eixos(rv), {"hook": 9.0, "emocao": 6.0, "payoff": 3.0})
+
+    def test_nota_final_parcial_cai_na_legada(self):
+        rv = {"nota_viral": 5.0, "hook": 9}
+        self.assertEqual(nota._nota_final(rv), 5.0)
+        self.assertEqual(nota._nota_eixos(rv), {})                                     # I1: parcial não persiste
+
+    def test_prompt_v5_sem_cota_relativa_com_eixos(self):
+        p = prompt_store.load("nota")
+        self.assertEqual(p.version, 5)
+        self.assertEqual(p.path.name, "nota_v5.md")
+        self.assertEqual(prompt_store.problems(p.path), [])
+        txt = p.text
+        self.assertNotIn("Não concentre", txt)                                          # cota por lote fora (mecanismo m951)
+        self.assertNotIn("reveja: provavelmente não cabe", txt)
+        self.assertNotIn("reserve 5–6", txt)
+        for campo in ("hook", "emocao", "payoff", "entrega_a_resolucao"):
+            self.assertIn(campo, txt)
+        self.assertIn("{MEDIDAS}", txt)
+        self.assertIn("{DUR_RULE}", txt)
+        self.assertNotIn("título", txt.lower())                                         # trava de test_swarm_montagem_ia mantida
+        # I4 vigia: a instrução de independência é a alma do desenho — pinada, não só a ausência da cota.
+        self.assertIn("Não existe cota", txt)
+        self.assertIn("independente e absoluta", txt)
+        self.assertIn("como se fosse o único da chamada", txt)
+        self.assertNotIn("é raro e merecido", txt)                                      # paráfrase da cota não volta
+        self.assertNotIn("provavelmente não cabe", txt)
+        # I5 vigia (decisão a): sem teto de banda no prompt — eixos são medição pura; demotion é do código.
+        self.assertNotIn("nenhum eixo passa de 4", txt)
+        self.assertIn("julgue os eixos pela qualidade do clipe mesmo assim", txt)
+        self.assertIn("não o texto do gancho", txt)                                     # desambiguação hook numérico × texto
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pool = _pool_doc()
+
+    def _um(self, transporte):
+        pool = {"candidates": [dict(self.pool["candidates"][0])]}
+        return _rodar_nota(pool, transporte)["candidates"][0]
+
+    def test_eixos_completos_derivam_nota_e_preservam_item_e_momento(self):
+        hook_texto = self.pool["candidates"][0]["moment"]["hook"]
+        c = self._um(TransporteEixos({"hook": 9, "emocao": 6, "payoff": 3}, entrega=True))
+        self.assertEqual(c["nota"], 6.0)
+        self.assertFalse(c["sem_nota_ia"])
+        self.assertEqual(c["nota_eixos"], {"hook": 9.0, "emocao": 6.0, "payoff": 3.0, "entrega_a_resolucao": True})
+        self.assertEqual(c["moment"]["nota_eixos"], c["nota_eixos"])
+        self.assertEqual(c["moment"]["hook"], hook_texto)                               # eixo NÃO sobrescreve o texto do gancho
+
+    def test_entrega_a_resolucao_nao_aplica_teto(self):
+        c = self._um(TransporteEixos({"hook": 9, "emocao": 9, "payoff": 9}, entrega=True))
+        self.assertEqual(c["nota"], 9.0)                                                # binário=true não derruba (sem gate)
+
+    def test_eixo_parcial_sem_legada_vira_sem_nota_sem_persistir(self):
+        c = self._um(TransporteEixos({"hook": 9}, legada="AUSENTE"))
+        # review parcial sem nota legada é inválido -> descartado; momento segue sem nota (nunca inventa)
+        self.assertIsNone(c["nota"])
+        self.assertTrue(c["sem_nota_ia"])
+        self.assertNotIn("nota_eixos", c)
+
+    def test_eixo_parcial_com_legada_usa_legada_sem_persistir_parcial(self):
+        # I1 vigia: parcial+legada NÃO coexistem no artefato — só o conjunto completo persiste em nota_eixos.
+        c = self._um(TransporteEixos({"hook": 9}, legada=5.0))
+        self.assertEqual(c["nota"], 5.0)
+        self.assertNotIn("nota_eixos", c)
+        self.assertEqual(nota._nota_eixos({"hook": 9, "nota_viral": 5.0}), {})
+
+    def test_entrega_nao_bool_descartada_e_arredondamento(self):
+        # I6 vigia: "true"/1 NÃO são bool -> campo descartado silenciosamente (seguro); média arredonda em 2 casas.
+        self.assertEqual(nota._nota_eixos({"hook": 9, "emocao": 9, "payoff": 9, "entrega_a_resolucao": "true"}),
+                         {"hook": 9.0, "emocao": 9.0, "payoff": 9.0})
+        self.assertEqual(nota._nota_eixos({"hook": 9, "emocao": 9, "payoff": 9, "entrega_a_resolucao": 1}),
+                         {"hook": 9.0, "emocao": 9.0, "payoff": 9.0})
+        self.assertEqual(nota._nota_final({"hook": 8, "emocao": 9, "payoff": 9}), 8.67)  # 26/3
+        self.assertIsNone(nota._nota_final({"nota_viral": "7"}))                        # legada string rejeitada (eixo string aceito — assimetria travada)
+
+    def test_lote_inteiro_so_eixos_sem_legada(self):
+        # RED5 vigia: pool inteiro respondido só com eixos (nenhuma nota_viral legada).
+        t = TransporteEixos({"hook": 9, "emocao": 6, "payoff": 3})
+        doc = _rodar_nota(self.pool, t)
+        self.assertEqual(len(doc["candidates"]), len(self.pool["candidates"]))
+        self.assertTrue(all(c["nota"] == 6.0 and not c["sem_nota_ia"] for c in doc["candidates"]))
+        self.assertTrue(all(c.get("nota_eixos") == {"hook": 9.0, "emocao": 6.0, "payoff": 3.0} for c in doc["candidates"]))
 
 
 if __name__ == "__main__":
