@@ -501,6 +501,35 @@ def banda(ctx: Ctx) -> tuple[float, float, float]:
     return (lo, hi, alvo)
 
 
+def _trilha(idx, m: dict, banda_t: tuple[float, float] | None = None) -> str:
+    """RF9: trilha do momento pela duração TOCADA (parts somadas; sem parts, `dur`/span) vs a banda:
+    dentro = `shorts`, acima = `arco`, abaixo = `curto`. Sem banda = contrato global (25-60).
+    Só classifica — a ordenação continua a de sempre (gate > duracao_fora > nota)."""
+    lo, hi = banda_t if banda_t else (DUR_MIN, DUR_MAX)
+    dur = 0.0
+    if m.get("parts"):
+        try:
+            dur = float(parts_duration(idx, m["parts"]))
+        except (KeyError, ValueError, TypeError, IndexError):
+            dur = 0.0
+    if dur <= 0:                                      # sem parts: span via idx manda; `dur` declarada é só reserva
+        try:
+            i, j = idx.span(m["u_start"], m["u_end"])
+            dur = idx.units[j].end - idx.units[i].start
+        except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+            try:
+                dur = float(m.get("dur") or 0.0)
+            except (TypeError, ValueError):
+                dur = 0.0
+    if dur <= 0:
+        return "curto"
+    if dur > hi:
+        return "arco"
+    if dur < lo:
+        return "curto"
+    return "shorts"
+
+
 def _signal_context(ctx: Ctx) -> tuple[dict[str, dict] | None, float | None, dict]:
     """Sinais ac?sticos (lazy+cache, config-gated). No-op total quando desligado/indispon?vel.
 
@@ -1147,6 +1176,65 @@ def _reparar_gap(idx, r: dict, a: float, b: float) -> tuple[dict | None, list[st
         return None, acoes
 
 
+def _split_contiguo(idx, m: dict, lo: float, hi: float) -> list[dict]:
+    """RF9: bloco CONTÍGUO (sem parts) acima da banda vindo do resgate -> beats dentro da banda,
+    cortados SÓ em fronteira de frase (unidade que termina em .!? — o fit_parts é no-op sem parts).
+    Partição exata por DP retroativo: cada beat em [lo, hi] e o último também em [lo, hi]; sem
+    partição viável (frase única longa demais, fronteiras esparsas) devolve o bloco inteiro
+    (sinalizado `duracao_fora`, trilha arco) — nunca inventar corte no meio de frase."""
+    if m.get("parts"):
+        return [m]
+    try:
+        i, j = idx.span(m["u_start"], m["u_end"])
+    except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+        return [m]
+    if idx.units[j].end - idx.units[i].start <= hi:
+        return [m]
+    fronteiras = [k for k in range(i, j + 1) if fit.END.search(idx.units[k].text)]  # fim de beat
+    if not fronteiras or fronteiras[-1] != j:
+        return [m]
+    # DP retroativo: pode[k] = o sufixo a partir de k parte em beats de [lo, hi] nas fronteiras
+    starts = [i] + [f + 1 for f in fronteiras[:-1]]
+    pode: dict[int, bool] = {j + 1: True}
+    prox: dict[int, int] = {}
+    for a in reversed(starts):
+        for f in fronteiras:
+            if f < a:
+                continue
+            d = idx.units[f].end - idx.units[a].start
+            if d > hi:
+                break
+            if d >= lo and pode.get(f + 1):
+                pode[a] = True
+                prox[a] = f
+                break
+    if not pode.get(i):
+        return [m]
+    beats: list[tuple[int, int]] = []
+    a = i
+    while a <= j:
+        f = prox[a]
+        beats.append((a, f))
+        a = f + 1
+    if len(beats) < 2:
+        return [m]
+    out = []
+    for n, (x, y) in enumerate(beats):
+        bm = dict(m)
+        bm["u_start"], bm["u_end"] = idx.units[x].uid, idx.units[y].uid
+        bm["start"] = float(idx.units[x].start)
+        bm["end"] = float(idx.units[y].end)
+        bm["dur"] = round(bm["end"] - bm["start"], 3)
+        # hook do pai só vale se literal DENTRO do beat; senão o beat ganha a 1ª unidade (fix revisão RF9)
+        hook_pai = str(m.get("hook") or "")
+        texto_beat = norm(" ".join(idx.units[k].text for k in range(x, y + 1)))
+        bm["hook"] = hook_pai if hook_pai and norm(hook_pai) in texto_beat else idx.units[x].text.strip()
+        bm["flags"] = {**(m.get("flags") or {}),
+                       "split_resgate": f"beat {n + 1}/{len(beats)} do bloco contíguo de {round(idx.units[j].end - idx.units[i].start, 1)}s"}
+        out.append(bm)
+    return out
+
+
 def _montar_gap(idx, r: dict, stats: dict) -> dict | None:
     """Momento cru -> momento do pool SEM validar duração/gancho (isso vira risco em `objective_risks`). None só sem unidade válida. Gancho falado longo demais: vira contíguo."""
     try:
@@ -1210,7 +1298,9 @@ def _ingest_gap(ctx: Ctx, raws: list, a: float, b: float, stories, words, names)
             continue
         stats["reparados" if ms else "anotados"] += 1
         m["flags"] = {**(m.get("flags") or {}), "reparo_lacuna": acoes + ([] if ms else (st.get("erros") or [])[:2])}
-        out.append(m)
+        out += _split_contiguo(idx, m, lo, hi)   # RF9: bloco contíguo > banda (m200/92s) vira beats sinalizados
+    # RF9: o teto de 5 conta a SAÍDA (beats incluídos) — um bloco dividido consome mais slots
+    # e pode estrangular raws seguintes da mesma lacuna; `truncados` conta o excedente final.
     stats["truncados"] = max(0, len(out) - 5)                # L2: o teto continua 5; o excedente agora é CONTADO
     return out[:5], stats
 
@@ -1417,6 +1507,7 @@ def run(ctx: Ctx) -> dict:
         cand = {"id": it["id"], "rank": rank, "origem": it["origem"], "ch_id": it.get("ch_id"), "ch_title": it.get("ch_title"), "moment": m,
                 "dur": it["dur"], "retention": it["retention"], "heat": it["heat"], "pregate": it["pregate"],
                 "code_risks": it["code_risks"], "variantes": it["variantes"], "score": m["score"],
+                "trilha": _trilha(idx, m, banda(ctx)[:2]),   # RF9: shorts/arco/curto pela duração tocada (só classifica)
                 "votes": 1, "voters": ["pool"], "in_map": in_map, "heuristic": None}
         cand["viewer_promise"] = viewer_promise(idx, m, code_risks=it["code_risks"])
         sm = _moment_signal(idx, m, sig_marks)
@@ -1428,8 +1519,10 @@ def run(ctx: Ctx) -> dict:
         cands.append(cand)
     cobertos = {c["ch_id"] for c in cands if c["ch_id"]}
     por_origem: dict[str, int] = {}
+    por_trilha: dict[str, int] = {}
     for c in cands:
         por_origem[c["origem"]] = por_origem.get(c["origem"], 0) + 1
+        por_trilha[c.get("trilha") or "curto"] = por_trilha.get(c.get("trilha") or "curto", 0) + 1
     status = "parcial" if lacunas_sem_ia else "ok"
     if lacunas_sem_ia:
         clog.warn(f"pool parcial: {len(lacunas_sem_ia)} lacunas sem resposta do modelo (anotadas em lacunas_sem_ia)", janelas_falhas=len(lacunas_sem_ia))
@@ -1444,7 +1537,7 @@ def run(ctx: Ctx) -> dict:
     return {"schema": SCHEMA, "version": VERSION, "created": datetime.now().isoformat(timespec="seconds"),
             "candidates": cands, "lacunas": lacunas, "lacunas_sem_ia": lacunas_sem_ia, "status": status,
             "capitulos": [{"id": f"c{k + 1:02d}", "title": ch.get("title"), "start": ch["start"], "end": ch["end"]} for k, ch in enumerate(chs)],
-            "metrics": {"gerados": gerados, "listados": len(cands), "por_origem": por_origem, "fundidos": fundidos, "removidos": gerados - fundidos - len(cands),
+            "metrics": {"gerados": gerados, "listados": len(cands), "por_origem": por_origem, "por_trilha": por_trilha, "fundidos": fundidos, "removidos": gerados - fundidos - len(cands),
                         "capitulos_total": len(chs), "capitulos_cobertos": len(cobertos), "lacunas": len(lacunas), "lacuna_truncados": lacuna_truncados,
                         "janelas_falhas": len(lacunas_sem_ia), "requisicoes": len(pedidos), "wall_s": round(dt, 3),
                         "sinais": sig_meta}}
