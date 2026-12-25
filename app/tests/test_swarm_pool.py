@@ -89,6 +89,16 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(m["listados"] + m["fundidos"], m["gerados"])
         self.assertEqual(len(self.doc["candidates"]), m["listados"])
 
+    def test_pool_trilha_rf9(self):
+        # RF9: todo candidate carrega trilha (shorts/arco/curto) coerente com a duração tocada
+        # vs a banda da campanha, e metrics.por_trilha soma os listados — sem reordenar nada.
+        cands = self.doc["candidates"]
+        for c in cands:
+            self.assertIn(c.get("trilha"), ("shorts", "arco", "curto"))
+        soma = sum(self.doc["metrics"]["por_trilha"].values())
+        self.assertEqual(soma, len(cands))
+        self.assertGreaterEqual(self.doc["metrics"]["por_trilha"].get("shorts", 0), 1)
+
     def test_pool_ids_estaveis(self):
         d2, _, _ = _rodar()
         self.assertEqual([c["id"] for c in self.doc["candidates"]], [c["id"] for c in d2["candidates"]])

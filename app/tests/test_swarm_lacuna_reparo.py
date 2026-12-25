@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP))
 
-from core.contracts import UnitIndex, part_indices  # noqa: E402
+from core.contracts import Unit, UnitIndex, part_indices  # noqa: E402
 from factories.agents.models import router  # noqa: E402
 from factories.agents.swarm import replay, runner  # noqa: E402
 from factories.agents.swarm.agentes import pool  # noqa: E402
@@ -37,6 +38,21 @@ class ReparoLacuna(unittest.TestCase):
 
     def _gap(self, raws, a=A, b=B):
         return pool._ingest_gap(self.ctx, raws, a, b, [], None, [])
+
+    def _idx_sintetico(self, textos_durs):
+        """Unidades sintéticas contíguas: (texto, duração) -> idx começando em 0s."""
+        units, t = [], 0.0
+        for i, (txt, d) in enumerate(textos_durs):
+            units.append(Unit(f"u{i:04d}", i, i, t, t + d, txt))
+            t += d
+        return UnitIndex(units)
+
+    def _momento_contiguo(self, idx, a, b, hook=None):
+        return {"u_start": idx.units[a].uid, "u_end": idx.units[b].uid,
+                "start": idx.units[a].start, "end": idx.units[b].end,
+                "dur": round(idx.units[b].end - idx.units[a].start, 3),
+                "hook": hook if hook is not None else idx.units[a].text.strip(),
+                "reason": "x", "category": "historia", "title": "T", "flags": {}, "overlay": []}
 
     def test_unidade_repetida_entre_partes_vira_drop(self):
         r = {"parts": [_p("hook", 102, 102), _p("setup", 100, 107), _p("payoff", 108, 112)], "hook": "And I've always been big.", "reason": "x", "category": "historia", "title": "T"}
@@ -103,6 +119,111 @@ class ReparoLacuna(unittest.TestCase):
         ms, st = self._gap([r])
         self.assertEqual((len(ms), st["reparados"], st["anotados"]), (1, 0, 0))
         self.assertNotIn("reparo_lacuna", ms[0].get("flags") or {})
+
+    # ---- RF9: split do resgate contíguo + trilha ----
+
+    def test_split_contiguo_92s_vira_beats_na_banda(self):
+        # 19 unidades de 5 s = 95 s, todas fechando em frase: 2 beats ~45-50 s (banda 25-60)
+        idx = self._idx_sintetico([(f"Frase numero {i} do episodio.", 5.0) for i in range(19)])
+        m = self._momento_contiguo(idx, 0, 18)
+        beats = pool._split_contiguo(idx, m, 25.0, 60.0)
+        self.assertGreaterEqual(len(beats), 2)
+        for b in beats:
+            self.assertTrue(25.0 <= b["dur"] <= 60.0, b["dur"])
+            self.assertIn("split_resgate", b["flags"])
+            self.assertNotIn("parts", b)
+        # beats contíguos, sem lacuna nem sobreposição, cobrindo o bloco
+        self.assertEqual(beats[0]["u_start"], "u0000")
+        self.assertEqual(beats[-1]["u_end"], "u0018")
+        for ant, prox in zip(beats, beats[1:]):
+            self.assertEqual(ant["end"], prox["start"])
+        # beats depois do 1º ganham gancho literal da 1ª unidade (pré-portão não derruba)
+        for b in beats[1:]:
+            ini = idx.pos[b["u_start"]]
+            self.assertEqual(b["hook"], idx.units[ini].text.strip())
+
+    def test_split_contexto_insuficiente_devolve_bloco_como_arco(self):
+        # cada unidade é 1 frase de 5 s; bloco de 95 s com fronteiras a cada 5 s:
+        # com hi=60 o greedy antigo cortaria em 60+35 (cauda < lo=25? não: 35 ok) — aqui hi=30/lo=25:
+        # 30 s por beat cabem exatos; o caso sem solução é fronteira única no meio -> fallback arco.
+        idx = self._idx_sintetico([("Uma frase longa continua falando", 5.0)] * 9
+                                  + [("Fecha a frase longa aqui.", 5.0)]
+                                  + [("Outra frase longa continua", 5.0)] * 9)
+        m = self._momento_contiguo(idx, 0, 18)
+        beats = pool._split_contiguo(idx, m, 25.0, 60.0)
+        self.assertEqual(len(beats), 1)
+        self.assertIs(beats[0], m)
+
+    def test_split_sem_fronteira_de_frase_devolve_bloco_inteiro(self):
+        idx = self._idx_sintetico([("fala sem ponto final nenhum continua", 5.0)] * 19)
+        m = self._momento_contiguo(idx, 0, 18)
+        beats = pool._split_contiguo(idx, m, 25.0, 60.0)
+        self.assertEqual(len(beats), 1)
+        self.assertIs(beats[0], m)
+
+    def test_split_beat0_com_hook_do_pai_fora_da_faixa_ganha_hook_literal(self):
+        # RF9 fix (revisão): hook do pai válido no bloco inteiro mas FORA do beat 0 ->
+        # beat 0 nasce com hook literal da 1ª unidade (validate_moment limpo).
+        from core.contracts import validate_moment
+        idx = self._idx_sintetico([(f"Frase numero {i} do episodio.", 5.0) for i in range(19)])
+        pai = self._momento_contiguo(idx, 0, 18, hook=idx.units[15].text.strip())
+        beats = pool._split_contiguo(idx, pai, 25.0, 60.0)
+        self.assertGreaterEqual(len(beats), 2)
+        for b in beats:
+            erros = [e for e in validate_moment(b, idx, 25.0, 60.0, 8.0) if "literal" in e]
+            self.assertEqual(erros, [], b["u_start"])   # hook literal válido no beat (duração já provada acima)
+        # beat 0 (sem a unidade 15) NÃO herda o hook órfão do pai; o beat que a contém o mantém
+        self.assertNotEqual(beats[0]["hook"], pai["hook"])
+        contem15 = [b for b in beats if idx.pos[b["u_start"]] <= 15 <= idx.pos[b["u_end"]]]
+        self.assertEqual(contem15[0]["hook"], pai["hook"])
+
+    def test_split_particao_inviavel_com_fronteira_final_presente(self):
+        # fronteira final (j) fecha em frase, mas nenhuma partição cabe em [25,60]:
+        # fronteiras em 9 (45s) e 18 (95s): 45 ok, resto 50 ok -> viável; inviável = fronteira só no fim.
+        idx = self._idx_sintetico([("fala longa sem fechar", 5.0)] * 18 + [("fecha aqui.", 5.0)])
+        m = self._momento_contiguo(idx, 0, 18)
+        beats = pool._split_contiguo(idx, m, 25.0, 60.0)
+        self.assertEqual(len(beats), 1)
+        self.assertIs(beats[0], m)
+
+    def test_split_respeita_parts_e_banda(self):
+        idx = self._idx_sintetico([(f"Frase {i}.", 5.0) for i in range(19)])
+        m = self._momento_contiguo(idx, 0, 18)
+        m["parts"] = [{"role": "hook", "u_start": "u0000", "u_end": "u0000"},
+                      {"role": "payoff", "u_start": "u0001", "u_end": "u0018"}]
+        self.assertEqual(pool._split_contiguo(idx, m, 25.0, 60.0), [m])
+        curto = self._momento_contiguo(idx, 0, 9)   # 50 s <= hi: intacto
+        self.assertEqual(pool._split_contiguo(idx, curto, 25.0, 60.0), [curto])
+
+    def test_trilha_classifica_pela_duracao_tocada_e_banda(self):
+        idx = self._idx_sintetico([(f"Frase {i}.", 5.0) for i in range(30)])
+        self.assertEqual(pool._trilha(idx, self._momento_contiguo(idx, 0, 9)), "shorts")    # 50 s
+        self.assertEqual(pool._trilha(idx, self._momento_contiguo(idx, 0, 18)), "arco")     # 95 s
+        self.assertEqual(pool._trilha(idx, self._momento_contiguo(idx, 0, 3)), "curto")     # 20 s < lo
+        # montado: duração TOCADA (parts), não o span — hook+payoff curtos dentro de span longo = shorts
+        mont = self._momento_contiguo(idx, 0, 29)
+        mont["parts"] = [{"role": "hook", "u_start": "u0000", "u_end": "u0000"},
+                         {"role": "payoff", "u_start": "u0028", "u_end": "u0029"}]
+        self.assertEqual(pool._trilha(idx, mont), "curto")   # tocada 17 s < lo=25 (banda default)
+        # banda explícita manda; dur declarada incoerente NÃO vence o span (fix revisão)
+        incoerente = self._momento_contiguo(idx, 0, 18)
+        incoerente["dur"] = 30.0                       # span real 95 s > hi
+        self.assertEqual(pool._trilha(idx, incoerente), "arco")
+        self.assertEqual(pool._trilha(idx, self._momento_contiguo(idx, 0, 9), (12.0, 25.0)), "arco")  # 50 s > 25
+        sem_dur = {k: v for k, v in self._momento_contiguo(idx, 0, 9).items() if k != "dur"}
+        self.assertEqual(pool._trilha(idx, sem_dur), "shorts")
+
+    def test_ingest_gap_split_no_resgate_contiguo_longo(self):
+        # integração RF9: bloco contíguo de 95 s vindo da lacuna vira beats sinalizados; stats contam a saída
+        idx = self._idx_sintetico([(f"Frase numero {i} do episodio.", 5.0) for i in range(19)])
+        ctx = types.SimpleNamespace(idx=idx, params={"t_min": 0.0, "dur_band": [25.0, 60.0, 60.0]})
+        raw = {"u_start": "u0000", "u_end": "u0018", "hook": "Frase numero 0 do episodio.",
+               "reason": "", "category": "historia", "title": "T"}
+        ms, _st = pool._ingest_gap(ctx, [raw], 0.0, 95.0, [], None, [])
+        self.assertGreaterEqual(len(ms), 2)
+        for b in ms:
+            self.assertTrue(25.0 <= b["dur"] <= 60.0, b["dur"])
+            self.assertIn("split_resgate", b["flags"])
 
 
 if __name__ == "__main__":

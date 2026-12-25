@@ -278,7 +278,7 @@ def run(ctx: Ctx) -> dict:
             moment.update(llm_contract)
             from . import pool as _pool
             vp = _pool.viewer_promise(ctx.idx, moment, code_risks=cr_code[c["id"]])
-        item = {k: c[k] for k in ("id", "origem", "ch_id", "ch_title", "moment", "dur", "retention", "heat", "pregate", "variantes", "votes", "voters", "in_map", "heuristic", "sinais", "viewer_promise") if k in c}
+        item = {k: c[k] for k in ("id", "origem", "ch_id", "ch_title", "moment", "dur", "trilha", "retention", "heat", "pregate", "variantes", "votes", "voters", "in_map", "heuristic", "sinais", "viewer_promise") if k in c}   # RF9: trilha viaja p/ o moments_md
         item["moment"] = moment
         if vp is not None:
             item["viewer_promise"] = vp

@@ -109,6 +109,25 @@ class MdTests(MdBase):
         self.assertEqual(by_id["m002"][cols.index("motivo")], "a / b")
         self.assertEqual(by_id["m002"][cols.index("origem")], "ficha")
 
+    def test_md_run_legado_sem_trilha_omite_linha_rf9(self):
+        _run(self.c, "20261201-000001_swarm", "ep1", [_m(1, 5, 10, 40)])
+        moments_md.regerar(self.c)
+        self.assertNotIn("Trilhas (RF9", self.md())
+
+    def test_md_trilha_e_split_resgate_rf9(self):
+        # RF9: trilha/split_resgate sobrevivem ao rebuild (flags do moments/1); run legado sem eles vira `—`.
+        m1 = _m(1, 5, 10, 40)
+        m1["flags"]["trilha"] = "shorts"
+        m1["flags"]["split_resgate"] = "beat 1/2 do bloco contíguo de 95.0s"
+        m2 = _m(2, 6, 50, 140)
+        m2["flags"]["trilha"] = "arco"
+        _run(self.c, "20261201-000001_swarm", "ep1", [m1, m2])
+        moments_md.regerar(self.c)
+        texto = self.md()
+        self.assertIn("shorts", texto)
+        self.assertIn("arco", texto)
+        self.assertIn("beat 1/2", texto)
+
     def test_contexto_ficha_coluna_no_fim_trunca_e_ausente_eh_travessao(self):
         # Item 1: `context_missing` da ficha em coluna NOVA no fim (eixo separado de `contexto`/`context_ok`)
         longo = "Viewer needs to know " + "detalhe " * 40
