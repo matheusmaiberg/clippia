@@ -1177,11 +1177,12 @@ def _reparar_gap(idx, r: dict, a: float, b: float) -> tuple[dict | None, list[st
 
 
 def _split_contiguo(idx, m: dict, lo: float, hi: float) -> list[dict]:
-    """RF9: bloco CONTÍGUO (sem parts) acima da banda vindo do resgate -> beats dentro da banda,
-    cortados SÓ em fronteira de frase (unidade que termina em .!? — o fit_parts é no-op sem parts).
-    Partição exata por DP retroativo: cada beat em [lo, hi] e o último também em [lo, hi]; sem
-    partição viável (frase única longa demais, fronteiras esparsas) devolve o bloco inteiro
-    (sinalizado `duracao_fora`, trilha arco) — nunca inventar corte no meio de frase."""
+    """RF9/RF9.1: bloco CONTÍGUO (sem parts) acima da banda vindo do resgate -> beats dentro da banda.
+    Fronteiras: frase ([.?!] no fim da unidade) primeiro; se inviável ou >5 beats, fronteira de
+    UNIDADE (chunk ~12s — plataforma sem pontuação; split_fronteira="chunk").
+    Partição por DP de mínimo de beats: cada beat em [lo, hi]; sem partição viável devolve o bloco
+    inteiro sinalizado `sem_particao_dp` (trilha arco). O pai NÃO volta à lista: quem divide não
+    disputa fusão com os beats (só `parent_span` nos filhos). Corte só em unidade inteira."""
     if m.get("parts"):
         return [m]
     try:
@@ -1190,33 +1191,45 @@ def _split_contiguo(idx, m: dict, lo: float, hi: float) -> list[dict]:
         return [m]
     if idx.units[j].end - idx.units[i].start <= hi:
         return [m]
-    fronteiras = [k for k in range(i, j + 1) if fit.END.search(idx.units[k].text)]  # fim de beat
-    if not fronteiras or fronteiras[-1] != j:
-        return [m]
-    # DP retroativo: pode[k] = o sufixo a partir de k parte em beats de [lo, hi] nas fronteiras
-    starts = [i] + [f + 1 for f in fronteiras[:-1]]
-    pode: dict[int, bool] = {j + 1: True}
-    prox: dict[int, int] = {}
-    for a in reversed(starts):
-        for f in fronteiras:
-            if f < a:
-                continue
-            d = idx.units[f].end - idx.units[a].start
-            if d > hi:
-                break
-            if d >= lo and pode.get(f + 1):
-                pode[a] = True
-                prox[a] = f
-                break
-    if not pode.get(i):
-        return [m]
-    beats: list[tuple[int, int]] = []
-    a = i
-    while a <= j:
-        f = prox[a]
-        beats.append((a, f))
-        a = f + 1
-    if len(beats) < 2:
+    def _particao(fronteiras: list[int]) -> list[tuple[int, int]] | None:
+        """DP de MÍNIMO de beats (retroativo): minBeats[a] = menor nº de beats do sufixo a..j."""
+        if not fronteiras or fronteiras[-1] != j:
+            return None
+        starts = [i] + [f + 1 for f in fronteiras[:-1]]
+        INF = float("inf")
+        minb: dict[int, float] = {j + 1: 0}
+        prox: dict[int, int] = {}
+        for a in reversed(starts):
+            melhor, melhor_f = INF, None
+            for f in fronteiras:
+                if f < a:
+                    continue
+                d = idx.units[f].end - idx.units[a].start
+                if d > hi:
+                    break
+                if d >= lo and f + 1 in minb and minb[f + 1] + 1 < melhor:
+                    melhor, melhor_f = minb[f + 1] + 1, f
+            if melhor_f is not None:
+                minb[a] = melhor
+                prox[a] = melhor_f
+        if i not in minb:
+            return None
+        out: list[tuple[int, int]] = []
+        a = i
+        while a <= j:
+            f = prox[a]
+            out.append((a, f))
+            a = f + 1
+        return out
+
+    fronteiras_frase = [k for k in range(i, j + 1) if fit.END.search(idx.units[k].text)]
+    beats = _particao(fronteiras_frase) if fronteiras_frase else None
+    modo = "frase"
+    if beats is None or not (2 <= len(beats) <= 5):
+        # RF9.1: frase inviável (esparsa) ou >5 beats -> chunk (plataforma sem pontuação)
+        beats, modo = _particao(list(range(i, j + 1))), "chunk"
+    if beats is None or not (2 <= len(beats) <= 5):
+        m["flags"] = {**(m.get("flags") or {}), "split_resgate": "sem_particao_dp"}
         return [m]
     out = []
     for n, (x, y) in enumerate(beats):
@@ -1230,7 +1243,9 @@ def _split_contiguo(idx, m: dict, lo: float, hi: float) -> list[dict]:
         texto_beat = norm(" ".join(idx.units[k].text for k in range(x, y + 1)))
         bm["hook"] = hook_pai if hook_pai and norm(hook_pai) in texto_beat else idx.units[x].text.strip()
         bm["flags"] = {**(m.get("flags") or {}),
-                       "split_resgate": f"beat {n + 1}/{len(beats)} do bloco contíguo de {round(idx.units[j].end - idx.units[i].start, 1)}s"}
+                       "split_resgate": f"beat {n + 1}/{len(beats)} do bloco contíguo de {round(idx.units[j].end - idx.units[i].start, 1)}s",
+                       "split_fronteira": modo,   # RF9.1: "frase" | "chunk"
+                       "parent_span": [idx.units[i].uid, idx.units[j].uid]}
         out.append(bm)
     return out
 
@@ -1298,11 +1313,17 @@ def _ingest_gap(ctx: Ctx, raws: list, a: float, b: float, stories, words, names)
             continue
         stats["reparados" if ms else "anotados"] += 1
         m["flags"] = {**(m.get("flags") or {}), "reparo_lacuna": acoes + ([] if ms else (st.get("erros") or [])[:2])}
-        out += _split_contiguo(idx, m, lo, hi)   # RF9: bloco contíguo > banda (m200/92s) vira beats sinalizados
-    # RF9: o teto de 5 conta a SAÍDA (beats incluídos) — um bloco dividido consome mais slots
-    # e pode estrangular raws seguintes da mesma lacuna; `truncados` conta o excedente final.
-    stats["truncados"] = max(0, len(out) - 5)                # L2: o teto continua 5; o excedente agora é CONTADO
-    return out[:5], stats
+        out.append(m)
+    # RF9.1: o teto de 5 conta RAWS (promessas por lacuna), não a saída — um bloco dividido
+    # (2-4 beats) não pode estrangular os raws seguintes da mesma lacuna a ponto de sumir
+    # com o bloco inteiro (reteste Howard: m200 dividido foi cortado pelo teto de saída).
+    # O desempate dentro do teto continua sendo a ordem do modelo + a fusão/nota depois.
+    recebidos = len([x for x in out])
+    stats["truncados"] = max(0, recebidos - 5)
+    kept: list[dict] = []
+    for m in out[:5]:
+        kept += _split_contiguo(idx, m, lo, hi)   # beats do pai; pai não volta à fusão
+    return kept, stats
 
 
 def _ask_gap(ctx: Ctx, gap: dict, a: float, b: float, texto: str, mp: dict, stories: list[dict], words, names: list[str]) -> tuple[list[dict], str | None, int]:

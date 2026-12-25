@@ -364,7 +364,9 @@ def run(ctx: Ctx) -> dict:
         m["flags"] = {"nota": cd.get("nota"), "motivo": cd.get("motivo"), "sem_nota_ia": bool(cd.get("sem_nota_ia")), "origem": cd.get("origem"),
                       "riscos": [r["code"] for r in cd["risks"]], "retencao": (cd.get("retention") or {}).get("score"), "gancho": (m.get("flags") or {}).get("gancho"),
                       "trilha": cd.get("trilha") or (m.get("flags") or {}).get("trilha"),   # RF9: ausente em run legado (não inventar)
-                      "split_resgate": (m.get("flags") or {}).get("split_resgate")}        # RF9: beat do bloco contíguo do resgate
+                      "split_resgate": (m.get("flags") or {}).get("split_resgate"),         # RF9: beat do bloco contíguo do resgate
+                      "split_fronteira": (m.get("flags") or {}).get("split_fronteira"),     # RF9.1: "frase" | "chunk"
+                      "parent_span": (m.get("flags") or {}).get("parent_span")}             # RF9.1: span do arco pai (pai fora da fusão)
         if por_medida.get(cd["id"]):
             m["flags"]["medidas"] = por_medida[cd["id"]]
         if cd.get("sinais") is not None:
