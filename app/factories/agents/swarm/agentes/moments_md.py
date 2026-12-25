@@ -174,7 +174,7 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
     eps = ", ".join(f"{ep} (run {runs.get(ep, SEM)})" for ep in docs) or SEM
     L = [f"# Momentos \u2014 {campanha}",
          f"Gerado: {agora} \u00b7 swarm v4 \u00b7 epis\u00f3dios: {eps}",
-         f"Nota = nota_viral da IA (0-10; {', '.join(modelos) or 'modelo n\u00e3o registrado'}) \u00b7 ordem: gate (lote antes de reserva), dentro da banda antes de `duracao_fora`, nota desc; desempate: retenção, loop, reação, heat. Risco não altera a nota.",
+         f"Nota = média dos eixos da IA quando houver (hook+emoção+payoff)/3, senão nota_viral legada (0-10; {', '.join(modelos) or 'modelo n\u00e3o registrado'}) \u00b7 ordem: gate (lote antes de reserva), dentro da banda antes de `duracao_fora`, nota desc; desempate: retenção, loop, reação, heat. Risco não altera a nota.",
          "In\u00edcio\u2013fim = janela da hist\u00f3ria; dur = dura\u00e7\u00e3o tocada pelo clipe.",
          f"Total: {len(ms)} momentos \u00b7 {removidos} removidos \u00b7 {sem_nota} sem nota da IA \u00b7 {len(lacunas)} lacuna sem IA"]
     _trilhas = [str((m.get("flags") or {}).get("trilha") or "") for m in ms]
@@ -373,6 +373,8 @@ def run(ctx: Ctx) -> dict:
             m["flags"]["sinais"] = cd["sinais"]
         if cd.get("lore_dep") is not None:
             m["flags"]["lore_dep"] = cd["lore_dep"]  # RF3: exposto no moments.md (ausente = não avaliado, nunca presumir 0)
+        if cd.get("nota_eixos") is not None:
+            m["flags"]["nota_eixos"] = cd["nota_eixos"]  # RF10a: eixos que derivaram a nota (ausente = nota legada/sem nota)
         if cd.get("viewer_promise") is not None:
             m["flags"]["viewer_promise"] = cd["viewer_promise"]
             for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok"):

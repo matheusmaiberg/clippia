@@ -22,7 +22,7 @@ from factories.agents.models import router  # noqa: E402
 from factories.agents.swarm import cli, replay, runner  # noqa: E402
 from factories.agents.swarm.agentes import moments_md  # noqa: E402
 from factories.agents.swarm.agentes.common import Ctx  # noqa: E402
-from tests.test_swarm_nota import TransporteNota, _pool_doc, _rodar_nota  # noqa: E402
+from tests.test_swarm_nota import TransporteEixos, TransporteNota, _pool_doc, _rodar_nota  # noqa: E402
 from tests.test_swarm_pool import MODELO  # noqa: E402
 
 LINHA = re.compile(r"^\| \d+ \|")
@@ -148,6 +148,32 @@ class MdTests(MdBase):
         self.assertLessEqual(len(cel1), 120)
         self.assertEqual(rows["m002"][cols.index("contexto_ficha")], "—")
         self.assertEqual(rows["m003"][cols.index("contexto_ficha")], "só via flags")
+
+    def test_nota_eixos_propagam_para_flags_e_legado_nao_ganha_chave(self):
+        # RF10a/I8 vigia: conjunto completo de eixos viaja item da nota -> flags do moments/1;
+        # payload legado (só nota_viral) NÃO ganha a chave (ausente ≠ inventar eixo).
+        from tests.test_swarm_nota import EixosRF10Tests
+
+        fx = replay.load()
+        idx = UnitIndex.from_doc(fx["units"])
+        params = replay._params(runner.load_graph(), "moments", self.c)
+        inputs = {"episode_map": fx["episode_map"], "pool": _pool_doc(),
+                  "nota": _rodar_nota(_pool_doc(), TransporteEixos({"hook": 9, "emocao": 6, "payoff": 3}, entrega=True))}
+        ctx = Ctx(self.c, idx, "replay", replay.EPISODE, None,
+                  replay._catalog({"llm": {("x", MODELO): 1}}), router.load_routing(), params, inputs=inputs)
+        out = moments_md.run(ctx)
+        doc = out["_files"]["moments.json"]          # runner grava o moments/1 num arquivo irmão
+        flags = [m["flags"] for m in doc["moments"]]
+        self.assertTrue(flags)
+        self.assertTrue(all(f.get("nota_eixos") == {"hook": 9.0, "emocao": 6.0, "payoff": 3.0, "entrega_a_resolucao": True} for f in flags))
+        # legado: sem eixos no item da nota -> flags sem a chave
+        inputs2 = {"episode_map": fx["episode_map"], "pool": _pool_doc(),
+                   "nota": _rodar_nota(_pool_doc(), TransporteNota())}
+        ctx2 = Ctx(self.c, idx, "replay", replay.EPISODE, None,
+                   replay._catalog({"llm": {("x", MODELO): 1}}), router.load_routing(), params, inputs=inputs2)
+        out2 = moments_md.run(ctx2)
+        doc2 = out2["_files"]["moments.json"]
+        self.assertTrue(all("nota_eixos" not in m["flags"] for m in doc2["moments"]))
 
     def test_loop_score_so_na_celula_do_moments_md(self):
         # Item 2: sufixo `· score X` SÓ na célula do moments.md (nunca em `loop.resumo()`, que vaza p/ o prompt)
