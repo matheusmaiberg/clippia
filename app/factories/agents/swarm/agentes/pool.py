@@ -30,7 +30,7 @@ from .. import dimensionamento
 from . import episode_map, nota, evidence, fit, hook, pregate, retention, transcricao
 from .common import Ctx, played
 
-VERSION = "3"
+VERSION = "4"   # RF9.2: split estrutural em ficha contígua > banda (entra no fingerprint; run reusado não pula)
 SCHEMA = "pool/1"
 PROMPTS: list[str] = []
 
@@ -883,10 +883,12 @@ def fuse(idx, items: list[dict], *, sig_marks: dict[str, dict] | None = None, us
         for k in kept:
             if _sobrepoe(it, k):
                 mom_v = it["moment"]                         # variante completa: parts + telemetria da montagem
+                _vf = (mom_v.get("flags") or {})   # RF9.2/I2: proveniência do split sobrevive na variante (beat absorvido continua rastreável)
                 k["variantes"].append({"origem": it["origem"], "u_start": mom_v["u_start"], "u_end": mom_v["u_end"],
                                        "hook": mom_v.get("hook", ""), "retention": it["retention"]["score"],
                                        "parts": copy.deepcopy(mom_v.get("parts")),
-                                       "flags": {"montagem": copy.deepcopy((mom_v.get("flags") or {}).get("montagem"))}})
+                                       "flags": {"montagem": copy.deepcopy(_vf.get("montagem")),
+                                                 **{kk: copy.deepcopy(_vf[kk]) for kk in ("split_resgate", "split_fronteira", "parent_span") if kk in _vf}}})
                 fundidos += 1
                 break
         else:
@@ -1250,6 +1252,30 @@ def _split_contiguo(idx, m: dict, lo: float, hi: float) -> list[dict]:
     return out
 
 
+def _expandir_split_estrutural(idx, brutos: list, lo: float, hi: float) -> tuple[list, dict]:
+    """RF9.2: fronteira ESTRUTURAL do split aplicada às FICHAS (assinado) — momento contíguo sem parts
+    com span > hi vira beats via `_split_contiguo` (pai fora, `sem_particao_dp` mantém o bloco).
+    Heurístico FORA por construção (origem != "ficha" nunca entra: já nasce em banda).
+    -> (brutos expandidos, {"split_tentativas_ficha": N, "split_sem_particao_ficha": N}) p/ métrica honesta (I1)."""
+    out: list = []
+    tentativas = sem_particao = 0
+    for origem, m in brutos:
+        if origem == "ficha" and not m.get("parts"):
+            try:
+                i, j = idx.span(m["u_start"], m["u_end"])
+                if idx.units[j].end - idx.units[i].start > hi:
+                    tentativas += 1
+                    beats = _split_contiguo(idx, m, lo, hi)
+                    if len(beats) == 1 and (beats[0].get("flags") or {}).get("split_resgate") == "sem_particao_dp":
+                        sem_particao += 1
+                    out += [(origem, b) for b in beats]
+                    continue
+            except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+                pass
+        out.append((origem, m))
+    return out, {"split_tentativas_ficha": tentativas, "split_sem_particao_ficha": sem_particao}
+
+
 def _montar_gap(idx, r: dict, stats: dict) -> dict | None:
     """Momento cru -> momento do pool SEM validar duração/gancho (isso vira risco em `objective_risks`). None só sem unidade válida. Gancho falado longo demais: vira contíguo."""
     try:
@@ -1448,6 +1474,7 @@ def run(ctx: Ctx) -> dict:
     for m in heuristic.find_moments(idx, min_dur=lo, max_dur=hi, dur_alvo=alvo, t_min=t_min, exclude=evidence.exclude_ranges(ctx.c), top=k_heur, signals=sig_marks, reacao_weight=sig_reacao_weight, band_s=600.0):   # RF8: resgate por faixa de 600 s (0 LLM)
         brutos.append(("heuristico", m))
 
+    brutos, split_meta = _expandir_split_estrutural(idx, brutos, lo, hi)   # RF9.2/I1: ficha contígua > banda -> beats (antes do _item)
     items = [_item(ctx, gate, origem, m, words, rcfg, hm, hmax, health) for origem, m in brutos]
     gerados = len(items)
     chs = chapters_of(ctx)
@@ -1541,9 +1568,15 @@ def run(ctx: Ctx) -> dict:
     cobertos = {c["ch_id"] for c in cands if c["ch_id"]}
     por_origem: dict[str, int] = {}
     por_trilha: dict[str, int] = {}
+    n_split_beats = 0   # RF9.2/I1: beats SOBREVIVENTES na lista, separados por origem (tentativas/sem-partição vêm de split_meta)
+    n_split_beats_ficha = 0
     for c in cands:
         por_origem[c["origem"]] = por_origem.get(c["origem"], 0) + 1
         por_trilha[c.get("trilha") or "curto"] = por_trilha.get(c.get("trilha") or "curto", 0) + 1
+        if str((c["moment"].get("flags") or {}).get("split_resgate") or "").startswith("beat "):
+            n_split_beats += 1
+            if c["origem"] == "ficha":
+                n_split_beats_ficha += 1
     status = "parcial" if lacunas_sem_ia else "ok"
     if lacunas_sem_ia:
         clog.warn(f"pool parcial: {len(lacunas_sem_ia)} lacunas sem resposta do modelo (anotadas em lacunas_sem_ia)", janelas_falhas=len(lacunas_sem_ia))
@@ -1559,6 +1592,6 @@ def run(ctx: Ctx) -> dict:
             "candidates": cands, "lacunas": lacunas, "lacunas_sem_ia": lacunas_sem_ia, "status": status,
             "capitulos": [{"id": f"c{k + 1:02d}", "title": ch.get("title"), "start": ch["start"], "end": ch["end"]} for k, ch in enumerate(chs)],
             "metrics": {"gerados": gerados, "listados": len(cands), "por_origem": por_origem, "por_trilha": por_trilha, "fundidos": fundidos, "removidos": gerados - fundidos - len(cands),
-                        "capitulos_total": len(chs), "capitulos_cobertos": len(cobertos), "lacunas": len(lacunas), "lacuna_truncados": lacuna_truncados,
+                        "capitulos_total": len(chs), "capitulos_cobertos": len(cobertos), "lacunas": len(lacunas), "lacuna_truncados": lacuna_truncados, "split_beats": n_split_beats, "split_beats_ficha": n_split_beats_ficha, **split_meta,
                         "janelas_falhas": len(lacunas_sem_ia), "requisicoes": len(pedidos), "wall_s": round(dt, 3),
                         "sinais": sig_meta}}

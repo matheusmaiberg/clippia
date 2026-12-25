@@ -67,7 +67,7 @@ class MetricsGoldenTests(unittest.TestCase):
 
     def test_funil_do_pool(self):
         m = self.doc["funnel"]["pool"]
-        self.assertEqual((m["gerados"], m["listados"], m["fundidos"], m["removidos"]), (41, 23, 18, 0))   # era 24/17 com a guarda de spoiler por distância (RF7); a textual (elicitação passo 1) reverte
+        self.assertEqual((m["gerados"], m["listados"], m["fundidos"], m["removidos"]), (42, 23, 19, 0))   # RF9.2: +1 gerado/+1 fundido (ficha contígua longa dividida, beat absorvido); era 41/23/18. Antes: 24/17 com a guarda de spoiler por distância (RF7); a textual (elicitação passo 1) reverte
         self.assertEqual(len(m["durs"]), 23)
 
     def test_metrics_removidos(self):
@@ -95,7 +95,7 @@ class MetricsGoldenTests(unittest.TestCase):
 
     def test_report_mostra_os_numeros(self):
         md = metrics.report_md(self.doc)
-        self.assertIn("momentos listados: 23 de 41 gerados", md)
+        self.assertIn("momentos listados: 23 de 42 gerados", md)   # RF9.2: gerados 41->42 (split de ficha)
         self.assertIn("/20", md)
 
 
