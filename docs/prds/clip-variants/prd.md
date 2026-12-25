@@ -27,6 +27,12 @@ Autor do contexto: decisão registrada nesta conversa + evidência do código at
 - Operacional: `clippia clip-variants --init --campaign ... --clip ...` gera template `_fontes/variants.yaml` a partir do spec vigente (primeiro segmento = first_second, resto = payoff), sem render. Fluxo: init -> editar A/B (hook/1ºs/promessa) -> `clip-variants` (gera specs+preflight, gate normal) -> `--render <id>` explícito -> `--promote <id>`.
 - Trace/CLI: resultado de variantes propaga `viewer_effect/promise_1s/payoff_proof/context_ok/context_note` quando presentes (sem quebrar consumidores antigos).
 
+## Status de implementação (validação operacional automatizada)
+
+- Validado em 2026-12-18 por teste operacional automatizado sobre fixture sintética em diretório temporário (`OperacionalE2E` em `app/tests/test_clip_variants.py`): campanha/clipe/mídia gerados no teste (áudio/vídeo lavfi do ffmpeg, receita raiz `podcasts/cheio` sem assets externos), exercitando o fluxo completo `--init` (template do spec vigente) -> edição A/B (hook/first_second + contrato `viewer_effect`/`promise_1s`/`payoff_proof`/`context_ok`) -> expansão (specs+preflight por variante, gate real do pré-voo sem ERRO) -> `--render <id>` explícito no slot de teste -> `--promote <id>` do vencedor, com asserções em `trace.json` (`test_render` e `promocao` preservados ao re-expandir spec inalterado; `winner`/`winner_version_canonica`) e garantia de que slots `_tests` nunca vazam para `post_io.vigente()` antes da promoção. O exercício expôs um defeito pré-existente de `promover_vencedor` (review da Task 8, round 1): o spec canônico era persistido antes do pré-voo de promoção e, se o pré-voo reprovava, sobrava diretório de versão canônica órfão deixando `vigente()` ambíguo. Corrigido com rollback que remove só o dir fresco da promoção quando o pré-voo lança, relançando a falha original (regressão `PromoverRollbackPreflight` em `app/tests/test_clip_variants.py`).
+- Segue pendente (usuário): validação operacional em campanha real com clip real + OK humano (pré-voo do entregável + revisão), conforme a regra de render de clipe real.
+- Débitos nomeados (fora deste escopo): integração swarm (`swarm make --variants`), comparação A/B empacotada, marcação de `winner` também em `variants.yaml` (hoje a promoção marca o vencedor só no `trace.json`, fonte operacional única).
+
 ## Referências obrigatórias (ler antes de implementar)
 
 - `docs/referencias/lleo-500m-views/analise.md` — análise principal (lições LLEO e mapa para o Clippia; base deste PRD).
