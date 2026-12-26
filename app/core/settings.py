@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+import re
 from typing import Any
 
 import yaml
@@ -81,6 +82,9 @@ class CampaignsCfg:
     domains: dict[str, str] = field(default_factory=dict)
     # Mapa opcional apelido -> grupo do Postiz (nome/id), p/ post-send sem postiz.group em campanha.json.
     postiz_groups: dict[str, str] = field(default_factory=dict)
+    # Mapa opcional grupo do Postiz -> workspace próprio {email, api_key_env[, tiktok_username]}.
+    # Sem entrada = legado (credencial Postiz global). Chave nunca mora no YAML: só o NOME da env.
+    postiz_workspaces: dict[str, dict] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -119,7 +123,8 @@ def load() -> Settings:
         documentos={"moments": "moments.md", **_mapa(naming, "documentos", ("regras", "fontes"))},
     )
     c = CampaignsCfg(aliases=_mapa(campaigns, "aliases", ()), domains=_domains_campanhas(campaigns),
-                     postiz_groups=_postiz_groups_campanhas(campaigns))
+                     postiz_groups=_postiz_groups_campanhas(campaigns),
+                     postiz_workspaces=_postiz_workspaces_campanhas(campaigns))
     return Settings(paths=p, naming=n, campaigns=c)
 
 
@@ -166,6 +171,69 @@ def _postiz_groups_campanhas(campaigns: dict[str, Any]) -> dict[str, str]:
             raise SystemExit(f"settings: campaigns.postiz_groups.{k} deve ser texto não vazio")
         out[str(k).strip().lower()] = g
     return out
+
+
+def _postiz_workspaces_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
+    """Mapa opcional `postiz_workspaces:` (grupo -> {email, api_key_env[, tiktok_username]}), validado.
+
+    Email segue o padrão combinado `clippia-<grupo>@gmail.com` (o sistema localiza o workspace pelo
+    email/perfil); `api_key_env` é só o NOME da env de usuário onde mora a chave do workspace;
+    `tiktok_username` (opcional) é a trava da conta logada no driver browser (sem @, minúsculo)."""
+    raw = campaigns.get("postiz_workspaces") or {}
+    if not isinstance(raw, dict):
+        raise SystemExit("settings: campaigns.postiz_workspaces deve ser mapa grupo -> {email, api_key_env}")
+    out: dict[str, dict] = {}
+    vistos: dict[str, str] = {}
+    for k, v in raw.items():
+        grupo = str(k).strip()
+        if not grupo:
+            raise SystemExit("settings: campaigns.postiz_workspaces tem grupo vazio")
+        norm = re.sub(r"[^a-z0-9]", "", grupo.lower())
+        if norm in vistos:
+            raise SystemExit(f"settings: campaigns.postiz_workspaces.{grupo} colide (normalizado) com {vistos[norm]}")
+        vistos[norm] = grupo
+        if not isinstance(v, dict):
+            raise SystemExit(f"settings: campaigns.postiz_workspaces.{grupo} deve ser mapa {{email, api_key_env}}")
+        desconhecidos = sorted(set(v) - {"email", "api_key_env", "tiktok_username"})
+        if desconhecidos:
+            raise SystemExit(f"settings: campaigns.postiz_workspaces.{grupo} campos desconhecidos: {desconhecidos}")
+        # Sem ecoar os valores recebidos nos erros (se colarem a chave no campo errado, ela não vai pra log).
+        email = str(v.get("email") or "").strip().lower()
+        esperado = "clippia-" + re.sub(r"[^a-z0-9]+", "-", grupo.lower()).strip("-") + "@gmail.com"
+        if email != esperado:
+            raise SystemExit(f"settings: campaigns.postiz_workspaces.{grupo}.email deve ser "
+                             "clippia-<grupo>@gmail.com (padrão dos workspaces)")
+        env = str(v.get("api_key_env") or "").strip()
+        if env == "POSTIZ_API_KEY" or len(env) > 64 or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", env):
+            raise SystemExit(f"settings: campaigns.postiz_workspaces.{grupo}.api_key_env deve ser o nome da env "
+                             "própria do workspace (ex.: POSTIZ_API_KEY_BUSINESS), nunca POSTIZ_API_KEY (global)")
+        item: dict[str, str] = {"email": email, "api_key_env": env}
+        if "tiktok_username" in v:
+            tt = str(v.get("tiktok_username") or "").strip().lstrip("@").lower()
+            if not re.fullmatch(r"[\w.]+", tt):
+                raise SystemExit(f"settings: campaigns.postiz_workspaces.{grupo}.tiktok_username deve ser "
+                                 "username válido (letras/dígitos/_/.), sem espaços")
+            item["tiktok_username"] = tt
+        out[grupo.lower()] = item
+    return out
+
+
+def _norm_grupo(txt: object) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(txt or "").lower())
+
+
+def postiz_workspace(grupo: str) -> dict:
+    """Workspace Postiz declarado para o grupo (nome, case-insensível); {} = legado/global.
+
+    A chave do mapa é o NOME do grupo como configurado (`postiz.group`/`postiz_groups`) ou o
+    nome do influenciador — nunca o id numérico do Postiz (que só existe dentro do workspace)."""
+    chave = _norm_grupo(grupo)
+    if not chave:
+        return {}
+    for k, v in load().campaigns.postiz_workspaces.items():
+        if _norm_grupo(k) == chave:
+            return dict(v)
+    return {}
 
 
 def _norm_rel(txt: str) -> str:

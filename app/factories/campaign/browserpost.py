@@ -1,7 +1,8 @@
 """Postagem automática pelo navegador real (método 2, independente do Postiz).
 
-Origem SEMPRE o Edge pessoal do usuário via extensão browse (Bridge/relay,
-CLI ``browse``): abre aba nova em grupo próprio, age só nela e fecha só ela.
+Origem o Edge do usuário via extensão browse (Bridge/relay, CLI ``browse``):
+perfil pessoal ou o perfil do grupo (`origem`/`conta_esperada` do workspace Postiz);
+abre aba nova em grupo próprio, age só nela e fecha só ela.
 Nenhum cookie/segredo é lido ou impresso; login/2FA é do usuário no navegador.
 
 TikTok (driver completo, fluxo validado em `referencias/tiktok.md`): aba no
@@ -117,6 +118,19 @@ _JS_GARANTIR_CONFIG = """/*clippia-tiktok-post:config-garantir*/ (() => {
   };
 })()"""
 
+_JS_CONTA = """/*clippia-tiktok-post:conta*/ (() => {
+  const links = [...document.querySelectorAll('a[href]')].map(a => a.href || '');
+  // 1ª passada: link-raiz de perfil (/ @user /) — é o dono da sessão, não um @ qualquer do feed.
+  const perfil = links.map(h => h.match(/tiktok\\.com\\/@([\\w.]+)\\/?(?:[?#].*)?$/) || h.match(/^\\/@([\\w.]+)\\/?(?:[?#].*)?$/)).find(Boolean);
+  if (perfil) return perfil[1];
+  // 2ª passada: qualquer @ fora de link de vídeo.
+  for (const h of links) {
+    const m = h.match(/@([\\w.]+)/);
+    if (m && !/\\/video\\//.test(h)) return m[1];
+  }
+  return '';
+})()"""
+
 _JS_URL_PUBLICA = """/*clippia-tiktok-post:url-publica*/ (() => {
   const f = %s;
   const hits = [...document.querySelectorAll('a[href]')]
@@ -142,8 +156,8 @@ def _erro(mensagem: str, codigo: str) -> BrowserPostError:
 
 def mensagem_login_tiktok() -> str:
     return ("login_necessario: sessão não logada no TikTok (TikTok Studio) no Edge pessoal "
-            "via extensão browse; faça login no TikTok no navegador real conectado à extensão "
-            "browse e rode a postagem de novo (nada foi enviado; sem perfil dedicado)")
+            "via extensão browse; faça login no TikTok (perfil do grupo, se houver workspace) no "
+            "navegador real conectado à extensão browse e rode a postagem de novo (nada foi enviado)")
 
 
 class BrowserFallbackNaoImplementado(BrowserPostError):
@@ -299,6 +313,22 @@ def _checar_login(sessao) -> None:
         raise LoginNecessarioTikTok(mensagem_login_tiktok())
 
 
+def _checar_conta(sessao, conta_esperada: str) -> None:
+    """Trava do workspace: a conta TikTok LOGADA tem que ser a do grupo (fail-closed).
+
+    Username é lido da página (link de perfil/@ na UI), nunca de cookie/segredo."""
+    esperada = str(conta_esperada or "").strip().lstrip("@").lower()
+    if not esperada:
+        return
+    try:
+        lida = str(sessao.avaliar(_JS_CONTA, timeout=15) or "").strip().lstrip("@").lower()
+    except Exception:
+        lida = ""
+    if lida != esperada:
+        raise _erro(f"conta_errada: TikTok logado é @{lida or '?'} mas o workspace espera "
+                    f"@{esperada}; nada enviado (troque o perfil logado no navegador)", "conta_errada")
+
+
 def _clicar_por_rotulo(sessao, rotulos, *, selector_fallback: str = "") -> bool:
     ref = _ref_por_rotulo(sessao.snapshot(), rotulos)
     if ref:
@@ -324,7 +354,8 @@ def _esperar(sessao, js: str, *, timeout_s: float, poll_s: float, dormir, rotulo
 
 # ---------------------------------------------------------------- driver TikTok
 def publicar_tiktok(mp4, legenda_curta: str, *, thumb=None, sessao=None, sessao_factory=None,
-                    grupo: str = "", clip_label: str = "", upload_timeout_s: float = 180.0,
+                    grupo: str = "", clip_label: str = "", conta_esperada: str = "", origem: str = "",
+                    upload_timeout_s: float = 180.0,
                     config_timeout_s: float = 60.0, verify_timeout_s: float = 60.0,
                     poll_s: float = 1.0, dormir=None, temp_root=None, ffmpeg_runner=None) -> dict:
     """Publica um MP4 no TikTok Studio via browse (Edge pessoal). Ver docstring do módulo."""
@@ -350,6 +381,7 @@ def publicar_tiktok(mp4, legenda_curta: str, *, thumb=None, sessao=None, sessao_
         # --- anti-duplicata no Studio/content (antes de subir qualquer coisa) ---
         s.navegar(TIKTOK_CONTENT_URL)
         _checar_login(s)
+        _checar_conta(s, conta_esperada)
         dup = s.avaliar(_JS_DUP % json.dumps(fragmento, ensure_ascii=False), timeout=20)
         if isinstance(dup, list) and dup:
             url_dup = str((dup[0] or {}).get("href") or "") if isinstance(dup[0], dict) else ""
@@ -360,6 +392,7 @@ def publicar_tiktok(mp4, legenda_curta: str, *, thumb=None, sessao=None, sessao_
         # --- upload na tela de upload ---
         s.navegar(TIKTOK_UPLOAD_URL)
         _checar_login(s)
+        _checar_conta(s, conta_esperada)  # recheca na página de upload, antes de subir o arquivo
         snap = s.snapshot()
         _checar_login(s)
         ref_upload = _ref_por_rotulo(snap, ("Selecionar vídeo", "Select video", "Selecione o vídeo"))
@@ -464,7 +497,7 @@ def publicar_tiktok(mp4, legenda_curta: str, *, thumb=None, sessao=None, sessao_
         "plataforma": "tiktok",
         "url": url_publica,
         "metodo": "browser",
-        "origem": ORIGEM,
+        "origem": origem or ORIGEM,
         "caption": legenda,
         "mp4_original": str(prep["original"]),
         "mp4_enviado": str(prep["path"]),

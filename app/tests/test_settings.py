@@ -114,5 +114,100 @@ class CampaignDomainsTests(unittest.TestCase):
         self.assertEqual(settings.campaign_domain("outra/coisa"), "general")
 
 
+class PostizWorkspacesTests(unittest.TestCase):
+    """Mapa opcional `postiz_workspaces:` (grupo -> workspace Postiz próprio, email padronizado
+    `<grupo>@gmail.com` + env da chave + @ TikTok esperado). Ausente = legado (credencial global)."""
+
+    def _swap(self, campaigns_yaml: str):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "paths.yaml").write_text(
+            "roots: {saida: 'C:/x', legado: 'C:/y', biblioteca: ''}\n"
+            "pastas: {bruto: bruto, cortes: cortes, transcricao: transcricao, documentos: documentos}\n"
+            "interno: .clippia\ninternas: {runs: runs, avaliacao: avaliacao, cameras: cameras, identidade: identidade, cache: cache}\n",
+            encoding="utf-8")
+        (root / "naming.yaml").write_text(
+            "fontes: {download: raw.mp4, exportado: edited.mp4}\n"
+            "clipes: {prefixo: C, metadados: _fontes, assets: assets, manifesto: _manifest}\n"
+            "documentos: {regras: REGRAS.md, fontes: fontes.yaml}\n", encoding="utf-8")
+        (root / "campaigns.yaml").write_text(campaigns_yaml, encoding="utf-8")
+        antigo = settings.SETTINGS_ROOT
+        settings.SETTINGS_ROOT = root
+        self.addCleanup(self._restore, antigo)
+        settings.reload()
+
+    def _restore(self, antigo):
+        settings.SETTINGS_ROOT = antigo
+        settings.reload()
+
+    def test_workspace_valido_parseia_e_normaliza_username(self):
+        self._swap(
+            "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+            "postiz_workspaces:\n"
+            "  business:\n"
+            "    email: clippia-business@gmail.com\n"
+            "    api_key_env: POSTIZ_API_KEY_BUSINESS\n"
+            "    tiktok_username: '@ContaX'\n")
+        ws = settings.postiz_workspace("Business")
+        self.assertEqual(ws["email"], "clippia-business@gmail.com")
+        self.assertEqual(ws["api_key_env"], "POSTIZ_API_KEY_BUSINESS")
+        self.assertEqual(ws["tiktok_username"], "contax")  # sem @, minúsculo
+        self.assertEqual(settings.postiz_workspace("grupo-que-nao-existe"), {})
+
+    def test_sem_postiz_workspaces_e_mapa_vazio(self):
+        self._swap("schema: clippia/campaigns/1\naliases: {camp: a/b}\n")
+        self.assertEqual(settings.load().campaigns.postiz_workspaces, {})
+        self.assertEqual(settings.postiz_workspace("business"), {})
+
+    def test_email_fora_do_padrao_gmail_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "postiz_workspaces:\n"
+                "  business: {email: clippia-business@outlook.com, api_key_env: POSTIZ_API_KEY_BUSINESS}\n")
+
+    def test_sem_api_key_env_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "postiz_workspaces:\n"
+                "  business: {email: clippia-business@gmail.com}\n")
+
+    def test_email_divergente_do_grupo_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "postiz_workspaces:\n"
+                "  business: {email: clippia-outro@gmail.com, api_key_env: POSTIZ_API_KEY_BUSINESS}\n")
+
+    def test_api_key_env_global_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "postiz_workspaces:\n"
+                "  business: {email: clippia-business@gmail.com, api_key_env: POSTIZ_API_KEY}\n")
+
+    def test_tiktok_username_invalido_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "postiz_workspaces:\n"
+                "  business: {email: clippia-business@gmail.com, api_key_env: POSTIZ_API_KEY_BUSINESS,\n"
+                "             tiktok_username: 'conta com espaco'}\n")
+
+    def test_grupo_duplicado_normalizado_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "postiz_workspaces:\n"
+                "  business: {email: clippia-business@gmail.com, api_key_env: POSTIZ_API_KEY_BUSINESS}\n"
+                "  Business: {email: clippia-business@gmail.com, api_key_env: POSTIZ_API_KEY_BUSINESS2}\n")
+
+    def test_yaml_real_nao_ativa_workspace_business(self):
+        # Sem workspace criado/enviado ainda, business segue no legado (credencial global).
+        self.assertNotIn("business", settings.load().campaigns.postiz_workspaces)
+
+
 if __name__ == "__main__":
     unittest.main()

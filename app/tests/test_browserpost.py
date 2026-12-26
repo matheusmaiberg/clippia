@@ -26,7 +26,8 @@ class FakeSessao:
     """Página fake do TikTok Studio: despacha `avaliar` pelos marcadores do driver."""
 
     def __init__(self, *, login=False, duplicado=False, caption_errada=False, nunca_enviado=False,
-                 config_pendente=False, sem_evidencia=False):
+                 config_pendente=False, sem_evidencia=False, conta=""):
+        self.conta = conta
         self.login = login
         self.duplicado = duplicado
         self.caption_errada = caption_errada
@@ -117,6 +118,8 @@ class FakeSessao:
         if ":frame" in e:
             self.capa = True
             return 1
+        if ":conta" in e:
+            return self.conta
         if ":config" in e:
             return {"agora": True, "todos": True, "som_original": True,
                     "verificacao_pendente": self.config_pendente,
@@ -161,6 +164,21 @@ class DriverTikTok(unittest.TestCase):
         self.assertTrue(r["thumbnail"]["aplicada"])
         self.assertIn("thumb externa não aplicada", r["thumbnail"]["limitacao"])
         self.assertIn("Escape", s.presses)
+
+    def test_conta_errada_bloqueia_antes_do_upload(self):
+        s = FakeSessao(conta="outraconta")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="minhaconta")
+        self.assertEqual(cm.exception.codigo, "conta_errada")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_conta_certa_publica_e_registra_origem_do_perfil(self):
+        s = FakeSessao(conta="minhaconta")
+        r = self.publica(s, conta_esperada="@MinhaConta",
+                         origem="perfil clippia-business@gmail.com via browse")
+        self.assertEqual(r["url"], PUB)
+        self.assertEqual(r["origem"], "perfil clippia-business@gmail.com via browse")
 
     def test_thumb_externa_existente_e_usada(self):
         thumb = self.root / "thumb.png"

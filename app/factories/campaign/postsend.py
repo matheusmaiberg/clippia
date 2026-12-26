@@ -39,6 +39,7 @@ gravada em url_post via `campaign-tracking update`."""
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import json
 import os
 import re
@@ -66,6 +67,45 @@ COMENTARIO_FIXADO = ("youtube", "instagram")                        # plataforma
 _REG_LOCK = threading.Lock()   # serializa append+escrita do registro .clippia/postiz entre trilhas paralelas
 CODIGO_POSTIZ_AMBIGUO = "postiz_ambiguo"
 CODIGO_PARALELO_TIMEOUT = "paralelo_timeout"
+
+# Workspace Postiz da campanha desta chamada (settings `postiz_workspaces:`): definido em
+# `_grupo_resolvido` a partir do grupo configurado; None = legado (credencial global).
+# ContextVar (não global solto) p/ não vazar entre chamadas; a trilha browser recebe via plano.
+_WS_ATUAL: contextvars.ContextVar = contextvars.ContextVar("clippia_postiz_workspace", default=None)
+
+
+def definir_workspace_postiz(ws) -> None:
+    _WS_ATUAL.set(dict(ws) if ws else None)
+
+
+def workspace_postiz_atual() -> dict:
+    return dict(_WS_ATUAL.get() or {})
+
+
+def _definir_workspace_da_campanha(c) -> dict:
+    """Define o contexto do workspace da campanha (grupo configurado, senão influenciador) e devolve o mapa.
+
+    Fonte única da definição — usada por `_grupo_resolvido`, pelo ramo `--integration`,
+    pela coleta pós-envio e pelos comandos públicos, p/ nenhum caminho ler credencial global
+    com workspace ativo (nem herdar contexto stale de chamada anterior no mesmo processo)."""
+    from core.settings import postiz_workspace
+    g = str(_cfg_postiz(c).get("group") or "").strip() or _grupo_settings(c)
+    nome = str(getattr(c, "influenciador", "") or "").strip()
+    ws = {}
+    for cand in (g, nome):
+        ws = postiz_workspace(cand)
+        if ws:
+            break
+    definir_workspace_postiz(ws or None)
+    return ws
+
+
+def _workspace_bloqueia_cli(acao: str) -> None:
+    """Com workspace ativo, o CLI `postiz` (credencial global) falaria com OUTRO workspace: bloqueia nomeado."""
+    ws = workspace_postiz_atual()
+    if ws:
+        raise SystemExit(f"workspace Postiz {ws.get('email', '?')}: {acao} via CLI usaria a credencial global "
+                         f"(outro workspace); nada enviado — use a API do workspace (env {ws.get('api_key_env', '?')})")
 
 
 def _postiz(*args: str):
@@ -98,7 +138,14 @@ def _json(txt: str):
 
 
 def _api_creds():
-    """(base `/public/v1`, chave) da API; (None, None) sem credencial ou com API desligada. Nunca devolve/loga a chave fora dos headers."""
+    """(base `/public/v1`, chave) da API; (None, None) sem credencial ou com API desligada. Nunca devolve/loga a chave fora dos headers.
+
+    Com workspace ativo (`postiz_workspaces:` de settings), a CHAVE vem só da env declarada
+    (`api_key_env`) — nunca do token global — e env ausente é erro nomeado (não cai no legado,
+    que postaria no workspace errado). A BASE (host) é o da instância (apiUrl do credentials.json
+    ou env `POSTIZ_API_URL`): os workspaces são organizações/logins na MESMA instância, então a
+    chave própria do workspace é enviada a esse host. No legado, a precedência histórica é por
+    PAR: credentials.json (apiUrl+accessToken) só vale completo; senão o par do env."""
     if not API_LIGADA or VIA == "cli":
         return None, None
     cred = Path.home() / ".postiz" / "credentials.json"     # mesmo arquivo do CLI (OAuth)
@@ -106,8 +153,19 @@ def _api_creds():
         d = json.loads(cred.read_text(encoding="utf-8")) if cred.is_file() else {}
     except (OSError, ValueError):
         d = {}
-    base, key = str(d.get("apiUrl") or "").strip(), str(d.get("accessToken") or "").strip()
-    if not (base and key):
+    base_arq, key_arq = str(d.get("apiUrl") or "").strip(), str(d.get("accessToken") or "").strip()
+    ws = workspace_postiz_atual()
+    if ws:
+        env_nome = str(ws.get("api_key_env") or "")
+        key = (os.environ.get(env_nome) or "").strip()
+        if not key:
+            raise SystemExit(f"workspace Postiz {ws.get('email', '?')}: sem chave na env declarada do workspace "
+                             "(defina a API key do workspace na env de usuário; valor nunca impresso); nada enviado")
+        base = (base_arq or (os.environ.get("POSTIZ_API_URL") or "https://api.postiz.com").strip()).rstrip("/")
+        return (base if base.endswith("/public/v1") else base + "/public/v1"), key
+    if base_arq and key_arq:
+        base, key = base_arq, key_arq
+    else:
         base, key = (os.environ.get("POSTIZ_API_URL") or "https://api.postiz.com").strip(), (os.environ.get("POSTIZ_API_KEY") or "").strip()
     if not key:
         return None, None
@@ -179,6 +237,7 @@ def _postiz_json(*args: str, tentativas: int = 3):
     ``posts:create``/``upload`` NÃO passam por aqui (escrita: retry cego
     duplicaria post; ``upload`` já tem o retry próprio).
     """
+    _workspace_bloqueia_cli("leitura")
     ultimo = None
     for n in range(1, tentativas + 1):
         p = _postiz(*args)
@@ -210,6 +269,7 @@ def _quando(raw: str) -> str:
 
 
 def _upload_cli(mp4: Path) -> str:
+    _workspace_bloqueia_cli("upload")
     for n in (1, 2, 3):
         p = _postiz("upload", str(mp4))
         try:
@@ -462,13 +522,19 @@ def _lista_integracoes(grupo: str | None = None):
 
 
 def _grupo_resolvido(c) -> tuple[str, str, str]:
-    """(group_id, group_name, fonte) do grupo do Postiz resolvido para a campanha."""
-    grupos = _grupos()
+    """(group_id, group_name, fonte) do grupo do Postiz resolvido para a campanha.
+
+    Define antes o workspace (`postiz_workspaces:` pelo grupo configurado, senão pelo
+    influenciador) p/ `_grupos()` já listar com a chave do workspace certo; sem mapa,
+    contexto limpo = legado global."""
+    from core.settings import postiz_workspace
     g = str(_cfg_postiz(c).get("group") or "").strip()
     fonte = "campanha.json"
     if not g:
         g, fonte = _grupo_settings(c), "settings/campaigns.yaml (postiz_groups)"
     nome = str(getattr(c, "influenciador", "") or "").strip()
+    ws = _definir_workspace_da_campanha(c)
+    grupos = _grupos()
     group_id, erro = resolve_group(grupos, g, nome)
     if erro == "sem_fonte":
         raise SystemExit("campanha não tem influenciador (c.influenciador vazio) e campanha.json não tem postiz.group; use --integration <id>")
@@ -494,6 +560,7 @@ def _canais_detalhados(a, c, *, emitir_avisos=True) -> dict:
     avisos = []
     ids = [i for i in (a.integration or "").split(",") if i]
     if ids:
+        _definir_workspace_da_campanha(c)  # --integration também posta no workspace da campanha
         lista = _lista_integracoes()
         sel = [i for i in lista if i["id"] in ids]
         if len(sel) != len(ids):
@@ -703,6 +770,7 @@ def resolver_plano(a, campanha=None, *, emitir_avisos=True) -> dict:
     global VIA
     from core.cliplayout import parse_clip_ref, promoted_clip
     VIA = str(getattr(a, "via", "auto") or "auto")
+    definir_workspace_postiz(None)  # limpo até `_canais_detalhados` definir o da campanha (sem stale em erro precoce)
     if campanha is None:
         from core.paths import Campaign
         campanha = Campaign.find(a.campaign)
@@ -813,6 +881,7 @@ def resolver_plano(a, campanha=None, *, emitir_avisos=True) -> dict:
         "clip_ref": clip_ref,
         "folder": folder,
         "grupo": canais_info["grupo"],
+        "postiz_workspace": workspace_postiz_atual(),
         "canais": canais,
         "plats": plats,
         "detalhes": detalhes,
@@ -894,6 +963,7 @@ def _executar_postiz_corpo(plano: dict, a) -> None:
             except Exception as e:  # noqa: BLE001 - tracking é espelho; nunca derruba o envio
                 print(f"AVISO: tracking não atualizado para {pl} ({e}); registro interno preservado em {reg_p}")
         return
+    _workspace_bloqueia_cli("posts:create")
     for iid, pl in canais.items():
         url = midias[str(mp4_por_pl[pl])][1]
         t = textos[pl]
@@ -1004,13 +1074,33 @@ def _texto_rota_paralelo(plats, metodos: dict, a) -> list:
         linhas.append(f"fallback previsto: {','.join(postiz_plats)} -> browser 1x só nas não publicadas e só em "
                       "recusa/falha CLARA do Postiz; ambíguo (postiz_ambiguo) = sem retry; "
                       "sem driver browser = browser_fallback_nao_implementado:<plataforma>")
+    ws = workspace_postiz_atual()
+    if ws:
+        linhas.append(f"workspace: {ws.get('email', '?')} (chave via env {ws.get('api_key_env', '?')}; "
+                      f"TikTok no perfil do grupo"
+                      + (f", trava @{ws['tiktok_username']}" if ws.get("tiktok_username") else ", sem trava de conta")
+                      + ")")
     return linhas
 
 
-def _publicar_via_browser(pl: str, mp4, texto: str, titulo: str, a, clip_label: str = "") -> dict:
-    """Publica 1 plataforma pelo navegador (Edge pessoal/browse). Devolve {'url', ...}."""
+def _publicar_via_browser(pl: str, mp4, texto: str, titulo: str, a, clip_label: str = "",
+                          workspace=None) -> dict:
+    """Publica 1 plataforma pelo navegador (Edge/browse). Devolve {'url', ...}.
+
+    Com workspace do grupo, o TikTok recebe a trava de conta (`conta_esperada`) e a origem
+    do perfil; `workspace` vem explícito do plano (a trilha roda em thread, sem o ContextVar).
+    Sem workspace, comportamento atual (seams de teste não recebem kwargs novos)."""
+    ws = dict(workspace) if workspace is not None else workspace_postiz_atual()
+    kw: dict = {}
+    if ws and pl == "tiktok":
+        if ws.get("tiktok_username"):
+            kw["conta_esperada"] = ws["tiktok_username"]
+            kw["origem"] = f"perfil {ws.get('email', '?')} via browse"
+        else:  # sem trava declarada, não inventar "perfil do grupo": sai na conta logada (legado) com aviso
+            print(f"[postiz] AVISO: workspace {ws.get('email', '?')} sem tiktok_username — TikTok sai na conta "
+                  "logada no Edge, sem trava de conta")
     if pl == "tiktok" and BROWSERPOST_TIKTOK is not None:
-        r = BROWSERPOST_TIKTOK(mp4, texto, clip_label=clip_label)
+        r = BROWSERPOST_TIKTOK(mp4, texto, clip_label=clip_label, **kw)
         return {"url": str((r or {}).get("url") or ""), **(r or {})} if isinstance(r, dict) else {"url": str(r or "")}
     if BROWSER_FALLBACK is not None:
         r = BROWSER_FALLBACK(pl, mp4, texto, titulo, clip_label=clip_label)
@@ -1018,7 +1108,7 @@ def _publicar_via_browser(pl: str, mp4, texto: str, titulo: str, a, clip_label: 
     from factories.campaign import browserpost
     grupo = f"tiktok-{clip_label or 'clip'}" if pl == "tiktok" else f"browser-{pl}-{clip_label or 'clip'}"
     return browserpost.publicar_por_browser(pl, mp4, legenda=texto, titulo=titulo, grupo=grupo,
-                                            clip_label=clip_label)
+                                            clip_label=clip_label, **kw)
 
 
 def _registra_publicacao_browser(plano, a, pl: str, iid: str, resultado: dict, metodo: str,
@@ -1038,7 +1128,7 @@ def _registra_publicacao_browser(plano, a, pl: str, iid: str, resultado: dict, m
             "arquivo": Path(mp4).name, "visibilidade": "", "resposta": {"releaseURL": url},
             "via": "browser" if metodo == "browser" else "browser_fallback", "metodo": metodo,
             "url_post": url, "releaseURL": url, "erro": "", "codigo": "",
-            "origem": "Edge pessoal via extensão browse",
+            "origem": str((resultado or {}).get("origem") or "Edge pessoal via extensão browse"),
             **({"erro_postiz": str(erro_postiz)[:400]} if erro_postiz else {}),
             **({"estado": "draft"} if plano.get("draft") else {}),
             **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
@@ -1060,10 +1150,11 @@ def _fallback_browser_restantes(plano, a, postiz_plats, erro_postiz) -> None:
             iid = next((i for i, p in plano["canais"].items() if p == pl), "")
             t = plano["textos"][pl]
             res = _publicar_via_browser(pl, plano["mp4_por_pl"][pl], t["texto"], t.get("titulo", ""), a,
-                                        clip_label=str(getattr(a, "clip", "") or ""))
+                                        clip_label=str(getattr(a, "clip", "") or ""),
+                                        workspace=plano.get("postiz_workspace"))
             _registra_publicacao_browser(plano, a, pl, iid, res, "browser_fallback",
                                          erro_postiz=str(erro_postiz))
-            print(f"publicado {pl} via browser_fallback (Edge pessoal/browse; Postiz falhou: {str(erro_postiz)[:120]}) -> {res.get('url', '')}")
+            print(f"publicado {pl} via browser_fallback ({res.get('origem') or 'Edge pessoal/browse'}; Postiz falhou: {str(erro_postiz)[:120]}) -> {res.get('url', '')}")
         except Exception as fe:  # noqa: BLE001 - nomeia e segue para a próxima plataforma
             codigo = _codigo_de(fe) or ("browser_fallback_nao_implementado"
                                          if "browser_fallback_nao_implementado" in str(fe) else "")
@@ -1103,13 +1194,15 @@ def _executar_envio(plano: dict, a) -> None:
         raise SystemExit("--parallel-timeout: use >= 0 segundos (0 = sem timeout extra)")
 
     def _trilha_browser():
+        definir_workspace_postiz(plano.get("postiz_workspace") or None)  # thread não herda ContextVar da main
         for pl in browser_plats:
             iid = next((i for i, p in plano["canais"].items() if p == pl), "")
             t = plano["textos"][pl]
             res = _publicar_via_browser(pl, plano["mp4_por_pl"][pl], t["texto"], t.get("titulo", ""), a,
-                                        clip_label=str(getattr(a, "clip", "") or ""))
+                                        clip_label=str(getattr(a, "clip", "") or ""),
+                                        workspace=plano.get("postiz_workspace"))
             _registra_publicacao_browser(plano, a, pl, iid, res, "browser")
-            print(f"publicado {pl} via browser (Edge pessoal/browse) -> {res.get('url', '')} ({plano['registro_path']})")
+            print(f"publicado {pl} via browser ({res.get('origem') or 'Edge pessoal/browse'}) -> {res.get('url', '')} ({plano['registro_path']})")
 
     plano_p = dict(plano)  # shallow: "_abandonada" (mesmo Event) e "registro" (dict) são compartilhados
     plano_p["canais"] = {i: p for i, p in plano["canais"].items() if p in postiz_plats}
@@ -1117,6 +1210,7 @@ def _executar_envio(plano: dict, a) -> None:
     plano_p["metodo_por_plataforma"] = metodos
 
     def _trilha_postiz():
+        definir_workspace_postiz(plano.get("postiz_workspace") or None)  # idem: chave/bloqueio CLI certos na thread
         _executar_postiz_corpo(plano_p, a)
 
     erro_browser = erro_postiz = None
@@ -1204,6 +1298,7 @@ def _executar_envio(plano: dict, a) -> None:
 
 def cmd_post_send(a, campanha=None) -> None:
     global VIA
+    definir_workspace_postiz(None)  # contexto limpo; resolver_plano define o da campanha
     plano = resolver_plano(a, campanha)
     canais = plano["canais"]
     plats = plano["plats"]
@@ -1314,6 +1409,8 @@ def _cr_missing_url(post_id: str):
     release ID). Devolve a 1ª URL http encontrada na resposta, ou None."""
     if not post_id:
         return None
+    if workspace_postiz_atual():
+        return None  # CLI global lê outro workspace; sem equivalente aqui, o coletor segue pelos campos da lista API
     try:
         p = _postiz("posts:missing", post_id)
         if p.returncode != 0:
@@ -1348,6 +1445,18 @@ _cr_plataforma = _CRN.estado_plataforma
 def _cr_listar(reg_posts: list) -> list:
     """posts:list (somente leitura) na janela do envio gravado (+-2 dias); sem data, janela padrão do CLI."""
     datas = [d for d in (_cr_dt(p.get("data")) for p in reg_posts) if d is not None]
+    if workspace_postiz_atual():  # lista via API do workspace (CLI global é outro workspace)
+        fmt = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731
+        if datas:
+            ini, fim = fmt(min(datas) - timedelta(days=2)), fmt(max(datas) + timedelta(days=2))
+        else:
+            agora = datetime.now(timezone.utc)
+            ini, fim = fmt(agora - timedelta(days=7)), fmt(agora + timedelta(days=1))
+        status, dados, erro = _api("GET", f"/posts?startDate={ini}&endDate={fim}", leitura=True)
+        if status not in (200, 201):
+            raise RuntimeError(f"posts:list via API do workspace falhou (HTTP {status}): {erro}")
+        posts = dados.get("posts") if isinstance(dados, dict) else dados
+        return [i for i in posts if isinstance(i, dict)] if isinstance(posts, list) else []
     args = ["posts:list"]
     if datas:
         fmt = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731
@@ -1381,6 +1490,7 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         from core.paths import Campaign
         campanha = Campaign.find(a.campaign)
     c = campanha
+    _definir_workspace_da_campanha(c)  # coleta lê o workspace do grupo (não o global)
     wait_s = int(getattr(a, "wait", CR_ESPERA_PADRAO_S) or 0)
     intervalo_s = int(getattr(a, "interval", CR_INTERVALO_PADRAO_S) or 1)
     if wait_s < 0 or intervalo_s < 1:
@@ -1990,6 +2100,7 @@ def cmd_postiz_accounts(a, campanha=None) -> None:
     """Inventário SOMENTE LEITURA: grupos do Postiz e, com --campaign, as contas do grupo resolvido da campanha."""
     global VIA
     VIA = ""
+    definir_workspace_postiz(None)  # sem campanha = global; com campanha, _grupo_resolvido define o dela
     if a.campaign:
         from core.paths import Campaign
         c = campanha if campanha is not None else Campaign.find(a.campaign)
