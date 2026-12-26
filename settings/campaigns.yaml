@@ -40,3 +40,16 @@ domains:
 postiz_groups:
   inside-deal: business
   guillaume-dulude: business
+
+# Workspace Postiz PRÓPRIO por grupo (opt-in): descomentar só depois de criar o Gmail
+# clippia-<grupo>@gmail.com, abrir o workspace Postiz com ele, conectar TikTok/X do grupo
+# e gerar a API key do workspace na env de usuário do Windows (nunca o valor aqui):
+#   [Environment]::SetEnvironmentVariable("POSTIZ_API_KEY_BUSINESS", "<chave>", "User")
+# Sem entrada -> legado (credencial Postiz global). tiktok_username = trava da conta
+# logada no perfil Edge/browse do grupo (driver nunca publica na conta errada).
+# A chave do mapa é o NOME do grupo (como em postiz_groups/postiz.group), nunca o id do Postiz.
+#postiz_workspaces:
+#  business:
+#    email: clippia-business@gmail.com
+#    api_key_env: POSTIZ_API_KEY_BUSINESS
+#    tiktok_username: "@conta_do_grupo"

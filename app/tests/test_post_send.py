@@ -2,9 +2,11 @@
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +23,160 @@ CANAIS = [{"id": "ig1", "identifier": "instagram", "disabled": False, "customer"
 GRUPOS = [{"id": "cust-1", "name": "Double Coverage"},
           {"id": "cust-2", "name": "Emiru"}]
 TAG = "#DoubleCoverage"
+WS = {"email": "clippia-business@gmail.com", "api_key_env": "POSTIZ_API_KEY_BUSINESS_X",
+      "tiktok_username": "contax"}
+
+
+class WorkspacePostizCredsTests(unittest.TestCase):
+    """Workspace Postiz por grupo: chave vem da env declarada no mapa (settings), nunca da
+    credencial global; sem a env = erro nomeado; CLI global fica bloqueado com workspace ativo."""
+
+    def setUp(self):
+        self._api_ligada, self._via = PS.API_LIGADA, PS.VIA
+        self._postiz = PS._postiz
+        PS.API_LIGADA, PS.VIA = True, "auto"
+        PS.definir_workspace_postiz(dict(WS))
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        PS.definir_workspace_postiz(None)
+        PS.API_LIGADA, PS.VIA, PS._postiz = self._api_ligada, self._via, self._postiz
+
+    def test_workspace_atual_devolve_o_definido(self):
+        self.assertEqual(PS.workspace_postiz_atual()["email"], "clippia-business@gmail.com")
+        self.assertEqual(PS.workspace_postiz_atual()["tiktok_username"], "contax")
+
+    def test_api_creds_usa_a_chave_do_workspace(self):
+        with mock.patch.dict(os.environ, {"POSTIZ_API_KEY_BUSINESS_X": "segredo-ws",
+                                           "POSTIZ_API_URL": "https://api.test"}):
+            base, key = PS._api_creds()
+        self.assertEqual(key, "segredo-ws")
+        self.assertTrue(str(base).endswith("/public/v1"))
+
+    def test_api_creds_sem_env_do_workspace_e_erro_nomeado(self):
+        env = {k: v for k, v in os.environ.items() if k != "POSTIZ_API_KEY_BUSINESS_X"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(SystemExit) as cm:
+                PS._api_creds()
+        msg = str(cm.exception)
+        self.assertIn("clippia-business@gmail.com", msg)
+        self.assertIn("sem chave", msg)
+        self.assertNotIn("POSTIZ_API_KEY_BUSINESS_X", msg)  # nome da env não ecoa (anti-vazamento)
+
+    def test_cli_global_bloqueado_com_workspace_ativo(self):
+        chamadas = []
+        PS._postiz = lambda *a, **kw: chamadas.append(a)
+        with self.assertRaises(SystemExit) as cm:
+            PS._postiz_json("integrations:groups")
+        self.assertIn("workspace", str(cm.exception).lower())
+        with self.assertRaises(SystemExit):
+            PS._upload_cli(Path("x.mp4"))
+        self.assertEqual(chamadas, [])
+
+    def test_precedencia_legada_par_env_quando_arquivo_sem_apiurl(self):
+        PS.definir_workspace_postiz(None)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".postiz").mkdir()
+            (Path(tmp) / ".postiz" / "credentials.json").write_text(
+                json.dumps({"accessToken": "tok-arquivo"}), encoding="utf-8")
+            with mock.patch.object(Path, "home", return_value=Path(tmp)), \
+                 mock.patch.dict(os.environ, {"POSTIZ_API_KEY": "tok-env",
+                                               "POSTIZ_API_URL": "https://env.test"}):
+                base, key = PS._api_creds()
+        self.assertEqual((base, key), ("https://env.test/public/v1", "tok-env"))
+
+    def _com_seam_tiktok(self, cap):
+        original = PS.BROWSERPOST_TIKTOK
+
+        def fake(mp4, texto, clip_label="", **kw):
+            cap.update(kw)
+            return {"url": "https://www.tiktok.com/@contax/video/1"}
+        PS.BROWSERPOST_TIKTOK = fake
+        self.addCleanup(lambda: setattr(PS, "BROWSERPOST_TIKTOK", original))
+
+    def test_plumbing_tiktok_sem_username_nao_passa_kwargs(self):
+        cap = {}
+        self._com_seam_tiktok(cap)
+        PS._publicar_via_browser("tiktok", Path("x.mp4"), "leg", "", Namespace(), clip_label="C1",
+                                 workspace={"email": "clippia-business@gmail.com",
+                                            "api_key_env": "POSTIZ_API_KEY_BUSINESS_X"})
+        self.assertEqual(cap, {})  # sem trava = origem legada, nada de "perfil" inventado
+
+    def test_plumbing_tiktok_com_username_passa_trava_e_origem(self):
+        cap = {}
+        self._com_seam_tiktok(cap)
+        PS._publicar_via_browser("tiktok", Path("x.mp4"), "leg", "", Namespace(), clip_label="C1",
+                                 workspace=dict(WS))
+        self.assertEqual(cap.get("conta_esperada"), "contax")
+        self.assertIn("clippia-business@gmail.com", str(cap.get("origem", "")))
+
+    def test_trilha_postiz_paralela_enxerga_workspace_do_plano(self):
+        cap = {}
+        salvos = (PS._executar_postiz_corpo, PS._publicar_via_browser, PS._registra_publicacao_browser)
+        PS._executar_postiz_corpo = lambda plano, a: cap.__setitem__("ws", PS.workspace_postiz_atual())
+        PS._publicar_via_browser = lambda *a, **kw: {"url": "https://www.tiktok.com/@contax/video/1",
+                                                     "origem": kw.get("origem", "")}
+        PS._registra_publicacao_browser = lambda *a, **kw: None
+        self.addCleanup(lambda: setattr(PS, "_executar_postiz_corpo", salvos[0]))
+        self.addCleanup(lambda: setattr(PS, "_publicar_via_browser", salvos[1]))
+        self.addCleanup(lambda: setattr(PS, "_registra_publicacao_browser", salvos[2]))
+        plano = {
+            "plats": ["tiktok", "youtube"],
+            "metodo_por_plataforma": {"tiktok": "browser", "youtube": "postiz"},
+            "canais": {"browser:tiktok": "tiktok", "yt1": "youtube"},
+            "textos": {"tiktok": {"texto": "l", "titulo": "t"}, "youtube": {"texto": "l", "titulo": "t"}},
+            "mp4_por_pl": {"tiktok": Path("t.mp4"), "youtube": Path("y.mp4")},
+            "registro_path": Path("r.json"), "registro": {"posts": []},
+            "postiz_workspace": dict(WS),
+        }
+        with contextlib.redirect_stdout(io.StringIO()):
+            PS._executar_envio(plano, Namespace(clip="C001", parallel_timeout=0, no_parallel=False))
+        self.assertEqual(cap.get("ws", {}).get("email"), "clippia-business@gmail.com")
+
+    def test_integration_explicita_tambem_define_workspace(self):
+        import core.settings as ST
+        cap = {}
+        salvos = (PS._lista_integracoes, ST.postiz_workspace)
+        PS._lista_integracoes = lambda grupo=None: (
+            cap.__setitem__("ws", PS.workspace_postiz_atual())
+            or [{"id": "yt1", "identifier": "youtube", "disabled": False, "name": "n",
+                 "profile": "", "username": "u"}])
+        ST.postiz_workspace = lambda g: dict(WS) if str(g).lower() == "business" else {}
+        self.addCleanup(lambda: setattr(PS, "_lista_integracoes", salvos[0]))
+        self.addCleanup(lambda: setattr(ST, "postiz_workspace", salvos[1]))
+        c = SimpleNamespace(influenciador="Business", name="camp", root=None,
+                            config=lambda nome: Path("Z:/naoexiste/campanha.json"))
+        a = Namespace(integration="yt1", platforms="", no_tiktok_browser=False)
+        PS._canais_detalhados(a, c, emitir_avisos=False)
+        self.assertEqual(cap.get("ws", {}).get("email"), "clippia-business@gmail.com")
+
+    def test_cr_listar_com_workspace_usa_api_e_nao_cli(self):
+        cap = {}
+        salvos = (PS._api, PS._postiz)
+
+        def fake_api(metodo, caminho, **kw):
+            cap["caminho"] = caminho
+            return 200, {"posts": [{"id": "p1", "integration": {"id": "yt1"},
+                                     "state": "PUBLISHED", "releaseURL": "https://x"}]}, ""
+
+        def fake_cli(*a, **kw):
+            cap["cli"] = a
+            raise AssertionError("CLI global não pode ser chamado com workspace ativo")
+        PS._api, PS._postiz = fake_api, fake_cli
+        self.addCleanup(lambda: setattr(PS, "_api", salvos[0]))
+        self.addCleanup(lambda: setattr(PS, "_postiz", salvos[1]))
+        itens = PS._cr_listar([{"data": "2026-12-26T03:03:23.000Z"}])
+        self.assertEqual(itens[0]["id"], "p1")
+        self.assertTrue(str(cap.get("caminho", "")).startswith("/posts?"))
+        self.assertNotIn("cli", cap)
+
+    def test_cr_missing_url_com_workspace_nao_chama_cli(self):
+        chamadas = []
+        original = PS._postiz
+        PS._postiz = lambda *a, **kw: chamadas.append(a) or SimpleNamespace(returncode=0, stdout="{}")
+        self.addCleanup(lambda: setattr(PS, "_postiz", original))
+        self.assertIsNone(PS._cr_missing_url("p1"))
+        self.assertEqual(chamadas, [])
 
 
 class T(unittest.TestCase):
