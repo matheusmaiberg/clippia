@@ -79,7 +79,8 @@ def select_frames(
     Picks a menos de `min_gap_s` do último mantido são descartados (fica o primeiro).
     Onde o vão entre picks consecutivos — contando 0 e `duration` como fronteiras, para um
     vídeo sem cortes virar grelha uniforme — passa de `1.5 * fill_every_s`, entram picks a
-    cada `fill_every_s` a partir da fronteira esquerda (shot = o que contém o tempo).
+    cada `fill_every_s` a partir da fronteira esquerda (shot = o que contém o tempo), nunca
+    a menos de `min_gap_s` do vizinho nem da âncora da direita (os mids são preservados).
     `max_frames` capa por subamostragem uniforme determinística (inclui primeiro/último).
     Saída sempre ordenada por `t`. Duração <= 0 -> lista vazia.
     """
@@ -120,11 +121,14 @@ def select_frames(
             if right - left <= 1.5 * fill_every:
                 continue
             k = 1
+            last = left
             while True:
                 t = left + k * fill_every
                 if t >= right - 1e-9:
                     break
-                picks.append(FramePick(t, _shot_at(shots, t)))
+                if t - last >= min_gap and right - t >= min_gap:
+                    picks.append(FramePick(t, _shot_at(shots, t)))
+                    last = t
                 k += 1
     picks.sort(key=lambda p: p.t)
 

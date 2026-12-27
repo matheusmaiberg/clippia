@@ -45,6 +45,14 @@ class SelectFrames(unittest.TestCase):
         gaps = [b - a for a, b in zip(ts, ts[1:])]
         self.assertLessEqual(max(gaps), 8.0)
 
+    def test_relleno_respeita_min_gap_perto_do_mid(self):
+        # Sem cortes (49s): o relleno ancorado na esquerda pararia em 24.0, a 0,5s do mid 24.5.
+        picks = sheets.select_frames(49.0, [])
+        ts = [p.t for p in picks]
+        self.assertIn(24.5, ts)       # mid preservado
+        self.assertNotIn(24.0, ts)    # quase-duplicado descartado
+        self.assertTrue(all(b - a >= 1.0 for a, b in zip(ts, ts[1:])))
+
     def test_shots_curtos_colapsam_por_min_gap(self):
         picks = sheets.select_frames(2.0, [0.4, 0.8, 1.2, 1.6])
         self.assertEqual([(p.t, p.shot) for p in picks], [(0.2, 0), (1.4, 3)])
