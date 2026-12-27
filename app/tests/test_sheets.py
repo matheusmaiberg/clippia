@@ -113,6 +113,23 @@ class ShotScores(unittest.TestCase):
         self.assertIsNone(scored[2].score)  # predecessor sem frame
         self.assertEqual(scored[3].score, 0.0)  # os demais seguem pontuados
 
+    def test_primeiro_pick_falha_nao_da_zero_ao_segundo(self):
+        valores = {1.5: 10.0, 2.5: 30.0}
+
+        def fake_rgb(src, t, w=320, h=180):
+            if t == 0.5:
+                raise RuntimeError("sem frame")
+            return np.full((h, w, 3), valores[t], dtype=np.float32)
+
+        picks = [sheets.FramePick(t, i) for i, t in enumerate((0.5, 1.5, 2.5))]
+        original = sheets.frame_rgb
+        try:
+            sheets.frame_rgb = fake_rgb  # type: ignore[misc]
+            scored = sheets.shot_scores(Path("video.mp4"), picks)
+        finally:
+            sheets.frame_rgb = original
+        self.assertEqual([p.score for p in scored], [None, None, 20.0])
+
 
 class Manifest(unittest.TestCase):
     def test_roundtrip_com_arredondos(self):

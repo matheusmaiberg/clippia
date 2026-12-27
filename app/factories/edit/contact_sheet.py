@@ -79,7 +79,7 @@ def cached(contact: Path, spec: dict, recipe: dict, broll_md: Path | None = None
         return None
     if doc.get("visual_key") != visual_key(spec, recipe, broll_md):
         return None
-    if doc.get("tile_labels") is not True:  # legado sem labels: invalida o cache uma vez
+    if doc.get("tile_labels") is None:  # legado pré-PR sem a chave: invalida o cache uma vez
         return None
     return {"ok": True, "contact_sheet": str(contact), "cache": True,
             "motivo": "somente_musica_ou_noop", "frames": doc.get("frames", [])}

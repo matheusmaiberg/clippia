@@ -127,7 +127,14 @@ def contact_sheets(video: Path, out_dir: Path, window_s: float = 30.0, every_s: 
             fp.unlink(missing_ok=True)
             raise SystemExit(f"contact_sheets: make_sheet falhou na janela {k + 1} ({t0:.1f}-{t1:.1f}s); "
                              f"{fp.name} nao foi gerado (segmento fora da leitura de estilo)")
-        write_sheet_manifest(fp.with_suffix(".json"), video.name, pr["dur"], picks_abs)
+        manifest_path = fp.with_suffix(".json")
+        try:
+            write_sheet_manifest(manifest_path, video.name, pr["dur"], picks_abs)
+        except Exception as exc:
+            fp.unlink(missing_ok=True)
+            manifest_path.unlink(missing_ok=True)
+            raise SystemExit(f"contact_sheets: manifesto invalido em {manifest_path.name} ({exc}); "
+                             f"par nao gravado") from exc
         made.append(fp.name)
     return made
 
@@ -147,7 +154,7 @@ def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24) -> dict:
     """
     try:
         k = int(top_k)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise SystemExit(f"highlights_sheet: top_k invalido ({top_k!r}); use um inteiro >= 1") from None
     if k < 1:
         raise SystemExit(f"highlights_sheet: top_k invalido ({top_k!r}); use um inteiro >= 1")
@@ -181,8 +188,8 @@ def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24) -> dict:
         sheet_path.unlink(missing_ok=True)
         raise SystemExit(f"highlights_sheet: make_sheet falhou ({sheet_path.name} nao foi gerado); "
                          f"selecionados nao exibidos (manifesto nao gravado)")
-    write_sheet_manifest(manifest_path, video.name, duration, scored)
     try:
+        write_sheet_manifest(manifest_path, video.name, duration, scored)
         doc = read_json(manifest_path)
         frames = doc.get("frames") if isinstance(doc, dict) else None
         if not isinstance(frames, list) or len(frames) != len(scored) or not all(isinstance(f, dict) for f in frames):
@@ -195,7 +202,7 @@ def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24) -> dict:
         for i, frame in enumerate(frames):
             frame["selected"] = i in selected_idx
         write_json(manifest_path, doc, indent=1)
-    except (KeyError, OSError, TypeError, ValueError) as exc:
+    except Exception as exc:
         sheet_path.unlink(missing_ok=True)
         manifest_path.unlink(missing_ok=True)
         raise SystemExit(f"highlights_sheet: manifesto invalido em {manifest_path.name} ({exc}); "

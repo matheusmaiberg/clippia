@@ -157,6 +157,31 @@ class ContactSheetsJanelas(unittest.TestCase):
         finally:
             ref.probe, ref.scene_cuts, ref.make_sheet, ref.write_sheet_manifest = original
 
+    def test_manifesto_falha_levanta_systemexit_e_apaga_par(self):
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels):
+            Path(out).touch()
+            return True
+
+        def fake_manifest(path, source, duration, picks):
+            Path(path).write_text("parcial", encoding="utf-8")
+            raise OSError("disco cheio")
+
+        original = (ref.probe, ref.scene_cuts, ref.make_sheet, ref.write_sheet_manifest)
+        try:
+            ref.probe = lambda video: {"w": 320, "h": 180, "fps": 30.0, "dur": 12.0}
+            ref.scene_cuts = lambda video, thr=ref.SCENE_THR: []
+            ref.make_sheet = fake_make_sheet
+            ref.write_sheet_manifest = fake_manifest
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                with self.assertRaises(SystemExit) as cm:
+                    ref.contact_sheets(Path("video.mp4"), out)
+                self.assertIn("contact_sheets", str(cm.exception))
+                self.assertFalse((out / "sheet_01.jpg").exists())
+                self.assertFalse((out / "sheet_01.json").exists())
+        finally:
+            ref.probe, ref.scene_cuts, ref.make_sheet, ref.write_sheet_manifest = original
+
 
 class HighlightsSheetFake(unittest.TestCase):
     def test_topk_desempate_por_t_e_ordem_cronologica(self):
@@ -249,6 +274,38 @@ class HighlightsSheetFake(unittest.TestCase):
                 self.assertFalse((out / "highlights.json").exists())
         finally:
             ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet, ref.write_sheet_manifest = original
+
+    def test_escrita_do_manifesto_falha_levanta_systemexit_e_apaga_par(self):
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels):
+            Path(out).touch()
+            return True
+
+        def fake_manifest(path, source, duration, picks):
+            Path(path).write_text("parcial", encoding="utf-8")
+            raise OSError("disco cheio")
+
+        original = (ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet, ref.write_sheet_manifest)
+        try:
+            ref.probe = lambda video: {"w": 320, "h": 180, "fps": 30.0, "dur": 12.0}
+            ref.scene_cuts = lambda video, thr=ref.SCENE_THR: []
+            ref.shot_scores = lambda video, picks: [FramePick(p.t, p.shot, 1.0) for p in picks]
+            ref.make_sheet = fake_make_sheet
+            ref.write_sheet_manifest = fake_manifest
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                with self.assertRaises(SystemExit) as cm:
+                    ref.highlights_sheet(Path("video.mp4"), out)
+                self.assertIn("highlights_sheet", str(cm.exception))
+                self.assertFalse((out / "highlights.jpg").exists())
+                self.assertFalse((out / "highlights.json").exists())
+        finally:
+            ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet, ref.write_sheet_manifest = original
+
+    def test_top_k_infinito_levanta_systemexit_nomeado(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit) as cm:
+                ref.highlights_sheet(Path("video.mp4"), Path(tmp), top_k=float("inf"))
+            self.assertIn("top_k invalido", str(cm.exception))
 
     def test_manifesto_fora_de_ordem_levanta_systemexit_e_apaga_par(self):
         def fake_manifest(path, source, duration, picks):

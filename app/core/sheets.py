@@ -155,8 +155,9 @@ def select_frames(
 def shot_scores(video: Path | str, picks: Sequence[FramePick]) -> list[FramePick]:
     """Ranqueia picks por mudança visual: |frame_rgb(t) - frame_rgb(t anterior)| médio (320×180).
 
-    Primeiro pick com frame extraído recebe 0.0. Falha de extração num pick -> `score=None`
-    nele (e no seguinte, cujo predecessor não tem frame); os demais seguem pontuados.
+    Somente o primeiro pick, se o frame dele for extraído, recebe 0.0; pick sem frame ou
+    sem predecessor com frame (ex.: o primeiro falhou) recebe `score=None`, nunca um 0.0
+    padrão. Os demais seguem pontuados contra o predecessor imediato.
     Devolve picks novos (não muta a entrada).
     """
     src = Path(video)

@@ -138,6 +138,16 @@ class Folha(unittest.TestCase):
         self.assertTrue(capt["labels"])
         self.assertIsNone(capt["font"])  # sem font explícito: None ao core (resolução padrão dele)
 
+    def test_sheet_select_frames_levanta_retorna_false_sem_arquivo(self):
+        def quebra(*_a, **_kw):
+            raise RuntimeError("core quebrou")
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "f.jpg"
+            with mock.patch.object(asset, "select_frames", quebra):
+                self.assertFalse(asset.sheet(Path(td) / "v.mp4", out, dur_s=8.0))
+            self.assertFalse(out.exists())
+
     def test_sheet_invalido_ou_ausente_false(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)

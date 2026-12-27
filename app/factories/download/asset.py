@@ -112,12 +112,15 @@ def sheet(video: Path, out: Path, runner: Callable | None = None, dur_s: float |
         if not Path(video).is_file():
             return False
         dur = 12.0
-    cols, _rows, n, _fps = sheet_grid(dur)
     try:
-        cuts = scene_cuts(video, 0.0, dur)
+        cols, _rows, n, _fps = sheet_grid(dur)
+        try:
+            cuts = scene_cuts(video, 0.0, dur)
+        except Exception:
+            cuts = []
+        picks = select_frames(dur, cuts, fill_every_s=max(1.0, dur / 12), max_frames=n)
     except Exception:
-        cuts = []
-    picks = select_frames(dur, cuts, fill_every_s=max(1.0, dur / 12), max_frames=n)
+        return False
     if not picks:
         return False
     # tile_w derivado da proporcao do probe para altura ~400 px (em vertical, 360 daria

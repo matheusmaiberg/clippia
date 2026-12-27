@@ -80,8 +80,11 @@ class ContactSheet(unittest.TestCase):
             doc.pop("tile_labels")
             meta.write_text(json.dumps(doc), encoding="utf-8")
             self.assertIsNone(CS.cached(contact, spec, recipe))
+            doc["tile_labels"] = None  # explícito None = legado: também miss
+            meta.write_text(json.dumps(doc), encoding="utf-8")
+            self.assertIsNone(CS.cached(contact, spec, recipe))
 
-    def test_sem_fonte_metadata_diz_tile_labels_false_e_cache_missa(self):
+    def test_sem_fonte_metadata_diz_tile_labels_false_e_cache_hit(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             contact = root / "contact.jpg"
@@ -91,8 +94,10 @@ class ContactSheet(unittest.TestCase):
                 CS.save_metadata(contact, spec, {}, None, [0, 10])
                 doc = json.loads(CS.metadata_path(contact).read_text(encoding="utf-8"))
                 self.assertIs(doc["tile_labels"], False)
-                self.assertIsNone(CS.cached(contact, spec, {}))
-            self.assertIsNone(CS.cached(contact, spec, {}))
+                hit = CS.cached(contact, spec, {})
+                self.assertIsNotNone(hit)
+                self.assertEqual(hit["frames"], [0, 10])
+            self.assertIsNotNone(CS.cached(contact, spec, {}))
 
 
 class ReusoItemVisual(unittest.TestCase):
