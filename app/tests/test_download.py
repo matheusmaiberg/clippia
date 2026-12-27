@@ -85,6 +85,84 @@ class Folha(unittest.TestCase):
         self.assertEqual(asset.sheet_grid(None), (4, 3, 12, 1.0))
         self.assertEqual(asset.sheet_grid(0.2), (1, 1, 1, 1.0))
 
+    def test_sheet_delega_core_capa_na_grade_e_respeita_runner(self):
+        """Cena-aware: cortes viram picks (capados no n de sheet_grid por subamostragem),
+        rotulados, com o runner injetado repassado ao make_sheet do core."""
+        capt = {}
+
+        def fake_cuts(video, t0, t1, thr=0.25):
+            capt["cuts_args"] = (video, t0, t1)
+            return [float(s) for s in range(2, 60, 2)]  # cortes de sobra p/ estourar o teto
+
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels, runner):
+            capt.update(picks=list(picks), cols=cols, tile_w=tile_w, labels=labels, runner=runner)
+            Path(out).write_bytes(b"folha")
+            return True
+
+        def runner(_cmd, **_kw):
+            raise AssertionError("runner so vai ao core (make_sheet fake)")
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "f.jpg"
+            with mock.patch.object(asset, "scene_cuts", fake_cuts), \
+                    mock.patch.object(asset, "make_sheet", fake_make_sheet), \
+                    mock.patch.object(asset.api.manifest, "probe",
+                                      lambda _v: {"duration_s": 60.0, "width": 720, "height": 1280}):
+                self.assertTrue(asset.sheet(Path(td) / "v.mp4", out, runner=runner, dur_s=60.0))
+            self.assertTrue(out.is_file())
+        self.assertEqual(capt["cuts_args"][1:], (0.0, 60.0))
+        _cols, _rows, n, _fps = asset.sheet_grid(60.0)
+        self.assertLessEqual(len(capt["picks"]), n)
+        self.assertEqual(len(capt["picks"]), 12)
+        self.assertEqual([p.t for p in capt["picks"]], sorted(p.t for p in capt["picks"]))
+        self.assertEqual(capt["cols"], 4)
+        self.assertEqual(capt["tile_w"], 224)  # vertical 720x1280: altura-alvo ~400px
+        self.assertTrue(capt["labels"])
+        self.assertIs(capt["runner"], runner)
+
+    def test_sheet_sem_probe_fallback_tile_w_360(self):
+        capt = {}
+
+        def fake_make_sheet(_video, _out, _picks, *, cols, tile_w, labels, runner):
+            capt.update(tile_w=tile_w, labels=labels)
+            return True
+
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(asset, "scene_cuts", lambda *_a, **_k: []), \
+                    mock.patch.object(asset, "make_sheet", fake_make_sheet), \
+                    mock.patch.object(asset.api.manifest, "probe", lambda _v: {}):
+                self.assertTrue(asset.sheet(Path(td) / "v.mp4", Path(td) / "f.jpg", dur_s=8.0))
+        self.assertEqual(capt["tile_w"], 360)
+        self.assertTrue(capt["labels"])
+
+    def test_sheet_invalido_ou_ausente_false(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            # sem duracao e sem probe legivel: ausente vira False sem excecao
+            self.assertFalse(asset.sheet(base / "nao-existe.mp4", base / "f.jpg"))
+            # arquivo que nao abre como video (com duracao informada): False
+            lixo = base / "lixo.mp4"
+            lixo.write_bytes(b"isto nao e video")
+            self.assertFalse(asset.sheet(lixo, base / "f2.jpg", dur_s=4.0))
+            self.assertFalse((base / "f2.jpg").exists())
+
+    def test_sheet_integracao_lavfi_gera_folha(self):
+        import shutil
+        import subprocess
+        if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+            self.skipTest("ffmpeg/ffprobe ausentes")
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            vid = base / "v.mp4"
+            r = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi",
+                                "-i", "color=c=red:s=180x320:d=3:r=10", str(vid)],
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = base / "v.mp4.frames.jpg"
+            self.assertTrue(asset.sheet(vid, out))
+            self.assertTrue(out.is_file())
+            self.assertEqual(out.read_bytes()[:2], b"\xff\xd8")  # JPEG
+
 
 class Adaptador(unittest.TestCase):
     def test_entrega_sem_sobrescrever_e_limpa_tmp(self):
