@@ -15,12 +15,14 @@ import bisect
 import json
 import math
 import re
+import shutil
 import statistics as st
 import subprocess
+import tempfile
 from pathlib import Path
 
 from core.atomicio import read_json, write_json, write_text
-from core.paths import PROJECT_ROOT
+from core.paths import Campaign, PROJECT_ROOT
 from core.sheets import FramePick, make_sheet, select_frames, shot_scores, write_sheet_manifest
 
 REF_ROOT = PROJECT_ROOT / "content" / "referencias"
@@ -244,6 +246,67 @@ def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24, *, per_minute:
         "per_minute": pm,
         "bucket_s": bucket_s,
     }
+
+
+def episode_video(c) -> Path:
+    """Vídeo fonte do episódio em `bruto/` (somente leitura).
+
+    Exatamente um vídeo (.mp4/.webm/.mkv) -> ele. Nenhum ou mais de um ->
+    SystemExit nomeando os candidatos: nunca escolher por ordem alfabética
+    nem escrever em `bruto/` (regra dura do repo).
+    """
+    exts = {".mp4", ".webm", ".mkv"}
+    cands = sorted(p for p in Path(c.bruto).iterdir() if p.is_file() and p.suffix.lower() in exts) \
+        if Path(c.bruto).is_dir() else []
+    if not cands:
+        raise SystemExit(f"highlights: nenhum vídeo em {c.bruto} (bruto/ do episódio); baixe com `clippia download-episode` antes")
+    if len(cands) > 1:
+        nomes = ", ".join(p.name for p in cands)
+        raise SystemExit(f"highlights: {len(cands)} vídeos em {c.bruto} ({nomes}); não escolho por conta própria — deixe só o do episódio")
+    return cands[0]
+
+
+def cmd_highlights(a) -> dict:
+    """`clippia highlights`: highlights sheet do episódio (fase automática do workflow).
+
+    Resolve o vídeo em `bruto/` (somente leitura), chama `highlights_sheet` com
+    precedência CLI (--per-minute/--top-k) > settings/engines.yaml > defaults, e
+    grava o par em `transcricao/audio/`: `highlights-<ep>.jpg/.json` quando a
+    campanha tem 2+ lives, senão `highlights.jpg/.json`. Retorna os caminhos e
+    as contagens (para --json e para o handoff).
+    """
+    from core import sources
+    from core.settings import load as _load_settings
+    c = Campaign.find(a.campaign)
+    ep = c.episode_id(getattr(a, "episode", "") or "")
+    eng = _load_settings().engines
+    pm = a.per_minute if getattr(a, "per_minute", None) is not None else eng.sheets_per_minute
+    if pm is not None:
+        try:
+            pm = float(pm)
+        except (TypeError, ValueError, OverflowError):
+            raise SystemExit(f"highlights: per_minute invalido ({pm!r}); use um numero > 0") from None
+        if not math.isfinite(pm) or pm <= 0:
+            raise SystemExit(f"highlights: per_minute invalido ({pm!r}); use um numero > 0")
+    top_k = a.top_k if getattr(a, "top_k", None) is not None else eng.sheets_top_k
+    if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
+        raise SystemExit(f"highlights: top_k invalido ({top_k!r}); use um inteiro >= 1")
+    video = episode_video(c)
+    n_lives = len(sources.load(c))
+    stem = f"highlights-{ep}" if n_lives > 1 else "highlights"
+    out_dir = c.transcricao / "audio"
+    with tempfile.TemporaryDirectory(prefix=f"highlights-{ep}-") as tmp:
+        got = highlights_sheet(video, Path(tmp), top_k=top_k, per_minute=pm)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        jpg = out_dir / f"{stem}.jpg"
+        js = out_dir / f"{stem}.json"
+        shutil.copy2(Path(tmp) / "highlights.jpg", jpg)
+        shutil.copy2(Path(tmp) / "highlights.json", js)
+    print(f"highlights ({ep}): {got['n_selected']} selecionados de {got['n_picks']} picks "
+          f"({got['duration_s']:.1f}s) -> {jpg}")
+    return {"episodio": ep, "sheet": str(jpg), "manifest": str(js),
+            "n_picks": got["n_picks"], "n_selected": got["n_selected"],
+            "duration_s": got["duration_s"], "per_minute": pm, "top_k": top_k}
 
 
 def analyze(d: Path, model: str = "small") -> dict:
