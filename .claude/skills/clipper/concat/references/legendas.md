@@ -34,11 +34,23 @@ await tools.concat.clip_update({ path:P, clipId:id, patch:{ text:{
 
 Valores moram em `preferencias.md` — exemplo é só forma. `maxWidth:0.95` ajuda.
 
+## Variante confirmada: rolling captions vertical (grupo de 3)
+
+> Nome no mercado: **karaoke word-by-word / rolling captions** — 3 palavras por vez empilhadas na vertical. Pedido típico do usuário (copiar/adaptar): "legenda karaoke word-by-word (rolling captions): 3 palavras por vez, coluna vertical (uma embaixo da outra), ao lado do rosto; palavra atual maior com pop; a 4ª palavra sai a 1ª (rollover) / grupo de 3 some e vem o próximo; sombra em volta (nunca contorno); inglês, maiúsculas, fonte pesada, tempos palavra por palavra".
+
+Desenho (o usuário valida no preview — não assuma):
+
+- **Grupo de 3, não rolagem:** as 3 palavras entram (cada uma com pop/escala maior na falada), ficam as 3, o grupo some por inteiro e vem o próximo grupo. Nunca 4 palavras nem 2 grupos ao mesmo tempo. Coluna estável durante o grupo (offsetY fixo por posição), sem subir/descer a cada palavra.
+- **Lanes:** a rolagem antiga precisava de 3 lanes porque clipes sobrepostos não coexistem na mesma lane. Nos grupos sem sobreposição, 1 lane com blocos de 3 bastaria na teoria — se pedir 3 lanes ao usuário, confirme a forma visual primeiro; o número de lanes é meio, não o desenho.
+- **Destaque:** palavra falada maior com `motion` pop (escala no `wordLooks` se o renderer oferecer). Cor de palavra falada do perfil (hoje amarela no brainrot) é do `preferencias.md`, não invenção do agente; keyword vermelha segue como dado, **sem** trocar o mecanismo principal (pop+escala) por cor.
+- **Leitura do rosto:** coluna ao lado da face, nunca cobrindo olhos/boca. Palavra longa (LYMPHOMA, PEOPLE, LIVING) pode encostar na borda da testa em close-up — conferir nos frames de virada e de grupo completo.
+- **Recusa explícita:** entregar legenda rolante antiga (janela que sobe a cada palavra) como "a nova" é erro — se o visual pedido não for viável na API, pare com o bloqueador exato.
+
 ## Lote pelo script (montagem do zero)
 
 Script: `scripts/gerador_legenda.py` (stdlib, dry-run; lê words JSON + plano de clips, emite plano validado). Nenhum valor de perfil mora no script — `perfil.json` vem de `preferencias.md` a cada uso; chave obrigatória faltando = exit 2.
 
-Entradas: `--words <words.json>` (`{segments:[{words:[{w,s,e}]}]}`, recortar p/ união dos clips antes — palavra fora de qualquer clip = **erro**, exit ≠ 0; `--ignorar-fora` só declarado no plano) · `--clips clips.json` (`{clips:[{id, sourceStart, speed, start, duration}]}`; `speed` ausente=1; sai da projeção de `leitura-timeline.md`) · `--keywords "jaw,iron"` · `--perfil perfil.json` (chaves: `fontSize, fontWeight, color, textCase, strokeColor, strokeWidth, shadow, offsetY, spokenColor, spokenWeight, keywordColor, keywordWeight, saidOpacity, upcomingOpacity, popSeconds` + opcionais `tracking`, `maxWidth`).
+Entradas: `--words <words.json>` (`{segments:[{words:[{w,s,e}]}]}`, recortar p/ união dos clips antes — palavra fora de qualquer clip = **erro**, exit ≠ 0; `--ignorar-fora` só declarado no plano) · `--clips clips.json` (`{clips:[{id, sourceStart, speed, start, duration}]}`; `speed` ausente=1; sai da projeção de `leitura-timeline.md`) · `--keywords "jaw,iron"` · `--perfil perfil.json` (chaves: `fontSize, fontWeight, color, textCase, strokeColor, strokeWidth, shadow, offsetY, spokenColor, spokenWeight, keywordColor, keywordWeight, saidOpacity, upcomingOpacity, popSeconds` + opcionais `tracking`, `maxWidth`, `fontFamily`). `fontFamily` presente entra no patch como fonte (o perfil `podcast-split` exige Montserrat — testar 1 bloco e reler `font_family` antes do lote).
 
 ```powershell
 py -3.12 .claude\skills\clipper\concat\scripts\gerador_legenda.py `
@@ -56,7 +68,7 @@ Aplicar (1 projeto aberto, nesta ordem):
 
 ## Timings
 
-- Por bloco (1–3 palavras); keyword (jaw, titanium, manifested, broken, balls, joshua, return, iron…) **abre bloco novo** e ganha `keyword:true` + vermelho.
+- Por bloco (1–3 palavras); keyword (jaw, titanium, manifested, broken, balls, joshua, return, iron…) **abre bloco novo** e ganha `keyword:true` + cor de keyword **do perfil ativo** (brainrot: vermelha; podcast-split: branca — valores só em `preferencias.md`).
 - Dentro do bloco: tempo real do ASR — `(s − sourceStart)/speed` na timeline, `(s − s_da_primeira)/speed` nos tempos relativos `words` (script faz). Repartir por caracteres só sem `s/e` válido, declarado no plano.
 - Sem `\n` no texto (linhas sobrepõem). Frase cortada no fim fecha com reticências (“Joshua and...”) — não complete o que não foi dito.
 - ASR duvidoso (“turn” vs “return”): escreva o sentido (“return”), saiba que é interpretação; se o usuário preferir literal, troque e avise.
@@ -72,4 +84,6 @@ Patch parcial sem `content` apaga o conteúdo nos títulos de `captions_add` →
 
 ## Conferir no frame
 
-`preview_frame` em 3 instantes (início/meio/fim): falada **amarela**, keyword **vermelha** quando falada, bloco cabe na largura sem cobrir o logo, cards do Editor legíveis (legenda embaixo, cards em cima). Quadro idêntico após editar ⇒ feche/reabra (cache) e gere novo antes de concluir que falhou — ver `armadilhas.md`/`export.md`.
+`preview_frame` em 3 instantes (início/meio/fim): falada/keyword nas cores **do perfil ativo** (brainrot: amarela/vermelha; podcast-split: branca nos dois estados — `preferencias.md` manda), bloco cabe na largura sem cobrir o logo, cards do Editor legíveis (legenda embaixo, cards em cima). Quadro idêntico após editar ⇒ feche/reabra (cache) e gere novo antes de concluir que falhou — ver `armadilhas.md`/`export.md`.
+
+Na variante vertical (grupo de 3): conferir 1 palavra, 2 acumuladas, 3 no grupo, a **virada** (grupo antigo some, novo aparece — sem 4 visíveis nem 2 grupos) e o fecho; a palavra falada deve estar maior/com pop logo após entrar, com **sombra em volta, nunca contorno pesado**.

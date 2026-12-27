@@ -9,7 +9,7 @@ Regra: `timeline_read` para estrutura; `project_get` só no item que você vai t
 
 ## Leitura enxuta (projeção filtrada)
 
-`timeline_read` cru devolve timeline ativa **+ binário inteiro de mídias** (~200 itens no DC 002) — nunca volte isso ao contexto. Rode a projeção **dentro do `execute`** e retorne só o objeto projetado (código: `scripts/projecao_timeline.mjs`, função `projetarTimeline(tl, F)` — cole/importe, não reescreva).
+`timeline_read` cru devolve timeline ativa **+ binário inteiro de mídias** (~200 itens no DC 002) — nunca volte isso ao contexto. Rode a projeção **dentro do `execute`** e retorne só o objeto projetado (código: `scripts/projecao_timeline.mjs`, função `projetarTimeline(tl, F)` — cole/importe, não reescreva). Com o adapter da skill instalado (`plugins/opencode-concat-projecao/`), a projeção da timeline selecionada é automática no retorno da tool — contrato e instalação em `references/projecao-hook.md` (núcleo único: `scripts/projecao/projetar.mjs`).
 
 | Chamada | Campo em `F` | Efeito |
 |---|---|---|
@@ -49,7 +49,7 @@ Fontes (zero filtro; divergência = reler pelo MCP, que manda):
 
 Layers, shapes e transições (`transitionIn` viaja com o clip) entram como qualquer clip. Clip atravessando o ponto com layer por cima, SFX/legenda depois do ponto idem — **nenhum clip fora do mapa**.
 
-**Reconciliação pós-edição (gate da fase 1):** re-inventariar e conferir contra o mapa: contagens por lane/kind (antes + splits + novos − removidos), overlap por lane (start < end do anterior = erro, salvo overlap preexistente já registrado), textos de legenda idênticos (só timing muda), duração final = anterior + Δ quando aplicável. Divergência = corrigir ou voltar ao checkpoint; o relatório traz as contagens.
+**Reconciliação pós-edição (gate da fase 2):** re-inventariar e conferir contra o mapa: contagens por lane/kind (antes + splits + novos − removidos), overlap por lane (start < end do anterior = erro, salvo overlap preexistente já registrado), duração final = anterior + Δ quando aplicável. Divergência = corrigir ou voltar ao checkpoint; o relatório traz as contagens.
 
 ## Mapear fala → corte (legenda fiel)
 
