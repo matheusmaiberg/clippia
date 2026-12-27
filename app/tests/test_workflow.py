@@ -127,7 +127,7 @@ class TestWorkflow(Base):
         ate = [c[3] for c in self.chamadas if c[:2] == ["swarm", "run"] and "--until" in c]
         self.assertEqual(ate, ["episode_map", "pool", "nota"])
         self.assertEqual([c for c in self.chamadas if c[0] == "highlights"],
-                         [["highlights", "--campaign", "kazlic", "--episode", "ep1"]])  # fase automática após moments
+                         [["highlights", "--campaign", "camp", "--episode", "ep1"]])  # fase automática após moments
         self.assertEqual(r["parou_em"], "gatilhos")
         self.assertIn("comando que falta: clippia gatilhos-approve", out)
 
