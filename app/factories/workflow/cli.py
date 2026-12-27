@@ -85,15 +85,16 @@ def cmd_status(a) -> dict:
         print(f"  [{l['estado']:<6}] {l['fase']:<12}" + ("" if l["estado"] == "pronta" else f" — {l['motivo'] if l['manual'] else l['porque']}"))
     for d in achados: print(f"  [doctor] {d['codigo']}: {d.get('arquivos') or ''} — {d.get('acao', '')}")
     prox = next((l for l in linhas if l["estado"] != "pronta"), None)
-    print("próximo: " + (prox["comando"] + (" (manual)" if prox["manual"] else "") if prox else "nada falta"))
-    return {"episodio": ep, "fases": linhas, "proximo": prox and prox["fase"], "doctor": achados}
+    print("próximo: " + (prox["comando"] + (" (manual)" if prox["manual"] else "") if prox else "nada falta")); return {"episodio": ep, "fases": linhas, "proximo": prox and prox["fase"], "doctor": achados}
 def _fecha_run(c, a, ep: str, feitas: list, parou_em: str) -> dict:
     """Saídas do cmd_run (manual/until/fim): handoff best-effort SEMPRE, depois o retorno."""
     from . import handoff as _H; _H.hook_best_effort(c, ep, _linhas(a)[0]); return {"executadas": feitas, "parou_em": parou_em}
 def cmd_run(a) -> dict:
     c, ep = _campanha(a)
-    a.until and _fase(a.until)
-    feitas = []
+    a.until and _fase(a.until); feitas = []
+    from . import runpar as _RP
+    if _RP.rodar_par(a, c, ep, feitas, fases=_fases(), pronta=_pronta, argv=_argv, roda=_roda, mostra=_mostra, fecha=_fecha_run):
+        return _fecha_run(c, a, ep, feitas, "")
     for f in _fases():
         if _pronta(c, ep, f)[0]:
             print(f"[pronta] {f['nome']}")
@@ -117,8 +118,7 @@ def _unica(f: dict, a, ep: str, ids: str = "", render: bool = False, extra: tupl
     if rc: raise SystemExit(rc)
     return {"executadas": [f["nome"]], "parou_em": ""}
 def cmd_phase(a) -> dict:
-    _, ep = _campanha(a)
-    f = _fase(a.nome)
+    _, ep = _campanha(a); f = _fase(a.nome)
     if f["manual"]: _para_manual(f, _mostra(f, a, ep)); return {"executadas": [], "parou_em": f["nome"]}
     return _unica(f, a, ep)
 def cmd_make(a) -> dict:
@@ -146,5 +146,5 @@ def register(sub) -> None:
     for nome, (fn, ajuda) in cmds.items():
         sp = sps[nome] = ws.add_parser(nome, help=ajuda)
         sp.add_argument("--campaign", default=""); sp.add_argument("--episode", default=DEFAULT_EPISODE, help="obrigatório se a campanha tem 2+ lives (repassado)"); sp.set_defaults(fn=fn)
-    sps["run"].add_argument("--until", default="", help="para depois desta fase"); sps["phase"].add_argument("nome"); sps["make"].add_argument("--ids", required=True, help="ids de documentos/moments.md (m101,m203)")
+    sps["run"].add_argument("--until", default="", help="para depois desta fase"); sps["run"].add_argument("--parallel-highlights", action="store_true", help="highlights (ffmpeg) em paralelo com o bloco swarm (rede); falha de um não cancela o outro"); sps["phase"].add_argument("nome"); sps["make"].add_argument("--ids", required=True, help="ids de documentos/moments.md (m101,m203)")
     sps["make"].add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO"); sps["make"].add_argument("--no-camera", action="store_true", help="repassa --no-camera ao swarm make"); _upload_args(sps)
