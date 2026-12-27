@@ -139,18 +139,22 @@ def contact_sheets(video: Path, out_dir: Path, window_s: float = 30.0, every_s: 
     return made
 
 
-def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24) -> dict:
-    """Highlights do episódio: top-K quadros por mudança visual do vídeo inteiro.
+def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24, *, per_minute: float | None = None) -> dict:
+    """Highlights do episódio: quadros por mudança visual do vídeo inteiro.
 
     Cortes do vídeo inteiro -> `select_frames(fill_every_s=8.0)` -> `shot_scores` ->
-    top-K por score (desempate por `t`; score None/NaN ranqueia por último),
-    reordenados cronologicamente para a grade (`make_sheet` cols=4, tile_w=360,
-    rotulado) em `out_dir/highlights.jpg`. O manifesto `highlights.json` (schema
-    sheet/1, reaproveitando `write_sheet_manifest` + `selected: bool` por frame via
-    leitura/reescrita atômica) lista TODOS os picks: a sheet é a seleção, o
-    manifesto é o índice inteiro. Falha ao montar a sheet — ou manifesto relido
-    inválido/fora de ordem — levanta `SystemExit` nomeado apagando o par parcial;
-    nunca some em silêncio nem deixa metade do par de pé.
+    seleção (desempate por `t`; score None/NaN ranqueia por último), reordenada
+    cronologicamente para a grade (`make_sheet` cols=4, tile_w=360, rotulado) em
+    `out_dir/highlights.jpg`. Com `per_minute=None` (default), a seleção é o top-K
+    global por score dos `top_k` maiores. Com `per_minute` > 0, o vídeo é dividido
+    em buckets de `60/per_minute` s e entra o melhor score de cada bucket (`top_k`
+    é ignorado) — densidade configurável (1, 2, 4 por minuto) com cobertura do EP.
+    O manifesto `highlights.json` (schema sheet/1, reaproveitando
+    `write_sheet_manifest` + `selected: bool` por frame via leitura/reescrita
+    atômica) lista TODOS os picks: a sheet é a seleção, o manifesto é o índice
+    inteiro. Falha ao montar a sheet — ou manifesto relido inválido/fora de
+    ordem — levanta `SystemExit` nomeado apagando o par parcial; nunca some em
+    silêncio nem deixa metade do par de pé.
     """
     try:
         k = int(top_k)
@@ -158,6 +162,16 @@ def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24) -> dict:
         raise SystemExit(f"highlights_sheet: top_k invalido ({top_k!r}); use um inteiro >= 1") from None
     if k < 1:
         raise SystemExit(f"highlights_sheet: top_k invalido ({top_k!r}); use um inteiro >= 1")
+    pm: float | None
+    if per_minute is None:
+        pm = None
+    else:
+        try:
+            pm = float(per_minute)
+        except (TypeError, ValueError, OverflowError):
+            raise SystemExit(f"highlights_sheet: per_minute invalido ({per_minute!r}); use None ou um numero > 0") from None
+        if not math.isfinite(pm) or pm <= 0:
+            raise SystemExit(f"highlights_sheet: per_minute invalido ({per_minute!r}); use None ou um numero > 0")
     out_dir.mkdir(parents=True, exist_ok=True)
     sheet_path = out_dir / "highlights.jpg"
     manifest_path = out_dir / "highlights.json"
@@ -182,7 +196,21 @@ def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24) -> dict:
             s = float("-inf")
         return (-s, float(p.t))
 
-    selected_idx = set(sorted(range(len(scored)), key=_rank)[:k])
+    if pm is None:
+        selected_idx = set(sorted(range(len(scored)), key=_rank)[:k])
+        bucket_s: float | None = None
+    else:
+        bucket_s = 60.0 / pm
+        # Laço sobre os picks (nunca sobre range(n_buckets)): bucket vazio não
+        # seleciona nada, então per_minute gigante não explode em memória.
+        last_bucket = int(duration // bucket_s)
+        best: dict[int, int] = {}
+        for i, p in enumerate(scored):
+            b = min(int(float(p.t) // bucket_s), last_bucket)
+            cur = best.get(b)
+            if cur is None or _rank(i) < _rank(cur):
+                best[b] = i
+        selected_idx = set(best.values())
     selected = [scored[i] for i in sorted(selected_idx, key=lambda i: float(scored[i].t))]
     if not make_sheet(video, sheet_path, selected, cols=4, tile_w=360, labels=True):
         sheet_path.unlink(missing_ok=True)
@@ -213,6 +241,8 @@ def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24) -> dict:
         "n_picks": len(scored),
         "n_selected": len(selected),
         "duration_s": duration,
+        "per_minute": pm,
+        "bucket_s": bucket_s,
     }
 
 

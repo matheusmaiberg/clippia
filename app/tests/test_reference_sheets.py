@@ -225,6 +225,127 @@ class HighlightsSheetFake(unittest.TestCase):
         self.assertEqual([f["selected"] for f in doc["frames"]], [True, True, False, False])
         self.assertEqual(sum(f["selected"] for f in doc["frames"]), 2)
 
+    def test_per_minute_seleciona_melhor_por_bucket(self):
+        # dur=120s, per_minute=2 -> buckets de 30s. Os scores sao atribuidos depois de
+        # capturar os picks reais do select_frames (o relleno muda a lista).
+        capturados = {"sheet": None, "picks": None}
+
+        def fake_scores(video, picks):
+            capturados["picks"] = [(p.t, p.shot) for p in picks]
+            buckets = {}
+            for t, _shot in capturados["picks"]:
+                buckets.setdefault(int(t // 30), []).append(t)
+            notas = {}
+            for b, ts in buckets.items():
+                ts = sorted(ts)
+                if b == 0:
+                    for t in ts:
+                        notas[t] = 10.0
+                    notas[ts[-1]] = 99.0      # maior score no ultimo do bucket 0
+                elif b == 1:
+                    for t in ts:
+                        notas[t] = 1.0        # empate total -> vence o mais cedo
+                elif b == 2:
+                    for t in ts:
+                        notas[t] = None       # sem score -> vence o mais cedo
+                else:
+                    for t in ts:
+                        notas[t] = 5.0
+                    notas[ts[0]] = 1.0        # maior score no meio do ultimo bucket
+            return [FramePick(t, shot, notas[t]) for t, shot in capturados["picks"]]
+
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels):
+            capturados["sheet"] = [(p.t, p.shot) for p in picks]
+            Path(out).touch()
+            return True
+
+        original = (ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet)
+        try:
+            ref.probe = lambda video: {"w": 320, "h": 180, "fps": 30.0, "dur": 120.0}
+            ref.scene_cuts = lambda video, thr=ref.SCENE_THR: [30.0, 60.0, 90.0]
+            ref.shot_scores = fake_scores
+            ref.make_sheet = fake_make_sheet
+            with tempfile.TemporaryDirectory() as tmp:
+                got = ref.highlights_sheet(Path("ep.mp4"), Path(tmp), per_minute=2)
+                doc = read_json(Path(tmp) / "highlights.json")
+        finally:
+            ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet = original
+
+        picks = capturados["picks"]
+        buckets = {}
+        for t, shot in picks:
+            buckets.setdefault(int(t // 30), []).append((t, shot))
+        esperado = []
+        for b in sorted(buckets):
+            ts = sorted(buckets[b])
+            if b == 0:
+                esperado.append(ts[-1])
+            elif b in (1, 2):
+                esperado.append(ts[0])
+            if b == 3:
+                esperado.append(ts[1] if len(ts) > 1 else ts[0])
+        # Ordem cronologica na grade, 1 por bucket ocupado.
+        self.assertEqual(capturados["sheet"], esperado)
+        self.assertEqual(got["n_selected"], len(esperado))
+        self.assertEqual(got["per_minute"], 2.0)
+        self.assertEqual(got["bucket_s"], 30.0)
+        self.assertEqual(sum(f["selected"] for f in doc["frames"]), len(esperado))
+
+    def test_per_minute_duracao_menor_que_bucket_seleciona_um(self):
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels):
+            Path(out).touch()
+            return True
+
+        original = (ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet)
+        try:
+            ref.probe = lambda video: {"w": 320, "h": 180, "fps": 30.0, "dur": 20.0}
+            ref.scene_cuts = lambda video, thr=ref.SCENE_THR: []
+            ref.shot_scores = lambda video, picks: [FramePick(p.t, p.shot, float(p.t)) for p in picks]
+            ref.make_sheet = fake_make_sheet
+            with tempfile.TemporaryDirectory() as tmp:
+                got = ref.highlights_sheet(Path("ep.mp4"), Path(tmp), per_minute=2)
+                doc = read_json(Path(tmp) / "highlights.json")
+        finally:
+            ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet = original
+
+        self.assertEqual(got["n_selected"], 1)
+        self.assertEqual(sum(f["selected"] for f in doc["frames"]), 1)
+
+    def test_per_minute_invalido_levanta_systemexit_nomeado(self):
+        for invalido in (0, -1, 0.0, float("nan"), float("inf"), "dois"):
+            with self.subTest(per_minute=invalido):
+                with tempfile.TemporaryDirectory() as tmp:
+                    with self.assertRaises(SystemExit) as cm:
+                        ref.highlights_sheet(Path("video.mp4"), Path(tmp), per_minute=invalido)
+                    self.assertIn("per_minute invalido", str(cm.exception))
+
+    def test_per_minute_padrao_mantem_topk(self):
+        chamadas = {"sheet": None}
+        notas = {5.0: 50.0, 15.0: 30.0, 25.0: 30.0, 35.0: 5.0}
+
+        def fake_scores(video, picks):
+            return [FramePick(p.t, p.shot, notas[p.t]) for p in picks]
+
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels):
+            chamadas["sheet"] = [(p.t, p.shot) for p in picks]
+            Path(out).touch()
+            return True
+
+        original = (ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet)
+        try:
+            ref.probe = lambda video: {"w": 320, "h": 180, "fps": 30.0, "dur": 40.0}
+            ref.scene_cuts = lambda video, thr=ref.SCENE_THR: [10.0, 20.0, 30.0]
+            ref.shot_scores = fake_scores
+            ref.make_sheet = fake_make_sheet
+            with tempfile.TemporaryDirectory() as tmp:
+                got = ref.highlights_sheet(Path("ep.mp4"), Path(tmp), top_k=2)
+        finally:
+            ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet = original
+
+        self.assertEqual(chamadas["sheet"], [(5.0, 0), (15.0, 1)])
+        self.assertIsNone(got["per_minute"])
+        self.assertIsNone(got["bucket_s"])
+
     def test_make_sheet_falha_levanta_systemexit_e_apaga_parcial(self):
         def fake_make_sheet(video, out, picks, *, cols, tile_w, labels):
             Path(out).touch()
