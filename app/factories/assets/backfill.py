@@ -75,8 +75,13 @@ def _resolver_describer(describer: Callable | None, client: Any | None, model: s
     today = date.today().isoformat()
 
     def via_cliente(folha: Path):
-        bloco, err, reqs = assets_describe.describe_image_with_fallback(
-            client, folha, model=model, prompt=prompt, today=today)
+        try:
+            bloco, err, reqs = assets_describe.describe_image_with_fallback(
+                client, folha, model=model, prompt=prompt, today=today)
+        except Exception as e:
+            # Sem isto a exceção zerava a conta (relatório dizia "0 requisições" com 8 gastas).
+            stats["requisicoes"] += int(getattr(e, "requests_rede", 0) or 0)
+            raise
         stats["requisicoes"] += int(reqs or 0)
         return bloco, err, int(reqs or 0)
     return via_cliente, stats
@@ -118,6 +123,49 @@ def _backup(manifest_path: Path) -> Path | None:
     return dest
 
 
+def mensagem_acionavel_falha(*, erro: str, folha: Path | None, manifesto: Path | None,
+                            sha1: str = "", arquivo: str = "", duracao_s=None,
+                            largura=None, altura=None, termo: str = "") -> str:
+    """Mensagem única e autocontida de falha de visão (pending NUNCA silencioso).
+
+    O agente/IA da sessão seguinte copia isto e preenche o item à mão lendo a
+    folha — sem procurar caminho, manifesto nem schema. O erro vai mascarado/
+    truncado (sem segredo); nunca inventa proveniência."""
+    folha_s = str(folha) if folha else "(folha nao informada)"
+    man_s = str(manifesto) if manifesto else "(manifesto nao informado)"
+    sha_s = str(sha1 or "")
+    dim = ""
+    if duracao_s is not None or largura is not None or altura is not None:
+        dim = f"duracao_s={duracao_s}, width={largura}, height={altura}; "
+    termo_s = str(termo or "").strip()
+    prova = ("prova: `clippia assets-find --video" + (f" {termo_s}" if termo_s else " <termo>") + "`")
+    return (
+        f"FALHA DE VISAO (pending acionavel): erro={mask(str(erro or ''))[:200]!r} | "
+        f"arquivo={arquivo or '?'} | sha1={sha_s} | folha={folha_s} | manifesto_global={man_s} | "
+        f"INSTRUCOES p/ a sessao seguinte: abra a folha {folha_s} e leia-a voce mesmo; "
+        f"no manifesto {man_s}, item sha1={sha_s}: ponha describe_status=\"manual\" "
+        f"(NUNCA read_by de visao), visual.read_by=[\"manual:framesheet <agora ISO> (humano/agente)\"], "
+        f"visual.tags/scene/description/sensitive SO do visivel na folha (pessoa/violencia/marca -> sensitive); "
+        f"{dim}duration_s/width/height do probe ja gravado; preserve describe_error anterior verbatim; "
+        f"rode `clippia assets-catalog build` e {prova}.")
+
+
+def _log_falha_acionavel(msg: str, *, folha: Path | None = None, manifesto: Path | None = None,
+                         sha1: str = "", arquivo: str = "", log=None) -> None:
+    """Grava a mensagem acionável no log centralizado (.cache/clippia/*.jsonl) E no `log`
+    do chamador (resumo do comando) — falha de visão nunca termina em pending silencioso."""
+    try:
+        from core import log as clog
+        clog.error(msg, folha=str(folha) if folha else "", manifesto=str(manifesto) if manifesto else "",
+                   sha1=str(sha1 or ""), arquivo=str(arquivo or ""))
+    except Exception:
+        pass
+    try:
+        (log or print)(msg)
+    except Exception:
+        pass
+
+
 def _marca_pendente(item: dict, motivo: str = "") -> None:
     """Falha de visão: pendente EXPLÍCITO e honesto — visual vazio (sem read_by/tags) em vez do
     lixo anterior (nota digitada como description / read_by='campanha'). Nunca parece descrito.
@@ -129,8 +177,23 @@ def _marca_pendente(item: dict, motivo: str = "") -> None:
 
 
 def _dirs(campaign_root: Path, episode: str):
+    """(broll legado, _manifest legado) — leitura/fallback. A escrita nova vai
+    p/ os destinos primários em `_destinos` (global quando o broll está ativo)."""
     from core.cliplayout import episode_assets_dir, episode_manifest_dir
     return episode_assets_dir(campaign_root, episode), episode_manifest_dir(campaign_root, episode)
+
+
+def _destinos(campaign_root: Path, episode: str):
+    """(frames_dir primário, manifest_path primário) do episódio: `.metadata/frames/` +
+    manifesto global quando o broll está ativo p/ a campanha; senão o `_manifest/` legado.
+    A folha legada existente continua legível como folha do item (fallback na leitura)."""
+    from core.cliplayout import episode_manifest_dir, episode_manifest_path
+    from core.paths import broll_para_campanha, broll_subdir
+    br = broll_para_campanha(Path(campaign_root))
+    frames_dir = broll_subdir("frames", br) if br is not None else None
+    if frames_dir is None:
+        frames_dir = episode_manifest_dir(Path(campaign_root), episode)
+    return frames_dir, episode_manifest_path(Path(campaign_root), episode)
 
 
 def _video_do_item(broll_dir: Path, ep_dir: Path, item: dict) -> Path | None:
@@ -138,21 +201,40 @@ def _video_do_item(broll_dir: Path, ep_dir: Path, item: dict) -> Path | None:
     if not arquivo:
         return None
     nome = Path(arquivo).name
-    for cand in (broll_dir / nome, ep_dir / nome, broll_dir / arquivo, ep_dir / arquivo):
+    sha = str(item.get("sha1") or "")
+    cands: list[Path] = []
+    br = None
+    try:
+        from core.paths import broll_para_campanha
+        # broll_dir é legado (<campanha>/assets/<ep>/broll): campanha = bisavô dele quando no layout.
+        camp = broll_dir.parent.parent.parent if broll_dir.name == "broll" else None
+        br = broll_para_campanha(camp) if camp is not None else None
+    except Exception:
+        br = None
+    if br is not None:
+        cands += [br / nome]
+        if sha:
+            cands.append(br / f"{sha[:12]}-{nome}")
+    cands += [broll_dir / nome, ep_dir / nome, broll_dir / arquivo, ep_dir / arquivo]
+    for cand in cands:
         if cand.is_file():
             return cand
     return None
 
 
 def list_episodes(campaign_root: Path) -> list[str]:
-    """Episódios com manifesto em `<campanha>/assets/<ep>/_manifest/manifesto.json` (ordenado)."""
+    """Episódios com manifesto (legado `<campanha>/assets/<ep>/_manifest/` e/ou
+    global `.metadata/manifests/<campanha>-<ep>.json`), ordenado, sem repetir."""
     from core.settings import load as settings
-    assets_dir = Path(campaign_root) / settings().paths.pastas.get("assets", "assets")
-    if not assets_dir.is_dir():
-        return []
+    from core.cliplayout import episodios_globais
+    campaign_root = Path(campaign_root)
     man_dir = settings().naming.clipes.get("manifesto", "_manifest")
-    return sorted(d.name for d in assets_dir.iterdir()
-                  if d.is_dir() and (d / man_dir / "manifesto.json").is_file())
+    assets_dir = campaign_root / settings().paths.pastas.get("assets", "assets")
+    eps: set[str] = set(episodios_globais(campaign_root))
+    if assets_dir.is_dir():
+        eps |= {d.name for d in assets_dir.iterdir()
+                if d.is_dir() and (d / man_dir / "manifesto.json").is_file()}
+    return sorted(eps)
 
 
 def backfill_episode(campaign_root: Path, episode: str, *, describer: Callable | None = None,
@@ -168,7 +250,7 @@ def backfill_episode(campaign_root: Path, episode: str, *, describer: Callable |
     from core.cliplayout import load_episode_manifest, save_episode_manifest
     campaign_root = Path(campaign_root)
     broll_dir, manifest_dir = _dirs(campaign_root, episode)
-    manifest_path = manifest_dir / "manifesto.json"
+    frames_dir, manifest_path = _destinos(campaign_root, episode)
     manifesto = load_episode_manifest(campaign_root, episode)
     itens: dict = manifesto.get("items") or {}
     alvos = [sha for sha in sorted(itens) if force or eh_magro(itens[sha])]
@@ -203,37 +285,60 @@ def backfill_episode(campaign_root: Path, episode: str, *, describer: Callable |
         item = itens[sha]
         arquivo = str(item.get("file") or sha[:12])
         frames_nome = Path(str(item.get("frames") or f"{arquivo}.frames.jpg")).name
-        folha = manifest_dir / frames_nome
+        folha_legada = manifest_dir / frames_nome
+        folha = frames_dir / frames_nome
+        if not folha.is_file() and folha_legada.is_file():
+            folha = folha_legada          # folha legada existente é a folha do item (leitura)
         if not folha.is_file():
             video = _video_do_item(broll_dir, ep_dir, item)
             if video is None or not _folha(video, folha, sheet_fn):
-                res["erros"].append((arquivo, f"folha ausente e geração falhou: {folha}"))
-                _marca_pendente(item, f"folha ausente e geração falhou: {folha}")
+                _motivo = f"folha ausente e geração falhou: {folha}"
+                res["erros"].append((arquivo, _motivo))
+                _marca_pendente(item, _motivo)
+                _log_falha_acionavel(mensagem_acionavel_falha(
+                    erro=_motivo, folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arquivo,
+                    duracao_s=item.get("duration_s"), largura=item.get("width"), altura=item.get("height")),
+                    folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arquivo, log=log)
                 mudou = True
                 continue
         res["chamadas"] += 1
         try:
             bloco, err, _reqs = descrever(folha)
         except Exception as e:                      # rede/cliente/quota (ex.: 503): PARA, não boucle
+            _motivo = f"{type(e).__name__}: {e}"
             res["erros"].append((arquivo, f"{type(e).__name__}: {mask(str(e))[:200]}"))
             res["parou_em_erro"] = True
-            _marca_pendente(item, f"{type(e).__name__}: {e}")   # falha explícita e rastreável, nunca sucesso
+            _marca_pendente(item, _motivo)          # falha explícita e rastreável, nunca sucesso
+            _log_falha_acionavel(mensagem_acionavel_falha(
+                erro=_motivo, folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arquivo,
+                duracao_s=item.get("duration_s"), largura=item.get("width"), altura=item.get("height")),
+                folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arquivo, log=log)
             mudou = True
             _salvar()
             break
         if err or not bloco:
-            res["erros"].append((arquivo, str(err or "describer não devolveu bloco visual")))
+            _motivo = str(err or "describer não devolveu bloco visual")
+            res["erros"].append((arquivo, _motivo))
             res["parou_em_erro"] = True
-            _marca_pendente(item, str(err or "describer não devolveu bloco visual"))
+            _marca_pendente(item, _motivo)
+            _log_falha_acionavel(mensagem_acionavel_falha(
+                erro=_motivo, folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arquivo,
+                duracao_s=item.get("duration_s"), largura=item.get("width"), altura=item.get("height")),
+                folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arquivo, log=log)
             mudou = True
             _salvar()
             break
         bloco = assets_meta.normalize_visual(bloco)
         erros_v = assets_describe.visual_erros(bloco)
         if erros_v:                                 # inválido: PARA sem sobrescrever com lixo
-            res["erros"].append((arquivo, "visual inválido: " + "; ".join(erros_v)))
+            _motivo = "visual inválido: " + "; ".join(erros_v)
+            res["erros"].append((arquivo, _motivo))
             res["parou_em_erro"] = True
-            _marca_pendente(item, "visual inválido: " + "; ".join(erros_v))
+            _marca_pendente(item, _motivo)
+            _log_falha_acionavel(mensagem_acionavel_falha(
+                erro=_motivo, folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arquivo,
+                duracao_s=item.get("duration_s"), largura=item.get("width"), altura=item.get("height")),
+                folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arquivo, log=log)
             mudou = True
             _salvar()
             break
@@ -304,7 +409,7 @@ def adotar_orfaos_episodio(campaign_root: Path, episode: str, fonte_dir: Path, *
     if any(p in (".clippia", "bruto") for p in fonte_dir.parts):
         raise SystemExit(f"fonte de adoção em pasta somente-leitura: {fonte_dir}")
     _broll_dir, manifest_dir = _dirs(campaign_root, episode)
-    manifest_path = manifest_dir / "manifesto.json"
+    frames_dir, manifest_path = _destinos(campaign_root, episode)
     manifesto = load_episode_manifest(campaign_root, episode)
     itens: dict = manifesto.get("items") or {}
     conhecidos_sha = {str(s).lower() for s in itens}
@@ -351,9 +456,13 @@ def adotar_orfaos_episodio(campaign_root: Path, episode: str, fonte_dir: Path, *
         if arq.name.lower() in conhecidos_nome:
             res["pulados"].append((arq.name, "arquivo já no manifesto"))
             continue
-        folha = manifest_dir / f"{arq.name}.frames.jpg"
+        folha = frames_dir / f"{arq.name}.frames.jpg"
         if not _folha(arq, folha, sheet_fn):
-            res["erros"].append((arq.name, f"geração da folha falhou: {folha}"))
+            _motivo = f"geração da folha falhou: {folha}"
+            res["erros"].append((arq.name, _motivo))
+            _log_falha_acionavel(mensagem_acionavel_falha(
+                erro=_motivo, folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arq.name),
+                folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arq.name, log=log)
             continue
         res["chamadas"] += 1
         visual = None
@@ -361,8 +470,12 @@ def adotar_orfaos_episodio(campaign_root: Path, episode: str, fonte_dir: Path, *
         try:
             bloco, err, _reqs = descrever(folha)
         except Exception as e:                      # rede/quota/cliente: PARA, não boucle
+            _motivo = f"{type(e).__name__}: {e}"
             res["erros"].append((arq.name, f"{type(e).__name__}: {mask(str(e))[:200]}"))
             res["parou_em_erro"] = True
+            _log_falha_acionavel(mensagem_acionavel_falha(
+                erro=_motivo, folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arq.name),
+                folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arq.name, log=log)
             break
         if err or not bloco:
             falha = str(err or "describer não devolveu bloco visual")
@@ -422,6 +535,10 @@ def adotar_orfaos_episodio(campaign_root: Path, episode: str, fonte_dir: Path, *
         if falha:
             res["erros"].append((arq.name, falha + " (item pendente no manifesto)"))
             log(f"  pendente: {arq.name} — {falha}")
+            _log_falha_acionavel(mensagem_acionavel_falha(
+                erro=falha, folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arq.name,
+                duracao_s=item.get("duration_s"), largura=item.get("width"), altura=item.get("height")),
+                folha=folha, manifesto=manifest_path, sha1=sha, arquivo=arq.name, log=log)
         else:
             log(f"  adotada: {arq.name} (sha1 {sha[:12]}, tags: {', '.join(visual['tags'][:6])})")
     res["requisicoes_rede"] = int(stats["requisicoes"])

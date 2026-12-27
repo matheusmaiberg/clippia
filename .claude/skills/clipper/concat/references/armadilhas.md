@@ -5,7 +5,7 @@
 | Sintoma | Causa → saída |
 |---|---|
 | Legendas viram “Your text” | Patch parcial sem `content` em título de `captions_add`. Não salve → feche sem salvar → reabra → apague placeholders → recrie com `content`+`words`+`wordLooks` juntos. Confira `project_get` antes de salvar (`legendas.md`). |
-| Highlight branco (nada acende) | Falta `style.words` e/ou `wordLooks`. `captions_add` simples nunca acende — aplicar os dois por clipe (`legendas.md`), conferir `hasLooks` + amarelo no `preview_frame`. |
+| Highlight branco (nada acende) | Falta `style.words` e/ou `wordLooks`. `captions_add` simples nunca acende — aplicar os dois por clipe (`legendas.md`), conferir `hasLooks` + cores do **perfil ativo** (`preferencias.md`: brainrot amarela/vermelha; podcast-split branca) no `preview_frame`. |
 | Legenda duplicada empilhada (ex.: 99 textos p/ 33 falas) | Repetir `captions_add` clona a lane inteira. Contar clips por lane; manter **uma** lane; chamada única + updates por clipe. |
 | `preview_frame` serve cache (quadro idêntico após editar) | Gere PNG antes/depois (`output`) e compare hash (`Get-FileHash`): igual = nada provado. Documento mudou e hash não → cache (limpar `previews/`+`thumbs/` na pasta do projeto resolve sem tocar `cache/` de ~7GB; feche/reabra). Documento não mudou → campo errado. |
 | Efeito de imagem em `filters` = no-op silencioso | `filters` é **áudio**. Imagem vai em **`videoEffects`**; transição em `transitionIn` (`efeitos.md`). Reaplicar mesclando a cadeia + confirmar no readback/hash. |

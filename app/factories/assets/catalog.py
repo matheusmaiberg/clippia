@@ -44,7 +44,7 @@ from typing import Any
 from core import asset_schema as S
 from core.atomicio import read_json, write_json, write_text
 from core.hashing import sha1_file, sha1_json
-from core.paths import ASSETS_ROOT, CATALOGO_DIR, biblioteca_root
+from core.paths import ASSETS_ROOT, CATALOGO_DIR, biblioteca_root, broll_root, broll_subdir
 from core.settings import load as settings
 from . import manifest as assets_manifest
 from . import meta as assets_meta
@@ -81,10 +81,55 @@ def _write_json_sorted(path: Path, obj: Any) -> None:
 
 
 def _fontes_padrao() -> dict:
-    """Fontes padrão: biblioteca global legada + raiz de saída + catálogo na raiz da biblioteca."""
+    """Fontes padrão: biblioteca global legada + raiz de saída + catálogo na raiz da biblioteca.
+    A raiz global de B-roll (`Videos/broll`) NÃO entra aqui: ela é resolvida em
+    `_broll_efetivo(f)` — só com as fontes padrão intactas (ou `broll` explícito em
+    `sources`), para fixture em tmp nunca varrer a biblioteca real."""
     s = settings()
     return {"assets_root": ASSETS_ROOT, "saida": s.paths.raiz_saida,
             "catalogo": biblioteca_root() / CATALOGO_DIR}
+
+
+def _broll_efetivo(f: dict) -> Path | None:
+    """Raiz global de B-roll aplicável a `f` (fontes mescladas), ou None.
+
+    `broll` explícito em `sources` manda (Path ou None p/ desligar). Sem a chave:
+    vale quando `f` é exatamente o padrão — então `core.paths.broll_root()`
+    (env/settings/home) decide; qualquer override de fonte (assets_root/saida/
+    catalogo de teste) desliga o global, preservando o comportamento legado."""
+    if "broll" in f:
+        return Path(f["broll"]) if f.get("broll") else None
+    br = broll_root()
+    if br is None:
+        return None
+    pad = _fontes_padrao()
+    try:
+        if (Path(f["assets_root"]) == pad["assets_root"] and Path(f["saida"]) == pad["saida"]
+                and Path(f["catalogo"]) == pad["catalogo"]):
+            return br
+    except (KeyError, TypeError, ValueError):
+        return None
+    return None
+
+
+def _manifestos_globais(br: Path | None) -> list[Path]:
+    """Manifestos globais `.metadata/manifests/*.json` (ordenado); [] sem broll."""
+    if br is None:
+        return []
+    d = broll_subdir("manifests", Path(br))
+    if d is None or not d.is_dir():
+        return []
+    return [p for p in sorted(d.glob("*.json")) if ".bak-" not in p.name]
+
+
+def _escopo_global(mfile: Path, m: dict) -> str:
+    """Escopo (campanha) de um manifesto global: campo `campaign` normalizado,
+    senão o prefixo `<campanha>-` do nome `<campanha>-<episodio>.json`."""
+    camp = str((m or {}).get("campaign") or "").strip()
+    if camp:
+        return camp.replace("\\", "/").strip("/")
+    stem = Path(mfile).stem
+    return stem.rsplit("-", 1)[0] if "-" in stem else stem
 
 
 def _dir_em(d: Path, nome_l: str) -> Path | None:
@@ -199,7 +244,9 @@ def resolve_path(asset: dict, assets_root: Path = ASSETS_ROOT, saida: Path | Non
     if saida is None:
         saida = settings().paths.raiz_saida
     raw = str(asset.get("path") or "")
-    cands = [saida / raw, assets_root / raw, biblioteca_root() / raw] if raw else []
+    # Path absoluto (original na raiz global de B-roll) é candidato único primeiro.
+    cands = ([Path(raw)] if Path(raw).is_absolute() else []) + \
+        ([saida / raw, assets_root / raw, biblioteca_root() / raw] if raw else [])
     for c in cands:
         if c.exists():
             return c
@@ -334,11 +381,41 @@ def _merge_ep(a: dict, it: dict, base: Path, saida: Path, manifest_dir: Path | N
         a.setdefault("source", str(it["url"]))
     if it.get("visual"):
         _merge_visual(a, it["visual"])
+    if isinstance(it.get("origin"), dict) and it["origin"]:
+        a.setdefault("origin", dict(it["origin"]))
     if it.get("note"):
         a.setdefault("notes", str(it["note"]))
     if it.get("downloaded_at"):
         a.setdefault("added", str(it["downloaded_at"]))
     _merge_sidecar_ep(a, it, manifest_dir)
+
+
+def _varrer_orfos_broll(out: dict, br: Path) -> None:
+    """(c2) Órfãos da raiz global de B-roll: vídeo na raiz de `br` ainda sem entrada.
+
+    Só a raiz (nunca `.metadata/`): original sem manifesto global entra por sha1
+    marcado "sem manifesto" (path absoluto, nome, bytes, probe) — source/URL nunca
+    inventados. Sha já conhecido só anexa o caminho global em paths[] e o adota
+    como `arquivo` canônico (a raiz é a fonte da verdade dos originais)."""
+    if not br.is_dir():
+        return
+    for fpath in sorted(p for p in br.iterdir()
+                        if p.is_file() and p.suffix.lower() in VIDEO_EXTS):
+        sha = sha1_file(fpath)
+        if sha in out:
+            _anexa_path(out[sha], fpath.as_posix())
+            if out[sha].get("arquivo") is None:
+                out[sha]["arquivo"] = fpath
+            out[sha]["asset"]["missing"] = False
+            continue
+        a = {"id": sha, "path": fpath.as_posix(), "name": fpath.name,
+             "ext": fpath.suffix.lower(), "type": "video", "missing": False,
+             "bytes": fpath.stat().st_size,
+             "notes": "arquivo sem manifesto de episodio (varredura da raiz global de B-roll); url/source desconhecidos"}
+        for k, v in assets_manifest.probe(fpath).items():
+            a.setdefault(k, v)
+        out[sha] = {"asset": a, "arquivo": fpath, "used_in": [], "base": "broll",
+                    "paths": [fpath.as_posix()]}
 
 
 def _varrer_orfos_saida(out: dict, saida: Path, assets_pasta: str) -> None:
@@ -497,6 +574,47 @@ def _coletar(f: dict, manifestos: list[Path] | None = None, cache: dict | None =
                 _anexa_path(e, _rel_ou_abs(base / file, saida))   # RF4: episódios, relativo à saída
                 if e["arquivo"] is None:
                     e["arquivo"] = base / file
+    # (b2) manifestos GLOBAIS de B-roll (`.metadata/manifests/<campanha>-<ep>.json`):
+    # overlay sobre o legado — o original da raiz global é o canônico (path absoluto,
+    # arquivo), a cópia legada fica em paths[]; used_in deduplica pelo sufixo (clip).
+    br = _broll_efetivo(f)
+    if br is not None:
+        for mfile in _manifestos_globais(br):
+            m = S.normalize_episode_manifest(_read_json_cached(cache, mfile))
+            escopo = _escopo_global(mfile, m)
+            for sha, it in (m.get("items") or {}).items():
+                sha = str(sha)
+                e = _novo(sha)
+                if e.get("base") is None:
+                    e["base"] = "broll"
+                file = str((it or {}).get("file") or "")
+                nome = Path(file).name if file else ""
+                cands_g = ([br / nome, br / f"{sha[:12]}-{nome}"] if nome else [])
+                gpath = next((p for p in cands_g if p.is_file()), None)
+                it2 = dict(it or {})
+                if gpath is not None:
+                    it2["file"] = gpath.name
+                _merge_ep(e["asset"], it2, br, saida)
+                if escopo:
+                    # Escopo do manifesto global (campo top-level `campaign`/prefixo do
+                    # nome) no item: cobre item com used_in vazio; persiste no asset/1
+                    # via normalize_asset (extra preservado) no próximo build.
+                    e["asset"].setdefault("campaign", escopo)
+                if gpath is not None:
+                    a = e["asset"]
+                    a["path"] = gpath.as_posix()
+                    a["name"] = gpath.name
+                    a["missing"] = False
+                    a.setdefault("bytes", gpath.stat().st_size)
+                    e["arquivo"] = gpath
+                    e["base"] = "broll"
+                    _anexa_path(e, gpath.as_posix())
+                sufixos = {str(u).rsplit(":", 1)[-1] for u in e["used_in"]}
+                for ref in (it or {}).get("used_in", []):
+                    if str(ref) not in sufixos:
+                        e["used_in"].append(f"{escopo}:{ref}" if escopo else str(ref))
+                        sufixos.add(str(ref))
+        _varrer_orfos_broll(out, br)               # (c2) órfão na raiz global entra por sha1
     _varrer_orfos_saida(out, saida, assets_pasta)        # (c) rede: download na mão também entra
     # (d) adopt explícito (RF7): registro por sha1 de arquivo FORA de assets/ — o arquivo do
     # usuário nunca é movido/copiado; o registro é a fonte. Sha novo entra como pendente
@@ -662,6 +780,12 @@ def build(sources: dict | None = None) -> dict:
         u = raw.get("updated") or raw.get("atualizado")
         if isinstance(u, str) and u:
             updates.append(u)
+    manifestos_globais = _manifestos_globais(_broll_efetivo(f))
+    for mfile in manifestos_globais:
+        raw = _read_json_cached(cache, mfile)
+        u = raw.get("updated") or raw.get("atualizado")
+        if isinstance(u, str) and u:
+            updates.append(u)
 
     catalogo.mkdir(parents=True, exist_ok=True)
     norm: dict[str, dict] = {}
@@ -686,7 +810,7 @@ def build(sources: dict | None = None) -> dict:
     _write_json_sorted(catalogo / INDEX, index)
     index_md, index_csv = _escreve_indice_humano(catalogo, norm, assets_root, saida)   # RF2
     return {"catalogo": catalogo, "index": catalogo / INDEX, "itens": len(norm),
-            "fontes": 1 + len(manifestos), "index_md": index_md, "index_csv": index_csv}
+            "fontes": 1 + len(manifestos) + len(manifestos_globais), "index_md": index_md, "index_csv": index_csv}
 
 
 def _le_catalogo(catalogo: Path) -> dict[str, dict]:
@@ -800,12 +924,47 @@ def resumo_episodios(sources: dict | None = None) -> list[dict]:
                     "manifesto": mfile.as_posix(), "total": total, "ricos": ricos,
                     "pct_ricos": round(100.0 * ricos / total, 1) if total else 0.0,
                     "magros": magros, "divergencias": diverg})
+    # Manifestos GLOBAIS sem par legado (campanha/episódio só no global): mesma
+    # observabilidade; com par legado, a linha legada já cobre o episódio.
+    s = settings()
+    assets_pasta = s.paths.pastas.get("assets", "assets")
+    chaves_legadas = set()
+    for r in out:
+        try:
+            esc = _escopo(Path(r["manifesto"]), saida, assets_pasta)
+        except ValueError:
+            esc = ""
+        chaves_legadas.add((esc.rsplit("/", 1)[-1], r["episode"]))
+    for mfile in _manifestos_globais(_broll_efetivo(f)):
+        try:
+            m = S.normalize_episode_manifest(read_json(mfile))
+        except (OSError, ValueError):
+            continue
+        escopo = _escopo_global(mfile, m)
+        ep = str(m.get("episode") or mfile.stem.rsplit("-", 1)[-1])
+        if (escopo.rsplit("/", 1)[-1], ep) in chaves_legadas:
+            continue
+        itens = m.get("items") or {}
+        ricos = magros = diverg = 0
+        for sha, it in itens.items():
+            if it.get("visual") and not _desc.visual_erros(it["visual"]):
+                ricos += 1
+                continue
+            magros += 1
+            cvis = cat_visual.get(str(sha)) or {}
+            if cvis and not _desc.visual_erros(cvis):
+                diverg += 1
+        total = len(itens)
+        out.append({"episode": ep, "manifesto": mfile.as_posix(), "total": total,
+                    "ricos": ricos, "pct_ricos": round(100.0 * ricos / total, 1) if total else 0.0,
+                    "magros": magros, "divergencias": diverg})
     out.sort(key=lambda r: r["manifesto"])
     return out
 
 
-def _updated_fontes(assets_root: Path, saida: Path) -> list[str]:
-    """Campos `updated`/`atualizado` das fontes (manifesto global + manifestos de episódio), em ordem."""
+def _updated_fontes(assets_root: Path, saida: Path, br: Path | None = None) -> list[str]:
+    """Campos `updated`/`atualizado` das fontes (manifesto global + manifestos de
+    episódio legados e globais de `.metadata/manifests/`), em ordem."""
     out: list[str] = []
     mf = assets_root / assets_manifest.MANIFEST
     if mf.is_file():
@@ -816,7 +975,7 @@ def _updated_fontes(assets_root: Path, saida: Path) -> list[str]:
         u = raw.get("updated") or raw.get("atualizado")
         if isinstance(u, str) and u:
             out.append(u)
-    for mfile in _manifestos_episodio(saida):
+    for mfile in _manifestos_episodio(saida) + _manifestos_globais(br):
         try:
             raw = read_json(mfile) or {}
         except (OSError, ValueError):
@@ -847,7 +1006,7 @@ def load_index(sources: dict | None = None) -> dict | None:
         return None
     if index.get("schema") != S.SCHEMA_CATALOG_INDEX or not isinstance(index.get("items"), dict):
         return None
-    updates = _updated_fontes(assets_root, saida)
+    updates = _updated_fontes(assets_root, saida, _broll_efetivo(f))
     if updates and (not index.get("updated") or index["updated"] < max(updates)):
         return None                                    # stale: fonte mais nova que o índice
     return index
@@ -885,7 +1044,66 @@ def episode_item_for_file(video: Path) -> dict | None:
         for it in episode_manifest(mf).get("items", {}).values():
             if str(it.get("file") or "") == video.name:
                 return it
+    # Raiz global de B-roll: o vídeo mora em `Videos/broll/<sha12>-<nome>` e o
+    # manifesto dono está em `.metadata/manifests/` — casa por `file` ou `<sha12>-<file>`.
+    br = broll_root()
+    if br is not None and video.parent == br:
+        for mf in _manifestos_globais(br):
+            for sha, it in episode_manifest(mf).get("items", {}).items():
+                fitem = str(it.get("file") or "")
+                if fitem == video.name or video.name == f"{str(sha)[:12]}-{Path(fitem).name}":
+                    return it
     return None
+
+
+def _chaves_fontes_manifestos(f: dict) -> set[str] | None:
+    """Sha1s declarados nos manifestos-fonte (global assets/2, episódios, globais de
+    B-roll) + registro de adopt; None se algum manifesto for ilegível (divergência
+    presumida). Subconjunto barato das chaves de `_coletar` — sem varrer órfãos,
+    sem hashear/probar arquivo — usado pela projeção para detectar manifesto
+    editado depois do build (item novo fora do índice)."""
+    assets_root, saida, catalogo = Path(f["assets_root"]), Path(f["saida"]), Path(f["catalogo"])
+    chaves: set[str] = set()
+    try:
+        chaves |= {str(k) for k in assets_manifest.load(assets_root)}
+        for mfile in _manifestos_episodio(saida) + _manifestos_globais(_broll_efetivo(f)):
+            m = S.normalize_episode_manifest(read_json(mfile))
+            chaves |= {str(k) for k in (m.get("items") or {})}
+        chaves |= {str(k) for k in _le_adopted(catalogo)}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return chaves
+
+
+def _campanha_global_por_sha(f: dict) -> dict[str, str]:
+    """{sha1: escopo} dos manifestos globais ativos de B-roll (campo top-level
+    `campaign` via `_escopo_global`). asset/1 antigo pode não ter `campaign` no
+    item (build anterior a esse campo) — a projeção relê dos manifestos ativos."""
+    out: dict[str, str] = {}
+    br = _broll_efetivo(f)
+    if br is None:
+        return out
+    for mfile in _manifestos_globais(br):
+        try:
+            m = S.normalize_episode_manifest(read_json(mfile))
+        except (OSError, ValueError):
+            continue
+        escopo = _escopo_global(mfile, m)
+        if not escopo:
+            continue
+        for sha in (m.get("items") or {}):
+            out.setdefault(str(sha), escopo)
+    return out
+
+
+def _campanha_bate(escopo: Any, seg: str) -> bool:
+    """Escopo de campanha bate com o filtro: igual ao escopo inteiro, ao seu último
+    segmento (alias, ex.: `jake-paul`) ou ao último segmento do filtro (path relativo)."""
+    e = str(escopo or "").replace("\\", "/").strip("/").lower()
+    s = str(seg or "").replace("\\", "/").strip("/").lower()
+    if not e or not s:
+        return False
+    return e == s or e.rsplit("/", 1)[-1] == s or e == s.rsplit("/", 1)[-1]
 
 
 def projection(sources: dict | None = None) -> list[dict]:
@@ -894,9 +1112,13 @@ def projection(sources: dict | None = None) -> list[dict]:
 
     Fonte preferida: os `asset/1` em disco (`_le_catalogo`), que já persistem `duration_s`/`visual`
     — o `index.json` NÃO tem `duration_s` (P5), então a projeção enriquece em memória a partir deles,
-    sem mudar o índice gravado. Sem catálogo em disco, coleta das fontes em memória (`_coletar`).
+    sem mudar o índice gravado. O disco só é servido com índice presente e fresco (regra de
+    `load_index`: `updated` do índice >= o de toda fonte) e sem divergência de chaves dos manifestos
+    frente ao índice; stale/divergente cai para coleta das fontes em memória (`_coletar`), nunca
+    para disco cego. Com índice presente, só chaves do índice são servidas (asset/1 órfão fora do
+    índice não entra na projeção).
     Item: `{sha1, nome, caminho(Path), path, duration_s, names, paths, title, orientation, width, height, license,
-    ai_generated, visual, tags, domains, not_for, notes, base, origem}` com `origem="biblioteca"` para base `assets_root` (global) e
+    ai_generated, visual, tags, domains, not_for, notes, base, origem, campaign, used_in}` com `origem="biblioteca"` para base `assets_root` (global) e
     `"catalogo"` para as demais. Só entra vídeo com arquivo EXISTENTE e não-missing.
     """
     f = _fontes_padrao() | (sources or {})
@@ -928,21 +1150,35 @@ def projection(sources: dict | None = None) -> list[dict]:
                 "visual": S.normalize_visual(a.get("visual")) if a.get("visual") else {},
                 "tags": list(a.get("tags") or []), "domains": list(a.get("domains") or []),
                 "not_for": list(a.get("not_for") or []), "notes": str(a.get("notes") or ""),
-                "base": b, "origem": "biblioteca" if b == "assets_root" else "catalogo"}
+                "base": b, "origem": "biblioteca" if b in ("assets_root", "broll") else "catalogo",
+                "campaign": str(a.get("campaign") or ""),
+                "used_in": [str(u) for u in (a.get("used_in") or [])]}
 
+    indice = load_index(f)                     # None = ausente/inválido/stale (regra de load_index)
     entradas = _le_catalogo(catalogo) if catalogo.is_dir() else {}
-    if entradas:
-        out = []
-        for sha in sorted(entradas):
-            a = entradas[sha]
-            it = _monta(sha, a, resolve_path(a, assets_root, saida), None)
-            if it:
-                out.append(it)
-        return out
+    if entradas and indice is not None:
+        chaves_indice = {str(k) for k in (indice.get("items") or {})}
+        chaves_fontes = _chaves_fontes_manifestos(f)
+        if chaves_indice and chaves_fontes is not None and chaves_fontes <= chaves_indice:
+            camp_global = _campanha_global_por_sha(f)
+            out = []
+            for sha in sorted(chaves_indice):          # índice presente manda nas chaves
+                a0 = entradas.get(sha)
+                if a0 is None:
+                    continue
+                a = dict(a0)
+                if not a.get("campaign") and camp_global.get(sha):
+                    a["campaign"] = camp_global[sha]   # asset/1 antigo sem o campo (só used_in)
+                it = _monta(sha, a, resolve_path(a, assets_root, saida), None)
+                if it:
+                    out.append(it)
+            return out
     out = []
     for sha, e in sorted(_coletar(f).items()):
         a = dict(e["asset"])   # em memória, paths[]/names[] moram no envelope de _coletar
         a["paths"] = list(e.get("paths") or [])
+        if not a.get("used_in"):
+            a["used_in"] = list(e.get("used_in") or [])
         if not a.get("names"):
             a["names"] = sorted({Path(p).name for p in a["paths"] if Path(p).name})
         it = _monta(sha, a, e.get("arquivo"), e.get("base"))
@@ -991,7 +1227,11 @@ def buscar_videos(itens: list[dict], termos: Any, dominio: str = "", caminho_con
     `visual.description`, normalizados sem acento. Score determinístico por termo: nome/path
     pesam 3, tags 2, resto (title/notes/description) 1; desempate por nome. Só score > 0 entra.
     Filtros: `dominio` via `S.domain_ok` (''/'general' = sem filtro); `folder` = prefixo do path;
-    `caminho_contem` = segmento exato do path/caminho (uso do `--campaign`: .../<apelido>/...).
+    `caminho_contem` (uso do `--campaign`): item global (`base == "broll"` ou com `campaign`)
+    filtra pelo escopo — campo `campaign` da projeção (derivado do top-level `campaign` do
+    manifesto global) e/ou prefixo-escopo do `used_in` (`<escopo>:<ref>`), casando alias ou path
+    relativo (ver `_campanha_bate`) — nunca pelo path, que na raiz global não tem segmento de
+    campanha; item legado mantém segmento exato do path/caminho (.../<apelido>/...).
     -> [(score, item)] melhores primeiro (`limit` > 0 corta).
     """
     qs = _termos_busca(termos)
@@ -1011,10 +1251,19 @@ def buscar_videos(itens: list[dict], termos: Any, dominio: str = "", caminho_con
             if alvo != fol and not alvo.startswith(fol + "/"):
                 continue
         if seg:
-            # segmento exato do path relativo ou do caminho absoluto (ex.: .../jake-paul/...)
-            partes = {p.lower() for p in re.split(r"[/\\]+", path_s) if p} | {p.lower() for p in re.split(r"[/\\]+", cam_s) if p}
-            if seg not in partes:
-                continue
+            if str(it.get("base") or "") == "broll" or it.get("campaign"):
+                # Global: escopo campaign/used_in, não o path (sem segmento de campanha na raiz).
+                escopos = [str(it.get("campaign") or "")]
+                for u in it.get("used_in") or []:
+                    u = str(u)
+                    escopos.append(u.split(":", 1)[0] if ":" in u else "")
+                if not any(_campanha_bate(e, seg) for e in escopos):
+                    continue
+            else:
+                # Legado: segmento exato do path relativo ou do caminho absoluto (.../jake-paul/...)
+                partes = {p.lower() for p in re.split(r"[/\\]+", path_s) if p} | {p.lower() for p in re.split(r"[/\\]+", cam_s) if p}
+                if seg not in partes:
+                    continue
         if dom and dom != "general" and not S.domain_ok(it, dom):
             continue
         v = it.get("visual") if isinstance(it.get("visual"), dict) else {}
@@ -1076,6 +1325,14 @@ def _folha_de(asset: dict, arquivo: Path, saida: Path) -> Path | None:
     nomes = ([Path(frames).name] if frames else []) + [f"{arquivo.name}.frames.jpg"]
     for nome in nomes:
         cands += [arquivo.parent.parent / man / nome, arquivo.parent / man / nome, arquivo.parent / nome]
+    # Folha global: `.metadata/frames/` ao lado da raiz (arquivo na raiz) e na raiz configurada.
+    frames_dirs: list[Path] = [arquivo.parent / ".metadata" / "frames"]
+    br = broll_root()
+    if br is not None:
+        frames_dirs.append(br / ".metadata" / "frames")
+    for fd in frames_dirs:
+        for nome in nomes:
+            cands.append(fd / nome)
     vistos: set[Path] = set()
     for c in cands:
         if c in vistos:
@@ -1168,7 +1425,9 @@ def stage(to, sha: str | None = None, query: str | None = None, sources: dict | 
 
 def adopt(arquivo, note: str = "", sources: dict | None = None) -> dict:
     """RF7: registro explícito por sha1 de arquivo FORA de qualquer `assets/` (sem varredura
-    ampla nova). Não move nem copia o arquivo: só grava o registro durável
+    ampla nova). Não move o arquivo do usuário: com a raiz global de B-roll ativa, vídeo é
+    COPIADO p/ `<broll>/<sha12>-<nome>` (hash verificado) e o registro aponta p/ lá; sem ela
+    (ou imagem), só grava o registro durável
     `<catalogo>/../assets-adopted.json` (schema assets-adopted/1) com probe; o build lê o
     registro como fonte (d) de `_coletar`. Re-adopt do mesmo sha atualiza note/probe e
     MANTÉM o `adopted_at` original (builds seguem byte-idênticos).
@@ -1190,9 +1449,27 @@ def adopt(arquivo, note: str = "", sources: dict | None = None) -> dict:
     probe = assets_manifest.probe(p)
     f = _fontes_padrao() | (sources or {})
     catalogo = Path(f["catalogo"])
+    # Vídeo adotado com a raiz global ativa: o registro aponta p/ a cópia na raiz
+    # (`<sha12>-<nome>`, hash verificado) — o arquivo externo NUNCA é movido/apagado.
+    # Sem broll efetivo (fontes de teste) ou p/ imagem: comportamento RF7 (só registra).
+    destino = p
+    br = _broll_efetivo(f)
+    if typ == "video" and br is not None:
+        cand = Path(br) / f"{sha[:12]}-{p.name}"
+        if cand.is_file() and sha1_file(cand) == sha:
+            destino = cand
+        elif not cand.is_file() and p.resolve() != cand.resolve():
+            Path(br).mkdir(parents=True, exist_ok=True)
+            tmp = cand.with_name(cand.name + ".tmp-adopt")
+            shutil.copy2(p, tmp)
+            if sha1_file(tmp) != sha:
+                tmp.unlink(missing_ok=True)
+                raise SystemExit(f"adopt: hash da cópia na raiz global não bate ({cand}); nada registrado")
+            tmp.rename(cand)
+            destino = cand
     items = _le_adopted(catalogo)
     anterior = items.get(sha) or {}
-    item = {"path_abs": _resolve_abs(p), "name": p.name, "ext": ext, "type": typ,
+    item = {"path_abs": _resolve_abs(destino), "name": destino.name, "ext": ext, "type": typ,
             "bytes": p.stat().st_size,
             "duration_s": probe.get("duration_s"), "width": probe.get("width"),
             "height": probe.get("height"), "fps": probe.get("fps"), "codec": probe.get("codec"),
@@ -1310,6 +1587,67 @@ def export(campanha, journal: bool = True) -> dict:
     assets_dir = c.root / s.paths.pastas["assets"]
     man = s.naming.clipes["manifesto"]
     out: dict = {"campaign": camp_rel, "episodios": {}}
+    # B-roll global ativo: export escreve SÓ o manifesto global (`.metadata/manifests/`),
+    # mesclando legado+global via load_episode_manifest; episódios = união dos dois lados.
+    from core.paths import broll_para_campanha as _br_para
+    br = _br_para(c.root)
+    if br is not None:
+        from core.cliplayout import (global_episode_manifest_path, legacy_episode_manifest_path,
+                                     load_episode_manifest)
+        pref_cache = c.root.name + "-"
+        eps: set[str] = set()
+        if assets_dir.is_dir():
+            for ep_dir in assets_dir.iterdir():
+                if ep_dir.is_dir() and (ep_dir / man / "manifesto.json").is_file():
+                    eps.add(ep_dir.name)
+        for mf in _manifestos_globais(br):
+            if mf.stem.startswith(pref_cache):
+                try:
+                    m_ep = str(S.normalize_episode_manifest(read_json(mf)).get("episode") or "")
+                except (OSError, ValueError):
+                    m_ep = ""
+                eps.add(m_ep or mf.stem[len(pref_cache):])
+        ts_g: str | None = None
+        entries_g: list[dict] = []
+        camp_nome = c.root.name
+        for ep in sorted(eps):
+            mf_g = global_episode_manifest_path(c.root, ep, br)
+            mf_l = legacy_episode_manifest_path(c.root, ep)
+            if mf_g is None or not (mf_g.is_file() or mf_l.is_file()):
+                continue
+            if journal:
+                ts_g = ts_g or _ts()
+                entries_g += snapshot_arquivos([mf_g], catalogo, ts_g,
+                                                [(catalogo, "catalogo"), (raiz, "saida"), (br, "broll")])
+            merged = load_episode_manifest(c.root, ep)
+            items_g: dict = {}
+            for sha, it in (merged.get("items") or {}).items():
+                novo_it = dict(it or {})
+                a = entradas.get(str(sha))
+                if a:
+                    refs = []
+                    for u in a.get("used_in", []):
+                        u = str(u)
+                        prefixo = u.split(":", 1)[0] if ":" in u else ""
+                        if not prefixo or prefixo.split("/")[-1] == camp_nome:
+                            refs.append(u.split(":", 1)[1] if ":" in u else u)
+                    if refs:
+                        novo_it["used_in"] = sorted(set(refs))
+                    for k in ("duration_s", "width", "height"):
+                        if a.get(k) is not None:
+                            novo_it[k] = a[k]
+                items_g[str(sha)] = novo_it
+            novo_m = S.normalize_episode_manifest(
+                {"schema": S.EPISODE_ASSETS, "episode": ep, "campaign": camp_rel, "items": items_g})
+            save_episode_manifest(c.root, ep, novo_m)
+            out["episodios"][ep] = len(items_g)
+        if journal and entries_g:
+            for e in entries_g:
+                arq = Path(e["arquivo"])
+                if arq.is_file():
+                    e["sha1_depois"] = sha1_file(arq)
+            out["journal"] = write_journal(catalogo, ts_g, "export", None, entries_g).as_posix()
+        return out
     if not assets_dir.is_dir():
         return out
     ts: str | None = None

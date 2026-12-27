@@ -49,7 +49,7 @@ PERFIL_OBRIGATORIO = (
     "keywordColor", "keywordWeight", "saidOpacity", "upcomingOpacity",
     "popSeconds",
 )
-PERFIL_OPCIONAL = ("tracking", "maxWidth")
+PERFIL_OPCIONAL = ("tracking", "maxWidth", "fontFamily")
 
 
 class ErroPlano(Exception):

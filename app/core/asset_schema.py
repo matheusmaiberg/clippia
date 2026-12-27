@@ -278,7 +278,7 @@ def normalize_video_meta(m: dict | None) -> dict:
         "schema": VIDEO_META,
         "source": {k: src.get(k) for k in ("site", "page", "title", "channel", "upload_date", "downloaded_at")},
         "clip": clip,
-        "technical": {k: tech.get(k) for k in ("duration_s", "width", "height", "sha1")},
+        "technical": {k: tech.get(k) for k in ("duration_s", "width", "height", "sha1", "has_audio")},
         "defaults": {"license": _enum(d.get("license"), LICENSE), "ai_generated": d.get("ai_generated")},
         "credit": m.get("credit", ""),
         "visual": normalize_visual(m.get("visual"), tech.get("duration_s")),
@@ -320,8 +320,14 @@ def normalize_episode_manifest(m: dict | None) -> dict:
         items[str(sha)] = out
     # `updated` preservado no roundtrip (era descartado: save->load apagava o carimbo e o
     # load_index do catálogo não detectava manifesto de episódio mais novo que o índice).
-    return {"schema": EPISODE_ASSETS, "episode": m.get("episode", ""),
-            "updated": str(m.get("updated") or m.get("atualizado") or ""), "items": items}
+    out_m = {"schema": EPISODE_ASSETS, "episode": m.get("episode", ""),
+             "updated": str(m.get("updated") or m.get("atualizado") or ""), "items": items}
+    # Manifesto global de B-roll (.metadata/manifests/: 1 por campanha/episódio) carimba a
+    # campanha dona (relativa à raiz de saída ou nome da pasta) — escopo do catálogo.
+    # Preservado só quando presente (roundtrip legado intocado).
+    if m.get("campaign"):
+        out_m["campaign"] = str(m["campaign"])
+    return out_m
 
 
 def normalize_asset(a: dict | None) -> dict:

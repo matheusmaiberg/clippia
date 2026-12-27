@@ -31,24 +31,32 @@ STATUS = ("ok_limpo", "pendente", "asset_faltando", "nao_revisado", "ia", "sensi
 def _raw_manifest_item(c: Campaign, episode: str, arquivo_nome: str) -> tuple[dict | None, Path | None]:
     """Item cru do manifesto do episódio cujo `file` bate com o nome do vídeo + caminho do manifesto.
     Lê JSON cru (não normalizado) para preservar marcas humanas fora do schema normalizado (ex.: logo_ok).
-    Retorna (None, None) se ausente/ilegível/sem match."""
+    Procura no manifesto global (`.metadata/manifests/`) e no legado; casa `file`
+    exato ou `<sha12>-<file>` (original global). Retorna (None, mf primário) sem match."""
     if not episode or not arquivo_nome:
         return None, None
-    mf = episode_manifest_dir(c.root, episode) / "manifesto.json"
-    if not mf.is_file():
-        return None, mf
-    try:
-        raw = json.loads(mf.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None, mf
-    items = raw.get("items") or {}
-    if not isinstance(items, dict):
-        return None, mf
-    # chave = sha1; valor tem "file"
-    for it in items.values():
-        if isinstance(it, dict) and str(it.get("file") or "") == str(arquivo_nome):
-            return it, mf
-    # fallback: alguns manifests antigos podem usar outra estrutura
+    from core.cliplayout import episode_manifest_path
+    mf = episode_manifest_path(c.root, episode)
+    mfs = [mf]
+    mf_leg = episode_manifest_dir(c.root, episode) / "manifesto.json"
+    if mf_leg != mf:
+        mfs.append(mf_leg)
+    for cand in mfs:
+        if not cand.is_file():
+            continue
+        try:
+            raw = json.loads(cand.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        items = raw.get("items") or {}
+        if not isinstance(items, dict):
+            continue
+        for sha_k, it in items.items():
+            if not isinstance(it, dict):
+                continue
+            f = str(it.get("file") or "")
+            if f == str(arquivo_nome) or str(arquivo_nome) == f"{str(sha_k)[:12]}-{Path(f).name}":
+                return it, cand
     return None, mf
 
 
@@ -71,9 +79,31 @@ def _raw_manifest_item_by_path(video: Path, campaign_root: Path | None = None) -
             return None, mf
         items = (raw or {}).get("items") or {}
         if isinstance(items, dict):
-            for it in items.values():
-                if isinstance(it, dict) and str(it.get("file") or "") == nome:
+            for sha_k, it in items.items():
+                if isinstance(it, dict) and (str(it.get("file") or "") == nome
+                                             or nome == f"{str(sha_k)[:12]}-{Path(str(it.get('file') or '')).name}"):
                     return it, mf
+    # Original na raiz global: manifesto dono em `.metadata/manifests/` (varredura
+    # tolerante — ausente/ilegível apenas não casa).
+    try:
+        from core.paths import broll_root, broll_subdir
+        br = broll_root()
+        man_dir = broll_subdir("manifests", br) if br is not None else None
+        if man_dir is not None and video.parent == br and man_dir.is_dir():
+            for mf in sorted(man_dir.glob("*.json")):
+                ultimo_mf = mf
+                try:
+                    raw = json.loads(mf.read_text(encoding="utf-8-sig"))
+                except (OSError, ValueError):
+                    continue
+                items = (raw or {}).get("items") or {}
+                if isinstance(items, dict):
+                    for sha_k, it in items.items():
+                        if isinstance(it, dict) and (str(it.get("file") or "") == nome
+                                                     or nome == f"{str(sha_k)[:12]}-{Path(str(it.get('file') or '')).name}"):
+                            return it, mf
+    except Exception:
+        pass
     return None, ultimo_mf
 
 
@@ -150,7 +180,14 @@ def _evidencia(it: dict | None, manifest_path: Path | None, clip_folder: Path, e
         fr = str(it.get("frames") or "")
         if fr and manifest_path:
             cand = manifest_path.parent / fr
-            frames = str(cand)
+            if manifest_path.parent.name == "manifests":
+                # Manifesto global: a folha mora em `.metadata/frames/` (irmã de manifests/).
+                from core.paths import broll_subdir
+                fd = broll_subdir("frames", manifest_path.parent.parent.parent)
+                cand_g = (fd / Path(fr).name) if fd is not None else cand
+                frames = str(cand_g if cand_g.is_file() or not cand.is_file() else cand)
+            else:
+                frames = str(cand)
         elif arquivo_resolvido is not None:
             # convenção: <manifest_dir>/<nome>.frames.jpg
             cands = []
@@ -158,6 +195,8 @@ def _evidencia(it: dict | None, manifest_path: Path | None, clip_folder: Path, e
             if arquivo_resolvido.parent.name == "broll":
                 cands.append(arquivo_resolvido.parent.parent / man / f"{arquivo_resolvido.name}.frames.jpg")
             cands.append(arquivo_resolvido.parent / man / f"{arquivo_resolvido.name}.frames.jpg")
+            # Original na raiz global: folha em `.metadata/frames/` ao lado da raiz.
+            cands.insert(0, arquivo_resolvido.parent / ".metadata" / "frames" / f"{arquivo_resolvido.name}.frames.jpg")
             for cand in cands:
                 if cand.exists():
                     frames = str(cand)

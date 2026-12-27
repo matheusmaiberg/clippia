@@ -17,7 +17,7 @@ Implicação: **enquanto o MCP está com o projeto aberto, você não usa o edit
 
 Sem projeto existente: `project_create` → `media_import` → cortes.
 
-1. **`project_create` com 1080×1920 explícito** (o default é 1920×1080 horizontal @30 — erro só aparece na fase 6). FPS = o do projeto de referência da campanha.
+1. **`project_create` com 1080×1920 explícito** (o default é 1920×1080 horizontal @30 — erro só aparece na fase 9). FPS = o do projeto de referência da campanha.
 2. **Fonte:** `raw.mp4` × `edited.mp4` decidido por `documentos/fontes.yaml`/existência na campanha (nunca o `bruto` inteiro sem trim consciente). Tempos de legenda: `clippia words <ini> <fim> --campaign <c>` (alinhados), não só caracteres.
 3. Cortes vêm do spec/`handoff` do Clippia (`units`/momento), não redigitados à mão.
 4. **B-roll atravessa a ponte:** `clippia download-asset` grava no manifesto; quem leva ao projeto é `clippia assets-stage --to <projetoConcat> --sha/--query`. `--no-describe` economiza a visão, mas `visual` fica vazio e a fase 3 perde a conferência `sensitive`/nome — decisão registrada no relatório.
@@ -38,7 +38,7 @@ Sem projeto existente: `project_create` → `media_import` → cortes.
 
 ## Fechar SEMPRE — e verificar
 
-Ao terminar qualquer tarefa (leitura, legenda, efeito, export): `project_save` (se editou) → `project_close{save:true}` → verificar lock liberado (`project_get` = `notOpen`, ou `project_list` sem o projeto aberto) → reportar “fechado/desconectado” + caminho. Nunca termine com o projeto aberto sem avisar. **Fechar é o último passo do fluxo, sempre.**
+Ao terminar qualquer tarefa (leitura, legenda, efeito, export): `project_save` (se editou) → `project_close{save:true}` → verificar lock liberado (`project_get` = `notOpen`, ou `project_list` sem o projeto aberto) → reportar “fechado/desconectado” + caminho. Nunca termine com o projeto aberto sem avisar. **Fechar é o último passo do fluxo, sempre.** Pausa em **gate humano** (brief aguardando decisão do usuário, ex.: tabelas de comparação da fase 1): fechar igual, **antes** de aguardar — é handoff, não fase automática (`fases.md` §Contrato); ao retomar, reabrir do estado salvo.
 
 ## Recuperar de edição errada sem salvar lixo
 

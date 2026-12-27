@@ -112,6 +112,13 @@ def projecao_campanha(
         "captured_at": campaign.captured_at,
         "warnings": list(campaign.warnings),
     }
+    # Top clips públicos: formato do golden (rank/platform/user/views/
+    # submission_id/post/video_cdn, ordenado por views desc no parser).
+    # Sem payload a chave fica ausente — projeção antiga byte-idêntica.
+    if getattr(campaign, "top_clips", None):
+        dados["top_clips"] = [c.to_dict() for c in campaign.top_clips]
+    if getattr(campaign, "leaderboard", None):
+        dados["leaderboard"] = [e.to_dict() for e in campaign.leaderboard]
     if resurrected_from:
         dados["resurrected_from"] = resurrected_from
     corpo = yaml.safe_dump(dados, sort_keys=False, allow_unicode=True)

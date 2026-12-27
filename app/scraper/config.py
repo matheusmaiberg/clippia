@@ -75,6 +75,10 @@ class ScraperConfig:
     browser_profile_dir: str = DEFAULT_BROWSER_PROFILE_DIR
     browser_channel: str = DEFAULT_BROWSER_CHANNEL
     browser_headless: bool = DEFAULT_BROWSER_HEADLESS
+    # `collect_org.organizations` em settings/scraper.yaml: slugs/URLs crus
+    # (a resolução/validação de slug vive em sources/org.py, não aqui).
+    # `clippia scraper collect-org` sem argumentos roda esta lista.
+    collect_organizations: tuple[str, ...] = ()
 
 
 def _mapa(valor: Any, campo: str) -> dict:
@@ -156,6 +160,41 @@ def _booleano(mapa: dict, chave: str, campo: str, atual: bool) -> bool:
     return valor
 
 
+def _collect_organizations(valor: Any) -> tuple[str, ...]:
+    """``collect_org.organizations``: lista de slugs/URLs ou mapas {slug|url}.
+
+    Agência nova = 1 item aqui. Item sem texto/forma reconhecível = erro
+    nomeado no campo (nunca silêncio); duplicata exata cai fora preservando
+    a ordem (dedupe por slug resolvido continua na rota collect-org).
+    """
+    if valor is None:
+        return ()
+    if not isinstance(valor, list):
+        raise ScraperConfigError(
+            "collect_org.organizations", f"esperada lista, veio {type(valor).__name__}")
+    out: list[str] = []
+    for i, item in enumerate(valor):
+        campo = f"collect_org.organizations[{i}]"
+        if isinstance(item, str):
+            texto = item.strip()
+        elif isinstance(item, dict):
+            texto = ""
+            for chave in ("slug", "url", "organization", "org"):
+                bruto = item.get(chave)
+                if isinstance(bruto, str) and bruto.strip():
+                    texto = bruto.strip()
+                    break
+                if bruto is not None and not isinstance(bruto, str):
+                    raise ScraperConfigError(campo, f"{chave} deve ser texto")
+        else:
+            raise ScraperConfigError(campo, "esperado texto ou mapa {slug: ...}")
+        if not texto:
+            raise ScraperConfigError(campo, "slug/url da organização é obrigatório e não vazio")
+        if texto not in out:
+            out.append(texto)
+    return tuple(out)
+
+
 def _status_in(valor: Any) -> tuple[str, ...]:
     if valor is None:
         return DEFAULT_STATUS_IN
@@ -194,6 +233,7 @@ def load_scraper_config(path: Path | str | None = None) -> ScraperConfig:
         raise ScraperConfigError("schema", f"esperado {SCHEMA!r}, veio {schema!r}")
 
     discover = _mapa(dados.get("discover"), "discover")
+    collect_org = _mapa(dados.get("collect_org"), "collect_org")
     filters = _mapa(dados.get("filters"), "filters")
     tick = _mapa(dados.get("tick"), "tick")
     browser = _mapa(dados.get("browser"), "browser")
@@ -251,4 +291,5 @@ def load_scraper_config(path: Path | str | None = None) -> ScraperConfig:
             browser, "channel", "browser.channel",
             padrao.browser_channel, obrigatorio=True),
         browser_headless=_booleano(browser, "headless", "browser.headless", padrao.browser_headless),
+        collect_organizations=_collect_organizations(collect_org.get("organizations")),
     )

@@ -12,7 +12,7 @@ Efeito **contínuo, de beat ou de zoom** mora **no próprio clipe** (`videoEffec
 | Pulso no beat / flash rápido | `concat.beat-pulse` / `concat.flash` embutidos (`videoEffects`) | — |
 | Tremida de punchline | `concat.impact` / `concat.beat-shake` embutidos | layer Prism/Shake solta |
 | Grade antiga (film/VHS) contínua | `concat.film`/`concat.super-8`/`concat.vhs` embutidos ou no bin | layer Old Film por trecho |
-| **Look escurecido de podcast** | `concat.adjust` (Saturation −20, Blacks −20, Contrast +10) embutido, **só no original** (`preferencias.md`) | grade no B-roll/bin (mata a quebra visual) |
+| **Look escurecido** (perfil ativo manda — `preferencias.md`) | `concat.adjust` embutido, **só no original**: brainrot Saturation −20, Blacks −20, Contrast +10; podcast-split grade discreta Saturation −10, Sharpen 30 + film-grain 8 | grade no B-roll/bin (mata a quebra visual) |
 | Glow na keyword | `concat.glow`/`concat.halation` embutidos, curtos | — |
 | Flash único sobre vários cortes | `effect_layer_add` curto (`concat.flash`) | — (layer é certa aqui) |
 | Transição entre cenas | transição real na junção (`transitionIn`) | Fade to Black duplicado com imagem no meio |
@@ -61,7 +61,7 @@ Grade sobre **tudo** (B-roll incluso) sem repetir em cada clipe: **um clipe `lay
 ## Quando NÃO adicionar efeito
 
 - **Cru podcast sem pedido:** padrão C1–C6 = **sem efeito nenhum** nos crus. Efeito contínuo/grade só com pedido explícito ou caso documentado (ex.: C7). Copiar grade de referência sem pedido foi o erro da C8.
-- Sobre punchline já marcada (zoom + legenda amarela + card): mais shake só suja. Um destaque por vez.
+- Sobre punchline já marcada (zoom + legenda destacada do perfil + card): mais shake só suja. Um destaque por vez.
 - Shake + pulse juntos sem respiro: testar um de cada vez (1 variável por versão).
 - Efeito contínuo em todo o vídeo por hábito: só se for grade intencional; senão, tire.
 - Sem evidência de retenção (curva por segundo), não redesenhe timestamps “pra compensar” — preserve o provado, mude uma variável.

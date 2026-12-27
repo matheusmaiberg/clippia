@@ -6,11 +6,20 @@ HTML cru e strings RSC/JS já escapadas são aceitos sem dependência de browser
 """
 from __future__ import annotations
 
+import re
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
-from ..models import Budget, Payout, PayoutCountry, canonical_json, loads_json
+from ..models import (
+    Budget,
+    LeaderboardEntry,
+    Payout,
+    PayoutCountry,
+    TopClip,
+    canonical_json,
+    loads_json,
+)
 
 ALLOWED_QUERY_KEYS = (
     "campaigns/detail",
@@ -23,7 +32,14 @@ ALLOWED_QUERY_KEYS = (
     # F9: página /c/submissions (recon 2026-12-14) — contagens + feed paginado.
     "submissions/counts/clip",
     "submissions/feed/pending/newest/clip",
+    # Métricas públicas do Flight RSC (topClips/topEarners): NÃO é queryKey
+    # dehydrated — vem do objeto metrics rico nas strings __next_f.push
+    # (ver extract_public_metrics). Entra na allowlist p/ normalize/parse.
+    "campaigns/public-metrics",
 )
+
+# Ordem canônica = views desc (mesma do golden); rank do payload é só rótulo.
+TOP_CLIPS_AVISO_PARCIAL = "top_clips_payload_so_traz_{n}_itens_top10_ainda_indisponivel"
 
 _RAW_ANCHOR = '"queryKey"'
 _ESCAPED_ANCHOR = r'\"queryKey\"'
@@ -42,6 +58,9 @@ class ParsedPayload:
     payout: list[Payout] = field(default_factory=list)
     metrics: dict[str, int] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    # Flight público (campaigns/public-metrics): melhores clipes + ranking.
+    top_clips: list[TopClip] = field(default_factory=list)
+    leaderboard: list[LeaderboardEntry] = field(default_factory=list)
 
 
 def _balanced_end(text: str, start: int = 0) -> int | None:
@@ -263,6 +282,67 @@ def extract_queries_with_warnings(
     janela incompleta) — o diagnóstico do ``payload_ausente`` precisa deles.
     """
     return _extract(document, allowlist, max_window_chars)
+
+
+_NEXT_F_PUSH_RE = re.compile(r'self\.__next_f\.push\(\[1,"(?:\\.|[^"\\])*"\]\)')
+_NEXT_F_PAYLOAD_RE = re.compile(r'self\.__next_f\.push\(\[1,"((?:\\.|[^"\\])*)"\]\)')
+_PUBLIC_METRICS_ANCHORS = ('"metricsUpdatedAt"', r'\"metricsUpdatedAt\"')
+_PUBLIC_METRICS_BACKTRACK_CHARS = 20_000
+
+
+def _joined_next_f(document: str) -> str:
+    """Concatena os payloads ``self.__next_f.push([1,"…"])`` (RSC) já desescapados.
+
+    Reusa o mesmo par do ``_extract`` (``loads_json`` p/ a string + janela de
+    desescape); push quebrado é ignorado (o resto do documento segue).
+    """
+    partes: list[str] = []
+    for match in _NEXT_F_PAYLOAD_RE.finditer(document):
+        try:
+            valor = loads_json(f'"{match.group(1)}"')
+        except (ValueError, TypeError):
+            continue
+        if isinstance(valor, str):
+            partes.append(valor)
+    return "".join(partes)
+
+
+def extract_public_metrics(document: str) -> dict[str, Any]:
+    """Objeto ``metrics`` rico do Flight público (topClips/topEarners/exampleClips).
+
+    O detalhe via API e o dehydrated público trazem só os 6 escalares; o
+    objeto rico (`metricsUpdatedAt` + arrays) vive nas strings RSC
+    ``self.__next_f.push``. Estratégia sem regex no HTML inteiro: ancora em
+    ``metricsUpdatedAt`` (cru ou escapado), volta no máximo
+    ``_PUBLIC_METRICS_BACKTRACK_CHARS`` chars até o ``{`` balanceado que
+    parseia como objeto com ``metricsUpdatedAt`` — o mesmo brace-balance de
+    ``_balanced_end``/``_candidate_starts``. Sem âncora = ``{}`` (sem payload).
+    """
+    return _public_metrics_de_texto(_joined_next_f(document)) or _public_metrics_de_texto(
+        _unescape_js_window(document))
+
+
+def _public_metrics_de_texto(texto: str) -> dict[str, Any]:
+    if not texto:
+        return {}
+    for anchor_text in _PUBLIC_METRICS_ANCHORS:
+        pos = texto.find(anchor_text)
+        while pos >= 0:
+            base = max(0, pos - _PUBLIC_METRICS_BACKTRACK_CHARS)
+            for start in _candidate_starts(texto, pos):
+                if start < base:
+                    break
+                end = _balanced_end(texto, start)
+                if end is None:
+                    continue
+                try:
+                    obj = loads_json(texto[start:end])
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(obj, Mapping) and "metricsUpdatedAt" in obj:
+                    return dict(obj)
+            pos = texto.find(anchor_text, pos + 1)
+    return {}
 
 
 def diagnostico_extracao(
@@ -602,6 +682,64 @@ def _payout(
     ]
 
 
+def _top_clips_de(metrics_publico: Mapping[str, Any], warnings: list[str]) -> list[TopClip]:
+    """``topClips`` do metrics público → ``TopClip`` ordenado por views desc.
+
+    Ordem do golden: views desc, desempate rank asc. Item sem
+    ``username``/``totalViews`` é normalizado com campo vazio/0 (nunca
+    chute); <10 itens = warning nomeado (formato do golden Sean).
+    """
+    bruto = metrics_publico.get("topClips") if metrics_publico else None
+    if not isinstance(bruto, list) or not bruto:
+        return []
+    clips: list[TopClip] = []
+    for item in bruto:
+        if not isinstance(item, Mapping):
+            warnings.append("top_clip_sem_objeto")
+            continue
+        video = item.get("videoUrl")
+        clips.append(TopClip(
+            rank=_integer(item.get("rank")) or 0,
+            platform=str(item.get("platform") or "").strip().lower(),
+            user=str(item.get("username") or "").strip(),
+            views=_integer(item.get("totalViews")) or 0,
+            submission_id=str(item.get("submissionId") or "").strip(),
+            post=str(item.get("postUrl") or "").strip(),
+            video_cdn=str(video).strip() if isinstance(video, str) and video.strip() else None,
+            title=str(item.get("title") or "").strip(),
+        ))
+    clips.sort(key=lambda c: (-c.views, c.rank))
+    if 0 < len(clips) < 10:
+        warnings.append(TOP_CLIPS_AVISO_PARCIAL.format(n=len(clips)))
+    return clips
+
+
+def _leaderboard_de(metrics_publico: Mapping[str, Any]) -> list[LeaderboardEntry]:
+    """``topEarners`` do metrics público, só com usuário resolvido.
+
+    Payload pode vir redigido (``username=None``/centavos null); linha sem
+    usuário não projeta (não inventa nome) — o ranking fica vazio nesse caso.
+    """
+    bruto = metrics_publico.get("topEarners") if metrics_publico else None
+    if not isinstance(bruto, list):
+        return []
+    entries: list[LeaderboardEntry] = []
+    for item in bruto:
+        if not isinstance(item, Mapping):
+            continue
+        user = str(item.get("username") or "").strip()
+        if not user:
+            continue
+        entries.append(LeaderboardEntry(
+            rank=_integer(item.get("rank")) or 0,
+            user=user,
+            earned_cents=_integer(item.get("earnedCents")),
+            total_views=_integer(item.get("totalViews")),
+        ))
+    entries.sort(key=lambda e: e.rank)
+    return entries
+
+
 def normalize_queries(
     queries: Mapping[str, list[Any]],
     *,
@@ -619,12 +757,28 @@ def normalize_queries(
         if detail:
             warnings.append("campaign_detail_ausente_usando_discover_card")
     terms = _first_mapping(queries, "payout-terms/mine")
+    publico = _first_mapping(queries, "campaigns/public-metrics")
+    avisos_topclips: list[str] = []
+    # O detail público dehydrated pode trazer o metrics rico embutido
+    # (documento antigo): sem query dedicada, vale o metrics do detalhe.
+    if not publico:
+        metrics_detalhe = detail.get("metrics") if isinstance(detail, Mapping) else None
+        if isinstance(metrics_detalhe, Mapping) and (
+            "topClips" in metrics_detalhe or "topEarners" in metrics_detalhe
+        ):
+            publico = metrics_detalhe
+    top_clips = _top_clips_de(publico, avisos_topclips)
+    for code in avisos_topclips:
+        if code not in warnings:
+            warnings.append(code)
     return ParsedPayload(
         queries=dict(queries),
         budget=_budget(detail, warnings),
         payout=_payout(detail, terms, warnings),
         metrics=_metric_values(detail),
         warnings=warnings,
+        top_clips=top_clips,
+        leaderboard=_leaderboard_de(publico),
     )
 
 
@@ -639,4 +793,7 @@ def parse_payload(
     derivados diretamente dos centavos inteiros; nunca passam por float.
     """
     queries, warnings = _extract(document, ALLOWED_QUERY_KEYS, max_window_chars)
+    publico = extract_public_metrics(document)
+    if publico and not queries.get("campaigns/public-metrics"):
+        queries["campaigns/public-metrics"] = [publico]
     return normalize_queries(queries, warnings=warnings)

@@ -1,0 +1,6 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    "./.claude/skills/clipper/concat/plugins/opencode-concat-projecao"
+  ]
+}

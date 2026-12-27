@@ -131,12 +131,15 @@ def describe_image(client: Any, img, *, model: str, prompt, today: str) -> tuple
 def _eh_503_screening(exc: BaseException) -> bool:
     """True pra falha transitória de capacidade/screening do provedor (503 estruturado, incl.
     circuit breaker) — o único caso em que trocar de modelo faz sentido. 401/403/404 propagam.
-    `LLMHTTPError.status` decide; substring fica só como compatibilidade pra clientes genéricos."""
+    `LLMHTTPError.status` decide; substring fica só como compatibilidade pra clientes genéricos.
+    Timeout/rede chega como status 0 (`HTTP 0: ... timed out`): 0 é falsy e CAI na substring —
+    antes `status is not None` curto-circuitava e o timeout nunca tentava o backup."""
     status = getattr(exc, "status", None)
-    if status is not None:
+    if status:
         return status == 503
     msg = str(exc).lower()
-    return "http 503" in msg or "503" in msg and "temporarily unavailable" in msg
+    return ("http 503" in msg or "503" in msg and "temporarily unavailable" in msg
+            or "timed out" in msg or "timeout" in msg)
 
 
 def describe_image_with_fallback(client: Any, img, *, model: str, prompt, today: str,
@@ -156,7 +159,16 @@ def describe_image_with_fallback(client: Any, img, *, model: str, prompt, today:
                       model=backup_model, principal=model, requisicoes=spent_main)
         except Exception:
             pass
-        bloco, err, reqs = describe_image(client, img, model=backup_model, prompt=prompt, today=today)
+        try:
+            bloco, err, reqs = describe_image(client, img, model=backup_model, prompt=prompt, today=today)
+        except Exception as e2:
+            # O gasto do principal não pode sumir: quem lê `requests_rede` da exceção
+            # do backup (backfill/run) precisa do total das duas pernas.
+            try:
+                e2.requests_rede = spent_main + int(getattr(e2, "requests_rede", 0) or 0)
+            except Exception:
+                pass
+            raise
         return bloco, err, spent_main + reqs
 
 
@@ -210,6 +222,21 @@ def run(*, root: Path, folder: str = "", pending_only: bool = False, force: bool
     log(f"descritas {descritas}, já estavam {ja}, erros {len(erros)}, fallbacks {fallbacks}  |  varridas {total}  |  requisições de rede novas: {reqs}")
     for rel, e in erros:
         log(f"  ERRO {rel}: {e}")
+        # Falha de visão NUNCA silenciosa (pending acionável): endereço absoluto da imagem
+        # + instruções prontas p/ a sessão seguinte preencher à mão (mesmo texto do backfill).
+        try:
+            from .backfill import mensagem_acionavel_falha as _msg_acionavel
+            _folha = root / rel
+            _msg = _msg_acionavel(erro=e, folha=_folha, manifesto=None, sha1="",
+                                  arquivo=rel, termo="")
+            log(_msg)
+            try:
+                from core import log as _clog
+                _clog.error(_msg, folha=str(_folha), arquivo=str(rel))
+            except Exception:
+                pass
+        except Exception:
+            pass
     return {"descritas": descritas, "ja_estavam": ja, "erros": erros, "requisicoes_rede": reqs,
             "fallbacks": fallbacks, "total": total}
 

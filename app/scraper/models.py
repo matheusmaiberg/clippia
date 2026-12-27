@@ -218,11 +218,88 @@ class Locked(JsonModel):
     rules: int = 0
 
 
+@dataclass
+class TopClip(JsonModel):
+    """Melhor clipe público (``metrics.topClips`` do Flight público da campanha).
+
+    ``user``/``views``/``post``/``video_cdn`` espelham os nomes do golden
+    ``campanha.yaml`` (``top_clips``). ``views`` sem totalViews no payload = 0
+    (nunca chute); ``video_cdn`` pode ser ``None`` (payload null).
+    """
+
+    rank: int = 0
+    platform: str = ""
+    user: str = ""
+    views: int = 0
+    submission_id: str = ""
+    post: str = ""
+    video_cdn: str | None = None
+    title: str = ""
+
+    def __post_init__(self) -> None:
+        self.rank = _integer_cents(self.rank) if not isinstance(self.rank, bool) else 0
+        self.views = _integer_cents(self.views) if not isinstance(self.views, bool) else 0
+
+
+@dataclass
+class LeaderboardEntry(JsonModel):
+    """Linha de ``topEarners``: ``earned_cents`` (ou ``total_views``) por usuário."""
+
+    rank: int = 0
+    user: str = ""
+    earned_cents: int | None = None
+    total_views: int | None = None
+
+    def __post_init__(self) -> None:
+        self.rank = _integer_cents(self.rank) if not isinstance(self.rank, bool) else 0
+        if self.earned_cents is not None and not isinstance(self.earned_cents, bool):
+            self.earned_cents = _integer_cents(self.earned_cents)
+        if self.total_views is not None and not isinstance(self.total_views, bool):
+            self.total_views = _integer_cents(self.total_views)
+
+
 def _payout_country_from_dict(raw: Mapping[str, Any]) -> PayoutCountry:
     return PayoutCountry(
         tier=raw.get("tier", ""),
         countries=list(raw.get("countries", [])),
         cpm_cents=_get_cents(raw, "cpm_cents", "cpm_usd"),
+    )
+
+
+def _top_clip_from_dict(raw: Mapping[str, Any]) -> TopClip:
+    """Lê ``top_clips`` canônico (e o alias cru ``topClips``) sem migration."""
+    video = raw.get("video_cdn", raw.get("videoUrl"))
+    return TopClip(
+        rank=raw.get("rank", 0),
+        platform=str(raw.get("platform", "") or ""),
+        user=str(raw.get("user", raw.get("username", "")) or ""),
+        views=raw.get("views", raw.get("totalViews", 0)),
+        submission_id=str(raw.get("submission_id", raw.get("submissionId", "")) or ""),
+        post=str(raw.get("post", raw.get("postUrl", "")) or ""),
+        video_cdn=str(video) if isinstance(video, str) and video else None,
+        title=str(raw.get("title", "") or ""),
+    )
+
+
+def _leaderboard_from_dict(raw: Mapping[str, Any]) -> LeaderboardEntry:
+    """Lê ``leaderboard`` canônico (centavos) e ``earned_usd`` do golden antigo."""
+    earned_cents: int | None = None
+    if raw.get("earned_cents") is not None:
+        earned_cents = _integer_cents(raw["earned_cents"])
+    elif raw.get("earnedCents") is not None:
+        earned_cents = _integer_cents(raw["earnedCents"])
+    elif raw.get("earned_usd") is not None:
+        earned_cents = _dollars_to_cents(raw["earned_usd"])
+    total_views: int | None = None
+    if raw.get("total_views") is not None:
+        total_views = _integer_cents(raw["total_views"])
+    elif raw.get("totalViews") is not None:
+        total_views = _integer_cents(raw["totalViews"])
+    return LeaderboardEntry(
+        rank=raw.get("rank", 0),
+        user=str(raw.get("user", raw.get("username", "")) or ""),
+        earned_cents=earned_cents,
+        total_views=total_views,
     )
 
 
@@ -297,6 +374,11 @@ class Campaign(JsonModel):
     # e perde o valor quando o payout vem vazio (fallback discover-card).
     # Ausente em JSON antigo = None (mesma derivação de antes, sem migration).
     cpm_max_rate_cents: int | None = None
+    # Melhores clipes públicos + ranking de ganhos (Flight público
+    # ``metrics.topClips``/``topEarners``; query campaigns/public-metrics).
+    # Aditivo: ausente em JSON antigo = listas vazias, mesma projeção de antes.
+    top_clips: list[TopClip] = field(default_factory=list)
+    leaderboard: list[LeaderboardEntry] = field(default_factory=list)
     schema: str = field(default=CAMPAIGN_SCHEMA, init=False)
 
     @classmethod
@@ -337,6 +419,8 @@ class Campaign(JsonModel):
             locale=raw.get("locale", "pt-BR"),
             parser_version=raw.get("parser_version", PARSER_VERSION),
             cpm_max_rate_cents=_cpm_max_de_dict(raw.get("cpm_max_rate_cents")),
+            top_clips=[_top_clip_from_dict(x) for x in raw.get("top_clips", [])],
+            leaderboard=[_leaderboard_from_dict(x) for x in raw.get("leaderboard", [])],
         )
 
     @classmethod
