@@ -53,7 +53,12 @@ def coletar(c, ep: str, linhas: list[dict]) -> dict:
     `linhas` vem do chamador (o cli do workflow, dono de `_linhas`): esta factory
     não importa `cli` (guarda test_g94) nem factories — só core.
     """
+    from core import sources
     from core.settings import load as _load_settings
+    try:
+        video_ep = str(sources.escolher(c, ep).arquivo)
+    except Exception:
+        video_ep = _rel(c, c.bruto)
     estados = {l["fase"]: l["estado"] for l in linhas}
     eng = _load_settings().engines
     camp_name = getattr(c, "name", "") or ""
@@ -78,7 +83,7 @@ def coletar(c, ep: str, linhas: list[dict]) -> dict:
             "sheets_top_k": eng.sheets_top_k,
         },
         "artefatos": {
-            "video (bruto/, read-only)": ", ".join(_rel(c, p) for p in sorted(Path(c.bruto).glob("*")) if p.is_file()) or _rel(c, c.bruto),
+            "video (bruto/, read-only)": _rel(c, Path(video_ep)),
             "transcript json": _rel(c, c.transcript(ep)),
             "transcript srt": _rel(c, c.transcricao / f"{ep}.srt"),
             "transcript txt": _rel(c, c.transcricao / f"{ep}.txt"),

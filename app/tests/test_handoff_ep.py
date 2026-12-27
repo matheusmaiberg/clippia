@@ -26,6 +26,9 @@ class _CampFake:
     def episode_id(self, episode: str = "") -> str:
         return episode or "ep1"
 
+    def documento(self, nome) -> Path:
+        return self.documentos / nome
+
     def transcript(self, episode: str = "") -> Path:
         return self.transcricao / f"{episode or 'ep1'}.json"
 
@@ -41,6 +44,9 @@ class HandoffTests(unittest.TestCase):
             for d in (c.bruto, c.transcricao / "audio", c.documentos, c.runs):
                 d.mkdir(parents=True, exist_ok=True)
             (c.bruto / "raw.mp4").touch()
+            (c.documentos / "fontes.yaml").write_text(
+                "schema: clippia/fontes/1\nfontes:\n  ep1: {arquivo: raw.mp4, offset_s: 0, tipo: download}\n",
+                encoding="utf-8")
             (c.transcricao / "ep1.json").touch()
             (c.transcricao / "audio" / "highlights-ep1.jpg").touch()
             (c.transcricao / "audio" / "highlights-ep1.json").write_text("{}", encoding="utf-8")
