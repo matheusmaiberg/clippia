@@ -331,7 +331,22 @@ class CatalogoVisivel(unittest.TestCase):
         catalog.build(sources)   # índice persistido NÃO tem duration_s (projeção enriquece em memória)
         settings_dir = tmp / "settings"
         write_settings(settings_dir, saida, biblioteca=(tmp / "biblioteca").as_posix())
-        return camp, sources, settings_root(settings_dir), sha
+
+        @contextlib.contextmanager
+        def _ctx():
+            # Fontes default alinhadas às do build: a projeção só serve o disco com
+            # índice fresco nas fontes default — sem isto, o manifesto real de
+            # content/assets (mais novo) marcaria o índice tmp como stale e o
+            # fallback _coletar(default) não conheceria o item desta fixture.
+            antigo = catalog.ASSETS_ROOT
+            catalog.ASSETS_ROOT = assets_root
+            try:
+                with settings_root(settings_dir):
+                    yield
+            finally:
+                catalog.ASSETS_ROOT = antigo
+
+        return camp, sources, _ctx(), sha
 
     def test_projecao_traz_duration_s_fora_do_indice(self):
         from factories.assets import api

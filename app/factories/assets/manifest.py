@@ -239,32 +239,28 @@ def scan_synthesized_sounds(sfx_bus_module) -> list[dict]:
 
 
 def assets_index(campaign_root: Path) -> dict:
-    """Gera/atualiza manifesto.json por episódio em assets/<ep>/_manifest/manifesto.json
-    e lista duplicatas por sha1 (mesmo arquivo em episódios diferentes)."""
+    """Manifesto por episódio (legado em assets/<ep>/_manifest/ MESCLADO com o
+    global `.metadata/manifests/<campanha>-<ep>.json` quando ativo; global vence
+    por sha1, used_in une) e duplicatas por sha1 entre episódios."""
     from core.settings import load as settings
-    from core.cliplayout import episode_manifest_dir
-    
+    from core.cliplayout import episodios_globais, load_episode_manifest
+
     s = settings()
     assets_root = campaign_root / s.paths.pastas["assets"]
-    if not assets_root.exists():
+    ep_legados = [d.name for d in assets_root.iterdir() if d.is_dir()] if assets_root.exists() else []
+    ep_todos = sorted(set(ep_legados) | set(episodios_globais(Path(campaign_root))))
+    if not ep_todos:
         return {"episodios": {}, "duplicatas": []}
+    # Corpo legado abaixo passa a iterar a união via load mesclado: manifestos
+    # por episódio vêm de load_episode_manifest (legado+global).
+    assets_root = assets_root if assets_root.exists() else Path(campaign_root) / s.paths.pastas["assets"]
     
     # Coletar todos os assets por SHA1
     sha1_to_eps = {}
     episodios = {}
     
-    for ep_dir in assets_root.iterdir():
-        if not ep_dir.is_dir():
-            continue
-        episode = ep_dir.name
-        manifest_dir = episode_manifest_dir(campaign_root, episode)
-        manifest_path = manifest_dir / "manifesto.json"
-        
-        if manifest_path.exists():
-            import json
-            manifest = S.normalize_episode_manifest(json.loads(manifest_path.read_text(encoding="utf-8")))
-        else:
-            manifest = {"schema": S.EPISODE_ASSETS, "episode": episode, "items": {}}
+    for episode in ep_todos:
+        manifest = load_episode_manifest(Path(campaign_root), episode)
 
         # Indexar por SHA1
         for sha1, item in manifest.get("items", {}).items():
