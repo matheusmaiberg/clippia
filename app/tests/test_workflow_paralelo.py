@@ -99,5 +99,80 @@ class ParExecTests(unittest.TestCase):
         self.assertEqual(rc, 0)
 
 
+class CmdRunParaleloTests(unittest.TestCase):
+    """Integração: cmd_run com --parallel-highlights pré-roda o par e o laço
+    normal confere as prontas e para na fase manual (gatilhos) com handoff."""
+
+    def setUp(self):
+        import contextlib
+        import io
+        import json as _json
+        import tempfile
+        from types import SimpleNamespace as NS
+
+        from factories.workflow import cli as W
+
+        self.W = W
+        self._ctx, self._io = contextlib, io
+        self.tmp = tempfile.TemporaryDirectory()
+        r = Path(self.tmp.name)
+        self.c = NS(**{p: r / p for p in ("bruto", "transcricao", "documentos", "runs", "cortes", "cache")})
+        for p in vars(self.c).values():
+            p.mkdir()
+        self.c.root = r
+        self.c.name = "camp"
+        self.c.transcript = lambda ep="ep1": self.c.transcricao / f"{ep}.json"
+        self.c.audio = lambda ep="ep1": self.c.transcricao / "audio" / f"{ep}.wav"
+        self.c.documento = lambda nome: self.c.documentos / nome
+        (self.c.bruto / "a.mp4").write_text("x")
+        (self.c.transcricao / "ep1.json").write_text("x")
+        (self.c.cache / "units").mkdir()
+        (self.c.cache / "units" / "u.json").write_text("x")
+        (self.c.transcricao / "audio").mkdir()
+        self.chamadas = []
+        self._camp, self._exec = W._campanha, W.EXEC
+        W._campanha = lambda a: (self.c, "ep1")
+        W.EXEC = self._falso
+
+    def tearDown(self):
+        self.W._campanha, self.W.EXEC = self._camp, self._exec
+        self.tmp.cleanup()
+
+    def _falso(self, argv):
+        import json as _json
+
+        self.chamadas.append(list(argv))
+        run = self.c.runs / "r1_swarm"
+        if argv[0] == "highlights":
+            (self.c.transcricao / "audio" / "highlights-ep1.jpg").write_text("x")
+            (self.c.transcricao / "audio" / "highlights-ep1.json").write_text("x")
+        elif argv[:2] == ["swarm", "run"]:
+            run.mkdir(parents=True, exist_ok=True)
+            (run / "run.json").write_text(_json.dumps({"episode": "ep1"}))
+            alvo = argv[argv.index("--until") + 1] if "--until" in argv else "moments"
+            if alvo == "moments":
+                (self.c.documentos / "moments.md").write_text("x")
+            else:
+                (run / f"{alvo}.phase.json").write_text("x")
+        return 0
+
+    def test_cmd_run_paralelo_para_na_manual_com_handoff(self):
+        import argparse
+        from types import SimpleNamespace as NS
+
+        a = argparse.Namespace(campaign="camp", episode="episodio", until="", nome="", ids="", render=False,
+                               parallel_highlights=True)
+        buf = self._io.StringIO()
+        with self._ctx.redirect_stdout(buf):
+            r = self.W.cmd_run(a)
+        out = buf.getvalue()
+        self.assertEqual([c for c in self.chamadas if c[0] == "highlights"],
+                         [["highlights", "--campaign", "camp", "--episode", "ep1"]])  # executou 1x, no paralelo
+        self.assertIn("highlights", r["executadas"])
+        self.assertEqual(r["parou_em"], "gatilhos")
+        self.assertIn("PARA em 'gatilhos'", out)
+        self.assertTrue((self.c.documentos / "handoff-ep1.md").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

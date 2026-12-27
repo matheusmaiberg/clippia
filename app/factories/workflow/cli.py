@@ -93,8 +93,7 @@ def cmd_run(a) -> dict:
     c, ep = _campanha(a)
     a.until and _fase(a.until); feitas = []
     from . import runpar as _RP
-    if _RP.rodar_par(a, c, ep, feitas, fases=_fases(), pronta=_pronta, argv=_argv, roda=_roda, mostra=_mostra, fecha=_fecha_run):
-        return _fecha_run(c, a, ep, feitas, "")
+    _RP.rodar_par(a, c, ep, feitas, fases=_fases(), pronta=_pronta, argv=_argv, roda=_roda, mostra=_mostra, fecha=_fecha_run)  # pré-roda highlights∥swarm; o laço abaixo confere as prontas e para na manual
     for f in _fases():
         if _pronta(c, ep, f)[0]:
             print(f"[pronta] {f['nome']}")
