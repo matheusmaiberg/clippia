@@ -53,8 +53,26 @@ def resolve_paths(a) -> tuple[Path, Path, Path | None, str]:
     return wav, out, bdir, name
 
 
+def _resolver_defaults_engines(a) -> None:
+    """Precedência dos defaults de engine: flag explícita > settings/engines.yaml > default atual.
+
+    O argparse usa sentinela None para --model/--threads/--block: sem sentinela,
+    "igual ao default" seria indistinguível de "não informado" e a flag nunca
+    venceria o settings.
+    """
+    from core.settings import load as _load_settings
+    eng = _load_settings().engines
+    if getattr(a, "model", None) is None:
+        a.model = eng.whisper_model
+    if getattr(a, "threads", None) is None:
+        a.threads = eng.whisper_threads
+    if getattr(a, "block", None) is None:
+        a.block = eng.whisper_block_s
+
+
 def cmd_transcribe(a) -> None:
     from . import transcribe as T
+    _resolver_defaults_engines(a)
     wav, out, bdir, name = resolve_paths(a)
     if getattr(a, "apply", False) and not getattr(a, "repair_gaps", False):
         raise SystemExit("--apply só existe com --repair-gaps")
@@ -107,13 +125,14 @@ def register(sub) -> None:
     sp.add_argument("wav", nargs="?", help="WAV de ENTRADA 16 kHz mono (omita para usar transcricao/audio/<episode>.wav)")
     sp.add_argument("--campaign", default=""); sp.add_argument("--episode", default="episodio")
     sp.add_argument("--name", default="", help="nome-base dos arquivos de saída (padrão: o episódio)")
-    sp.add_argument("--model", default="medium.en"); sp.add_argument("--threads", type=int, default=4)
+    sp.add_argument("--model", default=None, help="modelo do Whisper (default: settings/engines.yaml whisper.model, hoje medium.en)")
+    sp.add_argument("--threads", type=int, default=None, help="threads do Whisper (default: settings/engines.yaml whisper.threads, hoje 4)")
     sp.add_argument("--batched", action="store_true",
                     help="pipeline batched (~26%% mais rápido no slice de 45s da rodada guillaume: 17s vs 23s de bloco), "
                          "MAS funde segmentos e muda palavras — NÃO é o default; use só em experimento (--tag)")
     sp.add_argument("--limit", type=float, default=0, help="só os N primeiros segundos (teste; não sobrescreve o episodio.*)")
     sp.add_argument("--hotwords", default="", help="nomes do episódio (initial_prompt/hotwords do Whisper)")
-    sp.add_argument("--block", type=float, default=300, help="tamanho do bloco em s")
+    sp.add_argument("--block", type=float, default=None, help="tamanho do bloco em s (default: settings/engines.yaml whisper.block_s, hoje 300)")
     sp.add_argument("--tag", default="", help="experimento: grava só os blocos em blocks_<tag>/, sem merge")
     sp.add_argument("--repair-gaps", action="store_true",
                     help="re-transcreve só as lacunas de fala perdida (sem VAD, beam 5); sem --apply só preview")

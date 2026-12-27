@@ -1,0 +1,19 @@
+schema: clippia/engines/1
+
+# Defaults das engines do pipeline (transcrição e sheets). Precedência:
+#   flag explícita de CLI  >  este arquivo  >  default literal no código.
+# Arquivo ausente ou chave ausente = default atual do código (compatibilidade).
+# Valor malformado/fora de faixa = erro nomeado (nunca cai em silêncio).
+# O dimensionamento do swarm NÃO mora aqui: continua em swarm.json (defaults) +
+# campanha.json `swarm.dimensionamento` + `swarm run --set chave=valor`.
+
+whisper:
+  model: medium.en   # modelo faster-whisper (--model vence)
+  threads: 4         # threads do decodificador (--threads vence)
+  block_s: 300       # tamanho do bloco retomável em s (--block vence)
+
+sheets:
+  # highlights_sheet: número > 0 = melhor frame por bucket de 60/valor s
+  # (2 = dois por minuto com cobertura do EP); nulo = top-K global abaixo.
+  highlights_per_minute: null
+  highlights_top_k: 24
