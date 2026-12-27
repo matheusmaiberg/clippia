@@ -166,6 +166,56 @@ class MakeSheet(unittest.TestCase):
             self.assertEqual(data[:2], b"\xff\xd8")  # JPEG
             self.assertEqual(sorted(p.name for p in root.iterdir()), ["lavfi.mp4", "sheet.jpg"])
 
+    def _lavfi(self, root: Path) -> Path:
+        video = root / "lavfi.mp4"
+        r = subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=320x180:d=2:r=30", str(video)],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return video
+
+    def _runner_capturando(self, cmds: list):
+        def runner(cmd, **kw):
+            cmds.append(list(cmd))
+            return subprocess.run(cmd, **kw)
+        return runner
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg ausente")
+    @unittest.skipUnless(Path("C:/Windows/Fonts/arial.ttf").is_file(), "arial.ttf ausente")
+    def test_font_explicito_legivel_rotula_os_tiles(self):
+        cmds: list = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video = self._lavfi(root)
+            out = root / "sheet.jpg"
+            picks = [sheets.FramePick(0.5, 0), sheets.FramePick(1.5, 1)]
+            ok = sheets.make_sheet(
+                video, out, picks, cols=2,
+                font="C:/Windows/Fonts/arial.ttf", runner=self._runner_capturando(cmds),
+            )
+            self.assertTrue(ok)
+            self.assertEqual(out.read_bytes()[:2], b"\xff\xd8")  # JPEG
+        partes = [p for cmd in cmds for p in cmd]
+        self.assertTrue(any("drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf'" in p for p in partes))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg ausente")
+    def test_font_explicito_ilegivel_degrada_para_sem_label(self):
+        cmds: list = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video = self._lavfi(root)
+            out = root / "sheet.jpg"
+            picks = [sheets.FramePick(0.5, 0), sheets.FramePick(1.5, 1)]
+            ok = sheets.make_sheet(
+                video, out, picks, cols=2,
+                font=str(root / "fonte-inexistente.ttf"), runner=self._runner_capturando(cmds),
+            )
+            self.assertTrue(ok)  # fonte ilegível nunca falha a folha
+            self.assertEqual(out.read_bytes()[:2], b"\xff\xd8")  # JPEG
+        partes = [p for cmd in cmds for p in cmd]
+        self.assertFalse(any("drawtext" in p for p in partes))  # sem label, sem cair no arial padrão
+
 
 if __name__ == "__main__":
     unittest.main()

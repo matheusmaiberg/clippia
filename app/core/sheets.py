@@ -184,8 +184,18 @@ def shot_scores(video: Path | str, picks: Sequence[FramePick]) -> list[FramePick
     return out
 
 
-def _fontfile() -> str | None:
-    """`arial.ttf` do Windows para o drawtext, se existir (sem fonte -> sem label, nunca falha)."""
+def _fontfile(font: str | None = None) -> str | None:
+    """Fontfile do drawtext: o explícito se legível, senão o `arial.ttf` do Windows se existir.
+
+    Explícito ilegível/ausente -> None (sem label, nunca falha a folha); `font=None`
+    mantém a resolução padrão (arial do Windows, se existir).
+    """
+    if font is not None:
+        try:
+            cand = Path(str(font))
+            return str(cand).replace("\\", "/") if cand.is_file() and os.access(cand, os.R_OK) else None
+        except (OSError, ValueError):
+            return None
     return _FONT_ARIAL.replace("\\", "/") if Path(_FONT_ARIAL).is_file() else None
 
 
@@ -207,10 +217,13 @@ def make_sheet(
     cols: int = 4,
     tile_w: int = 320,
     labels: bool = True,
+    font: str | None = None,
     runner: Callable[..., Any] = subprocess.run,
 ) -> bool:
     """Grade de tiles: 1 PNG por pick (`-ss t`, `scale={tile_w}:-2`), label timestamp+shot, `tile`.
 
+    `font` explícito é usado nos labels (com `:` escapado no filtergraph); ilegível/ausente
+    degrada para sem labels, nunca falha a folha. `font=None` -> resolução padrão do core.
     Grava `out` atomicamente (temporário ao lado + `os.replace`); qualquer falha -> False
     com limpeza dos temporários, sem tocar num `out` já existente.
     """
@@ -232,7 +245,7 @@ def make_sheet(
     try:
         out_p.parent.mkdir(parents=True, exist_ok=True)
         workdir = Path(tempfile.mkdtemp(prefix=".sheets-", dir=str(out_p.parent)))
-        fonte = _fontfile() if labels else None
+        fonte = _fontfile(font) if labels else None
         # ":" do drive escapado (":\:") como em download.asset: sem escape o parser
         # do filtergraph quebra a opção no meio do caminho.
         fonte_vf = fonte.replace(":", "\\:") if fonte else None

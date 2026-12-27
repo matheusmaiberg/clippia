@@ -88,11 +88,11 @@ def sheet(video: Path, out: Path, runner: Callable | None = None, dur_s: float |
     """Folha de quadros cena-aware sobre `core.sheets`: 1 quadro no meio de cada plano
     (`scene_cuts` + relleno uniforme via `select_frames`, capado no `n` de `sheet_grid`
     por subamostragem), tiles rotulados (timestamp + shot) via `make_sheet`.
-    ``font`` é aceito por compatibilidade: o core rotula com arial do Windows quando existe.
+    ``font`` é repassado ao core (None -> resolução padrão do core; ilegível degrada
+    para sem labels lá dentro, nunca falha a folha).
     Altura-alvo ~400 px por tile (paridade com o antigo `scale=-2:400`, legivel em vertical):
     sem probe legivel, `tile_w=360`. Falha = sem folha (no download, vira pendente
     obrigatorio quando a descricao por visao esta ligada)."""
-    _ = font  # compatibilidade de assinatura; o rotulo e do core (make_sheet)
     try:
         dados = api.manifest.probe(Path(video)) or {}
     except Exception:
@@ -132,7 +132,7 @@ def sheet(video: Path, out: Path, runner: Callable | None = None, dur_s: float |
         tile_w = 360
     try:
         return bool(make_sheet(video, out, picks, cols=cols, tile_w=tile_w, labels=True,
-                               runner=runner or subprocess.run))
+                               font=font, runner=runner or subprocess.run))
     except Exception:
         return False
 

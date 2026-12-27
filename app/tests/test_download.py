@@ -94,21 +94,22 @@ class Folha(unittest.TestCase):
             capt["cuts_args"] = (video, t0, t1)
             return [float(s) for s in range(2, 60, 2)]  # cortes de sobra p/ estourar o teto
 
-        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels, runner):
-            capt.update(picks=list(picks), cols=cols, tile_w=tile_w, labels=labels, runner=runner)
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels, font, runner):
+            capt.update(picks=list(picks), cols=cols, tile_w=tile_w, labels=labels, font=font, runner=runner)
             Path(out).write_bytes(b"folha")
             return True
 
         def runner(_cmd, **_kw):
             raise AssertionError("runner so vai ao core (make_sheet fake)")
 
+        fonte = "".join(["C:/custom/", "fonte.ttf"])
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "f.jpg"
             with mock.patch.object(asset, "scene_cuts", fake_cuts), \
                     mock.patch.object(asset, "make_sheet", fake_make_sheet), \
                     mock.patch.object(asset.api.manifest, "probe",
                                       lambda _v: {"duration_s": 60.0, "width": 720, "height": 1280}):
-                self.assertTrue(asset.sheet(Path(td) / "v.mp4", out, runner=runner, dur_s=60.0))
+                self.assertTrue(asset.sheet(Path(td) / "v.mp4", out, runner=runner, dur_s=60.0, font=fonte))
             self.assertTrue(out.is_file())
         self.assertEqual(capt["cuts_args"][1:], (0.0, 60.0))
         _cols, _rows, n, _fps = asset.sheet_grid(60.0)
@@ -119,12 +120,13 @@ class Folha(unittest.TestCase):
         self.assertEqual(capt["tile_w"], 224)  # vertical 720x1280: altura-alvo ~400px
         self.assertTrue(capt["labels"])
         self.assertIs(capt["runner"], runner)
+        self.assertIs(capt["font"], fonte)  # font explícito repassado ao core (identidade)
 
     def test_sheet_sem_probe_fallback_tile_w_360(self):
         capt = {}
 
-        def fake_make_sheet(_video, _out, _picks, *, cols, tile_w, labels, runner):
-            capt.update(tile_w=tile_w, labels=labels)
+        def fake_make_sheet(_video, _out, _picks, *, cols, tile_w, labels, font, runner):
+            capt.update(tile_w=tile_w, labels=labels, font=font)
             return True
 
         with tempfile.TemporaryDirectory() as td:
@@ -134,6 +136,7 @@ class Folha(unittest.TestCase):
                 self.assertTrue(asset.sheet(Path(td) / "v.mp4", Path(td) / "f.jpg", dur_s=8.0))
         self.assertEqual(capt["tile_w"], 360)
         self.assertTrue(capt["labels"])
+        self.assertIsNone(capt["font"])  # sem font explícito: None ao core (resolução padrão dele)
 
     def test_sheet_invalido_ou_ausente_false(self):
         with tempfile.TemporaryDirectory() as td:
