@@ -11,6 +11,11 @@ roots:
   # Vazia = fallback content/assets (legado, somente leitura; o catálogo não pode ser gravado lá).
   # Decisão Q1 (PRD asset-library-catalog rev. 1): C:/Users/mathe/Videos/biblioteca
   biblioteca: "C:/Users/mathe/Videos/biblioteca"
+  # Raiz global de B-roll (decisão 2026-12-23): só originais de vídeo `<sha12>-<nome>`
+  # na raiz; metadados ocultos em `.metadata/` (manifests/frames/sidecars/inventories/logs).
+  # Fonte única resolvida em core/paths.py (broll_root); env BROLL_ROOT tem precedência
+  # (usado por testes p/ isolar em tmp). O _catalogo derivado segue em roots.biblioteca.
+  broll: "C:/Users/mathe/Videos/broll"
   # Prateleira do scraper (F10, §7.12.1): 1 pasta por campanha descoberta, fora de Cortes/.
   # Relativo = raiz do repo; dado local regenerável (entrar no .gitignore).
   prateleira: "data/campaigns"

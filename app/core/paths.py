@@ -6,10 +6,13 @@ escreve em ``raw/``/``bruto/``.
 """
 from __future__ import annotations
 
+import os
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from core import settings as _settings_mod
 from core.settings import PROJECT_ROOT, load as _settings
 
 # Compatibilidade com quem importa a constante. A fonte real é settings/paths.yaml.
@@ -31,6 +34,81 @@ def biblioteca_root() -> Path:
     s = _settings()
     b = s.paths.biblioteca
     return Path(b) if b else ASSETS_ROOT
+
+
+# ── Raiz global de B-roll (decisão 2026-12-23): FONTE ÚNICA de caminho ──────────
+# Originais de vídeo SOMENTE na raiz (`<sha12>-<nome-original>`); metadados ocultos
+# em `.metadata/` (manifests/frames/sidecars/inventories/logs). Resumo da resolução:
+#   1. env `BROLL_ROOT` (precedência total; testes isolam em tmp com ela);
+#   2. `roots.broll` em settings/paths.yaml (configuração real);
+#   3. `~/Videos/broll` SOMENTE com os settings reais do projeto (SETTINGS_ROOT
+#      padrão) — fixture de teste com settings em tmp e sem broll configurado
+#      devolve None (broll inativo: comportamento legado por episódio, sem tocar
+#      a biblioteca real).
+BROLL_METADATA_NOME = ".metadata"
+BROLL_SUBPASTAS = ("manifests", "frames", "sidecars", "inventories", "logs")
+
+
+def _settings_padrao() -> bool:
+    """True quando SETTINGS_ROOT é o do projeto (não trocado por fixture de teste)."""
+    try:
+        return Path(_settings_mod.SETTINGS_ROOT) == (PROJECT_ROOT / "settings")
+    except Exception:
+        return False
+
+
+def broll_root() -> Path | None:
+    """Raiz global de B-roll configurada, ou None quando inativa (ver bloco acima)."""
+    env = (os.environ.get("BROLL_ROOT") or "").strip()
+    if env:
+        return Path(env).expanduser()
+    b = getattr(_settings().paths, "broll", None)
+    if b:
+        return Path(b)
+    if _settings_padrao():
+        return Path.home() / "Videos" / "broll"
+    return None
+
+
+def broll_metadata_dir(br: Path | None = None) -> Path | None:
+    """`<broll>/.metadata` (br default = broll_root()); None quando broll inativo."""
+    br = Path(br) if br is not None else broll_root()
+    return (br / BROLL_METADATA_NOME) if br is not None else None
+
+
+def broll_subdir(nome: str, br: Path | None = None) -> Path | None:
+    """Subpasta de `.metadata/` (`manifests|frames|sidecars|inventories|logs`)."""
+    md = broll_metadata_dir(br)
+    return (md / nome) if md is not None else None
+
+
+def broll_para_campanha(campaign_root: Path) -> Path | None:
+    """Raiz de B-roll ATIVA para escrever/ler manifestos desta campanha, ou None.
+
+    Ativa quando: env `BROLL_ROOT` explícita, ou campanha sob `roots.saida`/
+    `roots.legado` dos settings vigentes com broll configurado. Campanha-fixture
+    (tmp fora das raízes, sem env) fica no legado — o mesmo critério que já
+    protegia a projeção do catálogo no download (`_atualiza_projecao`)."""
+    br = broll_root()
+    if br is None:
+        return None
+    if (os.environ.get("BROLL_ROOT") or "").strip():
+        return br
+    try:
+        alvo = Path(campaign_root).resolve()
+        s = _settings()
+        for r in (s.paths.raiz_saida, s.paths.raiz_legado):
+            if alvo.is_relative_to(Path(r).resolve()):
+                return br
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        return None
+    return None
+
+
+def slug_broll(texto: str) -> str:
+    """Slug seguro para o nome do manifesto global `<campanha>-<episodio>.json`."""
+    return (re.sub(r"[^\w\-]+", "-", str(texto or "").strip()).strip("-")
+            or "campanha")
 
 
 def prateleira_root() -> Path:
@@ -60,6 +138,8 @@ def __getattr__(name: str):
     # BIBLIOTECA_ROOT como constante de módulo, mas resolvida a cada acesso (testes monkeypatcham settings).
     if name == "BIBLIOTECA_ROOT":
         return biblioteca_root()
+    if name == "BROLL_ROOT":
+        return broll_root()
     raise AttributeError(f"module {__name__!r} não tem o atributo {name!r}")
 
 
