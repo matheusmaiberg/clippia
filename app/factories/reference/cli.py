@@ -21,7 +21,16 @@ def cmd_ref_style(a) -> None:
     print("guia de estilo:", RF.style_guide(a.slugs or None))
 
 
+def cmd_highlights_cli(a):
+    return RF.cmd_highlights(a)
+
+
 def register(sub) -> None:
     sp = sub.add_parser("ref-add"); sp.set_defaults(fn=cmd_ref_add); sp.add_argument("url"); sp.add_argument("--slug", default="")
     sp = sub.add_parser("ref-analyze"); sp.set_defaults(fn=cmd_ref_analyze); sp.add_argument("slugs", nargs="*"); sp.add_argument("--model", default="small")
     sp = sub.add_parser("ref-style"); sp.set_defaults(fn=cmd_ref_style); sp.add_argument("slugs", nargs="*")
+    sp = sub.add_parser("highlights", help="highlights sheet do episódio (fase automática do workflow): melhor frame por bucket ou top-K, par jpg+json em transcricao/audio/")
+    sp.set_defaults(fn=cmd_highlights_cli)
+    sp.add_argument("--campaign", default=""); sp.add_argument("--episode", default="")
+    sp.add_argument("--per-minute", type=float, default=None, help="frames por minuto selecionados (melhor score por bucket de 60/valor s; default: settings/engines.yaml sheets.highlights_per_minute)")
+    sp.add_argument("--top-k", type=int, default=None, help="top-K global quando sem --per-minute (default: settings/engines.yaml sheets.highlights_top_k)")

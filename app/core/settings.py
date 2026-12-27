@@ -91,10 +91,27 @@ class CampaignsCfg:
 
 
 @dataclass(frozen=True)
+class EnginesCfg:
+    """Defaults das engines de pipeline (settings/engines.yaml, schema clippia/engines/1).
+
+    Arquivo ausente ou chave ausente = default atual do código (compatibilidade
+    total); arquivo presente mas malformado/fora de faixa = SystemExit nomeado.
+    Precedência: flag explícita de CLI > aqui > default literal no código.
+    """
+    whisper_model: str = "medium.en"
+    whisper_threads: int = 4
+    whisper_block_s: float = 300.0
+    # highlights: None = top-K global (sheets_top_k); número > 0 = melhor score por bucket.
+    sheets_per_minute: float | None = None
+    sheets_top_k: int = 24
+
+
+@dataclass(frozen=True)
 class Settings:
     paths: PathsCfg
     naming: NamingCfg
     campaigns: CampaignsCfg
+    engines: EnginesCfg = field(default_factory=EnginesCfg)
 
 
 @lru_cache(maxsize=1)
@@ -132,7 +149,45 @@ def load() -> Settings:
     c = CampaignsCfg(aliases=_mapa(campaigns, "aliases", ()), domains=_domains_campanhas(campaigns),
                      postiz_groups=_postiz_groups_campanhas(campaigns),
                      postiz_workspaces=_postiz_workspaces_campanhas(campaigns))
-    return Settings(paths=p, naming=n, campaigns=c)
+    return Settings(paths=p, naming=n, campaigns=c, engines=_engines_cfg())
+
+
+def _engines_cfg() -> EnginesCfg:
+    """Lê settings/engines.yaml (opcional): ausente = defaults; presente malformado = SystemExit nomeado."""
+    p = SETTINGS_ROOT / "engines.yaml"
+    if not p.is_file():
+        return EnginesCfg()
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SystemExit(f"settings/engines.yaml: esperado mapa no topo, veio {type(data).__name__}")
+    base = EnginesCfg()
+    whisper = data.get("whisper")
+    if whisper is not None and not isinstance(whisper, dict):
+        raise SystemExit("settings/engines.yaml: whisper deve ser mapa {model, threads, block_s}")
+    whisper = whisper or {}
+    model = whisper.get("model", base.whisper_model)
+    if not isinstance(model, str) or not model.strip():
+        raise SystemExit("settings/engines.yaml: whisper.model deve ser texto não vazio")
+    threads = whisper.get("threads", base.whisper_threads)
+    if isinstance(threads, bool) or not isinstance(threads, int) or threads < 1:
+        raise SystemExit(f"settings/engines.yaml: whisper.threads deve ser inteiro >= 1 (veio {threads!r})")
+    block_s = whisper.get("block_s", base.whisper_block_s)
+    if isinstance(block_s, bool) or not isinstance(block_s, (int, float)) or not block_s > 0:
+        raise SystemExit(f"settings/engines.yaml: whisper.block_s deve ser número > 0 (veio {block_s!r})")
+    sheets = data.get("sheets")
+    if sheets is not None and not isinstance(sheets, dict):
+        raise SystemExit("settings/engines.yaml: sheets deve ser mapa {highlights_per_minute, highlights_top_k}")
+    sheets = sheets or {}
+    pm = sheets.get("highlights_per_minute", base.sheets_per_minute)
+    if pm is not None and (isinstance(pm, bool) or not isinstance(pm, (int, float)) or not pm > 0):
+        raise SystemExit(f"settings/engines.yaml: sheets.highlights_per_minute deve ser número > 0 ou nulo (veio {pm!r})")
+    top_k = sheets.get("highlights_top_k", base.sheets_top_k)
+    if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
+        raise SystemExit(f"settings/engines.yaml: sheets.highlights_top_k deve ser inteiro >= 1 (veio {top_k!r})")
+    return EnginesCfg(whisper_model=model.strip(), whisper_threads=threads,
+                      whisper_block_s=float(block_s),
+                      sheets_per_minute=float(pm) if pm is not None else None,
+                      sheets_top_k=top_k)
 
 
 def _cache_render_dias(paths: dict[str, Any]) -> int:

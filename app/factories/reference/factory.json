@@ -15,6 +15,7 @@
   "comandos": [
     "ref-add",
     "ref-analyze",
-    "ref-style"
+    "ref-style",
+    "highlights"
   ]
 }

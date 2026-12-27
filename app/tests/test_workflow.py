@@ -28,6 +28,12 @@ class Base(unittest.TestCase):
         self.c = SimpleNamespace(**{p: r / p for p in ("bruto", "transcricao", "documentos", "runs", "cortes", "cache")})
         for p in vars(self.c).values():
             p.mkdir()
+        # mínimo que o handoff (best-effort no fim do run) lê da campanha
+        self.c.root = r
+        self.c.name = "camp"
+        self.c.transcript = lambda ep="ep1": self.c.transcricao / f"{ep}.json"
+        self.c.audio = lambda ep="ep1": self.c.transcricao / "audio" / f"{ep}.wav"
+        self.c.documento = lambda nome: self.c.documentos / nome
         self._camp, self._exec = W._campanha, W.EXEC
         W._campanha = lambda a: (self.c, "ep1")
         self.chamadas, self.rc = [], {}
@@ -126,9 +132,47 @@ class TestWorkflow(Base):
         self.assertEqual(self.chamadas[0][0], "units")
         ate = [c[3] for c in self.chamadas if c[:2] == ["swarm", "run"] and "--until" in c]
         self.assertEqual(ate, ["episode_map", "pool", "nota"])
-        self.assertEqual(self.chamadas[-1][:2], ["swarm", "run"])          # moments (sem --until)
+        self.assertEqual([c for c in self.chamadas if c[0] == "highlights"],
+                         [["highlights", "--campaign", "camp", "--episode", "ep1"]])  # fase automática após moments
         self.assertEqual(r["parou_em"], "gatilhos")
         self.assertIn("comando que falta: clippia gatilhos-approve", out)
+        # handoff best-effort roda TAMBÉM no caminho de parada manual
+        self.assertTrue((self.c.documentos / "handoff-ep1.md").is_file())
+
+    def test_captions_falha_cai_para_transcribe(self):
+        # EP sem legendas de plataforma (local ou VOD sem captions): captions é
+        # provisória, Whisper é a reserva — a falha dela NÃO aborta o run.
+        self.touch("bruto/a.mp4")
+        self.rc["captions --campaign camp"] = 1
+        r, out = self.rodar(W.cmd_run, self.args())
+        comandos = [c[0] for c in self.chamadas]
+        self.assertIn("transcribe", comandos)
+        self.assertLess(comandos.index("captions"), comandos.index("transcribe"))
+        self.assertIn("AVISO captions", out)
+        self.assertEqual(r["parou_em"], "gatilhos")
+
+    def test_exec_usa_o_mesmo_checkout(self):
+        import subprocess as _sp
+        capturado = {}
+
+        class _FakePopen:
+            def __init__(self, argv, **kw):
+                capturado["argv"] = argv
+                self.stdout = iter([])
+
+            def wait(self):
+                return 0
+
+        orig = W.subprocess.Popen
+        W.subprocess.Popen = _FakePopen  # type: ignore[assignment]
+        try:
+            W._exec(["transcribe", "--campaign", "x"])
+        finally:
+            W.subprocess.Popen = orig  # type: ignore[assignment]
+        argv = capturado["argv"]
+        self.assertEqual(argv[0], sys.executable)
+        self.assertTrue(argv[1].endswith("run.py"))
+        self.assertEqual(argv[2:], ["transcribe", "--campaign", "x"])
 
     def test_g92_until_para_antes(self):
         self.touch("bruto/a.mp4")

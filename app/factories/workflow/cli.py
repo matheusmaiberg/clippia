@@ -1,7 +1,8 @@
-"""`workflow`: status/run/phase/make sobre `fases.json`. Só chama `clippia <cmd>` por subprocesso; fase manual só imprime o comando."""
+"""`workflow`: status/run/phase/make sobre `fases.json`. Chama cada fase como subprocesso do MESMO checkout (sys.executable + app/run.py); fase manual só imprime o comando."""
 from __future__ import annotations
-import json, subprocess
+import json, subprocess, sys
 from pathlib import Path
+_RUNPY = Path(__file__).resolve().parents[2] / "run.py"
 BLOQUEADOS = {"clip-review", "gatilhos-approve", "render"}      # nunca executados
 PLACEHOLDERS = {"{campaign}", "{episode}", "{ids}"}
 def _fases() -> list[dict]:
@@ -55,8 +56,8 @@ def _seguro(argv: list[str], render: bool) -> None:
     if argv[0] in BLOQUEADOS or ("--render" in argv and not render):
         raise SystemExit(f"workflow: recusado `{argv[0]}` (passo humano ou render sem --render)")
 def _exec(argv: list[str]) -> int:
-    """Subprocesso real (injetável via `EXEC`). UTF-8 explícito: o `.log` não mistura cp1252."""
-    p = subprocess.Popen(["clippia", *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    """Subprocesso real (injetável via `EXEC`) do checkout em execução — nunca o binário `clippia` do PATH, que pode apontar para outro checkout (quebra E2E de branch pré-merge)."""
+    p = subprocess.Popen([sys.executable, str(_RUNPY), *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     for linha in p.stdout:
         print("  | " + linha.rstrip())
     return p.wait()
@@ -84,40 +85,39 @@ def cmd_status(a) -> dict:
         print(f"  [{l['estado']:<6}] {l['fase']:<12}" + ("" if l["estado"] == "pronta" else f" — {l['motivo'] if l['manual'] else l['porque']}"))
     for d in achados: print(f"  [doctor] {d['codigo']}: {d.get('arquivos') or ''} — {d.get('acao', '')}")
     prox = next((l for l in linhas if l["estado"] != "pronta"), None)
-    print("próximo: " + (prox["comando"] + (" (manual)" if prox["manual"] else "") if prox else "nada falta"))
-    return {"episodio": ep, "fases": linhas, "proximo": prox and prox["fase"], "doctor": achados}
+    print("próximo: " + (prox["comando"] + (" (manual)" if prox["manual"] else "") if prox else "nada falta")); return {"episodio": ep, "fases": linhas, "proximo": prox and prox["fase"], "doctor": achados}
+def _fecha_run(c, a, ep: str, feitas: list, parou_em: str) -> dict:
+    """Saídas do cmd_run (manual/until/fim): handoff best-effort SEMPRE, depois o retorno."""
+    from . import handoff as _H; _H.hook_best_effort(c, ep, _linhas(a)[0]); return {"executadas": feitas, "parou_em": parou_em}
 def cmd_run(a) -> dict:
     c, ep = _campanha(a)
-    a.until and _fase(a.until)
-    feitas = []
+    a.until and _fase(a.until); feitas = []
+    from . import runpar as _RP
+    _RP.rodar_par(a, c, ep, feitas, fases=_fases(), pronta=_pronta, argv=_argv, roda=_roda, mostra=_mostra, fecha=_fecha_run)  # pré-roda highlights∥swarm; o laço abaixo confere as prontas e para na manual
     for f in _fases():
         if _pronta(c, ep, f)[0]:
             print(f"[pronta] {f['nome']}")
         elif f["manual"]:
-            _para_manual(f, _mostra(f, a, ep))
-            return {"executadas": feitas, "parou_em": f["nome"]}
+            _para_manual(f, _mostra(f, a, ep)); return _fecha_run(c, a, ep, feitas, f["nome"])
         else:
             f["gera"] or print(f"AVISO {f['nome']}: pronta não detectável; roda de novo (cacheada)")
             rc = _roda(_argv(f, a, ep))
-            if rc:
-                print(f"FALHOU em '{f['nome']}' (exit {rc}); comando: {_mostra(f, a, ep)}")
-                raise SystemExit(rc)
-            feitas.append(f["nome"])
+            if rc and f["nome"] == "captions": print("AVISO captions falhou (plataforma não entregou); Whisper (transcribe) é a reserva e roda a seguir")
+            elif rc: print(f"FALHOU em '{f['nome']}' (exit {rc}); comando: {_mostra(f, a, ep)}"); raise SystemExit(rc)
+            else: feitas.append(f["nome"])
         if f["nome"] == a.until:
             break
-    return {"executadas": feitas, "parou_em": ""}
+    return _fecha_run(c, a, ep, feitas, "")
 def _fase(nome: str) -> dict:
     f = next((x for x in _fases() if x["nome"] == nome), None)
-    if f is None:
-        raise SystemExit(f"fase {nome!r} desconhecida. Fases: {', '.join(x['nome'] for x in _fases())}")
+    if f is None: raise SystemExit(f"fase {nome!r} desconhecida. Fases: {', '.join(x['nome'] for x in _fases())}")
     return f
 def _unica(f: dict, a, ep: str, ids: str = "", render: bool = False, extra: tuple = ()) -> dict:
     rc = _roda(_argv(f, a, ep, ids, render) + list(extra), render)
     if rc: raise SystemExit(rc)
     return {"executadas": [f["nome"]], "parou_em": ""}
 def cmd_phase(a) -> dict:
-    _, ep = _campanha(a)
-    f = _fase(a.nome)
+    _, ep = _campanha(a); f = _fase(a.nome)
     if f["manual"]: _para_manual(f, _mostra(f, a, ep)); return {"executadas": [], "parou_em": f["nome"]}
     return _unica(f, a, ep)
 def cmd_make(a) -> dict:
@@ -126,24 +126,24 @@ def cmd_upload(a) -> dict:
     from .upload import argv_upload; rc = _roda(argv_upload(a))
     if rc: raise SystemExit(rc)
     return {"executadas": ["post-upload"], "parou_em": ""}
+def cmd_handoff_ep(a) -> dict:
+    """`clippia handoff-ep`: gera documentos/handoff-<ep>.md (inglês) e devolve dados estruturados."""
+    from . import handoff as H
+    c, ep = _campanha(a); linhas, _ = _linhas(a); dados = H.coletar(c, ep, linhas); out = H.gerar(c, ep, linhas)
+    print(f"handoff ({ep}): {out}")
+    return {"handoff": str(out), "episodio": ep, "fases": dados["fases"], "config": dados["engines"], "artefatos": dados["artefatos"]}
 def register(sub) -> None:
     from core.cliargs import DEFAULT_EPISODE
-    ws = sub.add_parser("workflow", help="orquestrador: status | run [--until FASE] | phase <nome> | make --ids ...").add_subparsers(dest="wcmd", required=True)
+    from .upload import register_args as _upload_args; ws = sub.add_parser("workflow", help="orquestrador: status | run [--until FASE] | phase <nome> | make --ids ...").add_subparsers(dest="wcmd", required=True)
     cmds = {"status": (cmd_status, "pronto/falta/manual por fase e o próximo comando"),
             "run": (cmd_run, "executa as fases não prontas e não manuais; para na manual ou falha"),
             "phase": (cmd_phase, "roda uma fase (manual: só imprime o comando)"),
-            "make": (cmd_make, "LEGADO (recipes/swarm make, sob demanda explícita): swarm make --ids (clip.json + B-roll + pré-voo); render só com --render. Caminho principal de clipe novo = Concat (fases 1-9, manual, fora do workflow run)"),
-            "upload": (cmd_upload, "cola de postagem (Fase 1/2): post-check + dry-run; sem --confirm para; com --confirm envia e coleta releaseURL (wait limitado)")}
+            "make": (cmd_make, "LEGADO (recipes/swarm make, sob demanda explícita): swarm make --ids; render só com --render. Caminho principal de clipe novo = Concat."),
+            "upload": (cmd_upload, "cola de postagem: post-check + dry-run; sem --confirm para; com --confirm envia e coleta releaseURL"),
+            "handoff-ep": (cmd_handoff_ep, "gera documentos/handoff-<ep>.md (inglês)")}
     sps = {}
     for nome, (fn, ajuda) in cmds.items():
         sp = sps[nome] = ws.add_parser(nome, help=ajuda)
-        sp.add_argument("--campaign", default="")
-        sp.add_argument("--episode", default=DEFAULT_EPISODE, help="obrigatório se a campanha tem 2+ lives (repassado)")
-        sp.set_defaults(fn=fn)
-    sps["run"].add_argument("--until", default="", help="para depois desta fase")
-    sps["phase"].add_argument("nome")
-    sps["make"].add_argument("--ids", required=True, help="ids de documentos/moments.md (m101,m203)")
-    sps["make"].add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO")
-    sps["make"].add_argument("--no-camera", action="store_true", help="repassa --no-camera ao swarm make (spec sem camera.plan, decisão gravada no spec)")
-    from .upload import register_args as _upload_args
-    _upload_args(sps)
+        sp.add_argument("--campaign", default=""); sp.add_argument("--episode", default=DEFAULT_EPISODE, help="obrigatório se a campanha tem 2+ lives (repassado)"); sp.set_defaults(fn=fn)
+    sps["run"].add_argument("--until", default="", help="para depois desta fase"); sps["run"].add_argument("--parallel-highlights", action="store_true", help="highlights (ffmpeg) em paralelo com o bloco swarm (rede); falha de um não cancela o outro"); sps["phase"].add_argument("nome"); sps["make"].add_argument("--ids", required=True, help="ids de documentos/moments.md (m101,m203)")
+    sps["make"].add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO"); sps["make"].add_argument("--no-camera", action="store_true", help="repassa --no-camera ao swarm make"); _upload_args(sps)

@@ -33,8 +33,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from core.frame import scene_cuts
 from core.hashing import sha1_file
 from core.paths import Campaign, roots
+from core.sheets import make_sheet, select_frames
 from core.settings import load as settings
 from core.cliplayout import (
     parse_clip_ref, episode_assets_dir, episode_manifest_dir, episode_manifest_path,
@@ -81,41 +83,61 @@ def sheet_grid(dur_s: float | None, max_cols: int = 4) -> tuple[int, int, int, f
     return cols, -(-n // cols), n, fps
 
 
-def _fonte_drawtext(font: str | None = None) -> str | None:
-    """Fontfile do timestamp por tile: o explicito, ou o primeiro existente na lista provada
-    no repo (reference.contact_sheets usa C:/Windows/Fonts/arial.ttf). Sem fonte legivel,
-    devolve None e a folha sai sem timestamp (nunca falha por fontfile fragil)."""
-    if font:
-        return str(font)
-    for cand in (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\segoeui.ttf"):
-        if Path(cand).is_file():
-            return cand.replace("\\", "/")
-    return None
-
-
-def sheet(video: Path, out: Path, runner: Callable = subprocess.run, dur_s: float | None = None,
+def sheet(video: Path, out: Path, runner: Callable | None = None, dur_s: float | None = None,
           font: str | None = None) -> bool:
-    """Folha de quadros para quem revisa (e a visao) ler o que aparece: ~12 tiles com timestamp
-    queimado por tile (padrao de reference.contact_sheets: drawtext pts:hms antes do tile).
-    Altura 400 px por quadro (legivel em vertical). Falha = sem folha (no download, vira
-    pendente obrigatorio quando a descricao por visao esta ligada)."""
-    cols, rows, _n, fps = sheet_grid(dur_s)
-    vf = f"fps={fps:g},scale=-2:400"
-    fonte = _fonte_drawtext(font)
-    if fonte:
-        # ":" do drive escapado (":\:") como em reference.contact_sheets: sem escape o
-        # parser do filtergraph quebra a opcao no meio do caminho (provado em sonda real).
-        fonte_vf = fonte.replace(":", r"\:")
-        vf += rf",drawtext=fontfile='{fonte_vf}':text='%{{pts\:hms}}':x=6:y=6:fontsize=28:fontcolor=yellow:box=1:boxcolor=black@0.6"
-    vf += f",tile={cols}x{rows}"
+    """Folha de quadros cena-aware sobre `core.sheets`: 1 quadro no meio de cada plano
+    (`scene_cuts` + relleno uniforme via `select_frames`, capado no `n` de `sheet_grid`
+    por subamostragem), tiles rotulados (timestamp + shot) via `make_sheet`.
+    ``font`` é repassado ao core (None -> resolução padrão do core; ilegível degrada
+    para sem labels lá dentro, nunca falha a folha).
+    Altura-alvo ~400 px por tile (paridade com o antigo `scale=-2:400`, legivel em vertical):
+    sem probe legivel, `tile_w=360`. Falha = sem folha (no download, vira pendente
+    obrigatorio quando a descricao por visao esta ligada)."""
     try:
-        # timeout folgado: decodificar trecho longo p/ 12 tiles escala com a duração;
-        # estouro = sem folha (False), nunca exceção crua pós-rename (órfão sem manifesto)
-        r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", vf, "-frames:v", "1", str(out)],
-                   capture_output=True, text=True, timeout=300)
-    except (subprocess.TimeoutExpired, OSError):
+        dados = api.manifest.probe(Path(video)) or {}
+    except Exception:
+        dados = {}
+    dur: float | None = None
+    for cand in (dur_s, dados.get("duration_s")):
+        try:
+            dur = float(cand) if cand else None
+        except (TypeError, ValueError):
+            dur = None
+        if dur:
+            break
+    if not dur or dur <= 0:
+        # Sem duracao (param/probe): arquivo ausente = False direto; presente mas
+        # nao sondado mantem o fallback antigo do sheet_grid(None) (janela de 12 s) —
+        # make_sheet devolve False se o video nao abrir de fato.
+        if not Path(video).is_file():
+            return False
+        dur = 12.0
+    try:
+        cols, _rows, n, _fps = sheet_grid(dur)
+        try:
+            cuts = scene_cuts(video, 0.0, dur)
+        except Exception:
+            cuts = []
+        picks = select_frames(dur, cuts, fill_every_s=max(1.0, dur / 12), max_frames=n)
+    except Exception:
         return False
-    return r.returncode == 0 and out.exists()
+    if not picks:
+        return False
+    # tile_w derivado da proporcao do probe para altura ~400 px (em vertical, 360 daria
+    # tile baixo demais; o antigo scale=-2:400 fixava a altura). Sem probe: 360.
+    tile_w = 360
+    try:
+        w = float(dados.get("width") or 0)
+        h = float(dados.get("height") or 0)
+        if w > 0 and h > 0:
+            tile_w = max(2, round(400.0 * w / h / 2) * 2)
+    except (TypeError, ValueError):
+        tile_w = 360
+    try:
+        return bool(make_sheet(video, out, picks, cols=cols, tile_w=tile_w, labels=True,
+                               font=font, runner=runner or subprocess.run))
+    except Exception:
+        return False
 
 
 def build_meta(url: str, info: dict, start: float, dur: float, real: dict, sha1: str, note: str, has_audio: bool | None = None) -> dict:

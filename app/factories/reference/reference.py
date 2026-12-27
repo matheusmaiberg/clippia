@@ -11,14 +11,19 @@ manda ler as contact sheets e preencher a seção qualitativa. Nada daqui escrev
 """
 from __future__ import annotations
 
+import bisect
 import json
+import math
 import re
+import shutil
 import statistics as st
 import subprocess
+import tempfile
 from pathlib import Path
 
 from core.atomicio import read_json, write_json, write_text
-from core.paths import PROJECT_ROOT
+from core.paths import Campaign, PROJECT_ROOT
+from core.sheets import FramePick, make_sheet, select_frames, shot_scores, write_sheet_manifest
 
 REF_ROOT = PROJECT_ROOT / "content" / "referencias"
 STYLE_DOC = PROJECT_ROOT / "docs" / "planejamento" / "03_estilo" / "guia-de-estilo.md"
@@ -87,31 +92,232 @@ def transcribe(wav: Path, model: str = "small") -> dict:
 
 
 def contact_sheets(video: Path, out_dir: Path, window_s: float = 30.0, every_s: float = 2.0, tile_long: int = 640) -> list[str]:
-    """UMA sheet por janela de `window_s` s (1 quadro a cada `every_s` s, com o tempo escrito em cada quadro). A grade segue a proporção do vídeo
-    (vertical 5x3, horizontal 3x5), então quase não sobra área preta e um vídeo de 60 s gasta 2 imagens."""
+    """UMA sheet por janela de `window_s` s, cena-aware: 1 quadro no meio de cada plano
+    (`core.sheets.select_frames` sobre os cortes relativos à janela) + relleno uniforme a
+    cada `every_s` onde não há corte — sem corte na janela, o relleno reproduz a grelha
+    uniforme. A grade segue a proporção do vídeo (vertical 5 colunas, horizontal 3).
+    Tiles rotulados com tempo absoluto + shot global; manifesto `sheet_NN.json`
+    (schema sheet/1) ao lado de cada `sheet_NN.jpg`. Falha ao montar uma janela
+    levanta `SystemExit` nomeado (apagando o jpg parcial) — nunca some em silêncio."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob("sheet_*.jpg"):
-        old.unlink()
+    for pattern in ("sheet_*.jpg", "sheet_*.json"):
+        for old in out_dir.glob(pattern):
+            old.unlink()
     pr = probe(video)
-    n = max(int(window_s / every_s), 1)
     portrait = pr["h"] > pr["w"]
-    cols, rows = (5, 3) if portrait else (3, 5)
-    if n != cols * rows:
-        cols = 5 if portrait else 3
-        rows = -(-n // cols)
-    tw, th = (round(tile_long * pr["w"] / pr["h"]) // 2 * 2, tile_long) if portrait else (tile_long, round(tile_long * pr["h"] / pr["w"]) // 2 * 2)
-    font = r"C\:/Windows/Fonts/arial.ttf"
+    cols = 5 if portrait else 3
+    # `tile_long` é o lado maior do tile; no core, o parâmetro é a largura.
+    tile_w = max(2, (round(tile_long * pr["w"] / pr["h"]) // 2) * 2) if portrait else tile_long
+    cuts = scene_cuts(video)
+    global_cuts = sorted({c for c in cuts if 0.0 < c < pr["dur"]})
     made = []
     for k in range(int(pr["dur"] / window_s - 1e-6) + 1):
         t0 = k * window_s
         if t0 + 1.0 > pr["dur"]:                      # sobra de menos de 1 s não vira sheet
             break
+        t1 = min(t0 + window_s, pr["dur"])
+        rel_cuts = [c - t0 for c in global_cuts if t0 < c < t1]
+        picks = select_frames(t1 - t0, rel_cuts, fill_every_s=every_s)
+        if not picks:
+            continue
+        # Remapeia para a linha do vídeo (t absoluto, shot global em
+        # `shots_from_cuts(dur, cuts)`), para rótulo e manifesto buscarem na fonte.
+        offset = bisect.bisect_right(global_cuts, t0)
+        picks_abs = [FramePick(t0 + p.t, offset + p.shot, p.score) for p in picks]
         fp = out_dir / f"sheet_{k + 1:02d}.jpg"
-        vf = (rf"fps=1/{every_s},scale={tw}:{th},drawtext=fontfile='{font}':text='%{{pts\:hms}}':x=6:y=6:fontsize=26:fontcolor=yellow:box=1:boxcolor=black@0.6,"
-              f"tile={cols}x{rows}")
-        _run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t0:.2f}", "-t", f"{window_s:.2f}", "-i", str(video), "-vf", vf, "-frames:v", "1", str(fp)])
+        if not make_sheet(video, fp, picks_abs, cols=cols, tile_w=tile_w, labels=True):
+            fp.unlink(missing_ok=True)
+            raise SystemExit(f"contact_sheets: make_sheet falhou na janela {k + 1} ({t0:.1f}-{t1:.1f}s); "
+                             f"{fp.name} nao foi gerado (segmento fora da leitura de estilo)")
+        manifest_path = fp.with_suffix(".json")
+        try:
+            write_sheet_manifest(manifest_path, video.name, pr["dur"], picks_abs)
+        except Exception as exc:
+            fp.unlink(missing_ok=True)
+            manifest_path.unlink(missing_ok=True)
+            raise SystemExit(f"contact_sheets: manifesto invalido em {manifest_path.name} ({exc}); "
+                             f"par nao gravado") from exc
         made.append(fp.name)
     return made
+
+
+def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24, *, per_minute: float | None = None) -> dict:
+    """Highlights do episódio: quadros por mudança visual do vídeo inteiro.
+
+    Cortes do vídeo inteiro -> `select_frames(fill_every_s=8.0)` -> `shot_scores` ->
+    seleção (desempate por `t`; score None/NaN ranqueia por último), reordenada
+    cronologicamente para a grade (`make_sheet` cols=4, tile_w=360, rotulado) em
+    `out_dir/highlights.jpg`. Com `per_minute=None` (default), a seleção é o top-K
+    global por score dos `top_k` maiores. Com `per_minute` > 0, o vídeo é dividido
+    em buckets de `60/per_minute` s e entra o melhor score de cada bucket (`top_k`
+    é ignorado) — densidade configurável (1, 2, 4 por minuto) com cobertura do EP.
+    O manifesto `highlights.json` (schema sheet/1, reaproveitando
+    `write_sheet_manifest` + `selected: bool` por frame via leitura/reescrita
+    atômica) lista TODOS os picks: a sheet é a seleção, o manifesto é o índice
+    inteiro. Falha ao montar a sheet — ou manifesto relido inválido/fora de
+    ordem — levanta `SystemExit` nomeado apagando o par parcial; nunca some em
+    silêncio nem deixa metade do par de pé.
+    """
+    try:
+        k = int(top_k)
+    except (TypeError, ValueError, OverflowError):
+        raise SystemExit(f"highlights_sheet: top_k invalido ({top_k!r}); use um inteiro >= 1") from None
+    if k < 1:
+        raise SystemExit(f"highlights_sheet: top_k invalido ({top_k!r}); use um inteiro >= 1")
+    pm: float | None
+    if per_minute is None:
+        pm = None
+    else:
+        try:
+            pm = float(per_minute)
+        except (TypeError, ValueError, OverflowError):
+            raise SystemExit(f"highlights_sheet: per_minute invalido ({per_minute!r}); use None ou um numero > 0") from None
+        if not math.isfinite(pm) or pm <= 0:
+            raise SystemExit(f"highlights_sheet: per_minute invalido ({per_minute!r}); use None ou um numero > 0")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sheet_path = out_dir / "highlights.jpg"
+    manifest_path = out_dir / "highlights.json"
+    # Limpa o par anterior (como contact_sheets): falha nova nunca deixa manifesto velho de pé.
+    sheet_path.unlink(missing_ok=True)
+    manifest_path.unlink(missing_ok=True)
+    duration = float(probe(video)["dur"])
+    picks = select_frames(duration, scene_cuts(video), fill_every_s=8.0)
+    if not picks:
+        raise SystemExit(f"highlights_sheet: nenhum quadro selecionado em {video.name} ({duration:.1f}s)")
+    scored = shot_scores(video, picks)
+    if not scored:
+        raise SystemExit(f"highlights_sheet: shot_scores nao pontuou nenhum quadro de {video.name}")
+
+    def _rank(i: int) -> tuple[float, float]:
+        p = scored[i]
+        try:
+            s = float(p.score) if p.score is not None else float("-inf")
+        except (TypeError, ValueError):
+            s = float("-inf")
+        if math.isnan(s):
+            s = float("-inf")
+        return (-s, float(p.t))
+
+    if pm is None:
+        selected_idx = set(sorted(range(len(scored)), key=_rank)[:k])
+        bucket_s: float | None = None
+    else:
+        bucket_s = 60.0 / pm
+        # Laço sobre os picks (nunca sobre range(n_buckets)): bucket vazio não
+        # seleciona nada, então per_minute gigante não explode em memória.
+        last_bucket = int(duration // bucket_s)
+        best: dict[int, int] = {}
+        for i, p in enumerate(scored):
+            b = min(int(float(p.t) // bucket_s), last_bucket)
+            cur = best.get(b)
+            if cur is None or _rank(i) < _rank(cur):
+                best[b] = i
+        selected_idx = set(best.values())
+    selected = [scored[i] for i in sorted(selected_idx, key=lambda i: float(scored[i].t))]
+    if not make_sheet(video, sheet_path, selected, cols=4, tile_w=360, labels=True):
+        sheet_path.unlink(missing_ok=True)
+        raise SystemExit(f"highlights_sheet: make_sheet falhou ({sheet_path.name} nao foi gerado); "
+                         f"selecionados nao exibidos (manifesto nao gravado)")
+    try:
+        write_sheet_manifest(manifest_path, video.name, duration, scored)
+        doc = read_json(manifest_path)
+        frames = doc.get("frames") if isinstance(doc, dict) else None
+        if not isinstance(frames, list) or len(frames) != len(scored) or not all(isinstance(f, dict) for f in frames):
+            raise ValueError(f"frames nao conferem com os {len(scored)} picks")
+        # O `selected` vai por índice (o core preserva a ordem); confere o alinhamento
+        # t/shot frame a frame para um manifesto reordenado nunca ser marcado errado.
+        for pick, frame in zip(scored, frames):
+            if round(float(frame["t"]), 3) != round(float(pick.t), 3) or int(frame["shot"]) != int(pick.shot):
+                raise ValueError(f"frame {frame!r} fora de ordem (esperado t={pick.t}, shot={pick.shot})")
+        for i, frame in enumerate(frames):
+            frame["selected"] = i in selected_idx
+        write_json(manifest_path, doc, indent=1)
+    except Exception as exc:
+        sheet_path.unlink(missing_ok=True)
+        manifest_path.unlink(missing_ok=True)
+        raise SystemExit(f"highlights_sheet: manifesto invalido em {manifest_path.name} ({exc}); "
+                         f"par nao gravado ('selected' nao aplicado)") from exc
+    return {
+        "sheet": str(sheet_path),
+        "manifest": str(manifest_path),
+        "n_picks": len(scored),
+        "n_selected": len(selected),
+        "duration_s": duration,
+        "per_minute": pm,
+        "bucket_s": bucket_s,
+    }
+
+
+def episode_video(c, episode: str = "") -> Path:
+    """Vídeo fonte do episódio (somente leitura).
+
+    Com mapa de fontes (`core.sources.escolher`, via `documentos/fontes.yaml`),
+    o arquivo declarado do episódio é a fonte — 2+ vídeos em `bruto/` é o caso
+    normal de campanha com várias lives. Sem mapa: exatamente um vídeo ->
+    ele; nenhum ou mais de um -> SystemExit nomeando os candidatos. Nunca
+    escolher por ordem alfabética nem escrever em `bruto/` (regra dura).
+    """
+    from core import sources
+    ep = c.episode_id(episode) if hasattr(c, "episode_id") else episode
+    try:
+        fonte = sources.escolher(c, ep)
+    except Exception:  # sem mapa legível (SystemExit de load ou AttributeError em fake): cai para o glob nomeado abaixo
+        fonte = None
+    if fonte is not None and Path(fonte.arquivo).is_file():
+        return Path(fonte.arquivo)
+    exts = {".mp4", ".webm", ".mkv"}
+    cands = sorted(p for p in Path(c.bruto).iterdir() if p.is_file() and p.suffix.lower() in exts) \
+        if Path(c.bruto).is_dir() else []
+    if fonte is not None:
+        raise SystemExit(f"highlights: fonte declarada de {ep!r} ausente em disco: {fonte.arquivo}")
+    if not cands:
+        raise SystemExit(f"highlights: nenhum vídeo em {c.bruto} (bruto/ do episódio); baixe com `clippia download-episode` antes")
+    if len(cands) > 1:
+        nomes = ", ".join(p.name for p in cands)
+        raise SystemExit(f"highlights: {len(cands)} vídeos em {c.bruto} ({nomes}) e sem fontes.yaml ligando episódio→arquivo; não escolho por conta própria")
+    return cands[0]
+
+
+def cmd_highlights(a) -> dict:
+    """`clippia highlights`: highlights sheet do episódio (fase automática do workflow).
+
+    Resolve o vídeo em `bruto/` (somente leitura), chama `highlights_sheet` com
+    precedência CLI (--per-minute/--top-k) > settings/engines.yaml > defaults, e
+    grava o par em `transcricao/audio/` sempre como
+    `highlights-<ep>.jpg/.json` (nome por episódio: sem ambiguidade entre lives
+    na detecção de fase do workflow). Retorna caminhos e contagens.
+    """
+    from core import sources
+    from core.settings import load as _load_settings
+    c = Campaign.find(a.campaign)
+    ep = c.episode_id(getattr(a, "episode", "") or "")
+    eng = _load_settings().engines
+    pm = a.per_minute if getattr(a, "per_minute", None) is not None else eng.sheets_per_minute
+    if pm is not None:
+        try:
+            pm = float(pm)
+        except (TypeError, ValueError, OverflowError):
+            raise SystemExit(f"highlights: per_minute invalido ({pm!r}); use um numero > 0") from None
+        if not math.isfinite(pm) or pm <= 0:
+            raise SystemExit(f"highlights: per_minute invalido ({pm!r}); use um numero > 0")
+    top_k = a.top_k if getattr(a, "top_k", None) is not None else eng.sheets_top_k
+    if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
+        raise SystemExit(f"highlights: top_k invalido ({top_k!r}); use um inteiro >= 1")
+    video = episode_video(c, ep)
+    stem = f"highlights-{ep}"
+    out_dir = c.transcricao / "audio"
+    with tempfile.TemporaryDirectory(prefix=f"highlights-{ep}-") as tmp:
+        got = highlights_sheet(video, Path(tmp), top_k=top_k, per_minute=pm)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        jpg = out_dir / f"{stem}.jpg"
+        js = out_dir / f"{stem}.json"
+        shutil.copy2(Path(tmp) / "highlights.jpg", jpg)
+        shutil.copy2(Path(tmp) / "highlights.json", js)
+    print(f"highlights ({ep}): {got['n_selected']} selecionados de {got['n_picks']} picks "
+          f"({got['duration_s']:.1f}s) -> {jpg}")
+    return {"episodio": ep, "sheet": str(jpg), "manifest": str(js),
+            "n_picks": got["n_picks"], "n_selected": got["n_selected"],
+            "duration_s": got["duration_s"], "per_minute": pm, "top_k": top_k}
 
 
 def analyze(d: Path, model: str = "small") -> dict:
@@ -148,7 +354,7 @@ def to_md(r: dict, d: Path) -> str:
 - **Mudanças visuais** (cena > {r['soft_threshold']}: cortes + troca de gráfico/fade): {r['n_changes']} ({r['changes_per_min']}/min) · intervalo médio {r['shot_mean_s']} s · mediana {r['shot_median_s']} s
 - **Fala:** {r['words']} palavras · {r['wpm']} palavras/min · começa em {r['speech_start_s']} s · {r['pauses_ge_350ms']} pausas >= 350 ms
 - **Gancho (3 s):** «{r['hook_first_3s']}»
-- Contact sheets (1 sheet por 30 s, 1 quadro a cada 2 s; o tempo está escrito em cada quadro, relativo ao início da sheet): {', '.join(f'`frames/{s}`' for s in r['sheets'])}
+- Contact sheets (1 sheet por 30 s, cena-aware: 1 quadro por plano com relleno uniforme a cada 2 s; tempo absoluto + shot em cada quadro, com manifesto `sheet_NN.json` ao lado): {', '.join(f'`frames/{s}`' for s in r['sheets'])}
 
 > Limiar suave pode contar movimento dentro de um gráfico. Ler as sheets antes de concluir qualquer coisa sobre estilo.
 """

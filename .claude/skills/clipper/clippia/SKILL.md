@@ -29,7 +29,7 @@ Certo:  clippia transcribe --campaign shannon-briggs
 
 Se você escreveu `py -3.12` numa chamada, **pare e reescreva com `clippia`**. A forma longa custa ~30 tokens por chamada, polui o histórico e é a origem do problema que esta skill corrige.
 
-- `clippia --help` — índice curto dos comandos (não precisa ler o código para descobrir comando).
+- `clippia --help` — índice completo de **todos** os comandos registrados (não precisa ler o código para descobrir comando; nenhum comando fica oculto).
 - `clippia <comando> --help` — opções de um comando específico; use antes de chutar flags.
 - `clippia --version` — conferir instalação.
 - `clippia test` — suíte inteira.
@@ -37,6 +37,7 @@ Se você escreveu `py -3.12` numa chamada, **pare e reescreva com `clippia`**. A
 - `clippia --json <comando> ...` — um objeto com `comando`, `status`, `linhas`, `resumo`, `log`, `log_jsonl` e, quando o comando fornece, `dados` estruturados (`mp4`, `dur_s`, `momentos`, `unidades`, `fases`...). Prefira isto a ler saída verbosa.
 - **Logger centralizado:** todo comando grava `.cache/clippia/<comando>-<timestamp>.jsonl` com eventos `STEP/INFO/WARN/ERROR/ARQUIVO/METRICA/FIM` (tempo decorrido, contexto e caminhos; segredos mascarados). Em `--compact`, a última linha mostra `-> log: ... · eventos: ...jsonl`. Factories podem chamar `from core import log as logevt; logevt.step(...)` sem receber logger. Leia o `.jsonl` quando precisar saber **o que** o comando fez, não só o resumo.
 - `--compact` e `--json` funcionam antes ou depois do comando.
+- **Config global das engines:** `settings/engines.yaml` (`whisper.model/threads/block_s`, `sheets.highlights_per_minute/highlights_top_k`) — precedência flag de CLI > este arquivo > default do código; valor malformado = erro nomeado. O handoff do EP lista valor efetivo, fonte e todos os knobs que podem ser mudados.
 
 ## Mapa de comandos
 
@@ -44,8 +45,9 @@ Fluxo normal (use `--campaign <sufixo>`; o sufixo casa com o fim do caminho da c
 
 | Objetivo | Comando |
 |---|---|
-| **Fluxo inteiro (comece aqui)** | `clippia workflow status --campaign <c> [--episode <e>]` (o que está pronto/falta/espera você e o próximo comando exato) · `workflow run [--until FASE]` (executa as fases automáticas e PARA na manual) · `workflow phase <nome>` · `workflow make --ids m001,m002 [--render]`. Nunca roda `clip-review`, `gatilhos-approve` nem render sem `--render`. Os comandos abaixo `download-episode`, `transcribe`, `units`, `align`, `clip`, `render` estão fora da `--help`, mas funcionam (`clippia <cmd> --help`) |
-| Transcrever o episódio | `clippia transcribe --campaign <c>` |
+| **Fluxo inteiro (comece aqui)** | `clippia workflow status --campaign <c> [--episode <e>]` (o que está pronto/falta/espera você e o próximo comando exato) · `workflow run [--until FASE]` (executa as fases automáticas e PARA na manual) · `workflow phase <nome>` · `workflow make --ids m001,m002 [--render]`. Nunca roda `clip-review`, `gatilhos-approve` nem render sem `--render`. Ao terminar — inclusive quando para na fase manual — o `run` gera `documentos/handoff-<ep>.md` em inglês (onde está tudo + config efetiva com fonte + knobs + próximos passos, para repassar ao usuário); `workflow handoff-ep` gera sob demanda. `--parallel-highlights` roda a sheet de highlights (ffmpeg local) junto do bloco swarm. A `--help` raiz lista **todos** os comandos registrados, incl. `download-episode`, `transcribe`, `units`, `align`, `clip`, `render`, `highlights` |
+| Transcrever o episódio | `clippia transcribe --campaign <c>` (wav ausente é extraído automaticamente da fonte declarada em `fontes.yaml`; sem legendas de plataforma o `workflow run` cai para o Whisper sozinho em vez de abortar) |
+| Sheet visual de garimpo | `clippia highlights --campaign <c> --episode <e> [--per-minute N \| --top-k K]` → par `transcricao/audio/highlights-<ep>.jpg/.json` (melhor frame por bucket de 60/N s com `--per-minute`, ou top-K global; fase automática do workflow após `moments`; vídeo resolvido via `fontes.yaml`; defaults em `settings/engines.yaml` `sheets.*`) |
 | Unidades/"palavras com tempo" | `clippia units --campaign <c>` · `clippia words INI FIM --campaign <c>` |
 | Achar momentos sem LLM | `clippia find --method heuristic --campaign <c> --episode <ep> --top 10` (lê `runs/erros.jsonl`; `--no-feedback` desliga) |
 | Gritos/reações (áudio) | `clippia signals --campaign <c> --episode <ep> [--top 20] [--force]` (liga por campanha via `campanha.json.sinais`) |

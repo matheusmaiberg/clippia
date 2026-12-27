@@ -188,24 +188,28 @@ class FolhaPrompt(unittest.TestCase):
         self.assertAlmostEqual(fps, 12 / 20.0)
 
     def test_p4_sheet_com_timestamp_e_grade_no_vf(self):
+        # Folha delegada ao core (Task 3 sheets-avancadas): tiles PNG rotulados
+        # (drawtext timestamp+shot) montados pelo tile do make_sheet — sem fps= uniforme.
         from types import SimpleNamespace
         from factories.download.asset import sheet
-        capt = {}
+        capt = {"vfs": []}
 
         def runner(cmd, **kw):
-            capt["vf"] = cmd[cmd.index("-vf") + 1]
+            capt["vfs"].append(cmd[cmd.index("-vf") + 1])
             Path(cmd[-1]).parent.mkdir(parents=True, exist_ok=True)
             Path(cmd[-1]).write_bytes(b"jpg")
             return SimpleNamespace(returncode=0)
 
         with tempfile.TemporaryDirectory() as td:
+            fonte = Path(td) / "arial.ttf"
+            fonte.write_bytes(b"fake-font")
             out = Path(td) / "f.jpg"
-            self.assertTrue(sheet(Path(td) / "v.mp4", out, runner, dur_s=8.0,
-                                  font="C:/Windows/Fonts/arial.ttf"))
-            self.assertIn("fps=1.5", capt["vf"])
-            self.assertIn("tile=4x3", capt["vf"])
-            self.assertIn("drawtext", capt["vf"])
-            self.assertIn("pts", capt["vf"])
+            self.assertTrue(sheet(Path(td) / "v.mp4", out, runner, dur_s=8.0, font=str(fonte)))
+            vfs = capt["vfs"]
+            self.assertTrue(any("drawtext" in vf for vf in vfs))                # timestamp por tile
+            self.assertTrue(any(vf.startswith("tile=") for vf in vfs))          # grade do core
+            self.assertFalse(any(vf.startswith("fps=") for vf in vfs))          # sem amostragem uniforme
+            self.assertFalse(any("pts" in vf for vf in vfs))                    # rotulo literal, nao pts:hms
 
     def test_p4_prompt_v3_pede_segmentacao_grade_e_windows(self):
         from core import prompt_store
@@ -236,7 +240,8 @@ class FolhaPrompt(unittest.TestCase):
                                     "-show_entries", "stream=width,height", "-of", "csv=p=0", str(out)],
                                    capture_output=True, text=True, timeout=30).stdout.strip()
             w, h = [int(x) for x in probe.split(",")[:2]]
-            self.assertEqual((w, h), (800, 400))   # 2 tiles (2s a 1fps) x 400px, sem faixa preta 6x4
+            # cena-aware sem cortes: 1 quadro no meio dos 2s, tile 400x400 (quadrado -> altura-alvo 400)
+            self.assertEqual((w, h), (400, 400))
 
     def test_p7_folha_recebe_duracao_sondada(self):
         from unittest import mock
