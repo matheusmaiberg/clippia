@@ -1,7 +1,8 @@
-"""`workflow`: status/run/phase/make sobre `fases.json`. Só chama `clippia <cmd>` por subprocesso; fase manual só imprime o comando."""
+"""`workflow`: status/run/phase/make sobre `fases.json`. Chama cada fase como subprocesso do MESMO checkout (sys.executable + app/run.py); fase manual só imprime o comando."""
 from __future__ import annotations
-import json, subprocess
+import json, subprocess, sys
 from pathlib import Path
+_RUNPY = Path(__file__).resolve().parents[2] / "run.py"
 BLOQUEADOS = {"clip-review", "gatilhos-approve", "render"}      # nunca executados
 PLACEHOLDERS = {"{campaign}", "{episode}", "{ids}"}
 def _fases() -> list[dict]:
@@ -55,8 +56,8 @@ def _seguro(argv: list[str], render: bool) -> None:
     if argv[0] in BLOQUEADOS or ("--render" in argv and not render):
         raise SystemExit(f"workflow: recusado `{argv[0]}` (passo humano ou render sem --render)")
 def _exec(argv: list[str]) -> int:
-    """Subprocesso real (injetável via `EXEC`). UTF-8 explícito: o `.log` não mistura cp1252."""
-    p = subprocess.Popen(["clippia", *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    """Subprocesso real (injetável via `EXEC`) do checkout em execução — nunca o binário `clippia` do PATH, que pode apontar para outro checkout (quebra E2E de branch pré-merge)."""
+    p = subprocess.Popen([sys.executable, str(_RUNPY), *argv], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     for linha in p.stdout:
         print("  | " + linha.rstrip())
     return p.wait()
@@ -134,14 +135,13 @@ def cmd_handoff_ep(a) -> dict:
     return {"handoff": str(out), "episodio": ep, "fases": dados["fases"], "config": dados["engines"], "artefatos": dados["artefatos"]}
 def register(sub) -> None:
     from core.cliargs import DEFAULT_EPISODE
-    from .upload import register_args as _upload_args
-    ws = sub.add_parser("workflow", help="orquestrador: status | run [--until FASE] | phase <nome> | make --ids ... | handoff-ep").add_subparsers(dest="wcmd", required=True)
+    from .upload import register_args as _upload_args; ws = sub.add_parser("workflow", help="orquestrador: status | run [--until FASE] | phase <nome> | make --ids ...").add_subparsers(dest="wcmd", required=True)
     cmds = {"status": (cmd_status, "pronto/falta/manual por fase e o próximo comando"),
             "run": (cmd_run, "executa as fases não prontas e não manuais; para na manual ou falha"),
             "phase": (cmd_phase, "roda uma fase (manual: só imprime o comando)"),
             "make": (cmd_make, "LEGADO (recipes/swarm make, sob demanda explícita): swarm make --ids; render só com --render. Caminho principal de clipe novo = Concat."),
             "upload": (cmd_upload, "cola de postagem: post-check + dry-run; sem --confirm para; com --confirm envia e coleta releaseURL"),
-            "handoff-ep": (cmd_handoff_ep, "gera documentos/handoff-<ep>.md (inglês): onde está tudo + config + knobs")}
+            "handoff-ep": (cmd_handoff_ep, "gera documentos/handoff-<ep>.md (inglês)")}
     sps = {}
     for nome, (fn, ajuda) in cmds.items():
         sp = sps[nome] = ws.add_parser(nome, help=ajuda)

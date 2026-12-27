@@ -139,6 +139,29 @@ class TestWorkflow(Base):
         # handoff best-effort roda TAMBÉM no caminho de parada manual
         self.assertTrue((self.c.documentos / "handoff-ep1.md").is_file())
 
+    def test_exec_usa_o_mesmo_checkout(self):
+        import subprocess as _sp
+        capturado = {}
+
+        class _FakePopen:
+            def __init__(self, argv, **kw):
+                capturado["argv"] = argv
+                self.stdout = iter([])
+
+            def wait(self):
+                return 0
+
+        orig = W.subprocess.Popen
+        W.subprocess.Popen = _FakePopen  # type: ignore[assignment]
+        try:
+            W._exec(["transcribe", "--campaign", "x"])
+        finally:
+            W.subprocess.Popen = orig  # type: ignore[assignment]
+        argv = capturado["argv"]
+        self.assertEqual(argv[0], sys.executable)
+        self.assertTrue(argv[1].endswith("run.py"))
+        self.assertEqual(argv[2:], ["transcribe", "--campaign", "x"])
+
     def test_g92_until_para_antes(self):
         self.touch("bruto/a.mp4")
         self.touch("transcricao/ep1.json")
