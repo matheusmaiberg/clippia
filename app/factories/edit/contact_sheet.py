@@ -119,4 +119,4 @@ def generate(plan, fonts: Path, contact: Path, duration: float, broll: list[dict
 def save_metadata(contact: Path, spec: dict, recipe: dict, broll_md: Path | None, frames: list[int]) -> None:
     write_json(metadata_path(contact), {"schema": "contact-sheet/1", "visual_key": visual_key(spec, recipe, broll_md),
                                         "contact": contact.name, "width": WIDTH, "frames": frames,
-                                        "tile_labels": True}, indent=1)
+                                        "tile_labels": _fonte_drawtext() is not None}, indent=1)

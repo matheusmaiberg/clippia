@@ -7,6 +7,7 @@ import unittest
 from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -79,6 +80,19 @@ class ContactSheet(unittest.TestCase):
             doc.pop("tile_labels")
             meta.write_text(json.dumps(doc), encoding="utf-8")
             self.assertIsNone(CS.cached(contact, spec, recipe))
+
+    def test_sem_fonte_metadata_diz_tile_labels_false_e_cache_missa(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contact = root / "contact.jpg"
+            contact.write_bytes(b"fake-jpeg")
+            spec = {"segments": [[0, 10]], "hook": ["x"]}
+            with mock.patch.object(CS, "_FONT_ARIAL", str(root / "fonte-inexistente.ttf")):
+                CS.save_metadata(contact, spec, {}, None, [0, 10])
+                doc = json.loads(CS.metadata_path(contact).read_text(encoding="utf-8"))
+                self.assertIs(doc["tile_labels"], False)
+                self.assertIsNone(CS.cached(contact, spec, {}))
+            self.assertIsNone(CS.cached(contact, spec, {}))
 
 
 class ReusoItemVisual(unittest.TestCase):
