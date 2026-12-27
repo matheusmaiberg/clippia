@@ -117,7 +117,7 @@ class HighlightsCmdTests(unittest.TestCase):
             self.assertEqual(chamadas["per_minute"], 4.0)
             self.assertEqual(chamadas["top_k"], 10)
             audio = Path(tmp) / "transcricao" / "audio"
-            self.assertTrue((audio / "highlights.jpg").is_file())  # 1 live -> par base
+            self.assertTrue((audio / "highlights-ep1.jpg").is_file())  # sempre nome por episódio
 
     def test_per_minute_invalido_da_cli_e_erro_nomeado(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -64,12 +64,8 @@ def coletar(c, ep: str, linhas: list[dict]) -> dict:
     camp_name = getattr(c, "name", "") or ""
     audio_dir = c.transcricao / "audio"
     run = _run_do_ep(c, ep)
-    hl_jpg = audio_dir / "highlights.jpg"
-    hl_json = audio_dir / "highlights.json"
-    hl_ep_jpg = audio_dir / f"highlights-{ep}.jpg"
-    hl_ep_json = audio_dir / f"highlights-{ep}.json"
-    if hl_ep_jpg.exists():
-        hl_jpg, hl_json = hl_ep_jpg, hl_ep_json
+    hl_jpg = audio_dir / f"highlights-{ep}.jpg"
+    hl_json = audio_dir / f"highlights-{ep}.json"
     return {
         "campaign": camp_name,
         "episode": ep,

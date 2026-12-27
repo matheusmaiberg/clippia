@@ -283,9 +283,9 @@ def cmd_highlights(a) -> dict:
 
     Resolve o vídeo em `bruto/` (somente leitura), chama `highlights_sheet` com
     precedência CLI (--per-minute/--top-k) > settings/engines.yaml > defaults, e
-    grava o par em `transcricao/audio/`: `highlights-<ep>.jpg/.json` quando a
-    campanha tem 2+ lives, senão `highlights.jpg/.json`. Retorna os caminhos e
-    as contagens (para --json e para o handoff).
+    grava o par em `transcricao/audio/` sempre como
+    `highlights-<ep>.jpg/.json` (nome por episódio: sem ambiguidade entre lives
+    na detecção de fase do workflow). Retorna caminhos e contagens.
     """
     from core import sources
     from core.settings import load as _load_settings
@@ -304,8 +304,7 @@ def cmd_highlights(a) -> dict:
     if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
         raise SystemExit(f"highlights: top_k invalido ({top_k!r}); use um inteiro >= 1")
     video = episode_video(c, ep)
-    n_lives = len(sources.load(c))
-    stem = f"highlights-{ep}" if n_lives > 1 else "highlights"
+    stem = f"highlights-{ep}"
     out_dir = c.transcricao / "audio"
     with tempfile.TemporaryDirectory(prefix=f"highlights-{ep}-") as tmp:
         got = highlights_sheet(video, Path(tmp), top_k=top_k, per_minute=pm)
