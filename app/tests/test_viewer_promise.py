@@ -364,8 +364,10 @@ class ContextoEReferenciaCalibracao(unittest.TestCase):
         self.assertEqual(res["status"], "reserva")
         self.assertTrue(any("promessa_referencia_contextual" in r for r in res["reasons"]))
 
-    def test_contexto_sem_nota_suaviza_com_emocao_forte_e_ancora(self):
-        # LLM marcou false sem explicar; sinais deterministicos fortes -> passa.
+    def test_contexto_sem_nota_nao_suaviza_confessional_vago_mesmo_com_emocao(self):
+        # Calibracao fina (PRD §12): emocao forte + confessional 1a pessoa nao bastam;
+        # contexto placeholder exige ancora forte no texto percebido (abertura/overlay).
+        # Caso m651-like: promise nomeia Tyson, hook e confessional vago sem entidade/numero.
         res = gate(
             _valid_contract(
                 viewer_effect="admiracao",
@@ -376,8 +378,72 @@ class ContextoEReferenciaCalibracao(unittest.TestCase):
             opening_text="I had too much pride to go out there and work.",
             payoff_text="Tyson says he stopped stealing when he started boxing",
         )
+        self.assertEqual(res["status"], "reserva")
+        avisos = [f for f in res["findings"] if f["codigo"] == "contexto_faltando_sem_nota"]
+        self.assertTrue(avisos)
+        self.assertEqual(avisos[0]["nivel"], "AVISO")
+        self.assertIn("evidencia insuficiente", avisos[0]["msg"])
+
+    def test_contexto_sem_nota_nao_suaviza_curiosidade_confessional(self):
+        # Ramo curiosidade+1a pessoa (PRD §12): sem ancora forte percebida -> reserva.
+        res = gate(
+            _valid_contract(
+                viewer_effect="curiosidade",
+                promise_1s="Tyson revela um segredo sobre o treino no Congo",
+                payoff_proof="Tyson reveals the training secret",
+                context_ok={"ok": False, "note": "context_ok=false (sem nota do LLM)"},
+            ),
+            opening_text="I figured out everything by myself at home.",
+            payoff_text="Tyson reveals the training secret",
+        )
+        self.assertEqual(res["status"], "reserva")
+
+    def test_contexto_sem_nota_suaviza_com_ancora_forte_na_abertura(self):
+        # Nome proprio + numero na abertura percebida sustentam o softening (curiosidade inclusive).
+        res = gate(
+            _valid_contract(
+                viewer_effect="curiosidade",
+                promise_1s="George Foreman venceu Ali em 1974 no Zaire",
+                payoff_proof="Foreman lost to Ali in 1974",
+                context_ok={"ok": False, "note": "context_ok=false (sem nota do LLM)"},
+            ),
+            opening_text="I met George Foreman back in 1974.",
+            payoff_text="Foreman fought Ali in 1974",
+        )
         self.assertEqual(res["status"], "pass")
         self.assertTrue(any(f["codigo"] == "contexto_faltando_sem_nota" and f["nivel"] == "AVISO" for f in res["findings"]))
+
+    def test_contexto_sem_nota_suaviza_com_ancora_forte_no_overlay(self):
+        # Overlay nomeia a entidade (texto de tela percebido pelo viewer) -> softening ok.
+        res = gate(
+            _valid_contract(
+                viewer_effect="curiosidade",
+                promise_1s="Um segredo de treino muda tudo para o lutador",
+                payoff_proof="the fighter reveals the secret training",
+                context_ok={"ok": False, "note": "context_ok=false (sem nota do LLM)"},
+            ),
+            opening_text="I figured something out that nobody expected.",
+            payoff_text="secret training revealed by the fighter",
+            overlay_text="GEORGE FOREMAN / ZAIRE 1974",
+        )
+        self.assertEqual(res["status"], "pass")
+
+    def test_contexto_sem_nota_nao_suaviza_com_duas_contracoes(self):
+        # Regressao (review round 1): par de apostrofos de contracoes ASCII
+        # ("don't" + "he'd") NAO e ancora forte — o regex QUOTED antigo casava
+        # "'t know what he'" e salvava hook confessional vago no placeholder.
+        res = gate(
+            _valid_contract(
+                viewer_effect="curiosidade",
+                promise_1s="Tyson revela o plano de luta para o combate",
+                payoff_proof="Tyson reveals the fight plan",
+                context_ok={"ok": False, "note": "context_ok=false (sem nota do LLM)"},
+            ),
+            opening_text="I don't know what he'd say now.",
+            payoff_text="Tyson reveals the fight plan",
+        )
+        self.assertEqual(res["status"], "reserva")
+        self.assertFalse(res["reasons"])  # sem ERRO: cai no placeholder, nao em clareza
 
     def test_contexto_sem_nota_suaviza_com_numero_no_hook(self):
         # m253-like: numero no hook e ancora concreta suficiente.

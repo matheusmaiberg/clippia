@@ -644,7 +644,7 @@ class SpoilerHookTests(unittest.TestCase):
 # ------------------------------------------------------------------------------------------------ RF8 + contíguo
 class VersaoEContiguoTests(unittest.TestCase):
     def test_versions_bumped(self):
-        self.assertEqual(pool.VERSION, "3")
+        self.assertEqual(pool.VERSION, "4")   # RF9.2: split estrutural em ficha (bump trava fingerprint)
         self.assertEqual(fit.VERSION, "3")
         self.assertLessEqual(fit.DEFAULTS["max_drops"], 6)  # regra dura: não aumentar max_drops
 

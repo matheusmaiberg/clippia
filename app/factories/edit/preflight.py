@@ -563,6 +563,27 @@ def structural_findings(script: list[dict], segs: list[tuple[float, float]], wor
     return out
 
 
+def filler_findings(candidates: list[dict] | None, tl: Timeline | None = None) -> list[dict]:
+    """Fase 2 (PRD dead-air): filler candidato vira AVISO deterministico (`filler_candidato`) com
+    tempo final, trecho e texto — NUNCA bloqueia e NUNCA muta `segments` (corte de filler e Fase 3 opt-in).
+    Fonte: `seams.filler_candidates` (regex/lista da receita `cut_rules`)."""
+    out = []
+    for cand in candidates or []:
+        t = None
+        if tl is not None:
+            try:
+                t = tl.to_final(float(cand.get("de", 0.0)))
+            except Exception:
+                t = None
+        if t is None:
+            t = float(cand.get("de", 0.0) or 0.0)
+        out.append({"nivel": "AVISO", "codigo": "filler_candidato", "t": round(float(t), 3),
+                    "msg": f"filler candidato «{cand.get('texto', '')}» no trecho {int(cand.get('trecho', 0)) + 1} "
+                           f"(origem {float(cand.get('de', 0.0)):.1f}-{float(cand.get('ate', 0.0)):.1f}s): "
+                           f"AVISO da Fase 2, nada cortado — corte de filler e opt-in (Fase 3)"})
+    return out
+
+
 NAO_VERIFICADO_SEM_CAMERAS = [
     "logo: sem cameras.json, as caixas de logo não foram cruzadas com o quadro (regra 12)",
     "narrador: sem cameras.json, o nome de quem fala vem de policy.falantes/referents, não da câmera",

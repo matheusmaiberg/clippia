@@ -17,7 +17,7 @@ DEFAULTS: dict = {
     "concorrencia": 3,                            # chamadas em paralelo (fichas, lacunas, nota)
     "max_momentos_prompt": 10,                    # teto global de momentos injetados num prompt
     "max_tokens": {},                             # {capacidade: teto de saída}; vazio = o do routing.json
-    "medidas": ["loop"],                          # fase `medidas` (só código, 0 requisição): quais medidas rodar; [] = nenhuma (nota/moments.md saem como sem a fase)
+    "medidas": ["loop"],                          # computo interno da nota (só código, 0 requisição; sem fase própria): quais medidas rodar; [] = nenhuma (nota/moments.md saem como sem as medidas)
     "loop_abre_max_s": 5.0,                       # HIPÓTESE: tensão abre em até 5 s
     "loop_vao_min_s": 8.0,                        # HIPÓTESE: vão entre abrir e fechar com pelo menos 8 s ...
     "loop_vao_max_s": 40.0,                       # ... e no máximo 40 s (a calibrar com retenção real)

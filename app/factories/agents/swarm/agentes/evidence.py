@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 from core.atomicio import read_json
+from core.policy import exclusoes_de, ranges_de
 
 from factories.moments import heuristic
 
@@ -17,6 +18,22 @@ LEGENDA = ("Marcas entre chaves (do motor antigo, por regra de texto/tempo; pode
            "calor pico/alto = trecho entre os mais reassistidos do vídeo no YouTube (heatmap real; só aparece quando o vídeo tem heatmap). "
            "grito/reacao = reação ACÚSTICA medida no áudio (motor de eventos; só quando a campanha ativa `sinais`), com `pico +Nd B` = quanto o pico "
            "da unidade se ergue acima da base de fala do próprio episódio.")
+
+# RF7 (prompt cego da nota): marcas de SCORE de código (heat do YouTube, pausa medida) não entram
+# no prompt do critic — ele ancorava nelas. Ficam as marcas factuais (texto/acústicas).
+TAGS_CEGAS_FORA = ("calor pico", "calor alto")
+import re as _re_cega
+_RE_PAUSA_TAG = _re_cega.compile(r"^pausa \d+(?:\.\d+)?s$")
+
+
+def tags_cegas(idx, c=None, episode: str | None = None) -> dict[str, str]:
+    """tags() sem calor/pausa (RF7). episode_map e anotação seguem com as tags completas."""
+    out = {}
+    for uid, t in tags(idx, c, episode).items():
+        toks = [x for x in t.strip("{}").split(",") if x and x not in TAGS_CEGAS_FORA and not _RE_PAUSA_TAG.match(x)]
+        if toks:
+            out[uid] = "{" + ",".join(toks) + "}"
+    return out
 PAUSE_MIN_S = 1.5
 PICO_MARK_DB = 5.0
 NOME = {"excl": "excl", "intense": "forte", "laugh": "risada", "story": "hist", "sponsor": "PATROCINIO"}
@@ -32,13 +49,16 @@ def chapter_list(c) -> list[tuple[str, float, float]]:
 
 def exclude_ranges(c, pattern: str = "") -> list[tuple[float, float]]:
     """Faixas (s do episódio) fora da descoberta: capítulos cujo título casa `pattern` + `<campanha>/exclusoes.json`
-    ({"chapter_patterns": [...], "ranges": [{"start", "end", "motivo"}]}), p.ex. barra com logos de terceiros que a campanha proíbe."""
+    ({"chapter_patterns": [...], "ranges": [{"start", "end", "motivo"}]}), p.ex. barra com logos de terceiros que a campanha proíbe.
+    O arquivo vem do leitor único `core.policy.exclusoes_de` (a mesma leitura de
+    `CampaignPolicy.exclusoes`), mas patterns/ranges são consumidos aqui nas
+    posições de sempre: o loop de patterns sobre o valor cru primeiro (preguiçoso
+    por capítulo — zero capítulos nunca toca o valor), ranges depois via
+    `ranges_de`. É o que preserva exceções/ordem em config inválida."""
     out = [(a, b) for t, a, b in chapter_list(c) if pattern and re.search(pattern, t, re.I)]
-    f = c.config("exclusoes.json")
-    if f.exists():
-        cfg = read_json(f)
-        out += [(a, b) for t, a, b in chapter_list(c) for pat in cfg.get("chapter_patterns", []) if re.search(pat, t, re.I)]
-        out += [(float(r["start"]), float(r["end"])) for r in cfg.get("ranges", [])]
+    exc = exclusoes_de(c)
+    out += [(a, b) for t, a, b in chapter_list(c) for pat in exc.get("chapter_patterns", []) if re.search(pat, t, re.I)]
+    out += list(ranges_de(exc))
     return sorted(set(out))
 
 

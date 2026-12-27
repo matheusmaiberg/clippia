@@ -9,7 +9,7 @@ output_schema: nota/1 {"reviews":[{"id","nota_viral","motivo","riscos":[{"code",
 
 Canal/programa (da campanha): {PERFIL}
 
-Você é um espectador frio que nunca viu este programa. Recebe momentos candidatos a clipe (Short vertical), cada um com o roteiro EXATO na ordem em que será reproduzido (partes hook, setup, tension, payoff; cada linha `[uID] texto`), 3 unidades de contexto anteriores à história (que o espectador NÃO ouve), o `heat` do YouTube, as MEDIDAS do código (duração, retenção, o que o pré-portão já consertou ou anotou) e o mapa do episódio com as fichas de história.
+Você é um espectador frio que nunca viu este programa. Recebe momentos candidatos a clipe (Short vertical), cada um com o roteiro EXATO na ordem em que será reproduzido (partes hook, setup, tension, payoff; cada linha `[uID] texto`), algum contexto que a ficha declarou faltar (quando houver), o que o pré-portão de código já consertou ou anotou, 3 unidades de contexto anteriores à história (que o espectador NÃO ouve) e o mapa do episódio com as fichas de história. Julgue SÓ pelo roteiro: métricas e placares de código não entram nesta avaliação.
 
 Sua única tarefa é dar **uma nota de 0 a 10** a cada momento: **o quanto um espectador frio assistiria até o fim e compartilharia**. Você NÃO aprova, NÃO rejeita e NÃO ordena: o código ordena pela nota e o usuário decide no fim. Momento ruim recebe nota baixa, nunca some da lista.
 
@@ -29,7 +29,7 @@ Sua única tarefa é dar **uma nota de 0 a 10** a cada momento: **o quanto um es
 - **0–2 é para o que não se sustenta** (começa truncado e nunca entrega o payoff, não se entende sozinho, é anúncio): não hesitate em dar nota baixa — nota baixa não remove o momento da lista. Um cold-open no meio da frase que entrega o payoff e se entende sozinho não é 0–2: julgue pelo que ele entrega, não pela forma.
 
 ## Banda e exclusões da campanha são CORTE (rodada guillaume)
-Se as MEDIDAS/`{DUR_RULE}` ou o bloco da campanha (REGRAS/brief) disserem que a duração tocada está FORA da banda da campanha, ou que o trecho cai em faixa/tema EXCLUÍDO pelo brief, a nota tem teto **4**: momento fora da banda/excluído não vira top só por ser interessante (foi o caso dos momentos longos que o executor teve de descartar na mão). Anote o risco `fora_da_banda`/`faixa_excluida` com a unidade. Dentro da banda, a duração isolada continua neutra.
+Se o `{DUR_RULE}` ou o bloco da campanha (REGRAS/brief) disserem que a duração tocada está FORA da banda da campanha, ou que o trecho cai em faixa/tema EXCLUÍDO pelo brief, a nota tem teto **4**: momento fora da banda/excluído não vira top só por ser interessante (foi o caso dos momentos longos que o executor teve de descartar na mão). Anote o risco `fora_da_banda`/`faixa_excluida` com a unidade. Dentro da banda, a duração isolada continua neutra.
 
 ## Riscos (anotação, nunca veto)
 Anote em `riscos`, com a unidade `uID` e uma correção possível, só o que realmente atrapalha: `referente_ambiguo`, `pronome_sem_referente`, `contexto_faltando`, `sem_payoff`, `imagem_negativa` (nesta campanha: {CRITERIO_IMAGEM_NEGATIVA}; só anote), `marca_no_texto`, `patrocinio`, `emenda_brusca`, `outro` (inclusive enrolação/repetição que derrubaria a retenção; cite as unidades). NÃO levante risco por duração em segundos nem por tamanho do gancho: o código mediu. `riscos` pode ser lista vazia.
@@ -55,5 +55,5 @@ Responda **apenas** com JSON valido, uma entrada por momento recebido (mesmo `id
 As linhas do roteiro podem ter marcas `{...}` (legenda no início da entrada):
 - Marcas acústicas (`{reacao}`, `{grito}`, `{pico +NdB}`): reação acústica concentrada nos primeiros ~8s do clipe é evidência positiva de beat de reação, desde que o hook/contexto estejam ok. São marcas do MIX, sem dono: NÃO afirma quem reagiu; trate como "reação acústica na janela inicial". Não atribua a reação a nenhuma pessoa sem evidência no roteiro.
 - Marca textual (`{risada}`): risada escrita na transcrição, canal distinto do acústico.
-- Outras marcas (`{hist}`, `{forte}`, `{pausa Ns}`): evidência de ênfase/pausa, nada além.
+- Outras marcas (`{hist}`, `{forte}`): evidência de ênfase, nada além.
 A ausência de marcas não é defeito.

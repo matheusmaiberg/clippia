@@ -174,9 +174,14 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
     eps = ", ".join(f"{ep} (run {runs.get(ep, SEM)})" for ep in docs) or SEM
     L = [f"# Momentos \u2014 {campanha}",
          f"Gerado: {agora} \u00b7 swarm v4 \u00b7 epis\u00f3dios: {eps}",
-         f"Nota = nota_viral da IA (0-10; {', '.join(modelos) or 'modelo n\u00e3o registrado'}) \u00b7 ordem: gate (lote antes de reserva), dentro da banda antes de `duracao_fora`, nota desc; desempate: retenção, loop, reação, heat. Risco não altera a nota.",
+         f"Nota = média dos eixos da IA quando houver (hook+emoção+payoff)/3, senão nota_viral legada (0-10; {', '.join(modelos) or 'modelo n\u00e3o registrado'}) \u00b7 ordem: gate (lote antes de reserva), dentro da banda antes de `duracao_fora`, nota desc; desempate: retenção, loop, reação, heat. Risco não altera a nota.",
          "In\u00edcio\u2013fim = janela da hist\u00f3ria; dur = dura\u00e7\u00e3o tocada pelo clipe.",
          f"Total: {len(ms)} momentos \u00b7 {removidos} removidos \u00b7 {sem_nota} sem nota da IA \u00b7 {len(lacunas)} lacuna sem IA"]
+    _trilhas = [str((m.get("flags") or {}).get("trilha") or "") for m in ms]
+    if any(_trilhas):
+        from collections import Counter as _Counter
+        _cnt = _Counter(t for t in _trilhas if t)
+        L.append("Trilhas (RF9, pela duração tocada vs banda): " + " · ".join(f"{k} {v}" for k, v in sorted(_cnt.items())) + "; trilha não altera a ordem.")
     if avaliados_gate:
         lote_n = sum(1 for m in ms if not _gate_reserva(m))
         reserva_n = len(ms) - lote_n
@@ -221,7 +226,7 @@ def render(docs: dict[str, dict], campanha: str, runs: dict[str, str], falhas: d
         vp = f.get("viewer_promise") or {}
         return "| " + " | ".join([str(i), _cel(m["id"]), SEM if nota is None else f"{nota:g}", _cel(m["_ep"]), mmss(m["start"]), mmss(m["end"]),
                                   f"{float(dur):.0f} s", _cel(m.get("title") or m.get("hook")), _cel(f.get("motivo")),
-                                  _cel("; ".join(f.get("riscos") or []))]
+                                  _cel("; ".join(f.get("riscos") or []) + (f" [{f['split_resgate']}]" if f.get("split_resgate") else ""))]
                                  + [_cel_medida(f.get("medidas"), n, medidas.resumos(f.get("medidas")).get(n)) for n in med]
                                  + [_cel(f.get("origem")),
                                     _cel(vp.get("viewer_effect")), _cel(vp.get("promise_1s")),
@@ -347,7 +352,7 @@ def run(ctx: Ctx) -> dict:
     t0 = time.perf_counter()
     nota = ctx.inputs["nota"]
     moments = []
-    por_medida = (ctx.inputs.get("medidas") or {}).get("por_momento") or {}
+    por_medida = {cd["id"]: cd["medidas"] for cd in nota["candidates"] if cd.get("medidas")}   # medidas viajam no item da nota (sem fase/input próprios)
     for rank, cd in enumerate(nota["candidates"], 1):               # todos, na ordem da nota (nulos no fim); o usuário escolhe os ids depois
         m = dict(cd["moment"])
         score = m.get("score")
@@ -357,13 +362,19 @@ def run(ctx: Ctx) -> dict:
             m["score"] = round(float(score), 4)
         m.update(id=cd["id"], rank=rank)
         m["flags"] = {"nota": cd.get("nota"), "motivo": cd.get("motivo"), "sem_nota_ia": bool(cd.get("sem_nota_ia")), "origem": cd.get("origem"),
-                      "riscos": [r["code"] for r in cd["risks"]], "retencao": (cd.get("retention") or {}).get("score"), "gancho": (m.get("flags") or {}).get("gancho")}
+                      "riscos": [r["code"] for r in cd["risks"]], "retencao": (cd.get("retention") or {}).get("score"), "gancho": (m.get("flags") or {}).get("gancho"),
+                      "trilha": cd.get("trilha") or (m.get("flags") or {}).get("trilha"),   # RF9: ausente em run legado (não inventar)
+                      "split_resgate": (m.get("flags") or {}).get("split_resgate"),         # RF9: beat do bloco contíguo do resgate
+                      "split_fronteira": (m.get("flags") or {}).get("split_fronteira"),     # RF9.1: "frase" | "chunk"
+                      "parent_span": (m.get("flags") or {}).get("parent_span")}             # RF9.1: span do arco pai (pai fora da fusão)
         if por_medida.get(cd["id"]):
             m["flags"]["medidas"] = por_medida[cd["id"]]
         if cd.get("sinais") is not None:
             m["flags"]["sinais"] = cd["sinais"]
         if cd.get("lore_dep") is not None:
             m["flags"]["lore_dep"] = cd["lore_dep"]  # RF3: exposto no moments.md (ausente = não avaliado, nunca presumir 0)
+        if cd.get("nota_eixos") is not None:
+            m["flags"]["nota_eixos"] = cd["nota_eixos"]  # RF10a: eixos que derivaram a nota (ausente = nota legada/sem nota)
         if cd.get("viewer_promise") is not None:
             m["flags"]["viewer_promise"] = cd["viewer_promise"]
             for k in ("viewer_effect", "promise_1s", "payoff_proof", "context_ok"):

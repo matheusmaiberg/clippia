@@ -436,23 +436,14 @@ class FaseEGolden(unittest.TestCase):
 
 
 def _legado_candidate_text(ctx, c):
-    """Cópia CONGELADA de `nota.candidate_text` de antes das medidas: referência da prova byte a byte.
-
-    DESVIO (PRD swarm-banda-curta, RF5a): esta cópia passou a espelhar `nota.candidate_text` ATUAL
-    (detail/title/context_missing quando presentes), então já NÃO prova byte a byte contra `origin/main`
-    para candidatos reais (todos trazem detail). Serve só como espelho comportamental; os testes
-    dedicados em CandidateTextNovoTests provam a ausência condicional e devem ser lidos com `NotIn("ritmo")`."""
+    """Espelho comportamental de `nota.candidate_text` pós-RF7 (prompt cego): id/duração/hook/
+    overlay + title/context_missing/pregate/contexto/roteiro quando presentes; retention/heat/
+    ritmo/medidas NUNCA entram (provado pelos testes de ausência em CandidateTextNovoTests)."""
     m, idx = c["moment"], ctx.idx
-    r = c.get("retention") or {}
-    hk = (m.get("flags") or {}).get("gancho") or {}
-    L = [f"## {c['id']} | origem {c.get('origem', '-')} | categoria {m.get('category', '-')}",
-         f"medidas do código (não discuta segundos): duração {m.get('dur', m['end'] - m['start']):.0f}s | gancho {hk.get('hook_s', '?')}s{' (' + hk['aviso'] + ')' if hk.get('aviso') else ''} | "
-         f"retenção {r.get('score', '?')} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
-         f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
-         f"origem do momento: {m.get('reason', '')}"]
-    det = r.get("detail") or {}
-    if det.get("wpm") is not None and det.get("maior_pausa_s") is not None:
-        L[1] += f" | ritmo {float(det['wpm']):.0f} WPM (maior pausa {float(det['maior_pausa_s']):.2f}s)"
+    _dur = m.get("dur")
+    _dur = float(_dur) if isinstance(_dur, (int, float)) and not isinstance(_dur, bool) else float(m["end"] - m["start"])
+    L = [f"## {c['id']}", f"duração {_dur:.0f}s",
+         f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}"]
     if m.get("title"):
         L.append(f"título: {m['title']}")
     if m.get("context_missing"):
@@ -465,7 +456,7 @@ def _legado_candidate_text(ctx, c):
     i = idx.pos[m["u_start"]]
     L.append("contexto ANTERIOR à história (o espectador NÃO ouve):")
     L += [f"  [{u.uid}] {u.text}" for u in idx.units[max(i - 3, 0):i]]
-    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags(idx, ctx.c, ctx.episode))]
+    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags_cegas(idx, ctx.c, ctx.episode))]   # RF7: tags cegas espelham nota; o assert de ausência vive nos testes de nota
     return "\n".join(L)
 
 
@@ -489,11 +480,13 @@ class SemMedidasIdentico(unittest.TestCase):
         cls.pool = _pool_doc()
         cls.por = {c["id"]: {"loop": loop.medir(cls.idx, c["moment"])} for c in cls.pool["candidates"]}
 
-    def _nota(self, **extra):
+    def _nota(self, com_medidas=True, **extra):
         cl = Gravador()
         with tempfile.TemporaryDirectory() as td:
             c = replay._campaign(Path(td), self.fx)
             p = replay._params(runner.load_graph(), "nota", c)
+            if not com_medidas:                                            # sem medidas = dimensionamento desligado (a nota não recebe mais input `medidas`)
+                p["dimensionamento"] = dm.resolve(p["dimensionamento"], {"medidas": "nenhuma"})
             ctx = Ctx(c, self.idx, "replay", replay.EPISODE, cl, replay._catalog({"llm": {("x", MODELO): 1}}), router.load_routing(), p,
                       inputs={"episode_map": self.fx["episode_map"], "pool": self.pool, **extra})
             legado = [_legado_candidate_text(ctx, cd) for cd in self.pool["candidates"]]
@@ -508,9 +501,9 @@ class SemMedidasIdentico(unittest.TestCase):
             novo = [nota.candidate_text(ctx, cd) for cd in self.pool["candidates"]]
         self.assertEqual(novo, legado)
 
-    def test_nota_sem_a_fase_e_com_medidas_vazias_saem_identicas(self):
-        a, ca, _ = self._nota()
-        b, cb, _ = self._nota(medidas={"por_momento": {}})
+    def test_nota_sem_medidas_sai_identica_a_si_mesma(self):
+        a, ca, _ = self._nota(com_medidas=False)
+        b, cb, _ = self._nota(com_medidas=False)
         for k in ("candidates", "metrics", "n_candidatos", "status"):
             if k != "metrics":
                 self.assertEqual(a[k], b[k], k)
@@ -518,22 +511,21 @@ class SemMedidasIdentico(unittest.TestCase):
         self.assertNotIn("{MEDIDAS}", ca.systems[0])
         self.assertNotIn("spoiler", ca.systems[0].lower())
 
-    def test_com_medidas_uma_linha_por_momento_e_frase_na_ancora_sem_mudar_a_nota(self):
-        a, ca, _ = self._nota()
-        b, cb, _ = self._nota(medidas={"por_momento": self.por})
+    def test_com_medidas_prompt_cego_identico_sem_mudar_a_nota(self):   # RF7: medidas não vão ao prompt
+        a, ca, _ = self._nota(com_medidas=False)
+        b, cb, _ = self._nota()                                    # medidas computadas dentro da nota (default loop)
         self.assertEqual([(x["id"], x["nota"]) for x in a["candidates"]], [(x["id"], x["nota"]) for x in b["candidates"]])     # nada reordena nem filtra
-        # RF6 (PRD banda curta): o score do loop agora viaja no item p/ desempate — mas continua FORA do `moment`
-        # (a fase medidas é a dona do medidas.json; moments.md lê o `moment`, não o item da nota).
+        # RF6 (PRD banda curta): o score do loop viaja no item p/ desempate — mas continua FORA do `moment`
+        # (a nota é a dona do medidas.json, via _files; moments_md deriva as flags do item, não de input próprio).
+        self.assertEqual(b["candidates"][0]["medidas"], self.por[b["candidates"][0]["id"]])     # cômputo interno = o que a fase produzia
         self.assertIn("medidas", b["candidates"][0])
         self.assertIn("score", b["candidates"][0]["medidas"]["loop"])
         self.assertNotIn("medidas", b["candidates"][0]["moment"])
-        linhas = [l for u in cb.users for l in u.splitlines() if l.startswith("medidas: ")]
-        self.assertEqual(len(linhas), len(self.pool["candidates"]))
-        self.assertTrue(all(l.startswith("medidas: loop: ") for l in linhas))
-        self.assertIn("proxy estrutural por regex", cb.systems[0])
-        sem = [re.sub(r"^medidas: .*\n", "", u, flags=re.M) for u in cb.users]
-        self.assertEqual(sorted(sem), sorted(ca.users))                                  # a única diferença no user é a linha `medidas:` (lotes em paralelo: ordem varia)
-        self.assertEqual(cb.systems[0].replace(medidas.frase_nota({"x": {"loop": {}}}), ""), ca.systems[0])
+        # RF7 (prompt cego): com ou sem medidas o prompt é IDÊNTICO — nenhum score de código ancora o critic
+        self.assertEqual(sorted(cb.users), sorted(ca.users))
+        self.assertEqual(sorted(cb.systems), sorted(ca.systems))
+        self.assertNotIn("proxy estrutural por regex", cb.systems[0])
+        self.assertTrue(all("medidas: loop:" not in u for u in cb.users))
 
     def test_prompt_nota_declara_o_placeholder(self):
         p = prompt_store.load("nota")
@@ -569,10 +561,6 @@ class SemMedidasIdentico(unittest.TestCase):
 
 
 class FimAFim(unittest.TestCase):
-    @staticmethod
-    def _sem_gerado(md):
-        return "\n".join(l for l in md.splitlines() if not l.startswith(("Gerado:", "# Momentos")))        # data e nome da campanha temporária
-
     def _rodar(self, graph=None, set_=None):
         t = tempfile.TemporaryDirectory(prefix="medidas-e2e-")
         self.addCleanup(t.cleanup)
@@ -581,22 +569,16 @@ class FimAFim(unittest.TestCase):
         md = moments_md.caminho(c).read_text(encoding="utf-8").replace(c.name, "CAMP")
         return c, run, md
 
-    def test_sem_a_fase_ou_com_medidas_nenhuma_o_run_sai_identico(self):
-        g = _grafo()
-        g["phases"] = [p for p in g["phases"] if p["id"] != "medidas"]
-        for p in g["phases"]:
-            p["inputs"] = [i for i in p.get("inputs", []) if i != "medidas"]
-        _, run_sem, md_sem = self._rodar(g)
+    def test_grafo_sem_fase_medidas_e_medidas_nenhuma(self):
+        self.assertNotIn("medidas", [p["id"] for p in _grafo()["phases"]])                 # sem fase própria: a nota computa
         _, run_vazio, md_vazio = self._rodar(set_={"medidas": "nenhuma"})
         _, run_com, md_com = self._rodar()
-        self.assertFalse((run_sem / "medidas.json").exists())
-        self.assertEqual(read_json(run_vazio / "medidas.json")["por_momento"], {})
-        self.assertEqual(self._sem_gerado(md_sem), self._sem_gerado(md_vazio))
+        self.assertFalse((run_vazio / "medidas.json").exists())                            # nenhuma: nada gravado
+        self.assertTrue((run_com / "medidas.json").exists())                               # loop: gravado pela nota (_files)
         ids = lambda r: [m["id"] for m in read_json(r / "moments.json")["moments"]]       # noqa: E731
-        self.assertEqual(ids(run_sem), ids(run_vazio))
-        self.assertEqual(ids(run_sem), ids(run_com))                                       # as medidas não reordenam nada
+        self.assertEqual(ids(run_vazio), ids(run_com))                                     # as medidas não reordenam nada
         self.assertIn("| loop |", md_com)
-        self.assertNotIn("| loop |", md_sem)
+        self.assertNotIn("| loop |", md_vazio)
         self.assertEqual(len([l for l in md_com.splitlines() if re.match(r"^\| \d+ \|", l)]), len(ids(run_com)))
 
     def test_set_dos_limites_chega_ao_medidas_json(self):

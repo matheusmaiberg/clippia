@@ -56,8 +56,8 @@ class MakeIdsReal(unittest.TestCase):
         _VF.detect_center = self._detect_orig
         self._t.cleanup()
 
-    def preflight_fn(self, c, spec, recipe):
-        self.pre.append(spec)
+    def preflight_fn(self, c, spec, recipe, escopo="completo"):
+        self.pre.append((spec, escopo))
         return {"rc": 0, "erros": [], "avisos": [], "md": str(spec.parent.parent / "preflight.md"), "falha": ""}
 
     def render_fn(self, c, spec, recipe, versao, cid):
@@ -83,7 +83,7 @@ class MakeIdsReal(unittest.TestCase):
         achados = validar.validate_clip(spec)
         self.assertEqual([f for f in achados if f["nivel"] == "ERRO"], [], achados)
         self.assertEqual([f for f in achados if f["nivel"] != "ERRO"], [], achados)       # nem AVISO de campo desconhecido
-        self.assertEqual(self.pre, [Path(r["spec"])])
+        self.assertEqual(self.pre, [(Path(r["spec"]), "roteiro"), (Path(r["spec"]), "completo")])   # RF1: gate de roteiro antes do broll_plan + completo antes do render
         self.assertEqual((self.rend, self.sc), ([], []))                                  # sem --render: nada renderizado
 
     # A receita aponta para um whoosh da biblioteca legada de assets (content/assets), dado local

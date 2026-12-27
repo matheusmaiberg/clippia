@@ -1,6 +1,6 @@
 # PRD — Feedback de emoção/promessa (calibrar gate com métrica real)
 
-- **Status:** proposto (depende do PRD 1)
+- **Status:** Fase 1 (maquinaria) implementada 2026-12-18 — schema `retencao/1` + validação + relatório determinístico em `app/core/viewer_feedback.py` (arquivo canônico `<campanha>/.clippia/avaliacao/retencao.jsonl`, `Campaign.retencao`), provados por fixture sintética em `app/tests/test_viewer_feedback.py`. Dependência do PRD 1 satisfeita (`core/viewer_promise.py`: `VIEWER_EFFECTS`, `normalize_context_ok`, `gate()` lote/reserva). **Pendências do usuário:** preencher o registro com métricas reais de lote publicado; Fase 2 (comparação lote×reserva com dados reais) e Fase 3 (ajuste de regra com evidência) não iniciadas — nenhum ajuste de gate feito nesta fase.
 - **Data:** 2026-12-18
 - **Prioridade:** baixa/média (calibração; só depois do contrato mínimo)
 - **Escopo:** fechar o laço "gate de promessa" ↔ resultado real de retenção. PRD pequeno.

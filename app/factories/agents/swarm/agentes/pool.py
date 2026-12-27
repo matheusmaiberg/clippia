@@ -30,7 +30,7 @@ from .. import dimensionamento
 from . import episode_map, nota, evidence, fit, hook, pregate, retention, transcricao
 from .common import Ctx, played
 
-VERSION = "3"
+VERSION = "4"   # RF9.2: split estrutural em ficha contígua > banda (entra no fingerprint; run reusado não pula)
 SCHEMA = "pool/1"
 PROMPTS: list[str] = []
 
@@ -501,6 +501,35 @@ def banda(ctx: Ctx) -> tuple[float, float, float]:
     return (lo, hi, alvo)
 
 
+def _trilha(idx, m: dict, banda_t: tuple[float, float] | None = None) -> str:
+    """RF9: trilha do momento pela duração TOCADA (parts somadas; sem parts, `dur`/span) vs a banda:
+    dentro = `shorts`, acima = `arco`, abaixo = `curto`. Sem banda = contrato global (25-60).
+    Só classifica — a ordenação continua a de sempre (gate > duracao_fora > nota)."""
+    lo, hi = banda_t if banda_t else (DUR_MIN, DUR_MAX)
+    dur = 0.0
+    if m.get("parts"):
+        try:
+            dur = float(parts_duration(idx, m["parts"]))
+        except (KeyError, ValueError, TypeError, IndexError):
+            dur = 0.0
+    if dur <= 0:                                      # sem parts: span via idx manda; `dur` declarada é só reserva
+        try:
+            i, j = idx.span(m["u_start"], m["u_end"])
+            dur = idx.units[j].end - idx.units[i].start
+        except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+            try:
+                dur = float(m.get("dur") or 0.0)
+            except (TypeError, ValueError):
+                dur = 0.0
+    if dur <= 0:
+        return "curto"
+    if dur > hi:
+        return "arco"
+    if dur < lo:
+        return "curto"
+    return "shorts"
+
+
 def _signal_context(ctx: Ctx) -> tuple[dict[str, dict] | None, float | None, dict]:
     """Sinais ac?sticos (lazy+cache, config-gated). No-op total quando desligado/indispon?vel.
 
@@ -795,6 +824,10 @@ def viewer_promise(idx, m: dict, code_risks: list[dict] | None = None) -> dict:
         reason_codes.append("contrato_invalido")
     if ctx["ok"] is not True and not reason_codes:
         reason_codes.append("contexto_faltando")
+    # Avisos do gate via superficie decide() (avisos F2): AVISOs nao bloqueiam o
+    # lote, mas ficam registrados no gate em vez de se perderem na borda do pool.
+    from core.findings import decide as _decide, to_preflight_dict as _to_pf
+    _dec = _decide(res.get("findings") or [], mode="preflight_only", domain="swarm")
     return {
         "viewer_effect": data.get("viewer_effect"),
         "promise_1s": data.get("promise_1s"),
@@ -806,6 +839,7 @@ def viewer_promise(idx, m: dict, code_risks: list[dict] | None = None) -> dict:
             "status": res["status"],
             "reason_codes": reason_codes,
             "reasons": res.get("reasons") or [],
+            "warnings": [_to_pf(f) for f in _dec.warnings],
         },
     }
 
@@ -849,10 +883,12 @@ def fuse(idx, items: list[dict], *, sig_marks: dict[str, dict] | None = None, us
         for k in kept:
             if _sobrepoe(it, k):
                 mom_v = it["moment"]                         # variante completa: parts + telemetria da montagem
+                _vf = (mom_v.get("flags") or {})   # RF9.2/I2: proveniência do split sobrevive na variante (beat absorvido continua rastreável)
                 k["variantes"].append({"origem": it["origem"], "u_start": mom_v["u_start"], "u_end": mom_v["u_end"],
                                        "hook": mom_v.get("hook", ""), "retention": it["retention"]["score"],
                                        "parts": copy.deepcopy(mom_v.get("parts")),
-                                       "flags": {"montagem": copy.deepcopy((mom_v.get("flags") or {}).get("montagem"))}})
+                                       "flags": {"montagem": copy.deepcopy(_vf.get("montagem")),
+                                                 **{kk: copy.deepcopy(_vf[kk]) for kk in ("split_resgate", "split_fronteira", "parent_span") if kk in _vf}}})
                 fundidos += 1
                 break
         else:
@@ -1004,6 +1040,63 @@ def gap_chunks(idx, ch: dict, t_min: float) -> list[tuple[float, float, str]]:
     return out
 
 
+GAP_TEMPORAL_MIN_S = 180.0   # RF8: trecho descoberto com >= 180 s de fala e zero candidates vira lacuna de LLM
+
+
+def find_temporal_gaps(ctx: Ctx, chs: list[dict], cands: list[dict], ja: list[dict]) -> list[dict]:
+    """RF8: lacuna por cobertura temporal. A lacuna por capítulo (find_gaps) não enxerga cauda descoberta
+    DENTRO de capítulo coberto — no Howard ep5 NEW, `capitulos_cobertos=7/7` com `lacunas=0` escondia um
+    deserto de 421 s (3010–3431 s) sem nenhum candidate. Aqui: união dos intervalos dos kept MENOS os
+    ranges das lacunas de capítulo (`ja`) — subtrair (não descartar o trecho que encosta nela) preserva a
+    cauda fora do capítulo; o pedaço restante com >= 180 s de FALA (soma das durações das units) vira
+    lacuna com ch_idx/ch_id do capítulo de sobreposição majoritária."""
+    t_min = float(ctx.params.get("t_min", 0.0))
+    idx = ctx.idx
+    if not idx.units:
+        return []
+    lo = min(float(u.start) for u in idx.units)
+    hi = max(float(u.end) for u in idx.units)
+    ivs = sorted((float(m["start"]), float(m["end"])) for c in cands
+                 if isinstance((m := c.get("moment") or {}), dict)
+                 and isinstance(m.get("start"), (int, float)) and isinstance(m.get("end"), (int, float))
+                 and m["end"] > m["start"])
+    desc = []
+    ponta = lo
+    for a, b in ivs:
+        if a > ponta:
+            desc.append((ponta, a))
+        ponta = max(ponta, b)
+    if ponta < hi:
+        desc.append((ponta, hi))
+    for g in ja:    # subtrai os ranges de lacuna de capítulo: a parte coberta por ela não repete a chamada
+        ga, gb = float(g["start"]), float(g["end"])
+        novo = []
+        for a, b in desc:
+            if gb <= a or ga >= b:
+                novo.append((a, b))
+                continue
+            if ga > a:
+                novo.append((a, ga))
+            if gb < b:
+                novo.append((gb, b))
+        desc = novo
+    out = []
+    for a, b in desc:
+        fala = sum(u.end - u.start for u in idx.units if a <= u.start < b and u.start >= t_min)
+        if fala < GAP_TEMPORAL_MIN_S:
+            continue
+        best_k, best_ov = None, 0.0
+        for k, ch in enumerate(chs):
+            ov = min(b, float(ch["end"])) - max(a, float(ch["start"]))
+            if ov > best_ov:
+                best_k, best_ov = k, ov
+        if best_k is None:
+            continue
+        out.append({"ch_idx": best_k, "ch_id": f"c{best_k + 1:02d}", "title": chs[best_k].get("title"),
+                    "start": a, "end": b, "fala_s": round(fala, 1), "gap_tipo": "temporal"})
+    return out
+
+
 def find_gaps(ctx: Ctx, chs: list[dict], cands: list[dict]) -> list[dict]:
     """Capítulos com fala >= 20 s e nenhum momento listado."""
     t_min = float(ctx.params.get("t_min", 0.0))
@@ -1085,6 +1178,104 @@ def _reparar_gap(idx, r: dict, a: float, b: float) -> tuple[dict | None, list[st
         return None, acoes
 
 
+def _split_contiguo(idx, m: dict, lo: float, hi: float) -> list[dict]:
+    """RF9/RF9.1: bloco CONTÍGUO (sem parts) acima da banda vindo do resgate -> beats dentro da banda.
+    Fronteiras: frase ([.?!] no fim da unidade) primeiro; se inviável ou >5 beats, fronteira de
+    UNIDADE (chunk ~12s — plataforma sem pontuação; split_fronteira="chunk").
+    Partição por DP de mínimo de beats: cada beat em [lo, hi]; sem partição viável devolve o bloco
+    inteiro sinalizado `sem_particao_dp` (trilha arco). O pai NÃO volta à lista: quem divide não
+    disputa fusão com os beats (só `parent_span` nos filhos). Corte só em unidade inteira."""
+    if m.get("parts"):
+        return [m]
+    try:
+        i, j = idx.span(m["u_start"], m["u_end"])
+    except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+        return [m]
+    if idx.units[j].end - idx.units[i].start <= hi:
+        return [m]
+    def _particao(fronteiras: list[int]) -> list[tuple[int, int]] | None:
+        """DP de MÍNIMO de beats (retroativo): minBeats[a] = menor nº de beats do sufixo a..j."""
+        if not fronteiras or fronteiras[-1] != j:
+            return None
+        starts = [i] + [f + 1 for f in fronteiras[:-1]]
+        INF = float("inf")
+        minb: dict[int, float] = {j + 1: 0}
+        prox: dict[int, int] = {}
+        for a in reversed(starts):
+            melhor, melhor_f = INF, None
+            for f in fronteiras:
+                if f < a:
+                    continue
+                d = idx.units[f].end - idx.units[a].start
+                if d > hi:
+                    break
+                if d >= lo and f + 1 in minb and minb[f + 1] + 1 < melhor:
+                    melhor, melhor_f = minb[f + 1] + 1, f
+            if melhor_f is not None:
+                minb[a] = melhor
+                prox[a] = melhor_f
+        if i not in minb:
+            return None
+        out: list[tuple[int, int]] = []
+        a = i
+        while a <= j:
+            f = prox[a]
+            out.append((a, f))
+            a = f + 1
+        return out
+
+    fronteiras_frase = [k for k in range(i, j + 1) if fit.END.search(idx.units[k].text)]
+    beats = _particao(fronteiras_frase) if fronteiras_frase else None
+    modo = "frase"
+    if beats is None or not (2 <= len(beats) <= 5):
+        # RF9.1: frase inviável (esparsa) ou >5 beats -> chunk (plataforma sem pontuação)
+        beats, modo = _particao(list(range(i, j + 1))), "chunk"
+    if beats is None or not (2 <= len(beats) <= 5):
+        m["flags"] = {**(m.get("flags") or {}), "split_resgate": "sem_particao_dp"}
+        return [m]
+    out = []
+    for n, (x, y) in enumerate(beats):
+        bm = dict(m)
+        bm["u_start"], bm["u_end"] = idx.units[x].uid, idx.units[y].uid
+        bm["start"] = float(idx.units[x].start)
+        bm["end"] = float(idx.units[y].end)
+        bm["dur"] = round(bm["end"] - bm["start"], 3)
+        # hook do pai só vale se literal DENTRO do beat; senão o beat ganha a 1ª unidade (fix revisão RF9)
+        hook_pai = str(m.get("hook") or "")
+        texto_beat = norm(" ".join(idx.units[k].text for k in range(x, y + 1)))
+        bm["hook"] = hook_pai if hook_pai and norm(hook_pai) in texto_beat else idx.units[x].text.strip()
+        bm["flags"] = {**(m.get("flags") or {}),
+                       "split_resgate": f"beat {n + 1}/{len(beats)} do bloco contíguo de {round(idx.units[j].end - idx.units[i].start, 1)}s",
+                       "split_fronteira": modo,   # RF9.1: "frase" | "chunk"
+                       "parent_span": [idx.units[i].uid, idx.units[j].uid]}
+        out.append(bm)
+    return out
+
+
+def _expandir_split_estrutural(idx, brutos: list, lo: float, hi: float) -> tuple[list, dict]:
+    """RF9.2: fronteira ESTRUTURAL do split aplicada às FICHAS (assinado) — momento contíguo sem parts
+    com span > hi vira beats via `_split_contiguo` (pai fora, `sem_particao_dp` mantém o bloco).
+    Heurístico FORA por construção (origem != "ficha" nunca entra: já nasce em banda).
+    -> (brutos expandidos, {"split_tentativas_ficha": N, "split_sem_particao_ficha": N}) p/ métrica honesta (I1)."""
+    out: list = []
+    tentativas = sem_particao = 0
+    for origem, m in brutos:
+        if origem == "ficha" and not m.get("parts"):
+            try:
+                i, j = idx.span(m["u_start"], m["u_end"])
+                if idx.units[j].end - idx.units[i].start > hi:
+                    tentativas += 1
+                    beats = _split_contiguo(idx, m, lo, hi)
+                    if len(beats) == 1 and (beats[0].get("flags") or {}).get("split_resgate") == "sem_particao_dp":
+                        sem_particao += 1
+                    out += [(origem, b) for b in beats]
+                    continue
+            except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+                pass
+        out.append((origem, m))
+    return out, {"split_tentativas_ficha": tentativas, "split_sem_particao_ficha": sem_particao}
+
+
 def _montar_gap(idx, r: dict, stats: dict) -> dict | None:
     """Momento cru -> momento do pool SEM validar duração/gancho (isso vira risco em `objective_risks`). None só sem unidade válida. Gancho falado longo demais: vira contíguo."""
     try:
@@ -1149,8 +1340,16 @@ def _ingest_gap(ctx: Ctx, raws: list, a: float, b: float, stories, words, names)
         stats["reparados" if ms else "anotados"] += 1
         m["flags"] = {**(m.get("flags") or {}), "reparo_lacuna": acoes + ([] if ms else (st.get("erros") or [])[:2])}
         out.append(m)
-    stats["truncados"] = max(0, len(out) - 5)                # L2: o teto continua 5; o excedente agora é CONTADO
-    return out[:5], stats
+    # RF9.1: o teto de 5 conta RAWS (promessas por lacuna), não a saída — um bloco dividido
+    # (2-4 beats) não pode estrangular os raws seguintes da mesma lacuna a ponto de sumir
+    # com o bloco inteiro (reteste Howard: m200 dividido foi cortado pelo teto de saída).
+    # O desempate dentro do teto continua sendo a ordem do modelo + a fusão/nota depois.
+    recebidos = len([x for x in out])
+    stats["truncados"] = max(0, recebidos - 5)
+    kept: list[dict] = []
+    for m in out[:5]:
+        kept += _split_contiguo(idx, m, lo, hi)   # beats do pai; pai não volta à fusão
+    return kept, stats
 
 
 def _ask_gap(ctx: Ctx, gap: dict, a: float, b: float, texto: str, mp: dict, stories: list[dict], words, names: list[str]) -> tuple[list[dict], str | None, int]:
@@ -1158,7 +1357,8 @@ def _ask_gap(ctx: Ctx, gap: dict, a: float, b: float, texto: str, mp: dict, stor
     t_min = float(ctx.params.get("t_min", 0.0))
     brief = episode_map.brief({"chapters": [{"u_start": "", "u_end": "", "title": gap["title"] or "", "tone": "", "summary": ""}],
                                "people": mp.get("people") or [], "brands": mp.get("brands") or [], "tone": mp.get("tone") or "", "candidates": []})
-    user = f"# Mapa do episodio (contexto)\n{brief}\n## Capítulo {gap['ch_idx'] + 1} «{gap['title']}» ({a:.0f}–{b:.0f}s)\n{texto}\n"
+    _rotulo = "Trecho descoberto" if gap.get("gap_tipo") == "temporal" else "Capítulo"
+    user = f"# Mapa do episodio (contexto)\n{brief}\n## {_rotulo} {gap['ch_idx'] + 1} «{gap['title']}» ({a:.0f}–{b:.0f}s)\n{texto}\n"
     try:
         res = ctx.ask("moments_window", "moment_finder", user, _check, T_MIN=f"{t_min:g}", CH_IDX=gap["ch_idx"] + 1,
                       CAP_START=f"{gap['start']:.0f}", CAP_END=f"{gap['end']:.0f}", WINDOW_START=f"{a:.0f}", WINDOW_END=f"{b:.0f}",
@@ -1181,6 +1381,17 @@ def _check_budget(ctx: Ctx, n: int) -> None:
     restam = budget.restantes()
     if n > restam:
         raise SystemExit(f"orçamento insuficiente para as lacunas do pool: previstas {n} requisições, restam {restam}; use --session-limit")
+
+
+def _budget_restantes(ctx: Ctx) -> int | None:
+    """Requisições restantes no orçamento da sessão; None = sem orçamento checável (pede tudo)."""
+    budget = getattr(getattr(ctx, "client", None), "budget", None)
+    if budget is None or not hasattr(budget, "restantes"):
+        return None
+    return budget.restantes()
+
+
+GAP_TEMPORAL_MAX_PEDIDOS = 4   # teto de pedidos de lacuna temporal (prioridade abaixo das de capítulo)
 
 
 # ------------------------------------------------------------------------------------------------ run
@@ -1260,23 +1471,41 @@ def run(ctx: Ctx) -> dict:
     usar_no_pool = bool(sig_meta.get("usar_no_pool")) and bool(sig_marks)
     if sig_meta.get("ativado"):
         clog.info("pool: sinais acústicos ativos", gritos=sig_meta.get("gritos"), reacoes=sig_meta.get("reacoes"), unidades=sig_meta.get("unidades"), marks=sig_meta.get("marks"), usar_no_pool=usar_no_pool)
-    for m in heuristic.find_moments(idx, min_dur=lo, max_dur=hi, dur_alvo=alvo, t_min=t_min, exclude=evidence.exclude_ranges(ctx.c), top=k_heur, signals=sig_marks, reacao_weight=sig_reacao_weight):
+    for m in heuristic.find_moments(idx, min_dur=lo, max_dur=hi, dur_alvo=alvo, t_min=t_min, exclude=evidence.exclude_ranges(ctx.c), top=k_heur, signals=sig_marks, reacao_weight=sig_reacao_weight, band_s=600.0):   # RF8: resgate por faixa de 600 s (0 LLM)
         brutos.append(("heuristico", m))
 
+    brutos, split_meta = _expandir_split_estrutural(idx, brutos, lo, hi)   # RF9.2/I1: ficha contígua > banda -> beats (antes do _item)
     items = [_item(ctx, gate, origem, m, words, rcfg, hm, hmax, health) for origem, m in brutos]
     gerados = len(items)
     chs = chapters_of(ctx)
     _label(chs, items)
     kept, fundidos = fuse(idx, items, sig_marks=sig_marks, usar_no_pool=usar_no_pool)
 
-    # ---- lacunas: capítulo com fala e sem momento -> 1 chamada por capítulo (2 metades se passar de 4 000 tokens)
-    lacunas = find_gaps(ctx, chs, kept)
+    # ---- lacunas: capítulo com fala e sem momento -> 1 chamada por capítulo (2 metades se passar de 4 000 tokens);
+    #      RF8: + trecho descoberto >= 180 s de fala dentro de capítulo coberto (mesma maquinaria de gap_chunks)
+    _lac_cap = find_gaps(ctx, chs, kept)
+    _lac_temp = find_temporal_gaps(ctx, chs, kept, _lac_cap)
+    lacunas = _lac_cap + _lac_temp
+    sem_ia: list[dict] = []   # excedente de teto temporal entra aqui antes da execução (fix de ordem)
     pedidos: list[tuple[dict, float, float, str]] = []
-    for g in lacunas:
+    for g in _lac_cap:    # capítulo tem prioridade de orçamento (comportamento histórico, aborto claro)
         for a, b, texto in gap_chunks(idx, chs[g["ch_idx"]], t_min):
             pedidos.append((g, a, b, texto))
     _check_budget(ctx, len(pedidos))
-    sem_ia: list[dict] = []
+    pedidos_temp: list[tuple[dict, float, float, str]] = []
+    for g in _lac_temp:   # temporal: pedaço no range descoberto; teto + sobra de orçamento, nunca aborta o pool
+        faixa = g
+        for a, b, texto in gap_chunks(idx, faixa, t_min):
+            pedidos_temp.append((g, a, b, texto))
+    restam = _budget_restantes(ctx)
+    teto = GAP_TEMPORAL_MAX_PEDIDOS if restam is None else max(0, min(GAP_TEMPORAL_MAX_PEDIDOS, restam - len(pedidos)))
+    if len(pedidos_temp) > teto:
+        clog.warn(f"pool: lacunas temporais além do teto ({len(pedidos_temp)} pedidos, teto {teto}); excedente registrado em lacunas_sem_ia", teto=teto)
+        for g, a, _b, _t in pedidos_temp[teto:]:
+            sem_ia.append({"ch_id": g["ch_id"], "capitulo": g["title"], "faixa": [round(a, 1), round(_b, 1)],
+                           "motivo": "teto de lacunas temporais", "gap_tipo": "temporal"})
+        pedidos_temp = pedidos_temp[:teto]
+    pedidos += pedidos_temp
     novos: list[dict] = []
     lacuna_truncados = 0                                   # L2: momentos além do teto de 5 por lacuna, somados
     if pedidos:
@@ -1286,14 +1515,19 @@ def run(ctx: Ctx) -> dict:
         for (g, a, b, _t), (moments, erro, trunc) in zip(pedidos, respostas):
             lacuna_truncados += trunc
             if erro:
-                sem_ia.append({"ch_id": g["ch_id"], "capitulo": g["title"], "faixa": [round(a, 1), round(b, 1)], "motivo": erro})
+                sem_ia.append({"ch_id": g["ch_id"], "capitulo": g["title"], "faixa": [round(a, 1), round(b, 1)], "motivo": erro,
+                                **({"gap_tipo": "temporal"} if g.get("gap_tipo") == "temporal" else {})})
                 continue
             novos += [_item(ctx, gate, "lacuna_llm", m, words, rcfg, hm, hmax, health) for m in moments]
         gerados += len(novos)
         _label(chs, novos)
         kept, f2 = fuse(idx, kept + novos, sig_marks=sig_marks, usar_no_pool=usar_no_pool)
         fundidos += f2
-    lacunas_sem_ia = [x for x in sem_ia if not any(it.get("ch_id") == x["ch_id"] for it in kept)]    # metade que falhou com a outra respondendo não deixa o capítulo aberto
+    # metade que falhou com a outra respondendo não deixa o CAPÍTULO aberto — mas lacuna temporal só existe
+    # DENTRO de capítulo coberto: filtrar por ch_id a apagaria sempre (RF8 fix: temporal fica na lista)
+    lacunas_sem_ia = [x for x in sem_ia
+                      if x.get("gap_tipo") == "temporal"
+                      or not any(it.get("ch_id") == x["ch_id"] for it in kept)]
 
     prev = {}
     mids = (ctx.run_dir / "moment_ids.json") if getattr(ctx, "run_dir", None) else None
@@ -1321,6 +1555,7 @@ def run(ctx: Ctx) -> dict:
         cand = {"id": it["id"], "rank": rank, "origem": it["origem"], "ch_id": it.get("ch_id"), "ch_title": it.get("ch_title"), "moment": m,
                 "dur": it["dur"], "retention": it["retention"], "heat": it["heat"], "pregate": it["pregate"],
                 "code_risks": it["code_risks"], "variantes": it["variantes"], "score": m["score"],
+                "trilha": _trilha(idx, m, banda(ctx)[:2]),   # RF9: shorts/arco/curto pela duração tocada (só classifica)
                 "votes": 1, "voters": ["pool"], "in_map": in_map, "heuristic": None}
         cand["viewer_promise"] = viewer_promise(idx, m, code_risks=it["code_risks"])
         sm = _moment_signal(idx, m, sig_marks)
@@ -1332,8 +1567,16 @@ def run(ctx: Ctx) -> dict:
         cands.append(cand)
     cobertos = {c["ch_id"] for c in cands if c["ch_id"]}
     por_origem: dict[str, int] = {}
+    por_trilha: dict[str, int] = {}
+    n_split_beats = 0   # RF9.2/I1: beats SOBREVIVENTES na lista, separados por origem (tentativas/sem-partição vêm de split_meta)
+    n_split_beats_ficha = 0
     for c in cands:
         por_origem[c["origem"]] = por_origem.get(c["origem"], 0) + 1
+        por_trilha[c.get("trilha") or "curto"] = por_trilha.get(c.get("trilha") or "curto", 0) + 1
+        if str((c["moment"].get("flags") or {}).get("split_resgate") or "").startswith("beat "):
+            n_split_beats += 1
+            if c["origem"] == "ficha":
+                n_split_beats_ficha += 1
     status = "parcial" if lacunas_sem_ia else "ok"
     if lacunas_sem_ia:
         clog.warn(f"pool parcial: {len(lacunas_sem_ia)} lacunas sem resposta do modelo (anotadas em lacunas_sem_ia)", janelas_falhas=len(lacunas_sem_ia))
@@ -1348,7 +1591,7 @@ def run(ctx: Ctx) -> dict:
     return {"schema": SCHEMA, "version": VERSION, "created": datetime.now().isoformat(timespec="seconds"),
             "candidates": cands, "lacunas": lacunas, "lacunas_sem_ia": lacunas_sem_ia, "status": status,
             "capitulos": [{"id": f"c{k + 1:02d}", "title": ch.get("title"), "start": ch["start"], "end": ch["end"]} for k, ch in enumerate(chs)],
-            "metrics": {"gerados": gerados, "listados": len(cands), "por_origem": por_origem, "fundidos": fundidos, "removidos": gerados - fundidos - len(cands),
-                        "capitulos_total": len(chs), "capitulos_cobertos": len(cobertos), "lacunas": len(lacunas), "lacuna_truncados": lacuna_truncados,
+            "metrics": {"gerados": gerados, "listados": len(cands), "por_origem": por_origem, "por_trilha": por_trilha, "fundidos": fundidos, "removidos": gerados - fundidos - len(cands),
+                        "capitulos_total": len(chs), "capitulos_cobertos": len(cobertos), "lacunas": len(lacunas), "lacuna_truncados": lacuna_truncados, "split_beats": n_split_beats, "split_beats_ficha": n_split_beats_ficha, **split_meta,
                         "janelas_falhas": len(lacunas_sem_ia), "requisicoes": len(pedidos), "wall_s": round(dt, 3),
                         "sinais": sig_meta}}

@@ -1,4 +1,4 @@
-"""Agente nota: UMA rodada de nota por espectador frio sobre os momentos do pool, SEM veredito, sem árbitro, sem portão. O modelo devolve `{id, nota_viral 0-10, motivo <= 140, riscos[]}` por momento
+"""Agente nota: UMA rodada de nota por espectador frio sobre os momentos do pool, SEM veredito, sem árbitro, sem portão. RF10a: o modelo devolve os EIXOS absolutos `{id, hook/emocao/payoff 0-10, entrega_a_resolucao, motivo <= 140, riscos[]}` por momento e o CÓDIGO deriva a nota (média dos 3 eixos completos; eixos parciais -> fallback `nota_viral` legada quando presente — replay/golden). Sem os 3 eixos e sem legada válida, o review não presta (item descartado).
 (lotes de `dimensionamento.lote_nota` (10; teto global `max_momentos_prompt`), `concorrencia` em paralelo; `critic_cold_viewer`); o código mede e ordena: nota desc, nulos no fim, empate por `params.nota.desempate`. Lote que falha (parse/reparo; `BudgetExceeded` sobe) é re-perguntado UMA vez como 2 sub-lotes pela metade, em paralelo; sub-lote que falha de novo -> `nota: null` + `sem_nota_ia` + `lotes_falhos`
 (o momento continua na lista). Riscos de código entram sempre (fonte `codigo`). Nada é removido ou bloqueado: o usuário escolhe os ids em `documentos/moments.md`. Saída `nota/1`.
 """
@@ -11,7 +11,7 @@ from .. import dimensionamento
 from . import episode_map, evidence, medidas
 from .common import RISK_CODES, Ctx, played, script_lines
 
-VERSION = "5"
+VERSION = "6"   # RF10a: prompt nota_v5 (eixos absolutos sem cota por lote) + média no código
 PROMPTS = ["nota", "dur_rule"]
 SCHEMA = "nota/1"
 PREFLIGHT_CODES = ("pronome_sem_referente", "referente_ambiguo", "patrocinio")
@@ -31,6 +31,56 @@ def _lore_dep(v) -> int | None:
         except ValueError:
             return None
         return n if 0 <= n <= 2 else None
+    return None
+
+
+EIXOS = ("hook", "emocao", "payoff")   # RF10a: eixos absolutos do prompt nota_v5
+
+
+def _eixo(v) -> float | None:
+    """Um eixo da nota (0–10), tolerante como `_lore_dep`: número ou texto numérico; bool/None/fora de 0–10/NaN = None (ausente nunca vira 0)."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        f = float(v)
+    elif isinstance(v, str):
+        try:
+            f = float(v.strip())
+        except ValueError:
+            return None
+    else:
+        return None
+    return f if 0 <= f <= 10 else None
+
+
+def _nota_eixos(rv) -> dict:
+    """Eixos do review: SÓ o conjunto completo (hook+emocao+payoff válidos) é persistível (I1 do vigia RF10a —
+    parcial+legada criaria duas verdades; parcial sem legada nem chega aqui, é descartado na validação).
+    `entrega_a_resolucao` (bool de verdade; string/1 descartados) viaja junto quando presente."""
+    if not isinstance(rv, dict):
+        return {}
+    out = {}
+    for k in EIXOS:
+        e = _eixo(rv.get(k))
+        if e is None:
+            return {}
+        out[k] = e
+    if isinstance(rv.get("entrega_a_resolucao"), bool):
+        out["entrega_a_resolucao"] = rv["entrega_a_resolucao"]
+    return out
+
+
+def _nota_final(rv) -> float | None:
+    """Nota do review: RF10a — média dos 3 eixos completos (o código agrega, o modelo não dá nota final);
+    eixos incompletos -> `nota_viral` legada válida (replay/golden); sem nenhum dos dois = None (não presta)."""
+    if not isinstance(rv, dict):
+        return None
+    ex = _nota_eixos(rv)
+    if len(ex) >= len(EIXOS):   # conjunto completo (dict de _nota_eixos só volta cheio)
+        return round(sum(ex[k] for k in EIXOS) / 3, 2)
+    n = rv.get("nota_viral")
+    if not isinstance(n, bool) and isinstance(n, (int, float)) and 0 <= float(n) <= 10:
+        return round(float(n), 2)
     return None
 
 
@@ -88,25 +138,16 @@ def pregate_risks(c: dict) -> list[dict]:
 
 
 def candidate_text(ctx: Ctx, c: dict) -> str:
+    """Prompt cego (emenda RF7): só conteúdo factual do moment — id, duração, hook, texto de
+    tela, título, contexto que falta declarado pela ficha, ações/anotações do pregate, contexto
+    anterior e roteiro com tags. Scores de código NÃO entram (retention/heat/ritmo/medidas):
+    o critic ancorava neles — caso controlado m540 (momento idêntico, nota 7,0→3,0 só com o
+    rótulo loop=0 no prompt). Medidas seguem computadas (medidas.json/coluna/desempate)."""
     m, idx = c["moment"], ctx.idx
-    r = c.get("retention") or {}
-    hk = (m.get("flags") or {}).get("gancho") or {}
-    _rs = r.get('score', '?')
-    _rs_txt = "não medida" if _rs is None else _rs          # L3: retenção não medida (None) nunca vira número inventado
-    L = [f"## {c['id']} | origem {c.get('origem', '-')} | categoria {m.get('category', '-')}",
-         f"medidas do código (não discuta segundos): duração {m.get('dur', m['end'] - m['start']):.0f}s | gancho {hk.get('hook_s', '?')}s{' (' + hk['aviso'] + ')' if hk.get('aviso') else ''} | "
-         f"retenção {_rs_txt} (componentes {r.get('components', {})}) | heat do YouTube {c.get('heat') if c.get('heat') is not None else 'sem dado'}",
-         f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}",
-         f"origem do momento: {m.get('reason', '')}"]
-    if c.get("medidas"):                                      # só quando a fase `medidas` rodou: uma linha genérica, o resumo de cada medida presente
-        L.insert(2, "medidas: " + " | ".join(f"{n}: {t}" for n, t in medidas.resumos(c["medidas"]).items()))
-    det = r.get("detail") or {}                                 # RF5a: o detail (WPM/maior pausa) EXISTE no pool; só entra quando presente e numérico
-    try:
-        _wpm, _pausa = float(det["wpm"]), float(det["maior_pausa_s"])
-    except (KeyError, TypeError, ValueError):
-        _wpm = _pausa = None
-    if _wpm is not None and _pausa is not None:
-        L[1] += f" | ritmo {_wpm:.0f} WPM (maior pausa {_pausa:.2f}s)"
+    _dur = m.get("dur")
+    _dur = float(_dur) if isinstance(_dur, (int, float)) and not isinstance(_dur, bool) else float(m["end"] - m["start"])
+    L = [f"## {c['id']}", f"duração {_dur:.0f}s",
+         f"hook: «{m['hook']}»", f"texto de tela: {' / '.join(m.get('overlay') or []) or '-'}"]
     if m.get("title"):                                          # RF8: título do momento quando existir — nunca inventar
         L.append(f"título: {m['title']}")
     _cm = m.get("context_missing")                              # RF3: o que a ficha diz que falta ao espectador frio (só quando a ficha declarou)
@@ -120,16 +161,13 @@ def candidate_text(ctx: Ctx, c: dict) -> str:
     i = idx.pos[m["u_start"]]
     L.append("contexto ANTERIOR à história (o espectador NÃO ouve):")
     L += [f"  [{u.uid}] {u.text}" for u in idx.units[max(i - 3, 0):i]]
-    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags(idx, ctx.c, ctx.episode))]
+    L += ["ROTEIRO (ordem de reprodução):"] + [f"  {s}" for s in script_lines(idx, m, tags=evidence.tags_cegas(idx, ctx.c, ctx.episode))]   # RF7: sem calor/pausa no critic
     return "\n".join(L)
 
 
 def _review_valido(x) -> bool:
-    """Um review presta se é objeto com `nota_viral` número (não bool) de 0 a 10 — o mesmo critério de antes, item a item."""
-    if not isinstance(x, dict):
-        return False
-    n = x.get("nota_viral")
-    return not isinstance(n, bool) and isinstance(n, (int, float)) and 0 <= float(n) <= 10
+    """Um review presta se é objeto com nota derivável: 3 eixos completos (RF10a) OU `nota_viral` legada número (não bool) de 0 a 10 — item a item."""
+    return isinstance(x, dict) and _nota_final(x) is not None
 
 
 def _validate_reviews(d) -> str | None:
@@ -139,7 +177,7 @@ def _validate_reviews(d) -> str | None:
     if not isinstance(d, dict) or not isinstance(d.get("reviews"), list) or not d["reviews"]:
         return "campo 'reviews' (lista não vazia) ausente"
     if not any(_review_valido(x) for x in d["reviews"]):
-        return "nenhum review válido {id, nota_viral 0-10, motivo, riscos}"
+        return "nenhum review válido {id, hook/emocao/payoff 0-10 ou nota_viral 0-10, motivo, riscos}"
     return None
 
 
@@ -206,12 +244,13 @@ def run(ctx: Ctx) -> dict:
     if fin is None:
         raise SystemExit("nota: fase pool não encontrada nas entradas")
     cands = list(fin.get("candidates") or [])
-    por_medida = (ctx.inputs.get("medidas") or {}).get("por_momento") or {}          # sem a fase (ou medidas: []) = tudo como antes
+    dim = dimensionamento.of(ctx.params)
+    med_doc = medidas.run(ctx)["_files"]["medidas.json"] if dim["medidas"] else None   # medidas dentro da nota (sem fase no grafo); []/nenhuma = sem medidas.json
+    por_medida = (med_doc or {}).get("por_momento") or {}
     cands_prompt = [dict(c, medidas=por_medida[c["id"]]) if c["id"] in por_medida else c for c in cands]
-    head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"
+    head = episode_map.brief(ctx.inputs["episode_map"]) + "\n" + evidence.LEGENDA + "\n"   # legenda completa (há calor/pausa nela) tolerável: o roteiro cego não carrega essas marcas
     pol = FilePolicy().load(ctx.c)                                        # falantes da campanha contam como pessoa nomeada
     cr_code = {c["id"]: list(c.get("code_risks") or code_risks(c["moment"], ctx.idx, policy=pol)) for c in cands}
-    dim = dimensionamento.of(ctx.params)
     batches = _chunks(cands_prompt, dimensionamento.lote_nota(dim))
     _check_budget(ctx, len(batches))
 
@@ -222,7 +261,7 @@ def run(ctx: Ctx) -> dict:
         ids = [c["id"] for c in batch]
         res = ctx.ask("critic_cold_viewer", "nota", head + "\n# Momentos\n\n" + "\n\n".join(candidate_text(ctx, c) for c in batch) + "\n",
                       _validate_reviews, models=ctx.ranked("critic_cold_viewer"), task=task,
-                      MEDIDAS=medidas.frase_nota({x["id"]: x["medidas"] for x in batch if x.get("medidas")}))
+                      MEDIDAS="")   # RF7: prompt cego — medidas não ancoram o critic (seguem em medidas.json/desempate)
         reviews = {x["id"]: x for x in res.data["reviews"] if _review_valido(x) and x.get("id") in ids}
         if not reviews:
             raise ValueError(f"resposta sem nenhum review válido para os ids do lote {ids}")
@@ -278,7 +317,7 @@ def run(ctx: Ctx) -> dict:
         risks = [dict(r) for r in cr_code[c["id"]]]
         have = {r["code"] for r in risks}
         risks += [dict(r, source="modelo") for r in _risks((rv or {}).get("riscos")) if r["code"] not in have]
-        nota = round(float(rv["nota_viral"]), 2) if rv else None
+        nota = _nota_final(rv) if rv else None   # RF10a: média dos eixos (fallback legada); review sem nota derivável já foi descartado
         llm_contract = extract_contract_fields(rv) if isinstance(rv, dict) else {}
         moment = dict(c["moment"])
         vp = c.get("viewer_promise")
@@ -286,15 +325,19 @@ def run(ctx: Ctx) -> dict:
             moment.update(llm_contract)
             from . import pool as _pool
             vp = _pool.viewer_promise(ctx.idx, moment, code_risks=cr_code[c["id"]])
-        item = {k: c[k] for k in ("id", "origem", "ch_id", "ch_title", "moment", "dur", "retention", "heat", "pregate", "variantes", "votes", "voters", "in_map", "heuristic", "sinais", "viewer_promise") if k in c}
+        item = {k: c[k] for k in ("id", "origem", "ch_id", "ch_title", "moment", "dur", "trilha", "retention", "heat", "pregate", "variantes", "votes", "voters", "in_map", "heuristic", "sinais", "viewer_promise") if k in c}   # RF9: trilha viaja p/ o moments_md
         item["moment"] = moment
         if vp is not None:
             item["viewer_promise"] = vp
         item.update(nota=nota, motivo=str((rv or {}).get("motivo", ""))[:140], risks=risks, code_risks=[r["code"] for r in cr_code[c["id"]]],
                     sem_nota_ia=rv is None)
         _med = por_medida.get(c["id"])
-        if _med:                                                # RF6: o score do loop desempata — viaja no item (a FASE medidas continua dona do medidas.json)
+        if _med:                                                # RF6: o score do loop desempata — viaja no item (o medidas.json sai via _files desta fase)
             item["medidas"] = _med
+        ex = _nota_eixos(rv) if isinstance(rv, dict) else {}
+        if ex:                                        # RF10a: conjunto completo viaja no item E no momento (moment['hook'] é texto — eixo mora em nota_eixos); parcial NÃO persiste (I1)
+            item["nota_eixos"] = ex
+            item["moment"]["nota_eixos"] = ex
         ld = _lore_dep((rv or {}).get("lore_dep")) if isinstance(rv, dict) else None
         if ld is not None:                                      # avaliado: preserva no item E no momento (moments.md lê o momento); ausente = NÃO presumir 0
             item["lore_dep"] = ld
@@ -310,7 +353,10 @@ def run(ctx: Ctx) -> dict:
         clog.warn(f"nota parcial: {len(falhas)} lote(s) sem resposta, {sem} momentos sem nota (continuam na lista)", janelas_falhas=len(falhas))
     clog.step(f"nota concluída: {len(out)} momentos, {len(out) - sem} com nota")
     clog.metric("phase_duration_s", round(dt, 3), phase="nota", momentos=len(out), sem_nota=sem)
-    return {"schema": SCHEMA, "version": VERSION, "status": status, "model": modelos[0] if modelos else None, "models": modelos,
-            "n_candidatos": len(out), "candidates": out, "lotes_falhos": falhas,
-            "metrics": {"listados": len(out), "com_nota": len(out) - sem, "sem_nota_ia": sem, "lotes": len(batches), "janelas_falhas": len(falhas),
-                        "removidos": len(cands) - len(out), "wall_s": round(dt, 3)}}
+    doc = {"schema": SCHEMA, "version": VERSION, "status": status, "model": modelos[0] if modelos else None, "models": modelos,
+           "n_candidatos": len(out), "candidates": out, "lotes_falhos": falhas,
+           "metrics": {"listados": len(out), "com_nota": len(out) - sem, "sem_nota_ia": sem, "lotes": len(batches), "janelas_falhas": len(falhas),
+                       "removidos": len(cands) - len(out), "wall_s": round(dt, 3)}}
+    if med_doc is not None:                                       # runner grava medidas.json junto do wrapper da nota
+        doc["_files"] = {"medidas.json": med_doc}
+    return doc
