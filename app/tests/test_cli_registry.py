@@ -25,6 +25,7 @@ COMANDOS_ANTIGOS = {"units", "find", "llm-prepare", "llm-ingest", "eval", "blind
                     # F9: camada de intencao e gatilhos por campanha
                     "gatilhos-draft", "gatilhos-approve", "gatilhos-show", "swarm-fx", "eval-effects",
                     "workflow",   # F9 (workflow-desacoplado)
+                    "highlights",  # automação do EP (2026-12-27): fase automática do workflow
                     "scraper"}    # scraper desacoplado (F3; F9 adiciona o subcomando metrics)
 
 

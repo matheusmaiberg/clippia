@@ -12,7 +12,9 @@ from pathlib import Path
 
 from . import output, registry
 
-OCULTOS = {"download-episode", "transcribe", "units", "align", "clip", "render"}    # cobertos por `clippia workflow`: só somem da --help, seguem registrados
+# Nenhum comando registrado fica fora do --help (decisão 2026-12-27, automação do EP):
+# o índice lista TODOS os comandos descobertos; teste test_help_completo.py trava isso.
+OCULTOS: set[str] = set()
 NUCLEO = {"test": "cli"}        # comandos do núcleo (nome -> dono): reservados, uma factory não pode usá-los
 
 
