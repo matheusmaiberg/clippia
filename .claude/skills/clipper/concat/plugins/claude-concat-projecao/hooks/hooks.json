@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "mcp__concat__project_get|mcp__concat__timeline_read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ${CLAUDE_PLUGIN_ROOT}/scripts/projetar-claude.mjs"
+          }
+        ]
+      }
+    ]
+  }
+}
