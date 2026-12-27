@@ -16,6 +16,8 @@ aliases:
   guillaume-dulude: "podcast/guillaume-dulude/dr-guillaume-dulude"
   mike-tyson: "podcast/double-coverage/mike-tyson"
   jake-paul: "podcast/double-coverage/jake-paul"
+  howard-lutnick: "podcast/garyvee/howard-lutnick"
+  kazlic: "entertainment/kazlic/kazlic"
 
 # Domínio de uso de cada campanha (enum em core/asset_schema.py: DOMAINS).
 # assets-find/split/broll_reuse filtram os assets por ele; campanha sem entrada aqui
@@ -33,6 +35,7 @@ domains:
   jake-paul: combat-sports
   inside-deal: business
   guillaume-dulude: entertainment
+  kazlic: entertainment
 
 # Grupo (customer) do Postiz por campanha (apelido -> nome/id do grupo), lido pelo
 # post-send/postiz-accounts quando campanha.json NÃO declara postiz.group
@@ -40,6 +43,8 @@ domains:
 postiz_groups:
   inside-deal: business
   guillaume-dulude: business
+  howard-lutnick: business
+  kazlic: games
 
 # Workspace Postiz PRÓPRIO por grupo (opt-in): descomentar só depois de criar o Gmail
 # clippia-<grupo>@gmail.com, abrir o workspace Postiz com ele, conectar TikTok/X do grupo
