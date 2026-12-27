@@ -56,7 +56,7 @@ def coletar(c, ep: str, linhas: list[dict]) -> dict:
     from core import sources
     from core.settings import load as _load_settings
     try:
-        video_ep = str(sources.escolher(c, ep).arquivo)
+        video_ep = _rel(c, sources.escolher(c, ep).arquivo)   # resolve igual aos demais: sem isso, %TEMP% com nome curto (RUNNER~1) diverge do resto do documento no CI Windows
     except Exception:
         video_ep = _rel(c, c.bruto)
     estados = {l["fase"]: l["estado"] for l in linhas}
