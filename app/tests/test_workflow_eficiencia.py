@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -34,6 +35,50 @@ class ContactSheet(unittest.TestCase):
         self.assertTrue(4 <= len(frames) <= 6)
         self.assertEqual(frames, sorted(frames))
         self.assertTrue(all(0 <= f < 28 * 30 for f in frames))
+
+    @unittest.skipUnless(Path("C:/Windows/Fonts/arial.ttf").is_file(), "arial.ttf ausente")
+    def test_generate_rotula_tiles_com_timestamp_antes_do_tile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contact = root / "contact.jpg"
+            cmds = []
+
+            def fake_runner(cmd, **kw):
+                cmds.append(list(cmd))
+                Path(cmd[-1]).write_bytes(b"fake-jpeg")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            plan = SimpleNamespace(filter="[0:v]null[v]", inputs=[["-i", "video.mp4"]])
+            frames = CS.generate(plan, root, contact, 28.0, [], 30, runner=fake_runner)
+            filtro = contact.with_suffix(".filter.txt").read_text(encoding="utf-8")
+            self.assertTrue(contact.is_file())
+            self.assertEqual(frames, CS.frame_numbers(28.0, [], 30))
+            self.assertIn("drawtext", filtro)
+            self.assertIn(r"fontfile='C\:/Windows/Fonts/arial.ttf'", filtro)
+            self.assertIn(r"%{pts\:hms}", filtro)
+            self.assertLess(filtro.index("drawtext"), filtro.index("tile="))
+            self.assertTrue(cmds)
+
+    def test_cached_invalida_legado_sem_tile_labels_e_aceita_novo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contact = root / "contact.jpg"
+            contact.write_bytes(b"fake-jpeg")
+            spec = {"segments": [[0, 10]], "hook": ["x"]}
+            recipe = {}
+            CS.save_metadata(contact, spec, recipe, None, [0, 10])
+            meta = CS.metadata_path(contact)
+            doc = json.loads(meta.read_text(encoding="utf-8"))
+            self.assertEqual(doc["schema"], "contact-sheet/1")
+            self.assertIs(doc["tile_labels"], True)
+            hit = CS.cached(contact, spec, recipe)
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit["frames"], [0, 10])
+            self.assertTrue(hit["cache"])
+            # legado: mesma visual_key, sem tile_labels -> miss uma vez (schema não sobe)
+            doc.pop("tile_labels")
+            meta.write_text(json.dumps(doc), encoding="utf-8")
+            self.assertIsNone(CS.cached(contact, spec, recipe))
 
 
 class ReusoItemVisual(unittest.TestCase):

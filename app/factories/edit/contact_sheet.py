@@ -14,6 +14,27 @@ from core.hashing import sha1_bytes, sha1_json
 
 WIDTH = 540
 COLS = 2
+_FONT_ARIAL = r"C:\Windows\Fonts\arial.ttf"
+
+
+def _fonte_drawtext() -> str | None:
+    """Fontfile do label: `arial.ttf` do Windows se legível; senão None (prova sem labels)."""
+    cand = Path(_FONT_ARIAL)
+    try:
+        return str(cand).replace("\\", "/") if cand.is_file() and os.access(cand, os.R_OK) else None
+    except OSError:
+        return None
+
+
+def _tile_label() -> str:
+    """Fragmento `drawtext` de timestamp por tile (`%{pts\\:hms}`); vazio sem fonte legível."""
+    fonte = _fonte_drawtext()
+    if not fonte:
+        return ""
+    fonte_vf = fonte.replace(":", "\\:")
+    fontsize = max(12, (WIDTH // COLS) // 16)
+    return (f",drawtext=fontfile='{fonte_vf}':text='%{{pts\\:hms}}'"
+            f":x=6:y=6:fontsize={fontsize}:fontcolor=yellow:box=1:boxcolor=black@0.6")
 
 
 def visual_key(spec: dict, recipe: dict, broll_md: Path | None = None) -> str:
@@ -58,6 +79,8 @@ def cached(contact: Path, spec: dict, recipe: dict, broll_md: Path | None = None
         return None
     if doc.get("visual_key") != visual_key(spec, recipe, broll_md):
         return None
+    if doc.get("tile_labels") is not True:  # legado sem labels: invalida o cache uma vez
+        return None
     return {"ok": True, "contact_sheet": str(contact), "cache": True,
             "motivo": "somente_musica_ou_noop", "frames": doc.get("frames", [])}
 
@@ -71,7 +94,7 @@ def generate(plan, fonts: Path, contact: Path, duration: float, broll: list[dict
     rows = (len(frames) + COLS - 1) // COLS
     selected = "+".join(f"eq(n,{n})" for n in frames)
     proof_filter = (plan.filter + f";\n[v]fps={int(fps)},select='{selected}',"
-                    f"scale={WIDTH // COLS}:-2,tile={COLS}x{rows}:nb_frames={len(frames)}:padding=0:margin=0[contact]")
+                    f"scale={WIDTH // COLS}:-2{_tile_label()},tile={COLS}x{rows}:nb_frames={len(frames)}:padding=0:margin=0[contact]")
     contact.parent.mkdir(parents=True, exist_ok=True)
     filter_path = contact.with_suffix(".filter.txt")
     write_text(filter_path, proof_filter)
@@ -95,4 +118,5 @@ def generate(plan, fonts: Path, contact: Path, duration: float, broll: list[dict
 
 def save_metadata(contact: Path, spec: dict, recipe: dict, broll_md: Path | None, frames: list[int]) -> None:
     write_json(metadata_path(contact), {"schema": "contact-sheet/1", "visual_key": visual_key(spec, recipe, broll_md),
-                                        "contact": contact.name, "width": WIDTH, "frames": frames}, indent=1)
+                                        "contact": contact.name, "width": WIDTH, "frames": frames,
+                                        "tile_labels": True}, indent=1)
