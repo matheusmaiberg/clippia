@@ -86,6 +86,9 @@ def cmd_status(a) -> dict:
     prox = next((l for l in linhas if l["estado"] != "pronta"), None)
     print("próximo: " + (prox["comando"] + (" (manual)" if prox["manual"] else "") if prox else "nada falta"))
     return {"episodio": ep, "fases": linhas, "proximo": prox and prox["fase"], "doctor": achados}
+def _fecha_run(c, a, ep: str, feitas: list, parou_em: str) -> dict:
+    """Saídas do cmd_run (manual/until/fim): handoff best-effort SEMPRE, depois o retorno."""
+    from . import handoff as _H; _H.hook_best_effort(c, ep, _linhas(a)[0]); return {"executadas": feitas, "parou_em": parou_em}
 def cmd_run(a) -> dict:
     c, ep = _campanha(a)
     a.until and _fase(a.until)
@@ -94,7 +97,7 @@ def cmd_run(a) -> dict:
         if _pronta(c, ep, f)[0]:
             print(f"[pronta] {f['nome']}")
         elif f["manual"]:
-            _para_manual(f, _mostra(f, a, ep)); return {"executadas": feitas, "parou_em": f["nome"]}
+            _para_manual(f, _mostra(f, a, ep)); return _fecha_run(c, a, ep, feitas, f["nome"])
         else:
             f["gera"] or print(f"AVISO {f['nome']}: pronta não detectável; roda de novo (cacheada)")
             rc = _roda(_argv(f, a, ep))
@@ -103,8 +106,7 @@ def cmd_run(a) -> dict:
             feitas.append(f["nome"])
         if f["nome"] == a.until:
             break
-    from . import handoff as _H; _H.hook_best_effort(c, ep, _linhas(a)[0])  # best-effort: nunca derruba o run
-    return {"executadas": feitas, "parou_em": ""}
+    return _fecha_run(c, a, ep, feitas, "")
 def _fase(nome: str) -> dict:
     f = next((x for x in _fases() if x["nome"] == nome), None)
     if f is None: raise SystemExit(f"fase {nome!r} desconhecida. Fases: {', '.join(x['nome'] for x in _fases())}")
@@ -144,7 +146,5 @@ def register(sub) -> None:
     for nome, (fn, ajuda) in cmds.items():
         sp = sps[nome] = ws.add_parser(nome, help=ajuda)
         sp.add_argument("--campaign", default=""); sp.add_argument("--episode", default=DEFAULT_EPISODE, help="obrigatório se a campanha tem 2+ lives (repassado)"); sp.set_defaults(fn=fn)
-    sps["run"].add_argument("--until", default="", help="para depois desta fase"); sps["phase"].add_argument("nome")
-    sps["make"].add_argument("--ids", required=True, help="ids de documentos/moments.md (m101,m203)")
-    sps["make"].add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO")
-    sps["make"].add_argument("--no-camera", action="store_true", help="repassa --no-camera ao swarm make"); _upload_args(sps)
+    sps["run"].add_argument("--until", default="", help="para depois desta fase"); sps["phase"].add_argument("nome"); sps["make"].add_argument("--ids", required=True, help="ids de documentos/moments.md (m101,m203)")
+    sps["make"].add_argument("--render", action="store_true", help="renderiza se o pré-voo não tiver ERRO"); sps["make"].add_argument("--no-camera", action="store_true", help="repassa --no-camera ao swarm make"); _upload_args(sps)

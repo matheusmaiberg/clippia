@@ -28,6 +28,12 @@ class Base(unittest.TestCase):
         self.c = SimpleNamespace(**{p: r / p for p in ("bruto", "transcricao", "documentos", "runs", "cortes", "cache")})
         for p in vars(self.c).values():
             p.mkdir()
+        # mínimo que o handoff (best-effort no fim do run) lê da campanha
+        self.c.root = r
+        self.c.name = "camp"
+        self.c.transcript = lambda ep="ep1": self.c.transcricao / f"{ep}.json"
+        self.c.audio = lambda ep="ep1": self.c.transcricao / "audio" / f"{ep}.wav"
+        self.c.documento = lambda nome: self.c.documentos / nome
         self._camp, self._exec = W._campanha, W.EXEC
         W._campanha = lambda a: (self.c, "ep1")
         self.chamadas, self.rc = [], {}
@@ -130,6 +136,8 @@ class TestWorkflow(Base):
                          [["highlights", "--campaign", "camp", "--episode", "ep1"]])  # fase automática após moments
         self.assertEqual(r["parou_em"], "gatilhos")
         self.assertIn("comando que falta: clippia gatilhos-approve", out)
+        # handoff best-effort roda TAMBÉM no caminho de parada manual
+        self.assertTrue((self.c.documentos / "handoff-ep1.md").is_file())
 
     def test_g92_until_para_antes(self):
         self.touch("bruto/a.mp4")
