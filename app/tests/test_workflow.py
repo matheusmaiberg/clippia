@@ -139,6 +139,18 @@ class TestWorkflow(Base):
         # handoff best-effort roda TAMBÉM no caminho de parada manual
         self.assertTrue((self.c.documentos / "handoff-ep1.md").is_file())
 
+    def test_captions_falha_cai_para_transcribe(self):
+        # EP sem legendas de plataforma (local ou VOD sem captions): captions é
+        # provisória, Whisper é a reserva — a falha dela NÃO aborta o run.
+        self.touch("bruto/a.mp4")
+        self.rc["captions --campaign camp"] = 1
+        r, out = self.rodar(W.cmd_run, self.args())
+        comandos = [c[0] for c in self.chamadas]
+        self.assertIn("transcribe", comandos)
+        self.assertLess(comandos.index("captions"), comandos.index("transcribe"))
+        self.assertIn("AVISO captions", out)
+        self.assertEqual(r["parou_em"], "gatilhos")
+
     def test_exec_usa_o_mesmo_checkout(self):
         import subprocess as _sp
         capturado = {}

@@ -103,9 +103,9 @@ def cmd_run(a) -> dict:
         else:
             f["gera"] or print(f"AVISO {f['nome']}: pronta não detectável; roda de novo (cacheada)")
             rc = _roda(_argv(f, a, ep))
-            if rc:
-                print(f"FALHOU em '{f['nome']}' (exit {rc}); comando: {_mostra(f, a, ep)}"); raise SystemExit(rc)
-            feitas.append(f["nome"])
+            if rc and f["nome"] == "captions": print("AVISO captions falhou (plataforma não entregou); Whisper (transcribe) é a reserva e roda a seguir")
+            elif rc: print(f"FALHOU em '{f['nome']}' (exit {rc}); comando: {_mostra(f, a, ep)}"); raise SystemExit(rc)
+            else: feitas.append(f["nome"])
         if f["nome"] == a.until:
             break
     return _fecha_run(c, a, ep, feitas, "")

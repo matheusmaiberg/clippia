@@ -45,7 +45,11 @@ def rodar_par(a, c, ep: str, feitas: list, *, fases, pronta, argv, roda, mostra,
         return False
     hl = next((f for f in fases if f["nome"] == "highlights"), None)
     sw = [f for f in fases if f["nome"] in ("episode_map", "pool", "nota", "moments")]
-    if hl is None or pronta(c, ep, hl)[0] or not any(not pronta(c, ep, f)[0] for f in sw):
+    if hl is None or not sw:
+        return False
+    if any(not pronta(c, ep, f)[0] for f in fases[:fases.index(sw[0])]):
+        return False  # upstream (download/captions/transcribe/units) primeiro: paralelo só com a transcrição pronta
+    if pronta(c, ep, hl)[0] or not any(not pronta(c, ep, f)[0] for f in sw):
         return False
     ate = getattr(a, "until", "") or ""
     if ate and [f["nome"] for f in fases].index(ate) < [f["nome"] for f in fases].index("highlights"):

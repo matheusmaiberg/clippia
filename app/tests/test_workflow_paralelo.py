@@ -58,11 +58,12 @@ class ParExecTests(unittest.TestCase):
 
     def test_rodar_par_guardas_e_falha(self):
         from types import SimpleNamespace as NS
-        fases = [{"nome": n} for n in ("episode_map", "pool", "nota", "moments", "highlights", "gatilhos")]
+        fases = [{"nome": n} for n in ("download", "captions", "transcribe", "units", "episode_map", "pool", "nota", "moments", "highlights", "gatilhos")]
         chamadas, fechadas = [], []
+        UP = ("download", "captions", "transcribe", "units", "pool")
 
         def pronta(c, ep, f):
-            return (f["nome"] == "pool", "")
+            return (f["nome"] in UP, "")
 
         def roda(argv):
             chamadas.append(argv)
@@ -75,6 +76,10 @@ class ParExecTests(unittest.TestCase):
         self.assertFalse(runpar.rodar_par(NS(parallel_highlights=False, until=""), None, "ep1", [], **kw))
         # --until antes de highlights -> False (sequencial respeita o corte)
         self.assertFalse(runpar.rodar_par(NS(parallel_highlights=True, until="moments"), None, "ep1", [], **kw))
+        self.assertEqual(chamadas, [])
+        # upstream não pronto (ex.: transcribe pendente) -> False: sequencial roda o upstream primeiro
+        kw_sem_up = dict(kw, pronta=lambda c, ep, f: (f["nome"] == "pool", ""))
+        self.assertFalse(runpar.rodar_par(NS(parallel_highlights=True, until=""), None, "ep1", [], **kw_sem_up))
         self.assertEqual(chamadas, [])
         # caminho feliz: swarm pendente (pool pronta) + highlights executam juntos
         kw_ok = dict(kw, roda=lambda argv: chamadas.append(argv) or 0)
