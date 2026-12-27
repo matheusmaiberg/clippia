@@ -19,6 +19,11 @@ filters:                            # RF20 sobre os campos canônicos do card/de
   budget_progress_max_bps: 9000
   status_in: [active]
 
+collect_org:
+  organizations:                     # `clippia scraper collect-org` (sem argumentos) baixa TODAS as campanhas destas orgs p/ a prateleira
+    - slug: reach                    # agência nova = 1 linha aqui (slug de contentrewards.com/<slug>); ou passe o slug/URL direto no comando
+    - slug: clipping-culture
+
 tick:
   stale_after_hours: 3
   lock_max_age_hours: 2             # cadeado mais velho que isto pode ser assumido

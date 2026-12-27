@@ -27,10 +27,10 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from .config import ScraperConfig
-from .models import canonical_json
+from .models import Campaign, canonical_json
 from .ports import BrowserProvider, Fetcher
 from .shelf import (
     ShelfError,
@@ -50,6 +50,7 @@ from .sources.contentrewards import (
     external_id_from_url,
 )
 from .sources.discover import DiscoverCard, coletar_discover
+from .sources.org import coletar_campanhas_org, resolver_org_target
 from core.ids import new_run_id
 from core.timeparse import lock_fresh
 
@@ -247,7 +248,15 @@ class _MemoryStore:
 
 
 def _codigo(exc: BaseException) -> str:
-    return str(getattr(exc, "code", "") or type(exc).__name__)
+    code = str(getattr(exc, "code", "") or "")
+    if code:
+        return code
+    # ValueError nomeado da org ("org_invalido: …" de resolver_org_target) —
+    # o código estável é o prefixo antes dos dois-pontos.
+    texto = str(exc)
+    if texto.startswith("org_invalido:"):
+        return "org_invalido"
+    return type(exc).__name__
 
 
 def _aviso_coleta(external_id: str, exc: BaseException) -> str:
@@ -840,4 +849,167 @@ def run_collect_url(
         "dry_run": dry_run,
         "index_changed": tick.result.index_changed,
         "warnings": list(tick.result.warnings) + list(resultado.warnings),
+    }
+
+
+def _rotulo_da_pasta(pasta: Path) -> tuple[str, str, str, str]:
+    """(título, status, agência, slug da agência) do atual.json; ilegível = ("","","","")."""
+    atual = pasta / ".clippia" / "scraper" / "atual.json"
+    if not atual.is_file():
+        return "", "", "", ""
+    try:
+        campaign = Campaign.from_json(atual.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return "", "", "", ""
+    agency = campaign.agency
+    return (
+        campaign.title or "", campaign.status or "",
+        str(getattr(agency, "name", "") or ""), str(getattr(agency, "slug", "") or ""),
+    )
+
+
+def run_collect_orgs(
+    shelf_root: Path | str,
+    targets: Sequence[str],
+    *,
+    config: ScraperConfig | None = None,
+    provider: BrowserProvider,
+    fetcher: Fetcher | None = None,
+    clock: Callable[[], datetime] | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Baixa TODAS as campanhas de uma ou mais organizações p/ a prateleira.
+
+    Irmã do ``run_collect_url`` em escala de organização: slug/URL explícito
+    é intenção do usuário, então NÃO há filtro RF20 (orçamento/CPM/status)
+    nem tetos da descoberta (pastas/detalhe/refresh) — toda campanha listada
+    na página/API da org entra, ativa ou pausada. Cada campanha cai no MESMO
+    pipeline do collect individual (``_Tick._coletar`` em memória +
+    ``_persistir_coleta``: vault snapshot/atual/histórico, projeção
+    ``campanha.yaml``, ``decisao.yaml`` candidata — mesma convenção do
+    collect p/ o expurgo F11 — brief, capa), com UM motor só p/ as N
+    campanhas e índice regenerado uma vez ao fim. Dedupe: pasta existente
+    ⇒ ``ja_existente`` com zero escrita naquela campanha; falha numa
+    campanha (ou na listagem de uma org) é nomeada no relatório e NÃO
+    aborta as demais. Sem cadeado do tick (mesma superfície atômica do
+    collect). ``targets`` vazio aqui = erro nomeado (a lista de
+    ``settings/scraper.yaml`` é resolvida pelo CLI, não por este motor).
+    """
+    raiz = Path(shelf_root)
+    brutos = [str(t).strip() for t in targets if str(t).strip()]
+    if not brutos:
+        raise ValueError(
+            "collect_org_sem_alvos: nenhum slug/URL de organização "
+            "(passe argumentos ou configure collect_org.organizations em settings/scraper.yaml)")
+    moment_clock = clock or (lambda: datetime.now().astimezone())
+    agora = moment_clock()
+    tick = _Tick(raiz, config or ScraperConfig(), provider=provider, fetcher=fetcher,
+                 clock=moment_clock, dry_run=dry_run,
+                 run_id=f"collect-org-{agora:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}",
+                 started_at=agora)
+
+    resolvidas: list[tuple[str, str]] = []
+    vistos_slug: set[str] = set()
+    orgs_relatorio: list[dict[str, Any]] = []
+    for bruto in brutos:
+        try:
+            slug, url = resolver_org_target(bruto)
+        except ValueError as exc:
+            orgs_relatorio.append({
+                "slug": "", "url": "", "organization_id": None, "source": "",
+                "public_total": None, "campaigns_launched": None,
+                "total_encontradas": 0, "criadas": 0, "ja_existentes": 0,
+                "falhas": [{"external_id": "", "titulo": bruto, "erro": _codigo(exc)}],
+                "campanhas": [], "warnings": [str(exc)],
+            })
+            continue
+        if slug in vistos_slug:
+            continue  # mesma org repetida na chamada: baixa uma vez só
+        vistos_slug.add(slug)
+        resolvidas.append((slug, url))
+
+    for slug, url in resolvidas:
+        relatorio: dict[str, Any] = {
+            "slug": slug, "url": url, "organization_id": None, "source": "",
+            "public_total": None, "campaigns_launched": None,
+            "total_encontradas": 0, "criadas": 0, "ja_existentes": 0,
+            "falhas": [], "campanhas": [], "warnings": [],
+        }
+        orgs_relatorio.append(relatorio)
+        try:
+            listing = coletar_campanhas_org(provider, url)
+        except Exception as exc:
+            detalhe = str(getattr(exc, "diagnostic", "") or "") or str(exc)
+            relatorio["falhas"].append(
+                {"external_id": "", "titulo": slug, "erro": _codigo(exc)})
+            relatorio["warnings"].append(
+                f"org_falhou:{slug}:{_codigo(exc)}|{detalhe[:300]}")
+            continue
+        relatorio["organization_id"] = listing.organization_id
+        relatorio["source"] = listing.source
+        relatorio["public_total"] = listing.public_total
+        relatorio["campaigns_launched"] = listing.campaigns_launched
+        relatorio["warnings"].extend(listing.warnings)
+        relatorio["total_encontradas"] = len(listing.refs)
+        for ref in listing.refs:
+            entrada: dict[str, Any] = {
+                "external_id": ref.external_id, "titulo": ref.title,
+                "status": ref.status or "", "agency": "", "agency_slug": "",
+                "resultado": "", "erro": "",
+            }
+            try:
+                pasta = pasta_da_campanha(raiz, ref.external_id)
+            except Exception as exc:
+                entrada["resultado"] = "falha"
+                entrada["erro"] = _codigo(exc)
+                relatorio["falhas"].append({
+                    "external_id": ref.external_id, "titulo": ref.title,
+                    "erro": _codigo(exc)})
+                continue
+            if pasta.is_dir():
+                titulo, status, agency, agency_slug = _rotulo_da_pasta(pasta)
+                entrada.update(titulo=titulo or ref.title, status=status or ref.status or "",
+                               agency=agency, agency_slug=agency_slug,
+                               resultado="ja_existente")
+                relatorio["ja_existentes"] += 1
+                relatorio["campanhas"].append(entrada)
+                continue
+            try:
+                coleta = tick._coletar(ref.external_id, ref.url)
+                tick._persistir_coleta(pasta, coleta)
+            except Exception as exc:
+                if not dry_run:
+                    shutil.rmtree(pasta, ignore_errors=True)  # parcial desta campanha não fica
+                entrada["resultado"] = "falha"
+                entrada["erro"] = _codigo(exc)
+                relatorio["falhas"].append({
+                    "external_id": ref.external_id, "titulo": ref.title,
+                    "erro": _codigo(exc)})
+                relatorio["warnings"].append(_aviso_coleta(ref.external_id, exc))
+                relatorio["campanhas"].append(entrada)
+                continue
+            campaign = coleta.resultado.campaign
+            entrada.update(
+                titulo=campaign.title or ref.title,
+                status=campaign.status or ref.status or "",
+                agency=str(getattr(campaign.agency, "name", "") or ""),
+                agency_slug=str(getattr(campaign.agency, "slug", "") or ""),
+                resultado="dry_run" if dry_run else "coletada",
+            )
+            relatorio["criadas"] += 1
+            relatorio["campanhas"].append(entrada)
+
+    if not dry_run:
+        tick._regenerar_indice()
+    total_falhas = sum(len(o["falhas"]) for o in orgs_relatorio)
+    return {
+        "status": "dry_run" if dry_run else ("com_falhas" if total_falhas else "ok"),
+        "dry_run": dry_run,
+        "index_changed": tick.result.index_changed,
+        "total_encontradas": sum(o["total_encontradas"] for o in orgs_relatorio),
+        "total_criadas": sum(o["criadas"] for o in orgs_relatorio),
+        "total_ja_existentes": sum(o["ja_existentes"] for o in orgs_relatorio),
+        "total_falhas": total_falhas,
+        "organizations": orgs_relatorio,
+        "warnings": list(tick.result.warnings),
     }

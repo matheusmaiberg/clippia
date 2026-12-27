@@ -992,6 +992,123 @@ def cmd_collect(a, *, provider=None, fetcher=None, clock=None, shelf_root=None,
     return {"prateleira": str(raiz), **resultado}
 
 
+def cmd_collect_org(a, *, provider=None, fetcher=None, clock=None, shelf_root=None,
+                    config_path=None, provider_factory=None) -> dict:
+    """Coleta TODAS as campanhas de uma ou mais organizações p/ a prateleira.
+
+    Irmã do ``cmd_collect`` (uma URL) em escala de organização: argumentos
+    são slugs/URLs de organizações do CR (`reach`,
+    `https://contentrewards.com/reach`), vários = várias orgs numa chamada.
+    Sem argumentos, roda ``collect_org.organizations`` de
+    ``settings/scraper.yaml`` (agência nova = 1 linha lá, sem código).
+    Provider: o MESMO caminho live do collect/tick via
+    ``_construir_provider_live`` (Playwright dedicado/Edge), exigido —
+    sem nenhum, erro nomeado ``browser_indisponivel`` e nada escrito.
+    Slug/URL inválido é recusado antes do provider (nada escrito). Sem
+    filtro RF20 nem tetos: org explícita = intenção, igual ao collect.
+    """
+    from core.paths import prateleira_root
+    from core.settings import SETTINGS_ROOT
+    from scraper.config import ScraperConfigError, load_scraper_config
+    from scraper.sources.org import resolver_org_target
+    from scraper.tick import run_collect_orgs
+
+    raiz = Path(shelf_root) if shelf_root is not None else prateleira_root()
+    caminho_cfg = Path(config_path) if config_path is not None else SETTINGS_ROOT / "scraper.yaml"
+    try:
+        config = load_scraper_config(caminho_cfg)
+    except (ScraperConfigError, OSError) as exc:
+        raise SystemExit(f"scraper collect-org: {exc}") from exc
+    alvos = [str(t).strip() for t in (getattr(a, "orgs", None) or []) if str(t).strip()]
+    origem_lista = not alvos
+    if origem_lista:
+        alvos = list(config.collect_organizations)
+    if not alvos:
+        raise SystemExit(
+            "scraper collect-org: nenhum slug/URL de organização "
+            "(passe ex.: `clippia scraper collect-org reach` ou adicione "
+            "`- slug: <slug>` em collect_org.organizations em settings/scraper.yaml); "
+            "nada foi escrito")
+    invalidos: list[str] = []
+    for alvo in alvos:
+        try:
+            resolver_org_target(alvo)
+        except ValueError as exc:
+            invalidos.append(f"{alvo!r}: {exc}")
+    if invalidos:
+        raise SystemExit(
+            "scraper collect-org: alvo(s) inválido(s) — " + "; ".join(invalidos)
+            + "; nada foi escrito")
+    dry_run = bool(getattr(a, "dry_run", False))
+    provedor = provider
+    proprio = False
+    if provedor is None:
+        fabrica = provider_factory or _construir_provider_live
+        try:
+            provedor = fabrica(config)
+        except Exception as exc:
+            codigo = str(getattr(exc, "code", "") or type(exc).__name__)
+            raise SystemExit(
+                f"scraper collect-org: browser_indisponivel: {codigo} "
+                "(Edge dedicado da porta CDP não subiu/anexou; rode `clippia scraper login` "
+                "se a sessão do CR expirou); nada foi escrito"
+            ) from exc
+        proprio = True
+        if fetcher is None:
+            from scraper.sources.http import HttpFetcher
+
+            fetcher = HttpFetcher()
+    try:
+        resultado = run_collect_orgs(
+            raiz, alvos, config=config, provider=provedor, fetcher=fetcher,
+            clock=clock, dry_run=dry_run)
+    except ValueError as exc:
+        raise SystemExit(f"scraper collect-org: {exc}") from exc
+    finally:
+        if proprio:
+            fechar = getattr(provedor, "close", None)
+            if callable(fechar):
+                try:
+                    fechar()
+                except Exception:
+                    pass
+    prefixo = "[dry-run] " if dry_run else ""
+    print(f"=== scraper collect-org: {resultado['status']} ===")
+    print(f"  {prefixo}prateleira: {raiz}")
+    if origem_lista:
+        print(f"  {prefixo}orgs: lista de settings/scraper.yaml (collect_org.organizations)")
+    for org in resultado["organizations"]:
+        rotulo_org = org.get("slug") or org.get("url") or "?"
+        if org.get("falhas") and not org.get("campanhas") and not org.get("total_encontradas"):
+            print(f"  {prefixo}org {rotulo_org}: FALHOU "
+                  f"{'; '.join(f['erro'] for f in org['falhas'])}")
+            continue
+        print(
+            f"  {prefixo}org {rotulo_org} [{org.get('source') or '?'}"
+            f" org_id={org.get('organization_id') or '-'}"
+            f"{f' publicas={org['public_total']}' if org.get('public_total') else ''}]: "
+            f"encontradas={org['total_encontradas']} criadas={org['criadas']} "
+            f"ja_existentes={org['ja_existentes']} falhas={len(org['falhas'])}")
+        for camp in org["campanhas"]:
+            if camp["resultado"] == "falha":
+                print(f"    FALHA {camp['external_id']} {camp['titulo']}: {camp['erro']}")
+            else:
+                print(f"    {camp['resultado']} {camp['external_id']} "
+                      f"{camp['titulo']} [{camp['status'] or '?'}]")
+        for aviso in org.get("warnings", []):
+            print(f"    AVISO {rotulo_org}: {aviso}")
+    print(
+        f"  {prefixo}total: encontradas={resultado['total_encontradas']} "
+        f"criadas={resultado['total_criadas']} ja_existentes={resultado['total_ja_existentes']} "
+        f"falhas={resultado['total_falhas']}")
+    if resultado.get("index_changed"):
+        print(f"  {prefixo}index.yaml regenerado")
+    for aviso in resultado.get("warnings", []):
+        print(f"  AVISO: {aviso}")
+    print("  próximo passo: clippia scraper decide <external_id> aprovar --destino <tipo/influenciador/campanha>")
+    return {"prateleira": str(raiz), "origem_lista_config": origem_lista, **resultado}
+
+
 def cmd_submit(a, *, provider=None, config_path=None, provider_factory=None) -> dict:
     """Rodada guillaume (P1): submete UM link público no Content Rewards.
 
@@ -1581,6 +1698,19 @@ def register(sub) -> None:
     pcollect.add_argument("--dry-run", action="store_true",
                           help="coleta em memória; zero escrita na prateleira")
     pcollect.set_defaults(fn=cmd_collect)
+    pcollect_org = subs.add_parser(
+        "collect-org",
+        help="baixa TODAS as campanhas de uma ou mais organizações (slug/URL) p/ a prateleira "
+             "(sem filtro RF20/tetos — org explícita é intenção; pasta existente = ja_existente; "
+             "sem argumentos usa collect_org.organizations de settings/scraper.yaml)",
+    )
+    pcollect_org.add_argument(
+        "orgs", nargs="*", metavar="ORG",
+        help="slug ou URL da organização (ex.: reach, https://contentrewards.com/reach); "
+             "vários orgs = várias baixadas numa chamada; nenhum = lista do settings/scraper.yaml")
+    pcollect_org.add_argument("--dry-run", action="store_true",
+                              help="coleta em memória; zero escrita na prateleira")
+    pcollect_org.set_defaults(fn=cmd_collect_org)
     psubmit = subs.add_parser(
         "submit",
         help="submete UM link público no Content Rewards da campanha (abre a página, cola o link, envia e confirma 'Clipe enviado')",
