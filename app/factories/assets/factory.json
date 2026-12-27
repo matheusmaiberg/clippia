@@ -25,6 +25,10 @@
     "assets-migrate-schema",
     "assets-catalog",
     "assets-stage",
-    "assets-adopt"
+    "assets-adopt",
+    "assets-preview",
+    "assets-preview-exclude",
+    "assets-preview-list",
+    "asset-search"
   ]
 }
