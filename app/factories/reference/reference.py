@@ -11,6 +11,7 @@ manda ler as contact sheets e preencher a seção qualitativa. Nada daqui escrev
 """
 from __future__ import annotations
 
+import bisect
 import json
 import re
 import statistics as st
@@ -19,6 +20,7 @@ from pathlib import Path
 
 from core.atomicio import read_json, write_json, write_text
 from core.paths import PROJECT_ROOT
+from core.sheets import FramePick, make_sheet, select_frames, write_sheet_manifest
 
 REF_ROOT = PROJECT_ROOT / "content" / "referencias"
 STYLE_DOC = PROJECT_ROOT / "docs" / "planejamento" / "03_estilo" / "guia-de-estilo.md"
@@ -87,29 +89,41 @@ def transcribe(wav: Path, model: str = "small") -> dict:
 
 
 def contact_sheets(video: Path, out_dir: Path, window_s: float = 30.0, every_s: float = 2.0, tile_long: int = 640) -> list[str]:
-    """UMA sheet por janela de `window_s` s (1 quadro a cada `every_s` s, com o tempo escrito em cada quadro). A grade segue a proporção do vídeo
-    (vertical 5x3, horizontal 3x5), então quase não sobra área preta e um vídeo de 60 s gasta 2 imagens."""
+    """UMA sheet por janela de `window_s` s, cena-aware: 1 quadro no meio de cada plano
+    (`core.sheets.select_frames` sobre os cortes relativos à janela) + relleno uniforme a
+    cada `every_s` onde não há corte — sem corte na janela, o relleno reproduz a grelha
+    uniforme. A grade segue a proporção do vídeo (vertical 5 colunas, horizontal 3).
+    Tiles rotulados com tempo absoluto + shot global; manifesto `sheet_NN.json`
+    (schema sheet/1) ao lado de cada `sheet_NN.jpg`."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob("sheet_*.jpg"):
-        old.unlink()
+    for pattern in ("sheet_*.jpg", "sheet_*.json"):
+        for old in out_dir.glob(pattern):
+            old.unlink()
     pr = probe(video)
-    n = max(int(window_s / every_s), 1)
     portrait = pr["h"] > pr["w"]
-    cols, rows = (5, 3) if portrait else (3, 5)
-    if n != cols * rows:
-        cols = 5 if portrait else 3
-        rows = -(-n // cols)
-    tw, th = (round(tile_long * pr["w"] / pr["h"]) // 2 * 2, tile_long) if portrait else (tile_long, round(tile_long * pr["h"] / pr["w"]) // 2 * 2)
-    font = r"C\:/Windows/Fonts/arial.ttf"
+    cols = 5 if portrait else 3
+    # `tile_long` é o lado maior do tile; no core, o parâmetro é a largura.
+    tile_w = max(2, (round(tile_long * pr["w"] / pr["h"]) // 2) * 2) if portrait else tile_long
+    cuts = scene_cuts(video)
+    global_cuts = sorted({c for c in cuts if 0.0 < c < pr["dur"]})
     made = []
     for k in range(int(pr["dur"] / window_s - 1e-6) + 1):
         t0 = k * window_s
         if t0 + 1.0 > pr["dur"]:                      # sobra de menos de 1 s não vira sheet
             break
+        t1 = min(t0 + window_s, pr["dur"])
+        rel_cuts = [c - t0 for c in global_cuts if t0 < c < t1]
+        picks = select_frames(t1 - t0, rel_cuts, fill_every_s=every_s)
+        if not picks:
+            continue
+        # Remapeia para a linha do vídeo (t absoluto, shot global em
+        # `shots_from_cuts(dur, cuts)`), para rótulo e manifesto buscarem na fonte.
+        offset = bisect.bisect_right(global_cuts, t0)
+        picks_abs = [FramePick(t0 + p.t, offset + p.shot, p.score) for p in picks]
         fp = out_dir / f"sheet_{k + 1:02d}.jpg"
-        vf = (rf"fps=1/{every_s},scale={tw}:{th},drawtext=fontfile='{font}':text='%{{pts\:hms}}':x=6:y=6:fontsize=26:fontcolor=yellow:box=1:boxcolor=black@0.6,"
-              f"tile={cols}x{rows}")
-        _run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t0:.2f}", "-t", f"{window_s:.2f}", "-i", str(video), "-vf", vf, "-frames:v", "1", str(fp)])
+        if not make_sheet(video, fp, picks_abs, cols=cols, tile_w=tile_w, labels=True):
+            continue
+        write_sheet_manifest(fp.with_suffix(".json"), video.name, pr["dur"], picks_abs)
         made.append(fp.name)
     return made
 
@@ -148,7 +162,7 @@ def to_md(r: dict, d: Path) -> str:
 - **Mudanças visuais** (cena > {r['soft_threshold']}: cortes + troca de gráfico/fade): {r['n_changes']} ({r['changes_per_min']}/min) · intervalo médio {r['shot_mean_s']} s · mediana {r['shot_median_s']} s
 - **Fala:** {r['words']} palavras · {r['wpm']} palavras/min · começa em {r['speech_start_s']} s · {r['pauses_ge_350ms']} pausas >= 350 ms
 - **Gancho (3 s):** «{r['hook_first_3s']}»
-- Contact sheets (1 sheet por 30 s, 1 quadro a cada 2 s; o tempo está escrito em cada quadro, relativo ao início da sheet): {', '.join(f'`frames/{s}`' for s in r['sheets'])}
+- Contact sheets (1 sheet por 30 s, cena-aware: 1 quadro por plano com relleno uniforme a cada 2 s; tempo absoluto + shot em cada quadro, com manifesto `sheet_NN.json` ao lado): {', '.join(f'`frames/{s}`' for s in r['sheets'])}
 
 > Limiar suave pode contar movimento dentro de um gráfico. Ler as sheets antes de concluir qualquer coisa sobre estilo.
 """
