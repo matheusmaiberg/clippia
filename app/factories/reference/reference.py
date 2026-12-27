@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import bisect
 import json
+import math
 import re
 import statistics as st
 import subprocess
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from core.atomicio import read_json, write_json, write_text
 from core.paths import PROJECT_ROOT
-from core.sheets import FramePick, make_sheet, select_frames, write_sheet_manifest
+from core.sheets import FramePick, make_sheet, select_frames, shot_scores, write_sheet_manifest
 
 REF_ROOT = PROJECT_ROOT / "content" / "referencias"
 STYLE_DOC = PROJECT_ROOT / "docs" / "planejamento" / "03_estilo" / "guia-de-estilo.md"
@@ -129,6 +130,83 @@ def contact_sheets(video: Path, out_dir: Path, window_s: float = 30.0, every_s: 
         write_sheet_manifest(fp.with_suffix(".json"), video.name, pr["dur"], picks_abs)
         made.append(fp.name)
     return made
+
+
+def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24) -> dict:
+    """Highlights do episódio: top-K quadros por mudança visual do vídeo inteiro.
+
+    Cortes do vídeo inteiro -> `select_frames(fill_every_s=8.0)` -> `shot_scores` ->
+    top-K por score (desempate por `t`; score None/NaN ranqueia por último),
+    reordenados cronologicamente para a grade (`make_sheet` cols=4, tile_w=360,
+    rotulado) em `out_dir/highlights.jpg`. O manifesto `highlights.json` (schema
+    sheet/1, reaproveitando `write_sheet_manifest` + `selected: bool` por frame via
+    leitura/reescrita atômica) lista TODOS os picks: a sheet é a seleção, o
+    manifesto é o índice inteiro. Falha ao montar a sheet — ou manifesto relido
+    inválido/fora de ordem — levanta `SystemExit` nomeado apagando o par parcial;
+    nunca some em silêncio nem deixa metade do par de pé.
+    """
+    try:
+        k = int(top_k)
+    except (TypeError, ValueError):
+        raise SystemExit(f"highlights_sheet: top_k invalido ({top_k!r}); use um inteiro >= 1") from None
+    if k < 1:
+        raise SystemExit(f"highlights_sheet: top_k invalido ({top_k!r}); use um inteiro >= 1")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sheet_path = out_dir / "highlights.jpg"
+    manifest_path = out_dir / "highlights.json"
+    # Limpa o par anterior (como contact_sheets): falha nova nunca deixa manifesto velho de pé.
+    sheet_path.unlink(missing_ok=True)
+    manifest_path.unlink(missing_ok=True)
+    duration = float(probe(video)["dur"])
+    picks = select_frames(duration, scene_cuts(video), fill_every_s=8.0)
+    if not picks:
+        raise SystemExit(f"highlights_sheet: nenhum quadro selecionado em {video.name} ({duration:.1f}s)")
+    scored = shot_scores(video, picks)
+    if not scored:
+        raise SystemExit(f"highlights_sheet: shot_scores nao pontuou nenhum quadro de {video.name}")
+
+    def _rank(i: int) -> tuple[float, float]:
+        p = scored[i]
+        try:
+            s = float(p.score) if p.score is not None else float("-inf")
+        except (TypeError, ValueError):
+            s = float("-inf")
+        if math.isnan(s):
+            s = float("-inf")
+        return (-s, float(p.t))
+
+    selected_idx = set(sorted(range(len(scored)), key=_rank)[:k])
+    selected = [scored[i] for i in sorted(selected_idx, key=lambda i: float(scored[i].t))]
+    if not make_sheet(video, sheet_path, selected, cols=4, tile_w=360, labels=True):
+        sheet_path.unlink(missing_ok=True)
+        raise SystemExit(f"highlights_sheet: make_sheet falhou ({sheet_path.name} nao foi gerado); "
+                         f"selecionados nao exibidos (manifesto nao gravado)")
+    write_sheet_manifest(manifest_path, video.name, duration, scored)
+    try:
+        doc = read_json(manifest_path)
+        frames = doc.get("frames") if isinstance(doc, dict) else None
+        if not isinstance(frames, list) or len(frames) != len(scored) or not all(isinstance(f, dict) for f in frames):
+            raise ValueError(f"frames nao conferem com os {len(scored)} picks")
+        # O `selected` vai por índice (o core preserva a ordem); confere o alinhamento
+        # t/shot frame a frame para um manifesto reordenado nunca ser marcado errado.
+        for pick, frame in zip(scored, frames):
+            if round(float(frame["t"]), 3) != round(float(pick.t), 3) or int(frame["shot"]) != int(pick.shot):
+                raise ValueError(f"frame {frame!r} fora de ordem (esperado t={pick.t}, shot={pick.shot})")
+        for i, frame in enumerate(frames):
+            frame["selected"] = i in selected_idx
+        write_json(manifest_path, doc, indent=1)
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        sheet_path.unlink(missing_ok=True)
+        manifest_path.unlink(missing_ok=True)
+        raise SystemExit(f"highlights_sheet: manifesto invalido em {manifest_path.name} ({exc}); "
+                         f"par nao gravado ('selected' nao aplicado)") from exc
+    return {
+        "sheet": str(sheet_path),
+        "manifest": str(manifest_path),
+        "n_picks": len(scored),
+        "n_selected": len(selected),
+        "duration_s": duration,
+    }
 
 
 def analyze(d: Path, model: str = "small") -> dict:

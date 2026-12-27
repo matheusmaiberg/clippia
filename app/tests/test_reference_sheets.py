@@ -1,5 +1,6 @@
 """reference.contact_sheets cena-aware: integração lavfi (cortes duros conhecidos +
 fallback estático, skip sem ffmpeg) e remapeamento por janela com core fake."""
+import json
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.atomicio import read_json  # noqa: E402
+from core.sheets import FramePick  # noqa: E402
 from factories.reference import reference as ref  # noqa: E402
 
 
@@ -32,6 +34,16 @@ def _video_tres_cores(path: Path) -> None:
 
 def _video_estatico(path: Path) -> None:
     _ffmpeg(["-f", "lavfi", "-i", "color=c=red:s=320x180:d=4:r=30", str(path)])
+
+
+def _video_estatico_longa_com_cortes(path: Path) -> None:
+    # 30 s de vermelho parado (relleno+mid estáticos, score 0) e dois cortes duros no fim.
+    _ffmpeg([
+        "-f", "lavfi", "-i", "color=c=red:s=320x180:d=30:r=30",
+        "-f", "lavfi", "-i", "color=c=white:s=320x180:d=2:r=30",
+        "-f", "lavfi", "-i", "color=c=blue:s=320x180:d=2:r=30",
+        "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]", "-map", "[v]", str(path),
+    ])
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg ausente")
@@ -144,6 +156,157 @@ class ContactSheetsJanelas(unittest.TestCase):
                 self.assertFalse((out / "sheet_01.json").exists())
         finally:
             ref.probe, ref.scene_cuts, ref.make_sheet, ref.write_sheet_manifest = original
+
+
+class HighlightsSheetFake(unittest.TestCase):
+    def test_topk_desempate_por_t_e_ordem_cronologica(self):
+        chamadas = {"sheet": None, "scores": None}
+        notas = {5.0: 50.0, 15.0: 30.0, 25.0: 30.0, 35.0: 5.0}
+
+        def fake_scores(video, picks):
+            chamadas["scores"] = [(p.t, p.shot) for p in picks]
+            return [FramePick(p.t, p.shot, notas[p.t]) for p in picks]
+
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels):
+            chamadas["sheet"] = (Path(out).name, [(p.t, p.shot) for p in picks], cols, tile_w, labels)
+            Path(out).touch()
+            return True
+
+        original = (ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet)
+        try:
+            ref.probe = lambda video: {"w": 320, "h": 180, "fps": 30.0, "dur": 40.0}
+            ref.scene_cuts = lambda video, thr=ref.SCENE_THR: [10.0, 20.0, 30.0]
+            ref.shot_scores = fake_scores
+            ref.make_sheet = fake_make_sheet
+            with tempfile.TemporaryDirectory() as tmp:
+                got = ref.highlights_sheet(Path("ep.mp4"), Path(tmp), top_k=2)
+                doc = read_json(Path(tmp) / "highlights.json")
+        finally:
+            ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet = original
+
+        # select_frames real sobre os cortes fake: mids dos 4 planos.
+        self.assertEqual(chamadas["scores"], [(5.0, 0), (15.0, 1), (25.0, 2), (35.0, 3)])
+        # Top-2: maior score (5s/50) e, no empate 30, o mais cedo (15s) — grade cronológica.
+        self.assertEqual(chamadas["sheet"], ("highlights.jpg", [(5.0, 0), (15.0, 1)], 4, 360, True))
+        self.assertTrue(got["sheet"].endswith("highlights.jpg"))
+        self.assertTrue(got["manifest"].endswith("highlights.json"))
+        self.assertEqual((got["n_picks"], got["n_selected"], got["duration_s"]), (4, 2, 40.0))
+
+        self.assertEqual(doc["schema"], "sheet/1")
+        self.assertEqual(doc["source"], "ep.mp4")
+        self.assertEqual(doc["duration_s"], 40.0)
+        self.assertEqual([f["t"] for f in doc["frames"]], [5.0, 15.0, 25.0, 35.0])
+        self.assertEqual([f["score"] for f in doc["frames"]], [50.0, 30.0, 30.0, 5.0])
+        self.assertEqual([f["selected"] for f in doc["frames"]], [True, True, False, False])
+        self.assertEqual(sum(f["selected"] for f in doc["frames"]), 2)
+
+    def test_make_sheet_falha_levanta_systemexit_e_apaga_parcial(self):
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels):
+            Path(out).touch()
+            return False
+
+        original = (ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet)
+        try:
+            ref.probe = lambda video: {"w": 320, "h": 180, "fps": 30.0, "dur": 12.0}
+            ref.scene_cuts = lambda video, thr=ref.SCENE_THR: []
+            ref.shot_scores = lambda video, picks: [FramePick(p.t, p.shot, 0.0) for p in picks]
+            ref.make_sheet = fake_make_sheet
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                (out / "highlights.jpg").write_bytes(b"velho")
+                (out / "highlights.json").write_text("{}", encoding="utf-8")
+                with self.assertRaises(SystemExit) as cm:
+                    ref.highlights_sheet(Path("video.mp4"), out)
+                self.assertIn("highlights_sheet", str(cm.exception))
+                self.assertIn("highlights.jpg", str(cm.exception))
+                self.assertFalse((out / "highlights.jpg").exists())
+                self.assertFalse((out / "highlights.json").exists())
+        finally:
+            ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet = original
+
+    def test_manifesto_malformado_levanta_systemexit(self):
+        def fake_manifest(path, source, duration, picks):
+            Path(path).write_text('{"schema": "sheet/1", "frames": "quebrado"}', encoding="utf-8")
+
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels):
+            Path(out).touch()
+            return True
+
+        original = (ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet, ref.write_sheet_manifest)
+        try:
+            ref.probe = lambda video: {"w": 320, "h": 180, "fps": 30.0, "dur": 12.0}
+            ref.scene_cuts = lambda video, thr=ref.SCENE_THR: []
+            ref.shot_scores = lambda video, picks: [FramePick(p.t, p.shot, 1.0) for p in picks]
+            ref.make_sheet = fake_make_sheet
+            ref.write_sheet_manifest = fake_manifest
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                with self.assertRaises(SystemExit) as cm:
+                    ref.highlights_sheet(Path("video.mp4"), out)
+                self.assertIn("manifesto invalido", str(cm.exception))
+                # Metade do par não fica de pé: jpg bom sem manifesto válido também sai.
+                self.assertFalse((out / "highlights.jpg").exists())
+                self.assertFalse((out / "highlights.json").exists())
+        finally:
+            ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet, ref.write_sheet_manifest = original
+
+    def test_manifesto_fora_de_ordem_levanta_systemexit_e_apaga_par(self):
+        def fake_manifest(path, source, duration, picks):
+            frames = [{"t": p.t, "shot": p.shot, "score": p.score} for p in reversed(list(picks))]
+            Path(path).write_text(json.dumps({"schema": "sheet/1", "frames": frames}), encoding="utf-8")
+
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels):
+            Path(out).touch()
+            return True
+
+        original = (ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet, ref.write_sheet_manifest)
+        try:
+            ref.probe = lambda video: {"w": 320, "h": 180, "fps": 30.0, "dur": 12.0}
+            ref.scene_cuts = lambda video, thr=ref.SCENE_THR: [4.0, 8.0]
+            ref.shot_scores = lambda video, picks: [FramePick(p.t, p.shot, 1.0) for p in picks]
+            ref.make_sheet = fake_make_sheet
+            ref.write_sheet_manifest = fake_manifest
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                with self.assertRaises(SystemExit) as cm:
+                    ref.highlights_sheet(Path("video.mp4"), out)
+                self.assertIn("manifesto invalido", str(cm.exception))
+                self.assertIn("fora de ordem", str(cm.exception))
+                self.assertFalse((out / "highlights.jpg").exists())
+                self.assertFalse((out / "highlights.json").exists())
+        finally:
+            ref.probe, ref.scene_cuts, ref.shot_scores, ref.make_sheet, ref.write_sheet_manifest = original
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg ausente")
+class HighlightsSheetIntegracao(unittest.TestCase):
+    def test_cortes_reais_rankeiam_acima_do_estatico(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            video = root / "ep.mp4"
+            _video_estatico_longa_com_cortes(video)
+            out = root / "high"
+            got = ref.highlights_sheet(video, out, top_k=2)
+
+            jpg = out / "highlights.jpg"
+            self.assertTrue(jpg.is_file())
+            self.assertEqual(jpg.read_bytes()[:2], b"\xff\xd8")  # JPEG
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["highlights.jpg", "highlights.json"])
+            self.assertEqual(got["n_selected"], 2)
+            self.assertEqual(got["duration_s"], 34.0)
+            self.assertTrue(Path(got["sheet"]).is_file())
+            self.assertTrue(Path(got["manifest"]).is_file())
+
+            doc = read_json(out / "highlights.json")
+            self.assertEqual(doc["schema"], "sheet/1")
+            self.assertEqual(got["n_picks"], len(doc["frames"]))
+            selecionados = [f for f in doc["frames"] if f["selected"]]
+            self.assertEqual([f["t"] for f in selecionados], [31.0, 33.0])  # mids branco/azul pós-corte
+            self.assertEqual(sum(f["selected"] for f in doc["frames"]), 2)
+            estaticos = [f for f in doc["frames"] if f["t"] < 30.0]
+            self.assertTrue(estaticos)
+            self.assertTrue(all(not f["selected"] and f["score"] == 0.0 for f in estaticos))
+            self.assertTrue(all(f["score"] > 0.0 for f in selecionados))
 
 
 if __name__ == "__main__":
