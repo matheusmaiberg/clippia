@@ -70,6 +70,36 @@ def _resolver_defaults_engines(a) -> None:
         a.block = eng.whisper_block_s
 
 
+def _extrair_wav_do_episodio(a, wav: Path) -> bool:
+    """Wav ausente: extrai o áudio da fonte declarada (fontes.yaml) via ffmpeg.
+
+    EP novo automático: o wav era passo manual informal; sem isto o item 1
+    (transcrição automática de todo EP novo) morre no primeiro EP fresco.
+    Não achou fonte ou o ffmpeg falhou -> False e o chamador mantém o erro
+    nomeado original (nunca escolhe vídeo por conta própria).
+    """
+    import subprocess
+
+    from core import sources
+    from core.paths import Campaign
+    try:
+        c = Campaign.find(a.campaign)
+        fonte = sources.escolher(c, c.episode_id(getattr(a, "episode", "")))
+    except (Exception, SystemExit):
+        return False
+    if fonte is None or not Path(fonte.arquivo).is_file():
+        return False
+    wav.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(fonte.arquivo),
+                        "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)],
+                       capture_output=True, text=True)
+    if r.returncode or not wav.is_file():
+        print(f"[transcribe] ffmpeg não extraiu o wav de {fonte.arquivo}: {(r.stderr or '').strip()[:200]}")
+        return False
+    print(f"[transcribe] wav extraído da fonte declarada: {wav}")
+    return True
+
+
 def cmd_transcribe(a) -> None:
     from . import transcribe as T
     _resolver_defaults_engines(a)
@@ -104,6 +134,8 @@ def cmd_transcribe(a) -> None:
             print(f"APLICADO: backup {r['backup']}; transcrição reescrita. O units será regenerado pelo sha1.")
             _hook_contexto_pos_transcribe(a, reason="pos-repair-gaps")
         return r
+    if not wav.exists() and not a.wav:
+        _extrair_wav_do_episodio(a, wav)   # EP novo: o wav nasce da fonte declarada (fontes.yaml)
     if not wav.exists():
         raise SystemExit(
             f"wav não encontrado: {wav}\n"
