@@ -248,21 +248,33 @@ def highlights_sheet(video: Path, out_dir: Path, top_k: int = 24, *, per_minute:
     }
 
 
-def episode_video(c) -> Path:
-    """Vídeo fonte do episódio em `bruto/` (somente leitura).
+def episode_video(c, episode: str = "") -> Path:
+    """Vídeo fonte do episódio (somente leitura).
 
-    Exatamente um vídeo (.mp4/.webm/.mkv) -> ele. Nenhum ou mais de um ->
-    SystemExit nomeando os candidatos: nunca escolher por ordem alfabética
-    nem escrever em `bruto/` (regra dura do repo).
+    Com mapa de fontes (`core.sources.escolher`, via `documentos/fontes.yaml`),
+    o arquivo declarado do episódio é a fonte — 2+ vídeos em `bruto/` é o caso
+    normal de campanha com várias lives. Sem mapa: exatamente um vídeo ->
+    ele; nenhum ou mais de um -> SystemExit nomeando os candidatos. Nunca
+    escolher por ordem alfabética nem escrever em `bruto/` (regra dura).
     """
+    from core import sources
+    ep = c.episode_id(episode) if hasattr(c, "episode_id") else episode
+    try:
+        fonte = sources.escolher(c, ep)
+    except Exception:  # sem mapa legível (SystemExit de load ou AttributeError em fake): cai para o glob nomeado abaixo
+        fonte = None
+    if fonte is not None and Path(fonte.arquivo).is_file():
+        return Path(fonte.arquivo)
     exts = {".mp4", ".webm", ".mkv"}
     cands = sorted(p for p in Path(c.bruto).iterdir() if p.is_file() and p.suffix.lower() in exts) \
         if Path(c.bruto).is_dir() else []
+    if fonte is not None:
+        raise SystemExit(f"highlights: fonte declarada de {ep!r} ausente em disco: {fonte.arquivo}")
     if not cands:
         raise SystemExit(f"highlights: nenhum vídeo em {c.bruto} (bruto/ do episódio); baixe com `clippia download-episode` antes")
     if len(cands) > 1:
         nomes = ", ".join(p.name for p in cands)
-        raise SystemExit(f"highlights: {len(cands)} vídeos em {c.bruto} ({nomes}); não escolho por conta própria — deixe só o do episódio")
+        raise SystemExit(f"highlights: {len(cands)} vídeos em {c.bruto} ({nomes}) e sem fontes.yaml ligando episódio→arquivo; não escolho por conta própria")
     return cands[0]
 
 
@@ -291,7 +303,7 @@ def cmd_highlights(a) -> dict:
     top_k = a.top_k if getattr(a, "top_k", None) is not None else eng.sheets_top_k
     if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
         raise SystemExit(f"highlights: top_k invalido ({top_k!r}); use um inteiro >= 1")
-    video = episode_video(c)
+    video = episode_video(c, ep)
     n_lives = len(sources.load(c))
     stem = f"highlights-{ep}" if n_lives > 1 else "highlights"
     out_dir = c.transcricao / "audio"
