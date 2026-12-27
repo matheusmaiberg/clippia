@@ -16,7 +16,7 @@ from core.cliplayout import clip_dir, parse_clip_ref
 from core.settings import load as settings
 
 
-def fake_runner(calls, info=None, fail=False):
+def fake_runner(calls, info=None, fail=False, payload=b"video"):
     """Simula o yt-dlp: grava dl.mp4 e dl.info.json na pasta do -o."""
     def run(cmd, **kw):
         calls.append(cmd)
@@ -26,7 +26,7 @@ def fake_runner(calls, info=None, fail=False):
             return SimpleNamespace(returncode=1, stdout="", stderr="HTTP 403")
         out = Path(cmd[cmd.index("-o") + 1])
         d = out.parent
-        (d / "dl.mp4").write_bytes(b"video")
+        (d / "dl.mp4").write_bytes(b"%PDF-1.4 fake" + payload)
         (d / "dl.info.json").write_text(json.dumps(info or {"title": "Cejudo Sparring!", "id": "abc123", "channel": "Canal", "webpage_url": "https://y/abc123", "extractor_key": "Youtube"}), encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
     return run
@@ -451,6 +451,282 @@ class DescribeVisao(unittest.TestCase):
         base = ["download-asset", "--campaign", "x", "--clip", "1", "--url", "u", "--start", "0", "--dur", "2"]
         self.assertFalse(p.parse_args(base).no_describe)     # padrão = describer ligado
         self.assertTrue(p.parse_args(base + ["--no-describe"]).no_describe)
+        self.assertFalse(p.parse_args(base).with_audio)      # padrão = mudo (B-roll)
+        self.assertTrue(p.parse_args(base + ["--with-audio"]).with_audio)
+        self.assertFalse(p.parse_args(base).refresh)         # padrão = reuso/collisão nomeada
+        self.assertTrue(p.parse_args(base + ["--refresh"]).refresh)
+
+    def test_with_audio_grava_has_audio_e_pede_formato_com_audio(self):
+        """--with-audio: yt-dlp baixa bv*+ba/b e o item grava technical.has_audio=True."""
+        mock.patch.object(asset.api.manifest, "probe",
+                          lambda p: {"duration_s": 4.0, "width": 608, "height": 1080,
+                                     "has_audio": b"audio" in Path(p).read_bytes()}).start()
+        self.addCleanup(mock.patch.stopall)
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        calls = []
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                 dl=ytdlp.YtDlp(fake_runner(calls, payload=b"video+audio")),
+                                 runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                 with_audio=True)
+        cmd = " ".join(calls[0])
+        self.assertIn("bv*+ba/b", cmd)
+        self.assertIn("--merge-output-format", cmd)
+        manifesto = json.loads(r["manifest"].read_text(encoding="utf-8"))
+        item = manifesto["items"][r["sha1"]]
+        self.assertTrue(item["technical"]["has_audio"])
+        self.assertTrue(r["has_audio"])
+
+    def test_reuso_respeita_audio(self):
+        """Mesmo trecho: mudo não serve p/ pedido com áudio (baixa de novo) e vice-versa."""
+        mock.patch.object(asset.api.manifest, "probe",
+                          lambda p: {"duration_s": 4.0, "width": 608, "height": 1080,
+                                     "has_audio": b"audio" in Path(p).read_bytes()}).start()
+        self.addCleanup(mock.patch.stopall)
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        r1 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"mudo")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]))
+        self.assertFalse(r1["has_audio"])
+        # padrão (mudo) reutiliza o mudo sem novo download
+        r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
+                                  dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                  describer=fake_describer([]))
+        self.assertTrue(r2["reutilizado"])
+        self.assertEqual(r2["sha1"], r1["sha1"])
+        # --with-audio NÃO reutiliza o mudo (sem --refresh o nome colidiria no legado);
+        # a troca mudo->áudio é explícita: --refresh --with-audio (backup do mudo ao lado)
+        r3 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota audio",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"com-audio")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                  with_audio=True, refresh=True, describe=False)
+        self.assertFalse(r3["reutilizado"])
+        self.assertNotEqual(r3["sha1"], r1["sha1"])
+        self.assertTrue(r3["has_audio"])
+        self.assertEqual(Path(r3["backup"]).read_bytes(), b"%PDF-1.4 fakemudo")
+        manifesto = json.loads(r3["manifest"].read_text(encoding="utf-8"))
+        self.assertIn(r3["sha1"], manifesto["items"])
+        self.assertNotIn(r1["sha1"], manifesto["items"])            # refresh remove o mudo do manifesto
+
+    def test_refresh_substitui_com_backup_e_novo_sha1(self):
+        """--refresh: ignora reuso, baixa de novo, copia o antigo p/ .bak-<ts> e grava item novo."""
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        r1 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"velho")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]))
+        antigo = Path(r1["arquivo"])
+        self.assertTrue(antigo.is_file())
+        r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota nova",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"novo-conteudo")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                  refresh=True)
+        self.assertFalse(r2["reutilizado"])
+        self.assertTrue(r2["refresh"])
+        self.assertNotEqual(r2["sha1"], r1["sha1"])                 # conteúdo novo -> sha1 novo
+        # legado: mesmo basename, conteúdo substituído; global: prefixo sha12 muda o nome
+        self.assertTrue(Path(r2["arquivo"]).is_file())
+        self.assertEqual(Path(r2["arquivo"]).read_bytes(), b"%PDF-1.4 fakenovo-conteudo")
+        bak = Path(r2["backup"])
+        self.assertTrue(bak.is_file())
+        self.assertEqual(bak.read_bytes(), b"%PDF-1.4 fakevelho")   # backup preserva o antigo
+        self.assertIn(".bak-", bak.name)
+        manifesto = json.loads(r2["manifest"].read_text(encoding="utf-8"))
+        self.assertIn(r2["sha1"], manifesto["items"])
+        self.assertNotIn(r1["sha1"], manifesto["items"])            # item antigo sai do manifesto
+
+    def test_refresh_sem_existente_baixa_normal(self):
+        """--refresh sem item prévio: baixa como o fluxo normal (sem backup)."""
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4,
+                                 dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                 describer=fake_describer([]), refresh=True)
+        self.assertTrue(r["refresh"])
+        self.assertIsNone(r["backup"])
+        self.assertTrue(Path(r["arquivo"]).is_file())
+
+    def test_with_audio_nao_reutiliza_pendente_mudo(self):
+        """Adversarial: pendente MUDO + --with-audio (sem refresh) nunca sucede reusando o mudo
+        (o retry pendente precisa do mesmo filtro de áudio do reuso descrito); pede bv*+ba/b e
+        a colisão legada vira o erro nomeado p/ --refresh, sem redescrever a folha muda."""
+        mock.patch.object(asset.api.manifest, "probe",
+                          lambda p: {"duration_s": 4.0, "width": 608, "height": 1080,
+                                     "has_audio": b"audio" in Path(p).read_bytes()}).start()
+        self.addCleanup(mock.patch.stopall)
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        with self.assertRaises(SystemExit):    # 1ª: visão falha -> pendente mudo preservado
+            asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                 dl=ytdlp.YtDlp(fake_runner([], payload=b"mute")),
+                                 runner=fake_runner_com_folha([]),
+                                 describer=lambda f: (None, "rede caiu"))
+        man = json.loads((c.root / "assets" / "ep1" / "_manifest" / "manifesto.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(man["items"]), 1)
+        sha_mudo = next(iter(man["items"]))
+        self.assertEqual(man["items"][sha_mudo]["describe_status"], "pending")
+        chamadas2, calls2 = [], []
+        run2 = fake_runner_com_folha(calls2)
+        with self.assertRaises(SystemExit) as cm:
+            asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota audio",
+                                 dl=ytdlp.YtDlp(fake_runner(calls2, payload=b"with-audio")),
+                                 runner=run2, describer=fake_describer(chamadas2),
+                                 with_audio=True)
+        self.assertIn("já existe", str(cm.exception))
+        self.assertIn("--refresh", str(cm.exception))
+        self.assertEqual(chamadas2, [])                       # não redescreveu a folha muda
+        self.assertIn("bv*+ba/b", " ".join(calls2[0]))        # pediu formato com áudio
+        man = json.loads((c.root / "assets" / "ep1" / "_manifest" / "manifesto.json").read_text(encoding="utf-8"))
+        self.assertEqual(list(man["items"]), [sha_mudo])      # item mudo intacto, nada reusado
+        self.assertTrue((c.root / "assets" / "ep1" / "broll" / man["items"][sha_mudo]["file"]).exists())
+
+    def test_refresh_mesmo_conteudo_preserva_item_e_used_in(self):
+        """Adversarial: --refresh com payload idêntico (mesmo sha1) não corrompe o arquivo,
+        não perde o item e NÃO zera o used_in anterior (só o clipe atual era regravado)."""
+        from core.cliplayout import register_asset_use
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        r1 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"mesmo")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]))
+        register_asset_use(c.root, "ep1", r1["sha1"], "002 Outro")
+        r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"mesmo")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                  refresh=True)
+        self.assertEqual(r2["sha1"], r1["sha1"])                 # conteúdo idêntico -> mesmo sha1
+        self.assertIsNone(r2["backup"])                          # nada a substituir
+        self.assertEqual(Path(r2["arquivo"]).read_bytes(), b"%PDF-1.4 fakemesmo")
+        man = json.loads(r2["manifest"].read_text(encoding="utf-8"))
+        self.assertEqual(list(man["items"]), [r1["sha1"]])       # exatamente 1 item p/ o trecho
+        self.assertEqual(man["items"][r1["sha1"]]["used_in"], ["001 Teste", "002 Outro"])
+
+    def test_refresh_manifesto_um_item_so_e_used_in_migrado(self):
+        """--refresh com conteúdo novo: exatamente 1 item p/ o trecho no manifesto e used_in migrado."""
+        from core.cliplayout import register_asset_use
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        r1 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"velho2")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]))
+        register_asset_use(c.root, "ep1", r1["sha1"], "002 Outro")
+        r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota nova",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"novo2")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                  refresh=True)
+        man = json.loads(r2["manifest"].read_text(encoding="utf-8"))
+        self.assertEqual(list(man["items"]), [r2["sha1"]])
+        self.assertEqual(man["items"][r2["sha1"]]["used_in"], ["001 Teste", "002 Outro"])
+        self.assertEqual(Path(r2["backup"]).read_bytes(), b"%PDF-1.4 fakevelho2")
+
+    def test_refresh_global_com_dois_itens_do_trecho_deixa_um_so(self):
+        """Adversarial (global sha12): mudo e áudio do mesmo trecho coexistem no manifesto
+        (nomes diferem pelo prefixo); o --refresh seguinte substitui o trecho inteiro —
+        exatamente 1 item, used_in unificado e os dois arquivos antigos preservados como .bak."""
+        from core.cliplayout import register_asset_use
+        mock.patch.object(asset.api.manifest, "probe",
+                          lambda p: {"duration_s": 4.0, "width": 608, "height": 1080,
+                                     "has_audio": b"audio" in Path(p).read_bytes()}).start()
+        self.addCleanup(mock.patch.stopall)
+        root = Path(tempfile.mkdtemp())
+        with mock.patch.dict(os.environ, {"BROLL_ROOT": str(root / "global-broll")}):
+            camp_root = root / "camp"
+            camp_root.mkdir(parents=True)
+            c = campanha_com_clip(camp_root)
+            r1 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                      dl=ytdlp.YtDlp(fake_runner([], payload=b"mute")),
+                                      runner=fake_runner_com_folha([]), describer=fake_describer([]))
+            r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota audio",
+                                      dl=ytdlp.YtDlp(fake_runner([], payload=b"with-audio")),
+                                      runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                      with_audio=True)
+            man = json.loads(r2["manifest"].read_text(encoding="utf-8"))
+            self.assertEqual(len(man["items"]), 2)             # mudo + áudio coexistem (global)
+            register_asset_use(c.root, "ep1", r2["sha1"], "002 Outro")
+            antigos = [Path(r1["arquivo"]), Path(r2["arquivo"])]
+            r3 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota nova",
+                                      dl=ytdlp.YtDlp(fake_runner([], payload=b"conteudo-novo")),
+                                      runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                      refresh=True)
+            man = json.loads(r3["manifest"].read_text(encoding="utf-8"))
+            self.assertEqual(list(man["items"]), [r3["sha1"]])  # exatamente 1 item p/ o trecho
+            self.assertEqual(man["items"][r3["sha1"]]["used_in"], ["001 Teste", "002 Outro"])
+            self.assertTrue(r3["backup"])
+            for antigo in antigos:
+                self.assertFalse(antigo.exists(), antigo)      # saiu da biblioteca...
+                baks = list(antigo.parent.glob(antigo.name + ".bak-*"))
+                self.assertEqual(len(baks), 1, antigo)         # ...preservado como .bak ao lado
+
+    def test_sem_refresh_colisao_continua_erro_nomeado(self):
+        """Sem --refresh a trava continua: pendente + --no-describe = 'já existe ... --refresh',
+        arquivo original intacto e manifesto sem item novo."""
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        with self.assertRaises(SystemExit):
+            asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                 dl=ytdlp.YtDlp(fake_runner([], payload=b"original")),
+                                 runner=fake_runner_com_folha([]),
+                                 describer=lambda f: (None, "rede caiu"))
+        with self.assertRaises(SystemExit) as cm:
+            asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "outra",
+                                 dl=ytdlp.YtDlp(fake_runner([], payload=b"outro")),
+                                 runner=fake_runner_com_folha([]), describe=False)
+        self.assertIn("já existe", str(cm.exception))
+        self.assertIn("--refresh", str(cm.exception))
+        man = json.loads((c.root / "assets" / "ep1" / "_manifest" / "manifesto.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(man["items"]), 1)
+        item = next(iter(man["items"].values()))
+        self.assertEqual((c.root / "assets" / "ep1" / "broll" / item["file"]).read_bytes(),
+                         b"%PDF-1.4 fakeoriginal")
+
+    def test_cli_imprime_has_audio_refresh_e_backup(self):
+        """cmd_download_asset: has_audio/refresh/backup aparecem na saída quando aplicáveis."""
+        from factories.download import cli as download_cli
+        from core.paths import Campaign
+        retorno = {"arquivo": Path("asset.mp4"), "dur_s": 4.0, "asset_id": "asset:abc123def456",
+                   "has_audio": True, "refresh": True, "backup": "asset.mp4.bak-20261225-120000",
+                   "sheet": Path("folha.jpg"), "manifest": Path("manifesto.json"),
+                   "aviso": "", "descrito": True}
+        buf = io.StringIO()
+        args = SimpleNamespace(campaign="x", clip="1 Teste", url="u", start=20, dur=4, note="",
+                               no_describe=False, with_audio=True, refresh=True)
+        with mock.patch.object(Campaign, "find", lambda nome: "campfake"), \
+                mock.patch.object(asset, "download_asset", lambda *a, **kw: retorno), \
+                contextlib.redirect_stdout(buf):
+            download_cli.cmd_download_asset(args)
+        out = buf.getvalue()
+        self.assertIn("has_audio=True", out)
+        self.assertIn("--refresh", out)
+        self.assertIn("asset.mp4.bak-20261225-120000", out)
+
+    def test_dur_acima_de_20s_com_audio_passa_sem_teto(self):
+        """Missão 2: trecho >20 s com áudio baixa sem SystemExit de limite (o antigo
+        DUR_MAX expulsa 30 s no HEAD e 180 s com o teto de 120 s); dur<=0 continua barrado."""
+        mock.patch.object(asset.api.manifest, "probe",
+                          lambda p: {"duration_s": 30.0, "width": 608, "height": 1080,
+                                     "has_audio": b"audio" in Path(p).read_bytes()}).start()
+        self.addCleanup(mock.patch.stopall)
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        calls = []
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 30, "nota longa",
+                                 dl=ytdlp.YtDlp(fake_runner(calls, payload=b"with-audio")),
+                                 runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                 with_audio=True)
+        self.assertIn("*20-50", " ".join(calls[0]))            # --download-sections 20-50
+        self.assertTrue(r["has_audio"])
+        man = json.loads(r["manifest"].read_text(encoding="utf-8"))
+        self.assertEqual(man["items"][r["sha1"]]["clip"]["requested"]["dur_s"], 30)
+        r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 100, 180, "nota 180",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"with-audio-180")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                  with_audio=True)
+        self.assertTrue(r2["has_audio"])
+        with self.assertRaises(SystemExit):
+            asset.download_asset(c, "1 Teste", "https://y/abc123", 0, 0, "zero",
+                                 dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
+                                 describer=fake_describer([]))
+
+    def test_folha_timeout_do_ffmpeg_vira_false_sem_derrubar(self):
+        """Folha com TimeoutExpired do ffmpeg = sem folha (False), nunca exceção crua que
+        derruba o download depois do rename (órfão sem manifesto)."""
+        import subprocess
+        def boom(cmd, **kw):
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertFalse(asset.sheet(Path("x.mp4"), Path(tmp) / "f.jpg", runner=boom, dur_s=30))
 
     def test_sem_folha_sem_no_describe_e_erro_pendente(self):
         """Sheet falhou (ffmpeg returncode != 0): sem folha não há visão — erro obrigatório com
@@ -578,7 +854,7 @@ class DownloadAlimentaProjecao(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
-                                     dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner([]), describe=False)
+                                     dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]), describe=False)
         self.assertFalse(r["catalogo_atualizado"])
         self.assertIn("projeção do catálogo", buf.getvalue())
 

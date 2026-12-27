@@ -12,6 +12,7 @@ from . import backfill as assets_backfill
 from . import catalog as assets_catalog
 from . import describe as assets_describe
 from . import manifest as assets_manifest
+from . import preview as assets_preview
 from . import meta as assets_meta
 from . import migrate as assets_migrate
 from core.paths import Campaign
@@ -123,13 +124,18 @@ def cmd_assets_find(a) -> None:
     sem os dois = general = sem filtro; --all-domains ignora o filtro.
 
     Com --video (RF5): busca sobre a projeção do catálogo (vídeos com arquivo existente),
-    saída com caminho absoluto; --json imprime SOMENTE um array JSON. Sem --video, o
+    saída com caminho absoluto; --json imprime SOMENTE um array JSON; sem --limit explícito,
+    sem corte (default 8 só no modo imagem). --campaign em item global (base broll) filtra
+    pelo escopo campaign/used_in; legado, pelo segmento do path. Sem --video, o
     comportamento de imagem acima fica intocado."""
     if getattr(a, "video", False):
         dom = _dominio_ativo(a)
+        # --video sem --limit explícito = sem corte (0); default 8 vale só p/ imagens.
+        limite = getattr(a, "limit", None)
         res = assets_catalog.buscar_videos(
             assets_catalog.projection(), assets_meta.terms(" ".join(a.q)),
-            dominio=dom, caminho_contem=(a.campaign or ""), folder=a.folder, limit=a.limit)
+            dominio=dom, caminho_contem=(a.campaign or ""), folder=a.folder,
+            limit=0 if limite is None else limite)
         if getattr(a, "json", False):
             out = [{"sha1": str(it.get("sha1") or ""), "name": str(it.get("name") or it.get("nome") or ""),
                     "path_abs": _caminho_abs(it), "duration_s": it.get("duration_s"),
@@ -160,7 +166,7 @@ def cmd_assets_find(a) -> None:
         return
     itens = assets_manifest.load(ASSETS_ROOT)
     dom = _dominio_ativo(a)
-    res = assets_meta.find(ASSETS_ROOT, itens, assets_meta.terms(" ".join(a.q)), folder=a.folder, allow_blocked=a.blocked, limit=a.limit, domain=dom)
+    res = assets_meta.find(ASSETS_ROOT, itens, assets_meta.terms(" ".join(a.q)), folder=a.folder, allow_blocked=a.blocked, limit=8 if getattr(a, "limit", None) is None else a.limit, domain=dom)
     for sc, rel, m in res:
         v = m["visual"]
         print(f"  {sc:4.1f}  {rel}\n        {v.get('description') or ''}  [{', '.join(v['tags'][:6])}] focus=({v['focus']['x']},{v['focus']['y']})")
@@ -243,7 +249,8 @@ def cmd_assets_describe_episode(a) -> None:
                     _bf_pendente(it, "marcado pendente sem redescrição (--mark-pending-only)")
                     marcados += 1
             if marcados:
-                bak = _bf_backup(mdir / "manifesto.json")
+                from core.cliplayout import episode_manifest_path as _bf_man_path
+                bak = _bf_backup(_bf_man_path(camp.root, ep))
                 _bf_save(camp.root, ep, man)
                 print(f"episódio {ep}: {marcados} item(ns) marcado(s) pendente explícito "
                       f"(visual vazio, describe_status=pending); backup: {bak}")
@@ -565,6 +572,45 @@ def cmd_assets_catalog_migrate(a) -> None:
         raise SystemExit(1)
 
 
+def cmd_assets_preview(a) -> dict:
+    """Passo 0 do garimpo: excluido sai sem rede; inspecionado reaproveita a pasta;
+    ID novo baixa so thumb + storyboard sb0 e monta cheat.jpg (nunca o video)."""
+    r = assets_preview.inspecionar(a.alvo, conceito=getattr(a, "concept", "") or "")
+    if r["veredito"] == "excluido":
+        print(f"EXCLUIDO {r['video_id']}: {r['motivo']} (index.jsonl:{r['linha']})")
+    else:
+        print(r["pasta"])
+        if r.get("cheat"):
+            print(f"cheat: {r['cheat']}")
+    return r
+
+
+def cmd_assets_preview_exclude(a) -> dict:
+    """Grava/atualiza a linha como excluido (motivo literal) e apaga a pasta do preview."""
+    r = assets_preview.excluir(a.alvo, a.reason)
+    if r.get("ja_excluido"):
+        print(f"ja excluido {r['video_id']}: {r['motivo']}")
+    else:
+        print(f"EXCLUIDO {r['video_id']}: {r['motivo']}" + (" (pasta apagada)" if r.get("pasta_apagada") else ""))
+    return r
+
+
+def cmd_assets_preview_list(a) -> dict:
+    """Lista o indice de previews (id, veredito, conceito, motivo); --json global devolve em dados."""
+    entradas = assets_preview.listar(conceito=getattr(a, "concept", "") or "")
+    for e in entradas:
+        print(f"{e['video_id']}  {e['veredito']}  {e['conceito'] or '-'}  {e['motivo'] or '-'}")
+    print(f"{len(entradas)} entrada(s) em {assets_preview.index_path()}")
+    return {"entradas": entradas, "total": len(entradas)}
+
+
+def _cmd_asset_search(a) -> dict:
+    """`asset-search`: biblioteca + clip.cafe (ver factories/assets/search/cli.py)."""
+    from .search import cmd_asset_search
+    # --json global: o harness captura o retorno em `dados`; sem ele, o texto impresso basta.
+    return cmd_asset_search(a)
+
+
 def register(sub) -> None:
     sp = sub.add_parser("assets-catalog", help="catálogo único da biblioteca por sha1 (em roots.biblioteca): build | check | export --campaign C | migrate")
     ac = sp.add_subparsers(dest="acmd", required=True)
@@ -605,8 +651,8 @@ def register(sub) -> None:
     sp.add_argument("--model", default=assets_describe.DEFAULT_MODEL, help="modelo vision-language do catálogo NVIDIA")
     sp.set_defaults(fn=cmd_assets_describe_episode)
     sp = sub.add_parser("assets-find"); sp.set_defaults(fn=cmd_assets_find)
-    sp.add_argument("q", nargs="+"); sp.add_argument("--folder", default=""); sp.add_argument("--blocked", action="store_true"); sp.add_argument("--limit", type=int, default=8)
-    sp.add_argument("--campaign", default="", help="apelido da campanha (settings/campaigns.yaml): usa o domínio declarado em domains: por padrão")
+    sp.add_argument("q", nargs="+"); sp.add_argument("--folder", default=""); sp.add_argument("--blocked", action="store_true"); sp.add_argument("--limit", type=int, default=None, help="máx. de resultados (default: 8 imagens; --video sem --limit = sem corte; 0 = sem corte)")
+    sp.add_argument("--campaign", default="", help="apelido da campanha (settings/campaigns.yaml): usa o domínio declarado em domains: por padrão; --video global (base broll) filtra pelo escopo campaign/used_in, legado pelo segmento do path")
     sp.add_argument("--domain", default="", choices=DOMAINS, help="domínio ativo do filtro (enum DOMAINS); default = domínio da campanha com --campaign, senão general (sem filtro)")
     sp.add_argument("--all-domains", action="store_true", help="ignora o filtro de domínio (mostra assets de todos os domínios)")
     sp.add_argument("--video", action="store_true", help="busca vídeos na projeção do catálogo (nome/nota/tags/descrição, caminho absoluto) em vez de imagens")
@@ -633,6 +679,34 @@ def register(sub) -> None:
     sp = sub.add_parser("assets-index", help="gera/atualiza manifesto.json por episódio e lista duplicatas")
     sp.add_argument("--campaign-root", default="", help="raiz da campanha (padrão: settings/paths.yaml saida)")
     sp.set_defaults(fn=cmd_assets_index)
+    sp = sub.add_parser("assets-preview", help="garimpo passo 0: consulta research-previews/index.jsonl; excluido sai sem rede, ID novo baixa so thumb+storyboard sb0 e monta cheat.jpg (nunca o video)")
+    sp.add_argument("alvo", help="video_id ou URL do YouTube do candidato")
+    sp.add_argument("--concept", default="", help="conceito do garimpo (gravado na linha pendente de ID novo)")
+    sp.set_defaults(fn=cmd_assets_preview)
+    sp = sub.add_parser("assets-preview-exclude", help="marca o video_id como excluido no indice (motivo literal) e apaga research-previews/<id>/ inteira; idempotente")
+    sp.add_argument("alvo", help="video_id (ou URL) a excluir")
+    sp.add_argument("--reason", required=True, help="motivo literal da exclusao (ex.: 'legenda amarela queimada')")
+    sp.set_defaults(fn=cmd_assets_preview_exclude)
+    sp = sub.add_parser("assets-preview-list", help="lista research-previews/index.jsonl (id, veredito, conceito, motivo); --json global devolve em dados")
+    sp.add_argument("--concept", default="", help="filtra pelo conceito (substring, sem caixa)")
+    sp.set_defaults(fn=cmd_assets_preview_list)
+    sp = sub.add_parser("asset-search", help="busca de B-roll por conceito: biblioteca local + provedores externos (clip.cafe via requisicao JSON, sem DOM); --json devolve dados{library,external}")
+    sp.add_argument("q", nargs="+", help="descricao do conceito em ingles (ex.: man walking away in the rain)")
+    sp.add_argument("--scope", default="visual", choices=["visual", "dialog", "both"], help="escopo externo: visual (padrao, B-roll) | dialog | both")
+    sp.add_argument("--provider", default="all", choices=["all", "clipcafe"], help="provedor externo (default all = todos os registrados)")
+    sp.add_argument("--limit", type=int, default=8, help="max. de resultados por secao")
+    sp.add_argument("--external-only", action="store_true", help="so a secao externa (clip.cafe)")
+    sp.add_argument("--library-only", action="store_true", help="so a biblioteca local")
+    sp.add_argument("--folder", default="")
+    sp.add_argument("--campaign", default="", help="apelido da campanha (dominio + escopo, como assets-find)")
+    sp.add_argument("--domain", default="", choices=DOMAINS, help="dominio da biblioteca (default: o da campanha, senao sem filtro)")
+    sp.add_argument("--all-domains", action="store_true")
+    sp.add_argument("--genre", default=""); sp.add_argument("--type", default="", choices=["", "movies", "tv"])
+    sp.add_argument("--rated", default=""); sp.add_argument("--title", default="")
+    sp.add_argument("--year-start", type=int, default=0); sp.add_argument("--year-end", type=int, default=0)
+    sp.add_argument("--duration-min", type=int, default=0); sp.add_argument("--duration-max", type=int, default=0)
+    sp.add_argument("--sort", default=""); sp.add_argument("--concept", default="", help="conceito do garimpo (gravado no preview ao inspecionar)")
+    sp.set_defaults(fn=_cmd_asset_search)
     sp = sub.add_parser("assets-migrate", help="migra assets legados para estrutura por episódio (dry-run, --apply --confirm, --rollback)")
     sp.add_argument("--campaign", required=True, help="apelido da campanha (ex.: david-benavidez)")
     sp.add_argument("--episode", default="", help="filtrar por episódio específico")
