@@ -175,5 +175,12 @@ class GeradorLegendaTest(unittest.TestCase):
         self.assertIn("fontSize", resultado.stderr)
 
 
+    def test_fontfamily_opcional_entra_no_patch(self):
+        perfil = dict(PERFIL, fontFamily="Montserrat")
+        plano = self.plano_ok(PALAVRAS_AB, CLIPS_AB, perfil=perfil)
+        patch = plano["blocos"][0]["clip_update_patch"]["text"]
+        self.assertEqual(patch["fontFamily"], "Montserrat")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
