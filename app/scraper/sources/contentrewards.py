@@ -26,7 +26,11 @@ from core.ids import external_id_from_url, extract_uuid  # noqa: F401
 
 from ..models import Campaign, Episode, _NumeroJson
 from ..parse.campaign import SubmissionsSummary, detect_locale, parse_campaign
-from ..parse.embedded import diagnostico_extracao, extract_queries_with_warnings
+from ..parse.embedded import (
+    diagnostico_extracao,
+    extract_public_metrics,
+    extract_queries_with_warnings,
+)
 from ..parse.episodes import (
     extract_episode_refs,
     merge_episode_refs,
@@ -82,6 +86,8 @@ class CollectResult:
     cpm_max_rate_cents: int | None = None
     submissions_summary: SubmissionsSummary | None = None
     briefs: tuple[FetchedBrief, ...] = ()
+    top_clips: tuple = ()
+    leaderboard: tuple = ()
 
 
 # DiscoverCard vive em sources/discover.py (F10: casado link × payload);
@@ -342,6 +348,13 @@ class ContentRewardsCollector:
                     )
                 self._sleep(min(self._payload_poll_s, restante))
 
+        # Métricas públicas do Flight (topClips/topEarners): o detalhe da API
+        # não as traz; o objeto rico vive nas strings RSC do MESMO documento
+        # já lido acima. Sem payload público = {} e nenhuma query (não quebra).
+        publico = extract_public_metrics(document)
+        if publico:
+            queries["campaigns/public-metrics"] = [_decimais_exatos(publico)]
+
         text = self._browser.inner_text()
         links = _sanitize_links(self._browser.links())
 
@@ -433,6 +446,8 @@ class ContentRewardsCollector:
             budget_progress_bps=parsed.budget_progress_bps,
             cpm_max_rate_cents=parsed.cpm_max_rate_cents,
             submissions_summary=parsed.submissions_summary,
+            top_clips=tuple(parsed.top_clips),
+            leaderboard=tuple(parsed.leaderboard),
             briefs=briefs,
         )
 

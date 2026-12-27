@@ -51,6 +51,8 @@ class ParsedCampaign:
     cpm_max_rate_cents: int | None = None
     submissions_summary: SubmissionsSummary | None = None
     metrics: dict[str, int] = field(default_factory=dict)
+    top_clips: list = field(default_factory=list)
+    leaderboard: list = field(default_factory=list)
 
 
 def map_status(raw: Any) -> str:
@@ -615,6 +617,8 @@ def parse_campaign(
         raw_ref=raw_ref,
         locale=resolved_locale,
         cpm_max_rate_cents=cpm_max,
+        top_clips=list(normalized.top_clips),
+        leaderboard=list(normalized.leaderboard),
     )
 
     return ParsedCampaign(
@@ -623,4 +627,6 @@ def parse_campaign(
         cpm_max_rate_cents=cpm_max,
         submissions_summary=summary,
         metrics=dict(normalized.metrics),
+        top_clips=list(normalized.top_clips),
+        leaderboard=list(normalized.leaderboard),
     )
