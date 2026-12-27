@@ -67,7 +67,10 @@ class ContactSheet(unittest.TestCase):
             contact.write_bytes(b"fake-jpeg")
             spec = {"segments": [[0, 10]], "hook": ["x"]}
             recipe = {}
-            CS.save_metadata(contact, spec, recipe, None, [0, 10])
+            fonte = root / "arial.ttf"
+            fonte.write_bytes(b"fake-font")
+            with mock.patch.object(CS, "_FONT_CANDIDATES", (str(fonte),)):
+                CS.save_metadata(contact, spec, recipe, None, [0, 10])
             meta = CS.metadata_path(contact)
             doc = json.loads(meta.read_text(encoding="utf-8"))
             self.assertEqual(doc["schema"], "contact-sheet/1")
@@ -90,7 +93,7 @@ class ContactSheet(unittest.TestCase):
             contact = root / "contact.jpg"
             contact.write_bytes(b"fake-jpeg")
             spec = {"segments": [[0, 10]], "hook": ["x"]}
-            with mock.patch.object(CS, "_FONT_ARIAL", str(root / "fonte-inexistente.ttf")):
+            with mock.patch.object(CS, "_FONT_CANDIDATES", (str(root / "fonte-inexistente.ttf"),)):
                 CS.save_metadata(contact, spec, {}, None, [0, 10])
                 doc = json.loads(CS.metadata_path(contact).read_text(encoding="utf-8"))
                 self.assertIs(doc["tile_labels"], False)

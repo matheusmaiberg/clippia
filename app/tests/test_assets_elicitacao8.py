@@ -201,9 +201,10 @@ class FolhaPrompt(unittest.TestCase):
             return SimpleNamespace(returncode=0)
 
         with tempfile.TemporaryDirectory() as td:
+            fonte = Path(td) / "arial.ttf"
+            fonte.write_bytes(b"fake-font")
             out = Path(td) / "f.jpg"
-            self.assertTrue(sheet(Path(td) / "v.mp4", out, runner, dur_s=8.0,
-                                  font="C:/Windows/Fonts/arial.ttf"))
+            self.assertTrue(sheet(Path(td) / "v.mp4", out, runner, dur_s=8.0, font=str(fonte)))
             vfs = capt["vfs"]
             self.assertTrue(any("drawtext" in vf for vf in vfs))                # timestamp por tile
             self.assertTrue(any(vf.startswith("tile=") for vf in vfs))          # grade do core

@@ -25,6 +25,9 @@ from core.frame import frame_rgb
 
 SCHEMA = "sheet/1"
 _FONT_ARIAL = r"C:\Windows\Fonts\arial.ttf"
+_FONT_CANDIDATES = (_FONT_ARIAL,
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
 
 
 @dataclass
@@ -185,19 +188,23 @@ def shot_scores(video: Path | str, picks: Sequence[FramePick]) -> list[FramePick
     return out
 
 
-def _fontfile(font: str | None = None) -> str | None:
-    """Fontfile do drawtext: o explícito se legível, senão o `arial.ttf` do Windows se existir.
+def _legivel(p) -> bool:
+    try:
+        return Path(p).is_file() and os.access(p, os.R_OK)
+    except (OSError, ValueError):
+        return False
 
-    Explícito ilegível/ausente -> None (sem label, nunca falha a folha); `font=None`
-    mantém a resolução padrão (arial do Windows, se existir).
+
+def _fontfile(font: str | None = None) -> str | None:
+    """Fontfile do drawtext: o explícito se legível, senão o primeiro legível dos candidatos conhecidos.
+
+    Candidatos: arial do Windows e DejaVu/Liberation do Linux (CI) — sem fonte
+    legível, None (sem label, nunca falha a folha). Explícito fornecido mas
+    ilegível também None (o chamador decidiu a fonte; não trocamos por conta).
     """
     if font is not None:
-        try:
-            cand = Path(str(font))
-            return str(cand).replace("\\", "/") if cand.is_file() and os.access(cand, os.R_OK) else None
-        except (OSError, ValueError):
-            return None
-    return _FONT_ARIAL.replace("\\", "/") if Path(_FONT_ARIAL).is_file() else None
+        return str(font).replace("\\", "/") if _legivel(font) else None
+    return next((str(c).replace("\\", "/") for c in _FONT_CANDIDATES if _legivel(c)), None)
 
 
 def _label_text(t: float, shot: int) -> str:

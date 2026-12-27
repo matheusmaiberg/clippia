@@ -15,15 +15,21 @@ from core.hashing import sha1_bytes, sha1_json
 WIDTH = 540
 COLS = 2
 _FONT_ARIAL = r"C:\Windows\Fonts\arial.ttf"
+_FONT_CANDIDATES = (_FONT_ARIAL,
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
 
 
 def _fonte_drawtext() -> str | None:
-    """Fontfile do label: `arial.ttf` do Windows se legível; senão None (prova sem labels)."""
-    cand = Path(_FONT_ARIAL)
-    try:
-        return str(cand).replace("\\", "/") if cand.is_file() and os.access(cand, os.R_OK) else None
-    except OSError:
-        return None
+    """Fontfile do label: primeiro legível dos candidatos (arial Win → DejaVu/Liberation Linux); senão None."""
+    for cand in _FONT_CANDIDATES:
+        p = Path(cand)
+        try:
+            if p.is_file() and os.access(p, os.R_OK):
+                return str(p).replace("\\", "/")
+        except OSError:
+            continue
+    return None
 
 
 def _tile_label() -> str:
