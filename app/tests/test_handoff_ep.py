@@ -15,7 +15,8 @@ from factories.workflow import handoff as H
 
 class _CampFake:
     def __init__(self, root: Path):
-        self.root = root.resolve()   # handoff resolve() todos os paths; no CI Windows o tmp vem com nome curto (RUNNER~1)
+        root = root.resolve()   # handoff resolve() todos os paths; no CI Windows o tmp vem com nome curto (RUNNER~1 ~ runneradmin)
+        self.root = root
         self.bruto = root / "bruto"
         self.transcricao = root / "transcricao"
         self.documentos = root / "documentos"
