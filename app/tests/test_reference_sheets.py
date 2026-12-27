@@ -123,6 +123,28 @@ class ContactSheetsJanelas(unittest.TestCase):
             ("sheet_02.json", "video.mp4", 12.0, [(7.0, 2), (10.0, 3)]),
         ])
 
+    def test_janela_falha_levanta_systemexit_e_apaga_parcial(self):
+        def fake_make_sheet(video, out, picks, *, cols, tile_w, labels):
+            Path(out).touch()  # parcial deixado para trás pela janela que falhou
+            return False
+
+        original = (ref.probe, ref.scene_cuts, ref.make_sheet, ref.write_sheet_manifest)
+        try:
+            ref.probe = lambda video: {"w": 320, "h": 180, "fps": 30.0, "dur": 12.0}
+            ref.scene_cuts = lambda video, thr=ref.SCENE_THR: []
+            ref.make_sheet = fake_make_sheet
+            ref.write_sheet_manifest = lambda *a, **kw: self.fail("manifesto nao sai de janela falha")
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                with self.assertRaises(SystemExit) as cm:
+                    ref.contact_sheets(Path("video.mp4"), out)
+                self.assertIn("janela 1", str(cm.exception))
+                self.assertIn("sheet_01.jpg", str(cm.exception))
+                self.assertFalse((out / "sheet_01.jpg").exists())
+                self.assertFalse((out / "sheet_01.json").exists())
+        finally:
+            ref.probe, ref.scene_cuts, ref.make_sheet, ref.write_sheet_manifest = original
+
 
 if __name__ == "__main__":
     unittest.main()

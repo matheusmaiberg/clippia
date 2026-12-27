@@ -94,7 +94,8 @@ def contact_sheets(video: Path, out_dir: Path, window_s: float = 30.0, every_s: 
     cada `every_s` onde não há corte — sem corte na janela, o relleno reproduz a grelha
     uniforme. A grade segue a proporção do vídeo (vertical 5 colunas, horizontal 3).
     Tiles rotulados com tempo absoluto + shot global; manifesto `sheet_NN.json`
-    (schema sheet/1) ao lado de cada `sheet_NN.jpg`."""
+    (schema sheet/1) ao lado de cada `sheet_NN.jpg`. Falha ao montar uma janela
+    levanta `SystemExit` nomeado (apagando o jpg parcial) — nunca some em silêncio."""
     out_dir.mkdir(parents=True, exist_ok=True)
     for pattern in ("sheet_*.jpg", "sheet_*.json"):
         for old in out_dir.glob(pattern):
@@ -122,7 +123,9 @@ def contact_sheets(video: Path, out_dir: Path, window_s: float = 30.0, every_s: 
         picks_abs = [FramePick(t0 + p.t, offset + p.shot, p.score) for p in picks]
         fp = out_dir / f"sheet_{k + 1:02d}.jpg"
         if not make_sheet(video, fp, picks_abs, cols=cols, tile_w=tile_w, labels=True):
-            continue
+            fp.unlink(missing_ok=True)
+            raise SystemExit(f"contact_sheets: make_sheet falhou na janela {k + 1} ({t0:.1f}-{t1:.1f}s); "
+                             f"{fp.name} nao foi gerado (segmento fora da leitura de estilo)")
         write_sheet_manifest(fp.with_suffix(".json"), video.name, pr["dur"], picks_abs)
         made.append(fp.name)
     return made
