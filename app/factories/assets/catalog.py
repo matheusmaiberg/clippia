@@ -383,6 +383,10 @@ def _merge_ep(a: dict, it: dict, base: Path, saida: Path, manifest_dir: Path | N
         _merge_visual(a, it["visual"])
     if isinstance(it.get("origin"), dict) and it["origin"]:
         a.setdefault("origin", dict(it["origin"]))
+    if isinstance(it.get("transcript"), dict) and it["transcript"]:
+        # Palavras do trecho (download-asset --with-audio): vive no asset/1 por sha1 (consumo de
+        # legendas futuras); NÃO entra no índice filtrado (_INDEX_KEYS) — só o bloco completo aqui.
+        a.setdefault("transcript", dict(it["transcript"]))
     if it.get("note"):
         a.setdefault("notes", str(it["note"]))
     if it.get("downloaded_at"):

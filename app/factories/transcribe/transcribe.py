@@ -186,6 +186,20 @@ def run(wav: Path, out: Path, *, blocks_dir: Path | None = None, name: str = "ep
     return {"segments": n, "duration": total, "blocks": len(cuts) - 1, "blocks_dir": str(bdir)}
 
 
+def transcribe_audio_words(wav: Path, model: str = "medium.en", threads: int = 4, beam_size: int = 5) -> dict:
+    """Uma passada em áudio curto (trecho de B-roll) com palavras POR SEGMENTO no formato do
+    episodio.json (`seg_to_dict`, com `p`). Devolve {language, model, segments:[{start,end,text,
+    words:[{w,s,e,p}]}]} com tempos relativos ao início do wav. Quem chama extrai o wav 16 kHz mono
+    do vídeo (download de asset); o Whisper é o mesmo de `run`/`transcribe_words` (load_wav antes do
+    modelo: wav inválido falha sem baixar modelo)."""
+    from faster_whisper import WhisperModel
+    audio = load_wav(wav)
+    m = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=threads)
+    segs, info = m.transcribe(audio, beam_size=beam_size, word_timestamps=True)
+    return {"language": info.language, "model": model,
+            "segments": [seg_to_dict(sg, 0.0) for sg in segs]}
+
+
 def transcribe_words(wav: Path, model: str = "small", beam_size: int = 5, threads: int = 8) -> dict:
     """Transcrição simples de um áudio curto (referências de estilo): uma passada, sem blocos nem VAD, com palavras.
     Devolve {language, model, segments:[{s,e,text}], words:[{w,s,e}]} (usado por reference.py)."""

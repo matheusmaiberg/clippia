@@ -558,7 +558,7 @@ class DescribeVisao(unittest.TestCase):
         r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
                                  dl=ytdlp.YtDlp(fake_runner(calls, payload=b"video+audio")),
                                  runner=fake_runner_com_folha([]), describer=fake_describer([]),
-                                 with_audio=True)
+                                 with_audio=True, transcribe=False)   # formato, não transcrição
         cmd = " ".join(calls[0])
         self.assertIn("bv*+ba/b", cmd)
         self.assertIn("--merge-output-format", cmd)
@@ -795,7 +795,7 @@ class DescribeVisao(unittest.TestCase):
         r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 30, "nota longa",
                                  dl=ytdlp.YtDlp(fake_runner(calls, payload=b"with-audio")),
                                  runner=fake_runner_com_folha([]), describer=fake_describer([]),
-                                 with_audio=True)
+                                 with_audio=True, transcribe=False)   # teto de duração, não transcrição
         self.assertIn("*20-50", " ".join(calls[0]))            # --download-sections 20-50
         self.assertTrue(r["has_audio"])
         man = json.loads(r["manifest"].read_text(encoding="utf-8"))
@@ -803,12 +803,177 @@ class DescribeVisao(unittest.TestCase):
         r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 100, 180, "nota 180",
                                   dl=ytdlp.YtDlp(fake_runner([], payload=b"with-audio-180")),
                                   runner=fake_runner_com_folha([]), describer=fake_describer([]),
-                                  with_audio=True)
+                                  with_audio=True, transcribe=False)
         self.assertTrue(r2["has_audio"])
         with self.assertRaises(SystemExit):
             asset.download_asset(c, "1 Teste", "https://y/abc123", 0, 0, "zero",
                                  dl=ytdlp.YtDlp(fake_runner([])), runner=fake_runner_com_folha([]),
                                  describer=fake_describer([]))
+
+    def _item_manifesto(self, r):
+        man = json.loads(r["manifest"].read_text(encoding="utf-8"))
+        return man["items"][r["sha1"]]
+
+    def test_com_audio_transcreve_palavras_no_item(self):
+        """(a) --with-audio + áudio no arquivo: transcript ok (model/language/segments com palavras
+        e tempos relativos ao início do arquivo) gravado no item do manifesto."""
+        mock.patch.object(asset.api.manifest, "probe",
+                          lambda p: {"duration_s": 4.0, "width": 608, "height": 1080,
+                                     "has_audio": b"audio" in Path(p).read_bytes()}).start()
+        self.addCleanup(mock.patch.stopall)
+        chamadas = []
+
+        def tr(video, runner):
+            chamadas.append(video)
+            return {"language": "en", "model": "medium.en", "segments": [
+                {"start": 0.1, "end": 1.2, "text": "hello world",
+                 "words": [{"w": "hello", "s": 0.1, "e": 0.6, "p": 0.99},
+                           {"w": "world", "s": 0.7, "e": 1.2, "p": 0.98}]}]}
+
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                 dl=ytdlp.YtDlp(fake_runner([], payload=b"video+audio")),
+                                 runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                 with_audio=True, transcriber=tr)
+        self.assertEqual(len(chamadas), 1)                     # transcreveu o arquivo baixado
+        item = self._item_manifesto(r)
+        t = item["transcript"]
+        self.assertEqual(t["status"], "ok")
+        self.assertEqual((t["model"], t["language"]), ("medium.en", "en"))
+        self.assertTrue(t["created_at"])
+        self.assertEqual(t["segments"][0]["words"][0], {"w": "hello", "s": 0.1, "e": 0.6, "p": 0.99})
+        self.assertEqual(r["transcript"]["status"], "ok")
+
+    def test_sem_flag_nao_transcreve_e_no_transcribe_pula(self):
+        """(b) Sem --with-audio o transcritor nem é chamado (sem transcript no item); com
+        --with-audio + transcribe=False (--no-transcribe) também pula."""
+        mock.patch.object(asset.api.manifest, "probe",
+                          lambda p: {"duration_s": 4.0, "width": 608, "height": 1080,
+                                     "has_audio": b"audio" in Path(p).read_bytes()}).start()
+        self.addCleanup(mock.patch.stopall)
+
+        def tr(video, runner):
+            raise AssertionError("transcritor não devia ser chamado")
+
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        r1 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"video+audio")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                  transcriber=tr)                                # sem --with-audio
+        self.assertNotIn("transcript", self._item_manifesto(r1))
+        self.assertIsNone(r1["transcript"])
+        r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota audio",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"video+audio2")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                  with_audio=True, refresh=True, transcribe=False,
+                                  transcriber=tr)                                # --no-transcribe
+        self.assertTrue(r2["has_audio"])
+        self.assertNotIn("transcript", self._item_manifesto(r2))
+        self.assertIsNone(r2["transcript"])
+
+    def test_falha_whisper_nao_derruba_download_e_grava_error(self):
+        """(c) Falha do Whisper: download sucede, item com transcript.status=error nomeado."""
+        mock.patch.object(asset.api.manifest, "probe",
+                          lambda p: {"duration_s": 4.0, "width": 608, "height": 1080,
+                                     "has_audio": b"audio" in Path(p).read_bytes()}).start()
+        self.addCleanup(mock.patch.stopall)
+
+        def tr(video, runner):
+            raise RuntimeError("modelo indisponível nvapi-" + "k" * 40)
+
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                 dl=ytdlp.YtDlp(fake_runner([], payload=b"video+audio")),
+                                 runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                 with_audio=True, transcriber=tr)
+        self.assertTrue(r["has_audio"])                        # download seguiu ok
+        item = self._item_manifesto(r)
+        self.assertEqual(item["transcript"]["status"], "error")
+        self.assertIn("modelo indisponível", item["transcript"]["error"])
+        self.assertNotIn("nvapi-" + "k" * 40, item["transcript"]["error"])   # mascarado
+
+    def test_sem_audio_no_arquivo_grava_skipped(self):
+        """--with-audio pedido mas o arquivo baixado não tem áudio: transcript.status=skipped."""
+        mock.patch.object(asset.api.manifest, "probe",
+                          lambda p: {"duration_s": 4.0, "width": 608, "height": 1080,
+                                     "has_audio": False}).start()
+        self.addCleanup(mock.patch.stopall)
+
+        def tr(video, runner):
+            raise AssertionError("sem áudio não transcreve")
+
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        r = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                 dl=ytdlp.YtDlp(fake_runner([], payload=b"video")),
+                                 runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                 with_audio=True, transcriber=tr)
+        self.assertFalse(r["has_audio"])
+        self.assertEqual(self._item_manifesto(r)["transcript"]["status"], "skipped")
+
+    def test_reuso_com_audio_sem_transcript_faz_backfill(self):
+        """(d) Reuso (descrito, com áudio, sem transcript) + pedido com áudio: transcreve o
+        arquivo existente, grava no manifesto e devolve transcript; sem novo download."""
+        mock.patch.object(asset.api.manifest, "probe",
+                          lambda p: {"duration_s": 4.0, "width": 608, "height": 1080,
+                                     "has_audio": b"audio" in Path(p).read_bytes()}).start()
+        self.addCleanup(mock.patch.stopall)
+        chamadas = []
+
+        def tr(video, runner):
+            chamadas.append(video)
+            return {"language": "en", "model": "medium.en", "segments": [
+                {"start": 0.0, "end": 0.5, "text": "hey",
+                 "words": [{"w": "hey", "s": 0.0, "e": 0.5, "p": 1.0}]}]}
+
+        c = campanha_com_clip(Path(tempfile.mkdtemp()))
+        r1 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                  dl=ytdlp.YtDlp(fake_runner([], payload=b"video+audio")),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                  with_audio=True, transcribe=False)   # baixar SEM transcrever
+        self.assertNotIn("transcript", self._item_manifesto(r1))
+        r2 = asset.download_asset(c, "1 Teste", "https://y/abc123", 20, 4, "nota",
+                                  dl=ytdlp.YtDlp(fake_runner([])),
+                                  runner=fake_runner_com_folha([]), describer=fake_describer([]),
+                                  with_audio=True, transcriber=tr)     # reuso descrito
+        self.assertTrue(r2["reutilizado"])
+        self.assertEqual(r2["sha1"], r1["sha1"])
+        self.assertEqual(len(chamadas), 1)                     # backfill sobre o arquivo existente
+        item = self._item_manifesto(r2)
+        self.assertEqual(item["transcript"]["status"], "ok")
+        self.assertEqual(item["transcript"]["segments"][0]["words"][0]["w"], "hey")
+        self.assertEqual(r2["transcript"]["status"], "ok")
+
+    def test_parser_no_transcribe(self):
+        import argparse
+        from factories.download import cli as download_cli
+        p = argparse.ArgumentParser()
+        sub = p.add_subparsers(dest="cmd")
+        download_cli.register(sub)
+        base = ["download-asset", "--campaign", "x", "--clip", "1", "--url", "u", "--start", "0", "--dur", "2"]
+        self.assertFalse(p.parse_args(base).no_transcribe)     # padrão = transcreve (com --with-audio)
+        self.assertTrue(p.parse_args(base + ["--with-audio", "--no-transcribe"]).no_transcribe)
+
+    def test_cli_imprime_transcript(self):
+        from factories.download import cli as download_cli
+        from core.paths import Campaign
+        retorno = {"arquivo": Path("asset.mp4"), "dur_s": 4.0, "asset_id": "asset:abc123def456",
+                   "has_audio": True, "refresh": False, "backup": None,
+                   "sheet": Path("folha.jpg"), "manifest": Path("manifesto.json"),
+                   "aviso": "", "descrito": True,
+                   "transcript": {"status": "ok", "model": "medium.en", "language": "en",
+                                  "segments": [{"start": 0.0, "end": 1.0, "text": "oi",
+                                                "words": [{"w": "oi", "s": 0.0, "e": 1.0, "p": 1.0}]}]}}
+        args = SimpleNamespace(campaign="x", clip="1 Teste", url="u", start=20, dur=4, note="",
+                               no_describe=False, with_audio=True, refresh=False, no_transcribe=False)
+        buf = io.StringIO()
+        with mock.patch.object(Campaign, "find", lambda nome: "campfake"), \
+                mock.patch.object(asset, "download_asset", lambda *a, **kw: retorno), \
+                contextlib.redirect_stdout(buf):
+            download_cli.cmd_download_asset(args)
+        out = buf.getvalue()
+        self.assertIn("transcrição de palavras", out)
+        self.assertIn("1 palavra(s)", out)
+        self.assertIn("transcript.status=ok", out)
 
     def test_folha_timeout_do_ffmpeg_vira_false_sem_derrubar(self):
         """Folha com TimeoutExpired do ffmpeg = sem folha (False), nunca exceção crua que

@@ -17,7 +17,13 @@ erro (`SystemExit`) apontando o retry via `assets-describe-episode`.
 `--no-describe` é o bypass explícito que aceita o pendente com sucesso. `ai_generated` nasce FALSE
 (download é sempre footage real, nunca gerado por IA); o humano revisa `visual.sensitive`/`read_by`.
 Não existe detector automático de logo. Sem `--with-audio`, só vídeo (o render descarta o áudio do B-roll);
-com `--with-audio`, vídeo+áudio (`technical.has_audio` no manifesto). `--refresh` baixa de novo ignorando
+com `--with-audio`, vídeo+áudio (`technical.has_audio` no manifesto) E transcrição de palavras do trecho
+(Whisper `word_timestamps` da factory transcribe, tempos relativos ao início do arquivo baixado) gravada
+no item como `transcript` {status, model, language, created_at, segments[{start,end,text,words[{w,s,e,p}]}]}
+para legendas futuras; `--no-transcribe` dispensa. Falha de transcrição NÃO derruba o download
+(status="error" no item + aviso); sem áudio no arquivo baixado, status="skipped". Reuso de item com áudio
+mas sem transcript faz backfill oportunístico do arquivo existente; `--refresh` re-transcreve o arquivo novo.
+`--refresh` baixa de novo ignorando
 reuso/colisão, preserva o arquivo antigo como `<nome>.bak-<timestamp>` ao lado e grava o item sob o novo sha1.
 Ordem de escrita: baixa em tmp -> ffprobe + sha1 -> vídeo -> folha de quadros -> descrição por visão da folha
 -> grava o manifesto do episódio com os metadados no item -> atualiza a projeção do catálogo pela porta de
@@ -171,6 +177,70 @@ def default_describer(frames_file: Path) -> tuple[dict | None, str | None]:
     client, _catalogo, _chave = api.describe.make_client(api.describe.DEFAULT_MODEL)
     bloco, err, _reqs = api.describe.describe_image_with_fallback(client, frames_file, model=api.describe.DEFAULT_MODEL, prompt=prompt, today=date.today().isoformat())
     return bloco, err
+
+
+def default_transcriber(video: Path, runner: Callable = subprocess.run) -> dict:
+    """Vídeo -> {language, model, segments} pela factory transcribe: extrai o wav 16 kHz mono do
+    arquivo (ffmpeg via `runner`, tempdir) e roda `transcribe_audio_words` (Whisper word_timestamps;
+    tempos relativos ao início do arquivo baixado). Levanta em qualquer falha — quem chama
+    (`_transcript_bloco`) converte em status="error" sem derrubar o download."""
+    import tempfile
+    from ..transcribe.transcribe import transcribe_audio_words
+    eng = settings().engines
+    with tempfile.TemporaryDirectory(prefix="clippia-asset-wav-") as td:
+        wav = Path(td) / "audio.wav"
+        r = runner(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vn",
+                    "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)],
+                   capture_output=True, text=True)
+        if getattr(r, "returncode", 1) or not wav.is_file():
+            raise RuntimeError(f"ffmpeg não extraiu o áudio de {video}: "
+                               f"{(getattr(r, 'stderr', '') or '')[-200:]}")
+        return transcribe_audio_words(wav, model=eng.whisper_model, threads=eng.whisper_threads)
+
+
+def _transcript_bloco(video: Path, runner: Callable, transcriber: Callable | None) -> dict:
+    """Bloco `transcript` do item: ok (model/language/segments do transcritor) ou error nomeado
+    (mascarado, como a falha de visão). NUNCA levanta: falha de transcrição não derruba o download."""
+    from core.llm_client import mask
+    agora = datetime.now().isoformat(timespec="seconds")
+    try:
+        bruto = (transcriber or default_transcriber)(video, runner) or {}
+        return {"status": "ok", "model": str(bruto.get("model") or ""),
+                "language": str(bruto.get("language") or ""), "created_at": agora,
+                "segments": bruto.get("segments") or []}
+    except (Exception, SystemExit) as e:
+        return {"status": "error", "error": mask(str(e))[:200], "created_at": agora}
+
+
+def _transcript_faltando(item: dict, arquivo: Path, runner: Callable, transcriber: Callable | None) -> dict | None:
+    """Bloco novo quando falta transcript ou o vigente é `error`/`skipped` (retry oportunístico
+    no reuso — falha transitória não vira permanente); None quando já há bloco `ok` (sem custo
+    repetido de Whisper a cada reuso; `--refresh` re-transcreve o arquivo novo)."""
+    atual = item.get("transcript") if isinstance(item, dict) else None
+    if isinstance(atual, dict) and atual.get("status") == "ok":
+        return None
+    return _transcript_bloco(Path(arquivo), runner, transcriber)
+
+
+def _transcript_backfill(c: Campaign, episode: str, sha: str, arquivo: Path,
+                         runner: Callable, transcriber: Callable | None) -> dict | None:
+    """Reuso com áudio sem transcript: transcreve o arquivo existente, grava no item do manifesto
+    (backfill oportunístico) e atualiza a projeção do catálogo. Devolve o bloco vigente ou None."""
+    try:
+        man = load_episode_manifest(c.root, episode)
+    except Exception:
+        return None
+    item = (man.get("items") or {}).get(sha)
+    if not isinstance(item, dict):
+        return None
+    bloco = _transcript_faltando(item, arquivo, runner, transcriber)
+    if bloco is None:
+        atual = item.get("transcript")
+        return atual if isinstance(atual, dict) else None
+    item["transcript"] = bloco
+    save_episode_manifest(c.root, episode, man)
+    _atualiza_projecao(c)
+    return bloco
 
 
 def _video_id_da_url(url: str) -> str:
@@ -343,6 +413,7 @@ def _episode_do_clip(clip_folder: Path, fontes_dir: Path) -> str:
 def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, note: str = "", dl: Downloader | None = None,
                    runner: Callable = subprocess.run, describer: Callable | None = None, describe: bool = True,
                    with_audio: bool = False, refresh: bool = False,
+                   transcribe: bool = True, transcriber: Callable | None = None,
                    origin_candidate: dict | None = None,
                    fetched_file: Path | None = None, probe: Callable | None = None) -> dict:
     """
@@ -364,12 +435,18 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
         refresh: True ignora reuso e a trava de colisão, baixa de novo, copia o arquivo antigo
             p/ `<final>.bak-<timestamp>` ao lado (preservado) e grava o item sob o NOVO sha1
             (o antigo sai do manifesto; `used_in` do antigo é migrado p/ o novo quando presente)
+        transcribe: True (com `with_audio` e áudio no arquivo) transcreve as palavras do trecho
+            (Whisper word_timestamps) e grava `transcript` no item; False = --no-transcribe.
+            Falha vira status="error" no item, sem derrubar o download
+        transcriber: injetável `(video, runner) -> {language, model, segments}` (testes;
+            None = `default_transcriber` via factory transcribe)
         origin_candidate: dict de proveniência externa (clip.cafe) gravado no topo do item (`origin`)
         fetched_file: arquivo já recortado/baixado pelo chamador (provedor); dispensa `dl`/yt-dlp
 
     Returns:
         Dict com arquivo, dur_s, sheet, sidecar, sha1, episode, asset_id, descrito, aviso,
-        has_audio, refresh, backup (None ou o caminho .bak-<ts> do arquivo substituído)
+        has_audio, refresh, backup (None ou o caminho .bak-<ts> do arquivo substituído),
+        transcript (bloco gravado no item: ok/error/skipped, ou None quando não se aplica)
     """
     if not (dur > 0):
         raise SystemExit(f"--dur {dur} inválido: deve ser > 0 s (sem teto de duração; --download-sections recorta o trecho pedido)")
@@ -401,6 +478,13 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
     # Deduplicação: mesmo fonte+trecho já descrito neste episódio -> reutiliza sem baixar nem redescrever.
     achado = None if refresh else _asset_reutilizavel(c, episode, url, start, dur, with_audio)
     if achado:
+        # Backfill oportunístico: item com áudio reusado sem transcript + pedido com áudio
+        # transcreve o arquivo EXISTENTE (sem novo download) e atualiza o manifesto.
+        bloco_reuso = None
+        if with_audio and transcribe and achado.get("has_audio"):
+            bloco_reuso = _transcript_backfill(c, episode, achado["sha1"], achado["arquivo"], runner, transcriber)
+        elif isinstance((achado.get("item") or {}).get("transcript"), dict):
+            bloco_reuso = achado["item"]["transcript"]
         register_asset_use(c.root, episode, achado["sha1"], cr.folder.name)
         return {
             "arquivo": achado["arquivo"],
@@ -416,6 +500,7 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
             "refresh": False,
             "backup": None,
             "aviso": "",
+            "transcript": bloco_reuso,
         }
 
     # P6 (retry BEC0): mesmo trecho já baixado e PENDENTE — redescreve a folha preservada
@@ -452,6 +537,11 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
                 item_retry["visual"] = bloco_retry
                 item_retry["describe_status"] = "described"
                 item_retry["describe_error"] = ""
+                bloco_tr_retry = None
+                if with_audio and transcribe and _has_audio_do_item(pend["item"]):
+                    bloco_tr_retry = _transcript_faltando(item_retry, pend["arquivo"], runner, transcriber)
+                    if bloco_tr_retry:
+                        item_retry["transcript"] = bloco_tr_retry
                 save_episode_manifest(c.root, episode, man_retry)
                 register_asset_use(c.root, episode, pend["sha1"], cr.folder.name)
                 _atualiza_projecao(c)
@@ -469,6 +559,7 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
                     "refresh": False,
                     "backup": None,
                     "aviso": "",
+                    "transcript": bloco_tr_retry or item_retry.get("transcript"),
                 }
             item_retry["describe_status"] = "pending"
             item_retry["describe_error"] = falha_retry[:200]
@@ -594,6 +685,20 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
 
     has_audio = bool(real.get("has_audio")) if real else False
 
+    # Transcrição de palavras do trecho (--with-audio): Whisper word_timestamps com tempos relativos
+    # ao início do arquivo baixado, gravada no item como `transcript` (legendas futuras). Falha vira
+    # status="error" no item — nunca derruba o download. Sem áudio no arquivo: status="skipped".
+    bloco_transcript = None
+    if with_audio and transcribe:
+        if has_audio:
+            bloco_transcript = _transcript_bloco(final, runner, transcriber)
+        else:
+            bloco_transcript = {"status": "skipped", "reason": "sem áudio no trecho baixado",
+                                "created_at": datetime.now().isoformat(timespec="seconds")}
+    if isinstance(bloco_transcript, dict) and bloco_transcript.get("status") == "error":
+        print(f"aviso: transcrição do trecho falhou ({bloco_transcript.get('error')}); "
+              "download segue ok, item com transcript.status=error")
+
     # Metadados embutidos no item do manifesto (sem sidecar)
     meta = build_meta(url, res.info, start, dur, real, sha1, note, has_audio=has_audio)
     if visual:
@@ -638,6 +743,7 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
         "describe_status": "described" if visual else "pending",
         "describe_error": "" if visual else falha_visao[:200],   # P8: motivo da falha de visão gravado no item
         **({"origin": origin_candidate} if origin_candidate else {}),
+        **({"transcript": bloco_transcript} if bloco_transcript else {}),
     }
     save_episode_manifest(c.root, episode, ep_manifest)
     
@@ -664,6 +770,7 @@ def download_asset(c: Campaign, clip: str, url: str, start: float, dur: float, n
         "has_audio": has_audio,
         "refresh": bool(refresh),
         "backup": str(backup_path) if backup_path is not None else None,
+        "transcript": bloco_transcript,
     }
     if describe and not visual:
         # Obrigatório sem bypass: item+folha preservados, mas NÃO é sucesso. Retry rastreável:
@@ -727,6 +834,7 @@ def download_asset_from_candidate(c: Campaign, clip: str, candidate, *, conceito
                                   runner: Callable = subprocess.run, describer_sheet: Callable | None = None,
                                   preview_describer: Callable | None = None, describe: bool = True,
                                   with_audio: bool = False, refresh: bool = False,
+                                  transcribe: bool = True, transcriber: Callable | None = None,
                                   br_root: Path | None = None, probe: Callable | None = None) -> dict:
     """Baixa o recorte de um Candidate externo pela cauda oficial de `download_asset`.
 
@@ -844,12 +952,19 @@ def download_asset_from_candidate(c: Campaign, clip: str, candidate, *, conceito
                     descrito_ok = (str(visual.get("read_by") or "").strip()
                                    and not api.describe.visual_erros(visual))
                     if descrito_ok:
+                        # Backfill oportunístico de transcript (item com áudio sem transcript).
+                        bloco_orig = None
+                        if with_audio and transcribe and _has_audio_do_item(it):
+                            bloco_orig = _transcript_backfill(c, ep, str(sha), final_ok, runner, transcriber)
+                        elif isinstance(it.get("transcript"), dict):
+                            bloco_orig = it["transcript"]
                         register_asset_use(c.root, ep, str(sha), cr.folder.name)
                         return {"arquivo": final_ok, "dur_s": it.get("duration_s"), "sheet": folha,
                                 "manifest": episode_manifest_path(c.root, ep), "sha1": str(sha),
                                 "episode": ep, "asset_id": f"asset:{str(sha)[:12]}",
                                 "descrito": True, "reutilizado": True,
-                                "has_audio": _has_audio_do_item(it), "refresh": False, "backup": None, "aviso": ""}
+                                "has_audio": _has_audio_do_item(it), "refresh": False, "backup": None, "aviso": "",
+                                "transcript": bloco_orig}
                     # Pendente por origin (mesma tolerancia ±0,2 s): redescreve a folha
                     # preservada SEM baixar/recortar de novo (espelho do P6 da cauda).
                     if describe:
@@ -880,6 +995,11 @@ def download_asset_from_candidate(c: Campaign, clip: str, candidate, *, conceito
                                 _item["visual"] = bloco_p
                                 _item["describe_status"] = "described"
                                 _item["describe_error"] = ""
+                                bloco_tr_p = None
+                                if with_audio and transcribe and _has_audio_do_item(it):
+                                    bloco_tr_p = _transcript_faltando(_item, final_ok, runner, transcriber)
+                                    if bloco_tr_p:
+                                        _item["transcript"] = bloco_tr_p
                                 save_episode_manifest(c.root, ep, _man)
                                 register_asset_use(c.root, ep, str(sha), cr.folder.name)
                                 _atualiza_projecao(c)
@@ -888,7 +1008,8 @@ def download_asset_from_candidate(c: Campaign, clip: str, candidate, *, conceito
                                         "episode": ep, "asset_id": f"asset:{str(sha)[:12]}",
                                         "descrito": True, "reutilizado": True,
                                         "has_audio": _has_audio_do_item(it), "refresh": False,
-                                        "backup": None, "aviso": ""}
+                                        "backup": None, "aviso": "",
+                                        "transcript": bloco_tr_p or _item.get("transcript")}
                             _item["describe_status"] = "pending"
                             _item["describe_error"] = falha_p[:200]
                             save_episode_manifest(c.root, ep, _man)
@@ -957,6 +1078,7 @@ def download_asset_from_candidate(c: Campaign, clip: str, candidate, *, conceito
         return download_asset(c, clip, url, start, dur, note, dl=None, runner=runner,
                               describer=describer_sheet, describe=describe,
                               with_audio=with_audio, refresh=refresh,
+                              transcribe=transcribe, transcriber=transcriber,
                               origin_candidate=origin, fetched_file=prov_file, probe=probe)
     finally:
         import shutil as _sh

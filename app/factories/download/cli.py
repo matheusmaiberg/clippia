@@ -51,15 +51,27 @@ def cmd_download_asset(a) -> None:
             Campaign.find(a.campaign), a.clip, cand, conceito=getattr(a, "concept", "") or "",
             note=a.note or "", override_window=override,
             skip_preview=bool(getattr(a, "skip_preview", False)),
-            describe=not a.no_describe, with_audio=a.with_audio, refresh=a.refresh)
+            describe=not a.no_describe, with_audio=a.with_audio, refresh=a.refresh,
+            transcribe=not bool(getattr(a, "no_transcribe", False)))
     else:
         r = download_asset(Campaign.find(a.campaign), a.clip, a.url, a.start, a.dur, a.note,
-                           describe=not a.no_describe, with_audio=a.with_audio, refresh=a.refresh)
+                           describe=not a.no_describe, with_audio=a.with_audio, refresh=a.refresh,
+                           transcribe=not bool(getattr(a, "no_transcribe", False)))
     print(f"asset baixado: {r['arquivo']} ({r['dur_s']} s)\n  referência no clip.json (broll[].file): {r['asset_id']}")
     if r.get("has_audio"):
         print("  com áudio: technical.has_audio=True (o render usa o áudio do trecho)")
     elif getattr(a, "with_audio", False):
         print("  AVISO: --with-audio pedido, mas o trecho baixado NAO tem audio (technical.has_audio=False)")
+    _tr = r.get("transcript") if isinstance(r.get("transcript"), dict) else None
+    if _tr and _tr.get("status") == "ok":
+        _nw = sum(len((s or {}).get("words") or []) for s in (_tr.get("segments") or []))
+        print(f"  transcrição de palavras: transcript.status=ok ({_tr.get('model') or '?'}"
+              f"{', ' + _tr['language'] if _tr.get('language') else ''}; "
+              f"{len(_tr.get('segments') or [])} segmento(s), {_nw} palavra(s) no manifesto)")
+    elif _tr and _tr.get("status") == "error" and getattr(a, "with_audio", False):
+        print(f"  AVISO: transcrição do trecho falhou ({_tr.get('error')}); transcript.status=error no manifesto (download ok)")
+    elif _tr and _tr.get("status") == "skipped" and getattr(a, "with_audio", False):
+        print("  transcrição do trecho: transcript.status=skipped (trecho sem áudio)")
     if r.get("refresh"):
         print(f"  --refresh: arquivo substituído; referência antiga saiu do manifesto" +
               (f"; backup do anterior em {r['backup']}" if r.get("backup") else "; sem backup (primeiro download ou conteúdo idêntico)"))
@@ -92,7 +104,9 @@ def register(sub) -> None:
     sp.add_argument("--no-describe", action="store_true",
                     help="bypass explícito: NÃO descrever a folha com o modelo de visão; o item fica pendente explícito (describe_status=pending, visual sem read_by/tags) e o comando sucede. Sem esta flag a visão é obrigatória e falha = erro")
     sp.add_argument("--with-audio", action="store_true",
-                    help="baixa vídeo+áudio (bv*+ba/b) em vez de só vídeo; grava technical.has_audio=True. O reuso passa a exigir item que já tenha áudio")
+                    help="baixa vídeo+áudio (bv*+ba/b) em vez de só vídeo; grava technical.has_audio=True e transcreve as palavras do trecho (Whisper word_timestamps) no item como transcript (status ok/error/skipped; tempos relativos ao início do arquivo). O reuso passa a exigir item que já tenha áudio; item com áudio sem transcript ganha backfill oportunístico")
+    sp.add_argument("--no-transcribe", action="store_true",
+                    help="com --with-audio: dispensa a transcrição de palavras do trecho (item novo fica sem transcript; reuso mantém o transcript já existente)")
     sp.add_argument("--refresh", action="store_true",
                     help="baixa de novo ignorando reuso e a trava 'já existe': preserva o arquivo antigo como <nome>.bak-<timestamp> ao lado, substitui e grava o item sob o novo sha1 (a referência asset:<sha12> muda)")
     sp.set_defaults(fn=cmd_download_asset)
