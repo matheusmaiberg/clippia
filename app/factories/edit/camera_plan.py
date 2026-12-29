@@ -1,17 +1,17 @@
-"""CameraPlan único: dono de cortes de câmera, zoom por tempo, pontos de rosto e chaves de crop.
+"""CameraPlan ├║nico: dono de cortes de c├ómera, zoom por tempo, pontos de rosto e chaves de crop.
 
-Construído 1× por render a partir de (receita, timeline, track_doc) e consumido pelo grafo
-(expressão de zoom + freeze do crop) e pela legenda (pontos de âncora com `half` escalado +
-`cuts` p/ split de grupo). `faceplace.py` é só um wrapper fino sobre este módulo.
+Constru├¡do 1├ù por render a partir de (receita, timeline, track_doc) e consumido pelo grafo
+(express├úo de zoom + freeze do crop) e pela legenda (pontos de ├óncora com `half` escalado +
+`cuts` p/ split de grupo). `faceplace.py` ├® s├│ um wrapper fino sobre este m├│dulo.
 
-Cortes de câmera (tempo concatenado pré-speed), por precedência:
+Cortes de c├ómera (tempo concatenado pr├®-speed), por preced├¬ncia:
 1. track_doc presente: emendas dos trechos + fronteiras de bloco (`blocos[].de`, tempo de origem);
 2. sem doc, com chaves do grafo: emendas do `tl` + descontinuidades das chaves (mesmo `t` ou salto de `cx`);
-3. sem doc/chaves, com câmeras: emendas do `tl` + inícios das janelas de câmera;
-4. resto: só as emendas do `tl`.
+3. sem doc/chaves, com c├ómeras: emendas do `tl` + in├¡cios das janelas de c├ómera;
+4. resto: s├│ as emendas do `tl`.
 
-Sem declaração de `video.zoom.cut-alternate` na receita, `zoom_expr()` reproduz byte-a-byte a
-expressão legada de intro-settle (GG2: goldens inalterados) e os pontos de rosto voltam a ter 3
+Sem declara├º├úo de `video.zoom.cut-alternate` na receita, `zoom_expr()` reproduz byte-a-byte a
+express├úo legada de intro-settle (GG2: goldens inalterados) e os pontos de rosto voltam a ter 3
 elementos, como antes.
 """
 from __future__ import annotations
@@ -22,17 +22,17 @@ import re
 from factories.vision.trackdoc import TrackDocument, TrackSemChavesError
 
 CUT_ZOOM_PREFIX = "video.zoom.cut-alternate"
-FREEZE_WINDOW_S = 0.25    # congela o centro do crop durante a rampa do zoom (só com cut-alternate declarado)
-FREEZE_BLEND_S = 0.3      # retomada suave p/ a expressão do track depois da janela
+FREEZE_WINDOW_S = 0.25    # congela o centro do crop durante a rampa do zoom (s├│ com cut-alternate declarado)
+FREEZE_BLEND_S = 0.3      # retomada suave p/ a express├úo do track depois da janela
 
 
 # ---------------------------------------------------------------- geometria da receita
 # (movido do faceplace: mesma fonte da janela mascarada p/ legenda e crop)
 
 def mask_shift_px(recipe: dict) -> float:
-    """Deslocamento do rosto no frame final (px da janela): positivo = rosto mais à esquerda
+    """Deslocamento do rosto no frame final (px da janela): positivo = rosto mais ├á esquerda
     (a janela do crop anda para a direita). Knob vive no face_anchor; `framing.mask.face_shift_px`
-    é o fallback legado. No modo gaze quem desloca é `crop_keys` — este vale só no fixed."""
+    ├® o fallback legado. No modo gaze quem desloca ├® `crop_keys` ÔÇö este vale s├│ no fixed."""
     fa = (recipe.get("captions") or {}).get("face_anchor") or {}
     if fa.get("shift_px") is not None:
         return float(fa["shift_px"])
@@ -40,8 +40,8 @@ def mask_shift_px(recipe: dict) -> float:
 
 
 def grid_lines(recipe: dict) -> tuple[list[float], list[float]]:
-    """Linhas da grade (colunas = fração do canvas; linhas = fração da altura da janela).
-    Dado da receita (`face_anchor.grid_cols/grid_rows`) — aumentar a grade é estender as listas."""
+    """Linhas da grade (colunas = fra├º├úo do canvas; linhas = fra├º├úo da altura da janela).
+    Dado da receita (`face_anchor.grid_cols/grid_rows`) ÔÇö aumentar a grade ├® estender as listas."""
     knobs = ((recipe.get("captions") or {}).get("face_anchor") or {})
     cols = [float(x) for x in (knobs.get("grid_cols") or [0.2, 0.35, 0.5, 0.65, 0.8])]
     rows = [float(x) for x in (knobs.get("grid_rows") or [0.12, 0.26, 0.4, 0.54, 0.68])]
@@ -49,17 +49,17 @@ def grid_lines(recipe: dict) -> tuple[list[float], list[float]]:
 
 
 def face_lines(recipe: dict) -> list[float]:
-    """Linhas onde o ROSTO senta no modo gaze (fração do canvas) — internas de propósito:
-    as extremas da grade de âncoras jogam a cabeça para fora da janela."""
+    """Linhas onde o ROSTO senta no modo gaze (fra├º├úo do canvas) ÔÇö internas de prop├│sito:
+    as extremas da grade de ├óncoras jogam a cabe├ºa para fora da janela."""
     knobs = ((recipe.get("captions") or {}).get("face_anchor") or {})
     return [float(x) for x in (knobs.get("face_lines") or [0.32, 0.5, 0.68])]
 
 
 def _gaze_line(keys: list, t: float, idx: int, lines: list[float], window_s: float = 1.5) -> float:
-    """Linha da grade pelo sinal do desvio do nariz (coluna `idx` da chave) numa janela de ±`window_s`:
-    desvio positivo -> primeira linha; negativo -> última; sem sinal -> a mais perto do centro.
-    (Olhar p/ a direita põe o rosto na primeira coluna: o espaço livre fica para onde ele olha.
-    Janela curta (`vote_window_s` menor) troca de lado mais rápido após um corte de câmera.)"""
+    """Linha da grade pelo sinal do desvio do nariz (coluna `idx` da chave) numa janela de ┬▒`window_s`:
+    desvio positivo -> primeira linha; negativo -> ├║ltima; sem sinal -> a mais perto do centro.
+    (Olhar p/ a direita p├Áe o rosto na primeira coluna: o espa├ºo livre fica para onde ele olha.
+    Janela curta (`vote_window_s` menor) troca de lado mais r├ípido ap├│s um corte de c├ómera.)"""
     votes = 0
     for k in keys:
         if abs(k[0] - t) <= window_s and len(k) > idx:
@@ -83,14 +83,14 @@ def window_rect(recipe: dict) -> tuple[int, int, int, int]:
     return (W - w) // 2, top, w, h
 
 
-# ---------------------------------------------------------------- cortes de câmera
+# ---------------------------------------------------------------- cortes de c├ómera
 
 def _normalize_track(track_doc: dict | TrackDocument | None) -> TrackDocument | None:
-    """Fronteira única do plano: dict cru | TrackDocument | None -> TrackDocument | None
-    (parse 1×; o resto do módulo só conhece views). Doc `{}`/sem chaves degrada p/ documento
-    vazio — como hoje, onde o comportamento já era neutro (âncora/crop None, cortes só de
-    trechos/blocos se houver). Erro de parse com chaves presentes NÃO é engolido: campo
-    numérico malformado levanta `ValueError` já aqui (fail-fast, caminho do campo na
+    """Fronteira ├║nica do plano: dict cru | TrackDocument | None -> TrackDocument | None
+    (parse 1├ù; o resto do m├│dulo s├│ conhece views). Doc `{}`/sem chaves degrada p/ documento
+    vazio ÔÇö como hoje, onde o comportamento j├í era neutro (├óncora/crop None, cortes s├│ de
+    trechos/blocos se houver). Erro de parse com chaves presentes N├âO ├® engolido: campo
+    num├®rico malformado levanta `ValueError` j├í aqui (fail-fast, caminho do campo na
     mensagem), como o resto do pipeline."""
     if track_doc is None or isinstance(track_doc, TrackDocument):
         return track_doc
@@ -103,7 +103,7 @@ def _normalize_track(track_doc: dict | TrackDocument | None) -> TrackDocument | 
 
 
 def _cuts_from_keys(keys: list, tl) -> list[float]:
-    """Cortes p/ quem só tem as chaves do grafo: emendas de segmento +
+    """Cortes p/ quem s├│ tem as chaves do grafo: emendas de segmento +
     descontinuidades do track (mesmo t = degrau seco; salto de cx em <=0,5 s = troca de plano)."""
     cuts: list[float] = []
     acc = 0.0
@@ -134,7 +134,7 @@ def _cuts_from_cameras(cameras: list, tl) -> list[float]:
 
 
 def _tl_splice_cuts(tl) -> list[float]:
-    """Só as emendas de segmento do `tl` (tempo concat)."""
+    """S├│ as emendas de segmento do `tl` (tempo concat)."""
     cs, acc = [], 0.0
     for a, b in (tl.segments[:-1] if tl else []):
         acc += b - a
@@ -143,7 +143,7 @@ def _tl_splice_cuts(tl) -> list[float]:
 
 
 def resolve_vote_window_s(recipe: dict) -> float:
-    """Janela (s) do voto de gaze, resolvida 1×: `tracking.vote_window_s` >
+    """Janela (s) do voto de gaze, resolvida 1├ù: `tracking.vote_window_s` >
     legado `captions.face_anchor.vote_window_s` (specs vivos, ex. C06) > default 1.5."""
     trk = (recipe.get("tracking") or {}).get("vote_window_s")
     if trk is not None:
@@ -175,16 +175,16 @@ def _cx_at(keys: list, t: float) -> float:
 
 
 class CameraPlan:
-    """Plano de câmera do render: cortes + zoom por tempo + pontos de rosto + chaves de crop.
+    """Plano de c├ómera do render: cortes + zoom por tempo + pontos de rosto + chaves de crop.
 
-    `tl` pode ser None quando só a geometria do rosto interessa (wrapper do faceplace, cujas
-    assinaturas públicas não recebem timeline): aí os cortes vêm dos trechos do doc e `end_s`
-    é a soma deles. `cameras`/`track_keys` são os insumos alternativos p/ os cortes quando
-    não há track_doc (chamadas diretas ao grafo/testes).
+    `tl` pode ser None quando s├│ a geometria do rosto interessa (wrapper do faceplace, cujas
+    assinaturas p├║blicas n├úo recebem timeline): a├¡ os cortes v├¬m dos trechos do doc e `end_s`
+    ├® a soma deles. `cameras`/`track_keys` s├úo os insumos alternativos p/ os cortes quando
+    n├úo h├í track_doc (chamadas diretas ao grafo/testes).
 
-    `track_doc` é parseado EAGER no construtor (`_normalize_track`): doc com campo numérico
-    malformado levanta `ValueError` em `CameraPlan(...)`/`build`, não no primeiro uso. É o
-    contrato fail-fast do `TrackDocument`; não há degradação lazy.
+    `track_doc` ├® parseado EAGER no construtor (`_normalize_track`): doc com campo num├®rico
+    malformado levanta `ValueError` em `CameraPlan(...)`/`build`, n├úo no primeiro uso. ├ë o
+    contrato fail-fast do `TrackDocument`; n├úo h├í degrada├º├úo lazy.
     """
 
     def __init__(self, recipe: dict, tl=None, track_doc: dict | TrackDocument | None = None, *,
@@ -218,14 +218,14 @@ class CameraPlan:
     @classmethod
     def build(cls, recipe: dict, tl=None, track_doc: dict | TrackDocument | None = None, *,
               cameras: list | None = None, track_keys: list | None = None) -> "CameraPlan":
-        """Monta o plano 1× a partir de (receita, timeline, track_doc)."""
+        """Monta o plano 1├ù a partir de (receita, timeline, track_doc)."""
         return cls(recipe, tl, track_doc, cameras=cameras, track_keys=track_keys)
 
     # ---------------------------------------------------------------- zoom
 
     def zoom_factor_at(self, t: float) -> float:
-        """Fator do zoom alternado em `t` (tempo concat): fonte única = build do efeito.
-        Sem declaração, 1.0 (é o fator que a legenda usa p/ escalar o `half`)."""
+        """Fator do zoom alternado em `t` (tempo concat): fonte ├║nica = build do efeito.
+        Sem declara├º├úo, 1.0 (├® o fator que a legenda usa p/ escalar o `half`)."""
         if self._zfn is None:
             return 1.0
         return float(self._zfn(self.cuts, self.z_amount, self.z_start_zoomed,
@@ -244,7 +244,7 @@ class CameraPlan:
         amount = zm.get("amount", 0)
         duration = zm.get("duration", 1.5)
         tl = self.tl
-        if amount == 0 or tl is None:   # sem timeline (wrapper) não há domínio p/ o intro-settle: fator neutro
+        if amount == 0 or tl is None:   # sem timeline (wrapper) n├úo h├í dom├¡nio p/ o intro-settle: fator neutro
             return "1"
         modifier_effect = reg.get("video.zoom.intro-settle@1")
         if not modifier_effect:
@@ -274,8 +274,8 @@ class CameraPlan:
         return mod_out.exprs.get("scale_factor", "1")
 
     def zoom_expr(self) -> str:
-        """Expressão ffmpeg completa do fator de zoom: intro-settle legado × zoom alternado
-        por corte (quando declarado). Sem declaração, é só o intro legado (GG2)."""
+        """Express├úo ffmpeg completa do fator de zoom: intro-settle legado ├ù zoom alternado
+        por corte (quando declarado). Sem declara├º├úo, ├® s├│ o intro legado (GG2)."""
         intro_expr = self.intro_expr()
         if self.zoom_decl is None:
             return intro_expr
@@ -306,8 +306,8 @@ class CameraPlan:
 
     def crop_keys(self) -> list[list[float]] | None:
         """Chaves `[t, cx]` ajustadas para o crop do grafo (modo gaze): o centro do crop anda de
-        modo que o rosto caia no terço do lado do olhar. Sem gaze/dado de nariz -> chaves originais.
-        O grafo não sabe nada disto: recebe as chaves já ajustadas como sempre recebeu."""
+        modo que o rosto caia no ter├ºo do lado do olhar. Sem gaze/dado de nariz -> chaves originais.
+        O grafo n├úo sabe nada disto: recebe as chaves j├í ajustadas como sempre recebeu."""
         recipe = self.recipe
         raw = self.track.graph_keys() if self.track is not None else []
         janela = float(self.track.janela_px or 0) if self.track is not None else 0.0
@@ -336,13 +336,13 @@ class CameraPlan:
     def freeze_cx_expr(self, cx_expr: str, keys: list | None = None,
                        window_s: float = FREEZE_WINDOW_S, blend_s: float = FREEZE_BLEND_S) -> str:
         """Congela o centro do crop durante a rampa do zoom em cada corte e retoma suave:
-        em [corte, corte+window_s] vale o cx do corte; depois, lerp de volta à expressão do track.
-        Só com cut-alternate declarado; `keys` são as chaves que o grafo efetivamente usa
-        (já ajustadas no gaze) — sem elas, as chaves cruas do doc."""
+        em [corte, corte+window_s] vale o cx do corte; depois, lerp de volta ├á express├úo do track.
+        S├│ com cut-alternate declarado; `keys` s├úo as chaves que o grafo efetivamente usa
+        (j├í ajustadas no gaze) ÔÇö sem elas, as chaves cruas do doc."""
         if self.zoom_decl is None or not self.cuts:
             return cx_expr
         ks = keys if keys is not None else (self.track.graph_keys() if self.track is not None else [])
-        if not ks:   # sem chaves efetivas não há valor p/ congelar (nunca zerar o centro do crop)
+        if not ks:   # sem chaves efetivas n├úo h├í valor p/ congelar (nunca zerar o centro do crop)
             return cx_expr
         expr = cx_expr
         for c in self.cuts:
@@ -354,14 +354,14 @@ class CameraPlan:
     # ---------------------------------------------------------------- rosto p/ legenda
 
     def face_points(self) -> list[tuple[float, float, float]] | None:
-        """Centros do rosto por chave do track, já no frame final: `(t, fx, fy)` — ou
+        """Centros do rosto por chave do track, j├í no frame final: `(t, fx, fy)` ÔÇö ou
         `(t, fx, fy, half)` com o `half` escalado pelo zoom quando cut-alternate declarado.
 
-        O crop centra a janela no `cx` da chave, então o rosto fica no centro da janela
+        O crop centra a janela no `cx` da chave, ent├úo o rosto fica no centro da janela
         deslocado pelo `face_shift_px`; o desvio da mediana das chaves (movimento entre
-        planos) entra com clamp (`dev_clamp_px`, default 120) para a âncora não vagar.
+        planos) entra com clamp (`dev_clamp_px`, default 120) para a ├óncora n├úo vagar.
         Sem `cy` no track: `fy` = knob `y` (absoluto) ou `top + y_frac * altura da janela`.
-        Smoothing (`smooth_s`) é média móvel por-span: nunca atravessa fronteira de bloco.
+        Smoothing (`smooth_s`) ├® m├®dia m├│vel por-span: nunca atravessa fronteira de bloco.
         """
         recipe = self.recipe
         raw = self.track.graph_keys() if self.track is not None else []
@@ -396,13 +396,13 @@ class CameraPlan:
                 fx = W / 2 - mask_shift_px(recipe) + dev
                 fy_k = fy
             _mode = knobs.get("anchor_point") or ("nose" if knobs.get("nose_center") else "center")
-            if _mode == "nose" and len(k) > 2:   # âncora no nariz: centro do rosto + desvio do olhar
+            if _mode == "nose" and len(k) > 2:   # ├óncora no nariz: centro do rosto + desvio do olhar
                 fx += float(k[2]) * 2 * float(knobs.get("face_half_px", 190))
-            elif _mode == "midpoint" and len(k) > 4:   # ponto médio olhos<->nariz (colunas 4/5 da chave)
+            elif _mode == "midpoint" and len(k) > 4:   # ponto m├®dio olhos<->nariz (colunas 4/5 da chave)
                 fx += float(k[4]) * 2 * float(knobs.get("face_half_px", 190))
                 fy_k += float(k[5]) * 2 * float(knobs.get("face_half_px", 190)) * 1.25
                 _fh = float((self.track.fonte_h if self.track is not None else 0) or 0)
-                if len(k) > 6 and _fh:   # altura real do ponto médio na fonte -> frame final (via janela do crop)
+                if len(k) > 6 and _fh:   # altura real do ponto m├®dio na fonte -> frame final (via janela do crop)
                     _ch = janela * win_h / mask_w / _fh
                     _frac = min(max((float(k[6]) / _fh - (1 - _ch) / 2) / _ch, 0.0), 1.0)
                     fy_k = top + _frac * win_h
@@ -428,9 +428,9 @@ class CameraPlan:
         return out
 
     def anchor(self) -> dict | None:
-        """Dict pronto para `captions.events(face_anchor=...)`; None sem track utilizável.
-        `cuts` (tempo concat) e o `half` por ponto (4º elemento, com zoom declarado) viajam
-        junto: a legenda só agrupa/posiciona, sem saber nada de zoom."""
+        """Dict pronto para `captions.events(face_anchor=...)`; None sem track utiliz├ível.
+        `cuts` (tempo concat) e o `half` por ponto (4┬║ elemento, com zoom declarado) viajam
+        junto: a legenda s├│ agrupa/posiciona, sem saber nada de zoom."""
         pts = self.face_points()
         if not pts:
             return None
