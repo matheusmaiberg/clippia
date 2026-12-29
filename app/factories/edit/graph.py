@@ -968,7 +968,7 @@ def _pipe_video_slots(fg: list[str], inputs: list[list[str]], last: str, idx: in
     for pk, p in enumerate(pops):
         ps, pd = p["at"] * speed, p["duration"] * speed
         T, e = pp["slide_s"] * speed, ps + pd
-        k = f"(1-pow(1-min(clip((t-{ps:.3f})/{T:.3f},0,1),clip(({e:.3f}-t)/{T:.3f},0,1)),2))"
+        k = f"(1-pow(1-min(clip((t-{ps:.3f})/{T:.3f},0,1),clip(({e:.3f}-t)/{T:.3f},0,1))),2))"
         x = f"W-(w+{pp['margin']})*{k}" if p["side"] == "right" else f"-w+(w+{pp['margin']})*{k}"
         inputs.append(["-loop", "1", "-t", f"{tl.pre_dur + 1:.3f}", "-i", p["file"]])
         fg.append(f"[{idx}:v]scale=-2:{int(p['height'])},format=rgba[pk{pk}]")
