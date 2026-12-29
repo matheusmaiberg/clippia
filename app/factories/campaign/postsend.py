@@ -1732,6 +1732,32 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         print(f"links para colar no {nome_destino}:")
         for pl in sorted(links):
             print(f"  {pl} {links[pl]}")
+    # Fase 3 (PRD postagem §5): plano CR automático após a coleta — monta/expõe o plano
+    # (dedupe só pelo ledger local, sem rede) SEM submeter; submissão real só com
+    # --submit (confirmação explícita). Sem ela, o plano vira pendência nomeada.
+    from factories.campaign import crsubmit as _crs_auto
+    _ledger_norm_auto = {_crs_auto.normalizar_url(x.get("url", ""))
+                         for x in (reg.get("contentrewards_submissoes") or [])
+                         if isinstance(x, dict) and x.get("ok") and x.get("url")}
+    dados["plano_cr"] = []
+    for _item in _CRN.montar_plano(coletado, ""):
+        _ja = _crs_auto.normalizar_url(_item["url"]) in _ledger_norm_auto
+        dados["plano_cr"].append({"plataforma": _item["platform"], "url": _item["url"],
+                                  "acao": "pular" if _ja else "submeter",
+                                  "motivo": "ja_cadastrado" if _ja else ""})
+    _cmd_submit = " ".join(p for p in [
+        "clippia contentrewards-links --campaign", str(a.campaign), "--clip", clip_id,
+        *(["--tiktok-url", tiktok_url] if tiktok_url else []),
+        *(["--campaign-id", str(getattr(a, "campaign_id", "") or "")]
+          if str(getattr(a, "campaign_id", "") or "").strip() else []),
+        "--submit"] if p)
+    if not getattr(a, "submit", False) and any(i["acao"] == "submeter" for i in dados["plano_cr"]):
+        dados["cr_status"] = "PENDENTE"
+        dados["cr_motivo"] = "cr_dry_run" if getattr(a, "dry_run", False) else "cr_nao_submetido"
+        dados["cr_proximo_passo"] = _cmd_submit
+        print(f"PENDENTE {dados['cr_motivo']}: plano CR pronto ({len(dados['plano_cr'])} item(ns), "
+              f"deadline {prazo.get('deadline_local', '?')}); submissão só com confirmação explícita")
+        print(f"proximo passo: {_cmd_submit}")
     submit = bool(getattr(a, "submit", False) or getattr(a, "dry_run", False))
     falhas_submit = []
     if submit:
@@ -1857,6 +1883,8 @@ def cmd_contentrewards(a, campanha=None) -> dict:
             ja_ledger = {(x.get("plataforma"), crsubmit.normalizar_url(x.get("url", "")))
                          for x in ledger if isinstance(x, dict) and x.get("url")}
             n_ledger = len(ledger)
+            falhas_reg = reg.get("contentrewards_falhas") or []
+            n_falhas = len(falhas_reg)
             for r in submissoes:
                 chave_ledger = (r.get("plataforma"), crsubmit.normalizar_url(r.get("url", "")))
                 if r.get("ok") and r.get("acao") == "submeter" and chave_ledger not in ja_ledger:
@@ -1865,12 +1893,27 @@ def cmd_contentrewards(a, campanha=None) -> dict:
                                    "campaign_id": cid, "destino": destino.get("tipo", ""),
                                    "em": datetime.now(timezone.utc).isoformat(timespec="seconds")})
                     ja_ledger.add(chave_ledger)
-            if len(ledger) != n_ledger:
+                elif not r.get("ok") and r.get("acao") == "submeter":
+                    # Evidência da falha gravada (Fase 3): sem isto, falha parcial só
+                    # existia em stdout/dados em memória. Não entra no ledger de dedupe
+                    # (ledger_norm só lê ok) — re-rodar --submit retenta só o que falhou.
+                    falhas_reg.append({"plataforma": r.get("plataforma", ""), "url": r.get("url", ""),
+                                       "ok": False, "http": r.get("http", 0), "erro": r.get("erro", ""),
+                                       "campaign_id": cid, "em": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            if len(ledger) != n_ledger or len(falhas_reg) != n_falhas:
                 reg["contentrewards_submissoes"] = ledger
+                reg["contentrewards_falhas"] = falhas_reg
                 from core import atomicio
                 atomicio.write_json(reg_p, reg, indent=2)
+            if not falhas_submit:
+                dados["cr_status"] = "OK"
     if falhas_submit:
-        print(f"ERRO: submissão falhou em {', '.join(r['plataforma'] for r in falhas_submit)} (comprovantes em dados.submissoes)")
+        dados["cr_status"] = "ERRO"
+        dados["cr_motivo"] = "cr_submit_falhou"
+        dados["cr_proximo_passo"] = _cmd_submit
+        print(f"ERRO: submissão falhou em {', '.join(r['plataforma'] for r in falhas_submit)} "
+              f"(comprovantes e falhas gravados em {reg_p})")
+        print(f"proximo passo: {_cmd_submit}  (re-rodar retenta só o que falhou; já cadastrado pula pelo ledger — não reenviar cego)")
         e = SystemExit(1)
         e.dados = dados
         raise e
