@@ -1,6 +1,6 @@
 # PRD — Pendências pós-make (fechar o que o `swarm make --ids` deixa mecânico)
 
-- **Status:** em andamento (Fase 1 implementada 2026-12-18; Fase 2 implementada 2026-12-18; Fase 3 pendente)
+- **Status:** em andamento (Fase 1 implementada 2026-12-18; Fase 2 implementada 2026-12-18; Fase 3 implementada 2026-12-18)
 - **Data:** 2026-12-18
 - **Prioridade:** alta (velocidade/fricção)
 - **Escopo:** pós-`swarm make --ids` (montagem simple-plus + broll.md + preflight [+ score/render quando pedido]). Não muda seleção de momento nem render.
