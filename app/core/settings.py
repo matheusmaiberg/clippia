@@ -96,6 +96,25 @@ class CampaignsCfg:
     # post-send publica o X pelo browser nesse perfil (método 2, via bridge) em vez do
     # Postiz; sem entrada, X segue no Postiz (legado). Mesma trava fail-closed do TikTok.
     x_browsers: dict[str, dict] = field(default_factory=dict)
+    # Mapa opcional grupo -> browser browse do Instagram {browser[, instagram_username]}:
+    # com entrada, o IG do grupo sai pelo browser declarado em vez do Postiz (método 2,
+    # via bridge). Sem entrada, vale `posting_profiles.<campanha>` (browser+handles.instagram);
+    # sem declaração, IG segue no Postiz (legado). Mesma trava fail-closed do X/TikTok.
+    instagram_browsers: dict[str, dict] = field(default_factory=dict)
+    # Mapa opcional grupo -> browser browse do YouTube {browser[, youtube_channel]}:
+    # com entrada, o YouTube do grupo sai pelo browser declarado em vez do Postiz
+    # (método 2, via bridge). Sem entrada, vale `posting_profiles.<campanha>`
+    # (browser+handles.youtube); sem declaração, YouTube segue no Postiz (legado).
+    # Mesma trava fail-closed dos demais. youtube_channel = ID UC... ou @handle.
+    youtube_browsers: dict[str, dict] = field(default_factory=dict)
+    # Mapa opcional grupo -> browser browse do Facebook {browser[, facebook_account]}:
+    # com entrada, o Facebook do grupo sai pelo browser declarado em vez do Postiz
+    # (método 2, via bridge). Sem entrada, vale `posting_profiles.<campanha>`
+    # (browser+handles.facebook); sem declaração, Facebook segue no Postiz
+    # (legado). Mesma trava fail-closed dos demais. facebook_account = nome de
+    # exibição logado (pessoa/página), ex.: "Kazlic Mindset" (@handle casa por
+    # normalização no driver).
+    facebook_browsers: dict[str, dict] = field(default_factory=dict)
     # Mapa opcional apelido de campanha -> perfil de POSTAGEM da marca {browser,
     # cr_browser, platforms[, tiktok_exists[, handles[, caption_requires[, postiz]]]]}
     # (factories/campaign/postflow.py, `clippia post`): browser = perfil browse onde
@@ -166,6 +185,9 @@ def load() -> Settings:
                      postiz_workspaces=_postiz_workspaces_campanhas(campaigns),
                      tiktok_browsers=_tiktok_browsers_campanhas(campaigns),
                      x_browsers=_x_browsers_campanhas(campaigns),
+                     instagram_browsers=_instagram_browsers_campanhas(campaigns),
+                     youtube_browsers=_youtube_browsers_campanhas(campaigns),
+                     facebook_browsers=_facebook_browsers_campanhas(campaigns),
                      posting_profiles=_posting_profiles_campanhas(campaigns))
     return Settings(paths=p, naming=n, campaigns=c, engines=_engines_cfg())
 
@@ -392,6 +414,136 @@ def _x_browsers_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
     return out
 
 
+def _username_instagram_valido(valor: object, rotulo: str) -> str:
+    iu = str(valor or "").strip().lstrip("@").lower()
+    if not re.fullmatch(r"[a-z0-9._]{1,30}", iu) or iu.startswith(".") or iu.endswith("."):
+        raise SystemExit(f"{rotulo} deve ser username Instagram válido (1-30 letras/dígitos/./_), sem espaços")
+    return iu
+
+
+def _instagram_browsers_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
+    """Mapa opcional `instagram_browsers:` (grupo -> {browser[, instagram_username]}), validado.
+
+    Com entrada, o Instagram do grupo sai pelo browser browse declarado (Edge pessoal
+    via Bridge), com a trava de conta quando declarada. Sem entrada, o IG segue no
+    Postiz (legado) — ou via `posting_profiles` da campanha (browser+handles)."""
+    raw = campaigns.get("instagram_browsers") or {}
+    if not isinstance(raw, dict):
+        raise SystemExit("settings: campaigns.instagram_browsers deve ser mapa grupo -> {browser[, instagram_username]}")
+    out: dict[str, dict] = {}
+    vistos: dict[str, str] = {}
+    for k, v in raw.items():
+        grupo = str(k).strip()
+        if not grupo:
+            raise SystemExit("settings: campaigns.instagram_browsers tem grupo vazio")
+        norm = re.sub(r"[^a-z0-9]", "", grupo.lower())
+        if norm in vistos:
+            raise SystemExit(f"settings: campaigns.instagram_browsers.{grupo} colide (normalizado) com {vistos[norm]}")
+        vistos[norm] = grupo
+        if not isinstance(v, dict):
+            raise SystemExit(f"settings: campaigns.instagram_browsers.{grupo} deve ser mapa {{browser[, instagram_username]}}")
+        desconhecidos = sorted(set(v) - {"browser", "instagram_browser", "browse_browser", "instagram_username"})
+        if desconhecidos:
+            raise SystemExit(f"settings: campaigns.instagram_browsers.{grupo} campos desconhecidos: {desconhecidos}")
+        bruto = v.get("browser", v.get("instagram_browser", v.get("browse_browser")))
+        item: dict[str, str] = {"browser": _browser_browse_valido(
+            bruto, f"settings: campaigns.instagram_browsers.{grupo}.browser")}
+        if "instagram_username" in v:
+            item["instagram_username"] = _username_instagram_valido(
+                v.get("instagram_username"), f"settings: campaigns.instagram_browsers.{grupo}.instagram_username")
+        out[grupo.lower()] = item
+    return out
+
+
+def _canal_youtube_valido(valor: object, rotulo: str) -> str:
+    """Canal YouTube declarado: ID UC... (case preservado) ou @handle (minúsculo)."""
+    cv = str(valor or "").strip().lstrip("@")
+    if re.fullmatch(r"UC[\w-]{22}", cv):
+        return cv
+    if re.fullmatch(r"[A-Za-z0-9._-]{3,30}", cv):
+        return cv.lower()
+    raise SystemExit(f"{rotulo} deve ser ID de canal UC... ou @handle YouTube válido, sem espaços")
+
+
+def _youtube_browsers_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
+    """Mapa opcional `youtube_browsers:` (grupo -> {browser[, youtube_channel]}), validado.
+
+    Com entrada, o YouTube do grupo sai pelo browser browse declarado (Edge pessoal
+    via Bridge), com a trava de canal quando declarada. Sem entrada, o YouTube segue
+    no Postiz (legado) — ou via `posting_profiles` da campanha (browser+handles)."""
+    raw = campaigns.get("youtube_browsers") or {}
+    if not isinstance(raw, dict):
+        raise SystemExit("settings: campaigns.youtube_browsers deve ser mapa grupo -> {browser[, youtube_channel]}")
+    out: dict[str, dict] = {}
+    vistos: dict[str, str] = {}
+    for k, v in raw.items():
+        grupo = str(k).strip()
+        if not grupo:
+            raise SystemExit("settings: campaigns.youtube_browsers tem grupo vazio")
+        norm = re.sub(r"[^a-z0-9]", "", grupo.lower())
+        if norm in vistos:
+            raise SystemExit(f"settings: campaigns.youtube_browsers.{grupo} colide (normalizado) com {vistos[norm]}")
+        vistos[norm] = grupo
+        if not isinstance(v, dict):
+            raise SystemExit(f"settings: campaigns.youtube_browsers.{grupo} deve ser mapa {{browser[, youtube_channel]}}")
+        desconhecidos = sorted(set(v) - {"browser", "youtube_browser", "browse_browser", "youtube_channel"})
+        if desconhecidos:
+            raise SystemExit(f"settings: campaigns.youtube_browsers.{grupo} campos desconhecidos: {desconhecidos}")
+        bruto = v.get("browser", v.get("youtube_browser", v.get("browse_browser")))
+        item: dict[str, str] = {"browser": _browser_browse_valido(
+            bruto, f"settings: campaigns.youtube_browsers.{grupo}.browser")}
+        if "youtube_channel" in v:
+            item["youtube_channel"] = _canal_youtube_valido(
+                v.get("youtube_channel"), f"settings: campaigns.youtube_browsers.{grupo}.youtube_channel")
+        out[grupo.lower()] = item
+    return out
+
+
+def _conta_facebook_valida(valor: object, rotulo: str) -> str:
+    """Conta Facebook declarada: nome de exibição (pessoa/página) ou @handle curto.
+
+    O Facebook não expõe username público estável p/ conta pessoal — a trava é
+    o nome de exibição logado; @handle casa por normalização no driver."""
+    cv = str(valor or "").strip().lstrip("@").strip()
+    if not cv or len(cv) > 80 or len(cv) < 2 or "\t" in cv or "\n" in cv or "\r" in cv:
+        raise SystemExit(f"{rotulo} deve ser nome de exibição ou @handle Facebook válido (2-80 chars, sem tabs/quebras)")
+    return cv
+
+
+def _facebook_browsers_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
+    """Mapa opcional `facebook_browsers:` (grupo -> {browser[, facebook_account]}), validado.
+
+    Com entrada, o Facebook do grupo sai pelo browser browse declarado (Edge pessoal
+    via Bridge), com a trava de conta quando declarada. Sem entrada, o Facebook segue
+    no Postiz (legado) — ou via `posting_profiles` da campanha (browser+handles)."""
+    raw = campaigns.get("facebook_browsers") or {}
+    if not isinstance(raw, dict):
+        raise SystemExit("settings: campaigns.facebook_browsers deve ser mapa grupo -> {browser[, facebook_account]}")
+    out: dict[str, dict] = {}
+    vistos: dict[str, str] = {}
+    for k, v in raw.items():
+        grupo = str(k).strip()
+        if not grupo:
+            raise SystemExit("settings: campaigns.facebook_browsers tem grupo vazio")
+        norm = re.sub(r"[^a-z0-9]", "", grupo.lower())
+        if norm in vistos:
+            raise SystemExit(f"settings: campaigns.facebook_browsers.{grupo} colide (normalizado) com {vistos[norm]}")
+        vistos[norm] = grupo
+        if not isinstance(v, dict):
+            raise SystemExit(f"settings: campaigns.facebook_browsers.{grupo} deve ser mapa {{browser[, facebook_account]}}")
+        desconhecidos = sorted(set(v) - {"browser", "facebook_browser", "browse_browser", "facebook_account"})
+        if desconhecidos:
+            raise SystemExit(f"settings: campaigns.facebook_browsers.{grupo} campos desconhecidos: {desconhecidos}")
+        bruto = v.get("browser", v.get("facebook_browser", v.get("browse_browser")))
+        item: dict[str, str] = {"browser": _browser_browse_valido(
+            bruto, f"settings: campaigns.facebook_browsers.{grupo}.browser")}
+        if "facebook_account" in v:
+            item["facebook_account"] = _conta_facebook_valida(
+                v.get("facebook_account"), f"settings: campaigns.facebook_browsers.{grupo}.facebook_account")
+        out[grupo.lower()] = item
+    return out
+
+
 POSTING_PLATFORMS = ("youtube", "instagram", "x", "tiktok", "facebook")
 
 
@@ -454,7 +606,12 @@ def _posting_profiles_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
         for pl, h in handles_raw.items():
             pln = str(pl).strip().lower()
             hv = str(h or "").strip()
-            if pln not in POSTING_PLATFORMS or not hv or len(hv) > 40 or any(c.isspace() for c in hv):
+            # Facebook: nome de exibição (pessoa/página) tem espaços — até 80
+            # chars, sem tabs/quebras. Demais plataformas: @handle curto.
+            if pln == "facebook":
+                if not hv or len(hv) > 80 or "\t" in hv or "\n" in hv or "\r" in hv:
+                    raise SystemExit(f"{rot}.handles.facebook deve ser nome de exibição ou @handle (2-80 chars)")
+            elif pln not in POSTING_PLATFORMS or not hv or len(hv) > 40 or any(c.isspace() for c in hv):
                 raise SystemExit(f"{rot}.handles.{pl} deve ser @handle curto sem espaços (plataforma válida)")
             handles[pln] = hv
         item["handles"] = handles
@@ -535,6 +692,42 @@ def x_browser_do_grupo(grupo: str) -> dict:
     if not chave:
         return {}
     for k, v in load().campaigns.x_browsers.items():
+        if _norm_grupo(k) == chave:
+            return dict(v)
+    return {}
+
+
+def instagram_browser_do_grupo(grupo: str) -> dict:
+    """Browser browse do Instagram declarado p/ o grupo (`instagram_browsers:`, case-insensível);
+    {} = sem declaração (IG segue no Postiz ou via `posting_profiles`, legado)."""
+    chave = _norm_grupo(grupo)
+    if not chave:
+        return {}
+    for k, v in load().campaigns.instagram_browsers.items():
+        if _norm_grupo(k) == chave:
+            return dict(v)
+    return {}
+
+
+def youtube_browser_do_grupo(grupo: str) -> dict:
+    """Browser browse do YouTube declarado p/ o grupo (`youtube_browsers:`, case-insensível);
+    {} = sem declaração (YouTube segue no Postiz ou via `posting_profiles`, legado)."""
+    chave = _norm_grupo(grupo)
+    if not chave:
+        return {}
+    for k, v in load().campaigns.youtube_browsers.items():
+        if _norm_grupo(k) == chave:
+            return dict(v)
+    return {}
+
+
+def facebook_browser_do_grupo(grupo: str) -> dict:
+    """Browser browse do Facebook declarado p/ o grupo (`facebook_browsers:`, case-insensível);
+    {} = sem declaração (Facebook segue no Postiz ou via `posting_profiles`, legado)."""
+    chave = _norm_grupo(grupo)
+    if not chave:
+        return {}
+    for k, v in load().campaigns.facebook_browsers.items():
         if _norm_grupo(k) == chave:
             return dict(v)
     return {}

@@ -117,6 +117,84 @@ def _x_browser_da_campanha(c) -> dict:
     return {}
 
 
+def _instagram_browser_da_campanha(c) -> dict:
+    """Browser browse + trava do Instagram da campanha (mesmos candidatos do
+    workspace). Fontes: `posting_profiles.<campanha>` do settings (browser +
+    handles.instagram — a marca kazlic declara ali) ou `instagram_browsers.<grupo>`.
+    {} = sem declaração: Instagram segue no Postiz (legado)."""
+    from core.settings import instagram_browser_do_grupo, posting_profile
+    candidatos = []
+    for cand in (str(_cfg_postiz(c).get("group") or "").strip(), _grupo_settings(c),
+                 str(getattr(c, "influenciador", "") or "").strip()):
+        if cand and cand not in candidatos:
+            candidatos.append(cand)
+    for cand in candidatos:
+        cfg = instagram_browser_do_grupo(cand)
+        if cfg.get("browser"):
+            return {**cfg, "fonte": "instagram_browsers"}
+    if c is not None:
+        for nome in (getattr(c, "name", ""), str(getattr(c, "root", "") or "")):
+            perfil = posting_profile(nome) if nome else {}
+            if perfil.get("browser"):
+                handle = (perfil.get("handles") or {}).get("instagram") or ""
+                return {"browser": perfil["browser"],
+                        **({"instagram_username": handle} if handle else {}),
+                        "fonte": "posting_profiles"}
+    return {}
+
+
+def _youtube_browser_da_campanha(c) -> dict:
+    """Browser browse + trava de canal do YouTube da campanha (mesmos candidatos
+    do workspace). Fontes: `posting_profiles.<campanha>` do settings (browser +
+    handles.youtube — a marca kazlic declara ali) ou `youtube_browsers.<grupo>`.
+    {} = sem declaração: YouTube segue no Postiz (legado)."""
+    from core.settings import posting_profile, youtube_browser_do_grupo
+    candidatos = []
+    for cand in (str(_cfg_postiz(c).get("group") or "").strip(), _grupo_settings(c),
+                 str(getattr(c, "influenciador", "") or "").strip()):
+        if cand and cand not in candidatos:
+            candidatos.append(cand)
+    for cand in candidatos:
+        cfg = youtube_browser_do_grupo(cand)
+        if cfg.get("browser"):
+            return {**cfg, "fonte": "youtube_browsers"}
+    if c is not None:
+        for nome in (getattr(c, "name", ""), str(getattr(c, "root", "") or "")):
+            perfil = posting_profile(nome) if nome else {}
+            if perfil.get("browser"):
+                handle = (perfil.get("handles") or {}).get("youtube") or ""
+                return {"browser": perfil["browser"],
+                        **({"youtube_channel": handle} if handle else {}),
+                        "fonte": "posting_profiles"}
+    return {}
+
+
+def _facebook_browser_da_campanha(c) -> dict:
+    """Browser browse + trava de conta do Facebook da campanha (mesmos candidatos
+    do workspace). Fontes: `posting_profiles.<campanha>` do settings (browser +
+    handles.facebook — a marca kazlic declara ali) ou `facebook_browsers.<grupo>`.
+    {} = sem declaração: Facebook segue no Postiz (legado)."""
+    from core.settings import facebook_browser_do_grupo, posting_profile
+    candidatos = []
+    for cand in (str(_cfg_postiz(c).get("group") or "").strip(), _grupo_settings(c),
+                 str(getattr(c, "influenciador", "") or "").strip()):
+        if cand and cand not in candidatos:
+            candidatos.append(cand)
+    for cand in candidatos:
+        cfg = facebook_browser_do_grupo(cand)
+        if cfg.get("browser"):
+            return {**cfg, "fonte": "facebook_browsers"}
+    if c is not None:
+        for nome in (getattr(c, "name", ""), str(getattr(c, "root", "") or "")):
+            perfil = posting_profile(nome) if nome else {}
+            if perfil.get("browser"):
+                handle = (perfil.get("handles") or {}).get("facebook") or ""
+                return {"browser": perfil["browser"],
+                        **({"facebook_account": handle} if handle else {}),
+                        "fonte": "posting_profiles"}
+    return {}
+
+
 def _tiktok_browser_da_campanha(c) -> dict:
     """Browser browse + trava do TikTok da campanha (fail-closed, sem fallback de perfil).
 
@@ -922,6 +1000,15 @@ def resolver_plano(a, campanha=None, *, emitir_avisos=True) -> dict:
                 print(f"[pré-voo ignorado por decisão do usuário] {e[:160]}")
     # detalhes por plataforma (na ordem de PLATAFORMAS, só as resolvidas)
     metodos = _metodos_rota(plats, a, c)
+    # Índice de posts (estado primeiro): job+post-state+ledger CR — mesma fonte
+    # do post-job; os drivers browser o leem ANTES do DOM (nunca reenvia).
+    try:
+        from factories.campaign.postjob import coletar_posts_publicados
+        from core.settings import posting_profile as _posting_profile
+        _perfil_idx = _posting_profile(getattr(c, "name", "") or str(getattr(c, "root", "") or "")) or {}
+        _indice_posts = coletar_posts_publicados(Path(c.interno) / "post", _perfil_idx)
+    except Exception:
+        _indice_posts = []
     detalhes = []
     for iid, pl in canais.items():
         det = next((d for d in canais_info["detalhes"] if d["id"] == iid and d["plataforma"] == pl), {"id": iid, "plataforma": pl, "nome": "", "perfil": "", "username": ""})
@@ -935,6 +1022,13 @@ def resolver_plano(a, campanha=None, *, emitir_avisos=True) -> dict:
         "tiktok_browser_cfg": _tiktok_browser_da_campanha(c),
         "x_browser_cfg": _x_browser_da_campanha(c),
         "x_browser_ativo": _x_browser_ativo(a, c),
+        "instagram_browser_cfg": _instagram_browser_da_campanha(c),
+        "instagram_browser_ativo": _instagram_browsers_ativo(a, c),
+        "youtube_browser_cfg": _youtube_browser_da_campanha(c),
+        "youtube_browser_ativo": _youtube_browsers_ativo(a, c),
+        "facebook_browser_cfg": _facebook_browser_da_campanha(c),
+        "facebook_browser_ativo": _facebook_browsers_ativo(a, c),
+        "indice_posts": _indice_posts,
         "canais": canais,
         "plats": plats,
         "detalhes": detalhes,
@@ -1052,8 +1146,14 @@ def _executar_postiz_corpo(plano: dict, a) -> None:
 # Rota browser (método 2): seams de teste; None = browserpost real (Edge pessoal via browse).
 BROWSERPOST_TIKTOK = None    # callable(mp4, caption, **kw) -> {"url": ...}
 BROWSERPOST_X = None         # callable(mp4, caption, **kw) -> {"url": ...}
+BROWSERPOST_INSTAGRAM = None  # callable(mp4, caption, **kw) -> {"url": ...}
+BROWSERPOST_YOUTUBE = None    # callable(mp4, caption, titulo=..., **kw) -> {"url": ...}
+BROWSERPOST_FACEBOOK = None   # callable(mp4, caption, **kw) -> {"url": ...}
 BROWSER_FALLBACK = None      # callable(plataforma, mp4, texto, titulo, **kw) -> {"url": ...}
 X_BROWSERS_ATIVOS = None     # callable(campanha) -> bool; None = consulta o settings (x_browsers)
+INSTAGRAM_BROWSERS_ATIVOS = None  # callable(campanha) -> bool; None = consulta o settings
+YOUTUBE_BROWSERS_ATIVOS = None    # callable(campanha) -> bool; None = consulta o settings
+FACEBOOK_BROWSERS_ATIVOS = None   # callable(campanha) -> bool; None = consulta o settings
 
 
 def _tiktok_browser_ativo(a) -> bool:
@@ -1075,11 +1175,62 @@ def _x_browser_ativo(a, campanha=None) -> bool:
     return bool(_x_browser_da_campanha(campanha).get("browser"))
 
 
+def _instagram_browsers_ativo(a, campanha=None) -> bool:
+    """Instagram browser-first só quando o grupo/campanha DECLARA o browser
+    (`instagram_browsers.<grupo>` ou `posting_profiles.<campanha>` no settings)
+    e sem `--no-instagram-browser`. Seam INSTAGRAM_BROWSERS_ATIVOS (testes)."""
+    if getattr(a, "no_instagram_browser", False):
+        return False
+    if INSTAGRAM_BROWSERS_ATIVOS is not None:
+        try:
+            return bool(INSTAGRAM_BROWSERS_ATIVOS(campanha))
+        except Exception:
+            pass
+    if campanha is None:
+        return False
+    return bool(_instagram_browser_da_campanha(campanha).get("browser"))
+
+
+def _youtube_browsers_ativo(a, campanha=None) -> bool:
+    """YouTube browser-first só quando o grupo/campanha DECLARA o browser
+    (`youtube_browsers.<grupo>` ou `posting_profiles.<campanha>` no settings)
+    e sem `--no-youtube-browser`. Seam YOUTUBE_BROWSERS_ATIVOS (testes)."""
+    if getattr(a, "no_youtube_browser", False):
+        return False
+    if YOUTUBE_BROWSERS_ATIVOS is not None:
+        try:
+            return bool(YOUTUBE_BROWSERS_ATIVOS(campanha))
+        except Exception:
+            pass
+    if campanha is None:
+        return False
+    return bool(_youtube_browser_da_campanha(campanha).get("browser"))
+
+
+def _facebook_browsers_ativo(a, campanha=None) -> bool:
+    """Facebook browser-first só quando o grupo/campanha DECLARA o browser
+    (`facebook_browsers.<grupo>` ou `posting_profiles.<campanha>` no settings)
+    e sem `--no-facebook-browser`. Seam FACEBOOK_BROWSERS_ATIVOS (testes)."""
+    if getattr(a, "no_facebook_browser", False):
+        return False
+    if FACEBOOK_BROWSERS_ATIVOS is not None:
+        try:
+            return bool(FACEBOOK_BROWSERS_ATIVOS(campanha))
+        except Exception:
+            pass
+    if campanha is None:
+        return False
+    return bool(_facebook_browser_da_campanha(campanha).get("browser"))
+
+
 def _metodos_rota(plats, a, campanha=None) -> dict:
     from factories.campaign.browserpost import montar_plano_rota
     camp = campanha if campanha is not None else getattr(a, "_campanha_rota", None)
     return montar_plano_rota(plats, tiktok_browser=_tiktok_browser_ativo(a),
-                             x_browser=_x_browser_ativo(a, camp))
+                             x_browser=_x_browser_ativo(a, camp),
+                             instagram_browser=_instagram_browsers_ativo(a, camp),
+                             youtube_browser=_youtube_browsers_ativo(a, camp),
+                             facebook_browser=_facebook_browsers_ativo(a, camp))
 
 
 def _eh_ambiguo_postiz(e) -> bool:
@@ -1157,7 +1308,9 @@ def _texto_rota_paralelo(plats, metodos: dict, a) -> list:
 
 def _publicar_via_browser(pl: str, mp4, texto: str, titulo: str, a, clip_label: str = "",
                           workspace=None, comentario_fixo: str = "", tiktok_browser_cfg=None,
-                          x_browser_cfg=None) -> dict:
+                          x_browser_cfg=None, instagram_browser_cfg=None,
+                          youtube_browser_cfg=None, facebook_browser_cfg=None,
+                          indice_posts=None) -> dict:
     """Publica 1 plataforma pelo navegador (Edge/browse). Devolve {'url', ...}.
 
     Com workspace do grupo, o TikTok recebe a trava de conta (`conta_esperada`) e a origem
@@ -1212,6 +1365,50 @@ def _publicar_via_browser(pl: str, mp4, texto: str, titulo: str, a, clip_label: 
         if BROWSERPOST_X is not None:
             r = BROWSERPOST_X(mp4, texto, clip_label=clip_label, **kw)
             return {"url": str((r or {}).get("url") or ""), **(r or {})} if isinstance(r, dict) else {"url": str(r or "")}
+    if pl == "instagram":
+        icfg = dict(instagram_browser_cfg or {})
+        if icfg.get("browser"):
+            kw["browser_id"] = icfg["browser"]
+        if icfg.get("instagram_username"):
+            kw["conta_esperada"] = icfg["instagram_username"]
+            kw["origem"] = ("via browse" + (f" (browser {icfg['browser']})" if icfg.get("browser") else ""))
+        elif icfg.get("browser"):
+            print(f"[postiz] AVISO: browser {icfg['browser']} declarado sem instagram_username — Instagram sai na conta "
+                  "logada nesse browser, sem trava de conta")
+        if BROWSERPOST_INSTAGRAM is not None:
+            r = BROWSERPOST_INSTAGRAM(mp4, texto, clip_label=clip_label, **kw)
+            return {"url": str((r or {}).get("url") or ""), **(r or {})} if isinstance(r, dict) else {"url": str(r or "")}
+    if pl == "youtube":
+        ycfg = dict(youtube_browser_cfg or {})
+        if ycfg.get("browser"):
+            kw["browser_id"] = ycfg["browser"]
+        canal_yt = ycfg.get("youtube_channel") or ycfg.get("channel") or ycfg.get("handle") or ""
+        if canal_yt:
+            kw["conta_esperada"] = canal_yt
+            kw["origem"] = ("via browse" + (f" (browser {ycfg['browser']})" if ycfg.get("browser") else ""))
+        elif ycfg.get("browser"):
+            print(f"[postiz] AVISO: browser {ycfg['browser']} declarado sem youtube_channel — YouTube sai na conta "
+                  "logada nesse browser, sem trava de canal")
+        if BROWSERPOST_YOUTUBE is not None:
+            r = BROWSERPOST_YOUTUBE(mp4, texto, titulo=titulo, clip_label=clip_label, **kw)
+            return {"url": str((r or {}).get("url") or ""), **(r or {})} if isinstance(r, dict) else {"url": str(r or "")}
+    if pl == "facebook":
+        fcfg = dict(facebook_browser_cfg or {})
+        if fcfg.get("browser"):
+            kw["browser_id"] = fcfg["browser"]
+        conta_fb = fcfg.get("facebook_account") or fcfg.get("account") or fcfg.get("handle") or ""
+        if conta_fb:
+            kw["conta_esperada"] = conta_fb
+            kw["origem"] = ("via browse" + (f" (browser {fcfg['browser']})" if fcfg.get("browser") else ""))
+        elif fcfg.get("browser"):
+            print(f"[postiz] AVISO: browser {fcfg['browser']} declarado sem facebook_account — Facebook sai na conta "
+                  "logada nesse browser, sem trava de conta")
+        kw["indice_posts"] = indice_posts or []
+        if BROWSERPOST_FACEBOOK is not None:
+            r = BROWSERPOST_FACEBOOK(mp4, texto, clip_label=clip_label, **kw)
+            return {"url": str((r or {}).get("url") or ""), **(r or {})} if isinstance(r, dict) else {"url": str(r or "")}
+    if indice_posts:
+        kw.setdefault("indice_posts", indice_posts)
     if pl == "tiktok" and BROWSERPOST_TIKTOK is not None:
         r = BROWSERPOST_TIKTOK(mp4, texto, clip_label=clip_label, **kw)
         return {"url": str((r or {}).get("url") or ""), **(r or {})} if isinstance(r, dict) else {"url": str(r or "")}
@@ -1275,7 +1472,11 @@ def _fallback_browser_restantes(plano, a, postiz_plats, erro_postiz) -> None:
                                         workspace=plano.get("postiz_workspace"),
                                         comentario_fixo=(plano.get("perguntas") or {}).get(pl, ""),
                                         tiktok_browser_cfg=plano.get("tiktok_browser_cfg"),
-                                        x_browser_cfg=plano.get("x_browser_cfg"))
+                                        x_browser_cfg=plano.get("x_browser_cfg"),
+                                        instagram_browser_cfg=plano.get("instagram_browser_cfg"),
+                                        youtube_browser_cfg=plano.get("youtube_browser_cfg"),
+                                        facebook_browser_cfg=plano.get("facebook_browser_cfg"),
+                                        indice_posts=plano.get("indice_posts"))
             _registra_publicacao_browser(plano, a, pl, iid, res, "browser_fallback",
                                          erro_postiz=str(erro_postiz))
             print(f"publicado {pl} via browser_fallback ({res.get('origem') or 'Edge pessoal/browse'}; Postiz falhou: {str(erro_postiz)[:120]}) -> {res.get('url', '')}")
@@ -1327,7 +1528,11 @@ def _executar_envio(plano: dict, a) -> None:
                                         workspace=plano.get("postiz_workspace"),
                                         comentario_fixo=(plano.get("perguntas") or {}).get(pl, ""),
                                         tiktok_browser_cfg=plano.get("tiktok_browser_cfg"),
-                                        x_browser_cfg=plano.get("x_browser_cfg"))
+                                        x_browser_cfg=plano.get("x_browser_cfg"),
+                                        instagram_browser_cfg=plano.get("instagram_browser_cfg"),
+                                        youtube_browser_cfg=plano.get("youtube_browser_cfg"),
+                                        facebook_browser_cfg=plano.get("facebook_browser_cfg"),
+                                        indice_posts=plano.get("indice_posts"))
             _registra_publicacao_browser(plano, a, pl, iid, res, "browser")
             print(f"publicado {pl} via browser ({res.get('origem') or 'Edge pessoal/browse'}) -> {res.get('url', '')} ({plano['registro_path']})")
             _cf = res.get("comentario_fixo") if isinstance(res, dict) else None
@@ -1448,9 +1653,12 @@ def cmd_post_send(a, campanha=None) -> None:
         origem_metodo = " (Edge pessoal/browse)" if metodos.get(pl) == "browser" else ""
         print(f"[{'POSTAR' if a.confirm else 'DRY-RUN'}] {pl} id={iid} metodo={metodos.get(pl, 'postiz')}{origem_metodo} data={data}{extra}\n  arquivo: {mp4_por_pl[pl]}\n  texto: {t['texto']}\n  comentário fixado: {perguntas[pl]}")
     print("rota: " + ", ".join(f"{pl}->{metodos.get(pl, 'postiz')}" for pl in plats)
-          + " (youtube/instagram/facebook: Postiz primeiro, browser só em fallback;"
+          + " (youtube/instagram/facebook/x: Postiz primeiro, browser só em fallback, salvo declaração da campanha;"
           + (" tiktok: browser (Edge pessoal/browse), Postiz fora da rota" if metodos.get("tiktok") == "browser" else " tiktok: Postiz (--no-tiktok-browser)")
           + ("; x: browser (grupo com x_browsers), Postiz fora da rota" if (plano.get("x_browser_ativo") or metodos.get("x") == "browser") else "; x: Postiz (--no-x-browser ou sem x_browsers)")
+          + ("; instagram: browser (grupo/campanha com browser declarado), Postiz fora da rota" if (plano.get("instagram_browser_ativo") or metodos.get("instagram") == "browser") else "; instagram: Postiz (--no-instagram-browser ou sem browser declarado)")
+          + ("; youtube: browser (grupo/campanha com browser declarado), Postiz fora da rota" if (plano.get("youtube_browser_ativo") or metodos.get("youtube") == "browser") else "; youtube: Postiz (--no-youtube-browser ou sem browser declarado)")
+          + ("; facebook: browser (grupo/campanha com browser declarado), Postiz fora da rota" if (plano.get("facebook_browser_ativo") or metodos.get("facebook") == "browser") else "; facebook: Postiz (--no-facebook-browser ou sem browser declarado)")
           + ")")
     for _linha in _texto_rota_paralelo(plats, metodos, a):
         print(_linha)
@@ -2035,7 +2243,7 @@ def cmd_post_upload(a, campanha=None) -> dict:
         tiktok_url = str(getattr(a, "tiktok_url", "") or "").strip()
         if tiktok_url:
             parts += ["--tiktok-url", tiktok_url]
-        for k in ("private", "draft", "again", "ignore_preflight", "no_tiktok_browser", "no_x_browser", "no_browser_fallback"):
+        for k in ("private", "draft", "again", "ignore_preflight", "no_tiktok_browser", "no_x_browser", "no_instagram_browser", "no_youtube_browser", "no_facebook_browser", "no_browser_fallback"):
             if getattr(a, k, False) or (k == "again" and force_again):
                 parts += [f"--{k.replace('_', '-')}"]
         if getattr(a, "no_parallel", False):
@@ -2330,6 +2538,9 @@ def add_parser(sub) -> None:
     u.add_argument("--tiktok-url", default="", help="link manual do TikTok publicado fora do Postiz (resolve pendência tiktok na coleta)")
     u.add_argument("--no-tiktok-browser", action="store_true", help="desliga a rota browser do TikTok (Edge pessoal/browse) e volta o TikTok ao Postiz")
     u.add_argument("--no-x-browser", action="store_true", help="desliga a rota browser do X (Edge pessoal/browse, grupo com x_browsers) e volta o X ao Postiz")
+    u.add_argument("--no-instagram-browser", action="store_true", help="desliga a rota browser do Instagram (Edge pessoal/browse, grupo/campanha com instagram_browsers/posting_profiles) e volta o IG ao Postiz")
+    u.add_argument("--no-youtube-browser", action="store_true", help="desliga a rota browser do YouTube (Edge pessoal/browse, grupo/campanha com youtube_browsers/posting_profiles) e volta o YouTube ao Postiz")
+    u.add_argument("--no-facebook-browser", action="store_true", help="desliga a rota browser do Facebook (Edge pessoal/browse, grupo/campanha com facebook_browsers/posting_profiles) e volta o Facebook ao Postiz")
     u.add_argument("--no-browser-fallback", action="store_true", help="desliga o fallback browser 1x das plataformas via Postiz (youtube/instagram/facebook/x) em falha clara do Postiz")
     u.add_argument("--no-parallel", action="store_true", help="executa TikTok(browser) e bloco Postiz em sequência em vez de trilhas paralelas")
     u.add_argument("--parallel-timeout", type=float, default=0.0, help="segundos máximos das trilhas paralelas (0 = sem timeout extra); estouro = paralelo_timeout nomeado, sem retry (resultado ambíguo)")
@@ -2352,6 +2563,9 @@ def add_parser(sub) -> None:
     p.add_argument("--via", choices=("auto", "api", "cli"), default="auto", help="auto (padrão): API 1 chamada agrupada, CLI só em recusa; api: exige API; cli: caminho antigo 1 posts:create por integração")
     p.add_argument("--no-tiktok-browser", action="store_true", help="desliga a rota browser do TikTok (Edge pessoal/browse) e volta o TikTok ao Postiz")
     p.add_argument("--no-x-browser", action="store_true", help="desliga a rota browser do X (Edge pessoal/browse, grupo com x_browsers) e volta o X ao Postiz")
+    p.add_argument("--no-instagram-browser", action="store_true", help="desliga a rota browser do Instagram (Edge pessoal/browse, grupo/campanha com instagram_browsers/posting_profiles) e volta o IG ao Postiz")
+    p.add_argument("--no-youtube-browser", action="store_true", help="desliga a rota browser do YouTube (Edge pessoal/browse, grupo/campanha com youtube_browsers/posting_profiles) e volta o YouTube ao Postiz")
+    p.add_argument("--no-facebook-browser", action="store_true", help="desliga a rota browser do Facebook (Edge pessoal/browse, grupo/campanha com facebook_browsers/posting_profiles) e volta o Facebook ao Postiz")
     p.add_argument("--no-browser-fallback", action="store_true", help="desliga o fallback browser 1x das plataformas via Postiz (youtube/instagram/facebook/x) em falha clara do Postiz")
     p.add_argument("--no-parallel", action="store_true", help="executa TikTok(browser) e bloco Postiz em sequência em vez de trilhas paralelas")
     p.add_argument("--parallel-timeout", type=float, default=0.0, help="segundos máximos das trilhas paralelas (0 = sem timeout extra); estouro = paralelo_timeout nomeado, sem retry (resultado ambíguo)")
@@ -2379,3 +2593,18 @@ def add_parser(sub) -> None:
         r.add_argument("--cr-cdp-url", nargs="?", const="auto", default="",
                        help="usar navegador já logado via CDP (attach): anexa e abre UMA ABA NOVA temporária. Passe a porta (ex.: 9222) ou use sem valor/'auto'. Exige browser iniciado com --remote-debugging-port=9222. Env: CLIPPIA_CR_CDP_URL. Em --browser auto, cdp_url explícito seleciona modo cdp.")
         r.set_defaults(fn=cmd_contentrewards)
+
+    # delete-post: exclusão desacoplada por (clipe, plataforma) — dono do
+    # fluxo é factories.campaign.postdelete (drivers + fases + ledger);
+    # aqui só o registro fino do parser, no mesmo padrão post-upload/post-send.
+    from factories.campaign.postdelete import _add_args as _del_add_args
+    dp = sub.add_parser("delete-post", help="exclusão de post publicado por URL+ID exatos (fases discover->confirm->delete->verify->cr_remove); sem --confirm --confirm-url só registra o plano, zero cliques")
+    _del_add_args(dp)
+    dp.set_defaults(fn=_cmd_delete_post)
+
+
+def _cmd_delete_post(a, campanha=None) -> dict:
+    """Ponte fina p/ `factories.campaign.postdelete.cmd_delete_post` (import
+    preguiçoso: postdelete não entra no caminho de envio)."""
+    from factories.campaign.postdelete import cmd_delete_post
+    return cmd_delete_post(a, campanha)

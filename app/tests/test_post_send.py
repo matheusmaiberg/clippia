@@ -133,6 +133,39 @@ class WorkspacePostizCredsTests(unittest.TestCase):
         self.assertEqual(cap.get("conta_esperada"), "therealcastclipps")
         self.assertIn("double-coverage", str(cap.get("origem", "")))
 
+    def test_plumbing_youtube_com_cfg_passa_browser_canal_e_titulo(self):
+        cap = {}
+        original = PS.BROWSERPOST_YOUTUBE
+
+        def fake(mp4, texto, titulo="", clip_label="", **kw):
+            cap.update(kw)
+            cap["titulo"] = titulo
+            cap["texto"] = texto
+            return {"url": "https://youtube.com/shorts/abc123XYZ-_"}
+        PS.BROWSERPOST_YOUTUBE = fake
+        self.addCleanup(lambda: setattr(PS, "BROWSERPOST_YOUTUBE", original))
+        r = PS._publicar_via_browser(
+            "youtube", Path("x.mp4"), "legenda completa #Kazlic", "titulo curto",
+            Namespace(), clip_label="C03", workspace={},
+            youtube_browser_cfg={"browser": "clippia-kazlic-gmail-com",
+                                 "youtube_channel": "@KazliccMindset"})
+        self.assertEqual(r["url"], "https://youtube.com/shorts/abc123XYZ-_")
+        self.assertEqual(cap.get("browser_id"), "clippia-kazlic-gmail-com")
+        self.assertEqual(cap.get("conta_esperada"), "@KazliccMindset")
+        self.assertEqual(cap.get("titulo"), "titulo curto")
+        self.assertEqual(cap.get("texto"), "legenda completa #Kazlic")
+        self.assertIn("clippia-kazlic-gmail-com", str(cap.get("origem", "")))
+
+    def test_metodos_rota_youtube_browser_so_com_declaracao_e_sem_flag_off(self):
+        original = PS.YOUTUBE_BROWSERS_ATIVOS
+        PS.YOUTUBE_BROWSERS_ATIVOS = lambda c: True
+        self.addCleanup(lambda: setattr(PS, "YOUTUBE_BROWSERS_ATIVOS", original))
+        camp = object()
+        self.assertEqual(PS._metodos_rota(["youtube"], Namespace(), camp),
+                         {"youtube": "browser"})
+        self.assertEqual(PS._metodos_rota(["youtube"], Namespace(no_youtube_browser=True), camp),
+                         {"youtube": "postiz"})
+
     def test_resolver_tiktok_browser_da_campanha(self):
         import core.settings as ST
         salvos = (ST.postiz_workspace, ST.tiktok_browser_do_grupo)

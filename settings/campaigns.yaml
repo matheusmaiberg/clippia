@@ -90,7 +90,7 @@ x_browsers:
 # api_key_env/url_env (só o NOME da env; o valor mora na env do usuário).
 posting_profiles:
   kazlic:
-    browser: "edge-this-computer"
+    browser: "clippia-kazlic-gmail-com"
     cr_browser: "personal"
     platforms: [youtube, instagram, x]
     tiktok_exists: false
@@ -98,6 +98,7 @@ posting_profiles:
       youtube: "@KazliccMindset"
       instagram: "@kazliccmindset"
       x: "@KazliccMindset"
+      facebook: "Kazlic Mindset"
       tiktok: "@kazliccmindset"
     caption_requires: ["Kazlic", "#Kazlic"]
     postiz:

@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,19 @@ LEGENDA_X = "Frank Sanchez Hits Harder Than Anthony Joshua, Jake Paul Says #josh
 LEG_X = "Frank Sanchez Hits Harder Than Anthony Joshua, Jake Paul Says"
 import urllib.parse as _up
 PUB_X = "https://x.com/maildoublecov/status/1950000000000000001"
+LEGENDA_IG = "every late night, every grind. one day my bro is getting an R8 from me, just like Kazlic got his. #Kazlic"
+PUB_IG = "https://www.instagram.com/kazliccmindset/reel/DhjDbLgthZk/"
+LEGENDA_FB = "One day I'm gonna gift my bro an R8 too, just like Kazlic got. #Kazlic"
+PUB_FB = "https://www.facebook.com/reel/123456789012345/"
+POST_ID_FB = "123456789012345"
+POST_ANTIGO_FB = "https://www.facebook.com/reel/987654321098765/"
+TITULO_YT = "every late night, every grind. one day my bro is getting an R8 from me"
+LEGENDA_YT = "every late night, every grind. one day my bro is getting an R8 from me, just like Kazlic got his. #Kazlic"
+PUB_YT = "https://youtube.com/shorts/k8glHnO5-Fs"
+VIDEO_ID_YT = "k8glHnO5-Fs"
+CANAL_YT = "UCLijIMWUmdfxCEMORxZpv_g"
+LISTA_YT = "https://studio.youtube.com/channel/" + CANAL_YT + "/videos/upload?d=ud&filter=%5B%5D&sort=%7B%22columnType%22%3A%22date%22%2C%22sortOrder%22%3A%22DESCENDING%22%7D"
+REEL_ANTIGO_IG = "https://www.instagram.com/kazliccmindset/reel/DhhecD_NvIY/"
 
 
 class FakeSessao:
@@ -300,6 +314,423 @@ class FakeSessaoX:
         if ":x-url-publica" in e:
             return (self.url_publica if self.publicada and not self.sem_evidencia else "")
         return None
+
+
+class FakeSessaoInstagram:
+    """Página fake do fluxo de criação de Reel do Instagram (marcadores do driver IG)."""
+
+    def __init__(self, *, login=False, duplicado=False, caption_errada=False, nunca_enviado=False,
+                 sem_evidencia=False, conta="kazliccmindset", browser_id="",
+                 url_publica=None, reels_antes=None, sem_link_href=False,
+                 canonical_url=None):
+        self.browser_id = browser_id
+        self.conta = conta
+        self.login = login
+        self.duplicado = duplicado
+        self.caption_errada = caption_errada
+        self.nunca_enviado = nunca_enviado
+        self.sem_evidencia = sem_evidencia
+        self.url_publica = url_publica or PUB_IG
+        self.sem_link_href = sem_link_href      # href some da grade; sobra canonical/href da página
+        # Sem canônica explícita, ela espelha a página do post (url_publica):
+        # outro handle na pública => outra canônica (fail-closed nos dois sinais).
+        self.canonical_url = canonical_url or self.url_publica
+        self.reels_antes = list(reels_antes or [REEL_ANTIGO_IG])
+        self.url_atual = ""
+        self.caption = ""
+        self.enviado = False      # mídia carregada (tela Editar)
+        self.dialogo = False      # diálogo "Criar novo post" aberto
+        self.criar_menu = False   # menu Criar novo/Postar aberto
+        self.passo = 0            # 0=Criar, 1=Cortar, 2=Editar, 3=Novo reel (legenda)
+        self.publicada = False
+        self.publicar_clicks = 0
+        self.uploads, self.fills, self.presses, self.clicks = [], [], [], []
+        self.fechada = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.fechar()
+        return False
+
+    def fechar(self):
+        self.fechada = True
+
+    def navegar(self, url, timeout_s=30.0):
+        self.url_atual = str(url)
+        self.criar_menu = False
+        if "/kazliccmindset/" in self.url_atual or self.url_atual.rstrip("/").endswith("instagram.com"):
+            self.dialogo = False
+
+    def href(self):
+        return self.url_atual
+
+    def snapshot(self, find="", timeout=30.0, **kw):
+        if self.passo >= 3 and not self.publicada:
+            return ('- button "Voltar" [ref=e83]\n'
+                    '- button "Compartilhar" [ref=e96]\n'
+                    '- textbox "Adicione uma legenda..." [ref=e101]')
+        if self.enviado:
+            return ('- button "Voltar" [ref=e83]\n'
+                    '- button "Avançar" [ref=e84]')
+        if self.dialogo:
+            return '- button "Selecionar do computador" [ref=e82]'
+        if self.criar_menu:
+            return ('- link "Postar" [ref=e67]\n'
+                    '- link "Vídeo ao vivo" [ref=e68]')
+        return ('- link "Página inicial" [ref=e59]\n'
+                '- button "Criar novo" [ref=e66]\n'
+                '- link "Postar" [ref=e67]\n'
+                '- link "Postar Postar" [ref=e66]')
+
+    def upload(self, ref=None, selector=None, path="", **kw):
+        self.uploads.append(str(path))
+        if not self.nunca_enviado:
+            self.enviado = True
+            self.passo = 1
+        return {"files": [Path(str(path)).name]}
+
+    def fill(self, ref=None, selector=None, value="", **kw):
+        self.fills.append(str(value))
+        self.caption = (str(value) + " ERRADO") if self.caption_errada else str(value)
+        return {"filled": 1}
+
+    def type(self, ref=None, selector=None, text="", **kw):
+        self.caption = (str(text) + " ERRADO") if self.caption_errada else str(text)
+        return {"typed": len(str(text))}
+
+    def press(self, key="Escape"):
+        self.presses.append(str(key))
+
+    def click(self, ref=None, selector=None, **kw):
+        alvo = str(ref or selector or "")
+        self.clicks.append(alvo)
+        if ref == "e66" or "Criar novo" in alvo:  # abre o menu Criar novo/Postar
+            self.criar_menu = True
+            return {"clicked": True}
+        if ref == "e67" or "Postar" in alvo:      # menu Criar novo -> Postar
+            self.dialogo = True
+            self.criar_menu = False
+            return {"clicked": True}
+        if ref == "e84" or "Avançar" in alvo or "Next" in alvo:
+            self.passo = min(3, self.passo + 1)
+            return {"clicked": True}
+        if ref == "e96" or "Compartilhar" in alvo or "Share" in alvo:
+            self.publicar_clicks += 1
+            self.publicada = True
+            self.dialogo = False
+            return {"clicked": True}
+        return {"clicked": True}
+
+    def avaliar(self, expr, timeout=60.0):
+        e = str(expr or "")
+        if "clippia-ig-login:" in e:
+            return {"login": self.login, "href": self.url_atual}
+        if "clippia-ig-conta:" in e:
+            return self.conta
+        if "clippia-ig-post:dup" in e:
+            import re as _re
+            m = _re.search(r'"((?:[^"\\]|\\.)*)"', e)
+            frag = m.group(1) if m else ""
+            return [{"href": REEL_ANTIGO_IG, "label": LEGENDA_IG}] if (self.duplicado and frag and frag in LEGENDA_IG) else []
+        if "clippia-ig-post:reels-antes" in e:
+            return list(self.reels_antes)
+        if "clippia-ig-post:dialogo" in e:
+            return bool(self.dialogo)
+        if "clippia-ig-post:editar" in e:
+            return bool(self.enviado)
+        if "clippia-ig-post:share-pronto" in e:
+            return bool(self.enviado and self.caption.strip() and not self.publicada)
+        if "clippia-ig-post:ler-legenda" in e:
+            return self.caption
+        if "clippia-ig-post:url-canonica" in e:
+            if not self.publicada or self.sem_evidencia:
+                return ""
+            m = re.search(r'instagram\.com/([\w.]+)/reel/', self.canonical_url)
+            if m and m.group(1).lower() != self.conta.lower():
+                return ""
+            return self.canonical_url
+        if "clippia-ig-post:url-publica" in e:
+            if not self.publicada or self.sem_evidencia or self.sem_link_href:
+                return ""
+            # mesmo filtro do _JS_IG_URL_PUBLICA real: só o handle esperado conta.
+            # O handle esperado é a conta logada do fake (o driver o injeta no JS).
+            m = re.search(r'instagram\.com/([\w.]+)/reel/', self.url_publica)
+            if m and m.group(1).lower() != self.conta.lower():
+                return ""
+            return self.url_publica
+        return None
+
+
+
+
+class FakeSessaoYouTube:
+    """Fake do wizard do Studio: lista de conteúdo -> Enviar vídeos -> detalhes
+    -> Verificações -> Visibilidade. Despacha `avaliar` pelos marcadores YT."""
+
+    def __init__(self, *, login=False, duplicado=False, caption_errada=False,
+                 nunca_enviado=False, sem_evidencia=False, conta=CANAL_YT,
+                 browser_id="", url_publica=None, titulos=None):
+        self.browser_id = browser_id
+        self.conta = conta            # canal logado (id UC... ou @handle)
+        self.login = login
+        self.duplicado = duplicado
+        self.caption_errada = caption_errada
+        self.nunca_enviado = nunca_enviado
+        self.sem_evidencia = sem_evidencia
+        self.url_publica = url_publica or PUB_YT
+        self.titulos = list(titulos or [])
+        self.url_atual = ""
+        self.titulo = ""
+        self.descricao = ""
+        self.kids = ""                # "sim" | "nao"
+        self.enviado = False
+        self.publicada = False
+        self.dialogo = False
+        self.publicar_clicks = 0
+        self.uploads, self.fills, self.presses, self.clicks = [], [], [], []
+        self.fechada = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.fechar()
+        return False
+
+    def fechar(self):
+        self.fechada = True
+
+    def navegar(self, url, timeout_s=30.0):
+        self.url_atual = str(url)
+        self.dialogo = False
+
+    def href(self):
+        return self.url_atual
+
+    def snapshot(self):
+        if self.publicada:
+            return ('- heading "Vídeo publicado" [ref=e901]\n'
+                    '- link "https://youtube.com/shorts/k8glHnO5-Fs?feature=share" [ref=e902]')
+        if self.enviado:
+            return ('- textbox "Adicione um título que descreva o conteúdo do vídeo (insira uma @ para mencionar um canal)" [ref=e204]\n'
+                    '- textbox "Fale sobre seu vídeo para os espectadores (mencione canais usando @)" [ref=e206]\n'
+                    '- radio "Sim, é conteúdo para crianças" [ref=e216]\n'
+                    '- radio "Não é conteúdo para crianças" [ref=e218]\n'
+                    '- button "Avançar" [ref=e220]\n'
+                    '- button "Publicar" [ref=e225]')
+        if self.dialogo:
+            return ('- button "Fechar" [ref=e90]\n'
+                    '- button "Selecionar arquivos" [ref=e91]')
+        return ('- button "Enviar vídeos" [ref=e88]\n'
+                '- tab "Shorts" [ref=e76]')
+
+    def upload(self, ref=None, selector=None, path="", **kw):
+        self.uploads.append(str(path))
+        if not self.nunca_enviado:
+            self.enviado = True
+            self.dialogo = False
+        return {"files": [Path(str(path)).name]}
+
+    def fill(self, ref=None, selector=None, value="", **kw):
+        self.fills.append(str(value))
+        v = (str(value) + " ERRADO") if self.caption_errada else str(value)
+        if ref == "e204" or (selector and "título" in str(selector).lower()):
+            self.titulo = v
+        elif ref == "e206" or (selector and "descri" in str(selector).lower()):
+            self.descricao = v
+        else:
+            self.titulo = v if not self.titulo else self.titulo
+            self.descricao = v
+        return {"filled": 1}
+
+    def type(self, ref=None, selector=None, text="", **kw):
+        v = (str(text) + " ERRADO") if self.caption_errada else str(text)
+        if ref == "e204":
+            self.titulo = v
+        elif ref == "e206":
+            self.descricao = v
+        return {"typed": len(str(text))}
+
+    def press(self, key="Escape"):
+        self.presses.append(str(key))
+
+    def click(self, ref=None, selector=None, **kw):
+        alvo = str(ref or selector or "")
+        self.clicks.append(alvo)
+        if ref == "e88" or "Enviar vídeos" in alvo:
+            self.dialogo = True
+            return {"clicked": True}
+        if ref == "e216" or "conteúdo para crianças" in alvo:
+            self.kids = "sim"
+            return {"clicked": True}
+        if ref == "e218" or "Não é conteúdo para crianças" in alvo:
+            self.kids = "nao"
+            return {"clicked": True}
+        if ref == "e225" or alvo == "Publicar":
+            self.publicar_clicks += 1
+            self.publicada = True
+            self.dialogo = False
+            return {"clicked": True}
+        return {"clicked": True}
+
+    def avaliar(self, expr, timeout=60.0):
+        e = str(expr or "")
+        if "clippia-yt-login:" in e:
+            return {"login": self.login, "href": self.url_atual}
+        if "clippia-yt-conta:" in e:
+            return self.conta
+        if "clippia-yt-dup" in e:
+            import re as _re2
+            m = _re2.search(r'"((?:[^"\\]|\\.)*)"', e)
+            frag = m.group(1) if m else ""
+            return ([{"href": PUB_YT, "text": TITULO_YT}]
+                    if (self.duplicado and frag and frag in TITULO_YT) else [])
+        if "clippia-yt-titulos" in e:
+            return list(self.titulos)
+        if "clippia-yt-dialogo" in e:
+            return bool(self.dialogo)
+        if "clippia-yt-detalhes" in e:
+            return bool(self.enviado)
+        if "clippia-yt-ler-titulo" in e:
+            return self.titulo
+        if "clippia-yt-ler-descricao" in e:
+            return self.descricao
+        if "clippia-yt-kids" in e:
+            return self.kids
+        if "clippia-yt-checks-ok" in e:
+            return bool(self.enviado)
+        if "clippia-yt-publicado" in e:
+            return bool(self.publicada)
+        if "clippia-yt-url-publica" in e:
+            return (self.url_publica if self.publicada and not self.sem_evidencia else "")
+        return None
+
+
+
+
+
+class FakeSessaoFacebook:
+    """Fake do composer do Facebook: home -> Photo/video -> upload -> legenda
+    -> Post -> feed/perfil com o post novo. Despacha `avaliar` pelos marcadores FB."""
+
+    def __init__(self, *, login=False, duplicado=False, caption_errada=False,
+                 nunca_enviado=False, sem_evidencia=False, conta="Kazlic Mindset",
+                 browser_id="", url_publica=None, posts_antes=None):
+        self.browser_id = browser_id
+        self.conta = conta            # nome da conta logada (home/perfil)
+        self.login = login
+        self.duplicado = duplicado
+        self.caption_errada = caption_errada
+        self.nunca_enviado = nunca_enviado
+        self.sem_evidencia = sem_evidencia
+        self.url_publica = url_publica or PUB_FB
+        self.posts_antes = list(posts_antes or [POST_ANTIGO_FB])
+        self.url_atual = ""
+        self.caption = ""
+        self.enviado = False          # mídia carregada (editor com anexo)
+        self.composer = False         # composer aberto
+        self.publicada = False
+        self.publicar_clicks = 0
+        self.uploads, self.fills, self.presses, self.clicks = [], [], [], []
+        self.fechada = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.fechar()
+        return False
+
+    def fechar(self):
+        self.fechada = True
+
+    def navegar(self, url, timeout_s=30.0):
+        self.url_atual = str(url)
+        self.composer = False
+
+    def href(self):
+        return self.url_atual
+
+    def snapshot(self, find="", timeout=30.0, **kw):
+        if self.publicada:
+            return ('- link "Kazlic Mindset" [ref=e901]\n'
+                    f'- link "{self.url_publica}" [ref=e902]')
+        if self.enviado:
+            return ("- textbox \"What's on your mind, Kazlic?\" [ref=e204]\n"
+                    '- button "Post" [ref=e210]')
+        if self.composer:
+            return ("- textbox \"What's on your mind, Kazlic?\" [ref=e204]\n"
+                    '- button "Add photos/videos" [ref=e205]')
+        return ("- button \"What's on your mind, Kazlic?\" [ref=e30]\n"
+                '- button "Photo/video" [ref=e34]\n'
+                '- link "Kazlic Mindset" [ref=e10]')
+
+    def upload(self, ref=None, selector=None, path="", **kw):
+        self.uploads.append(str(path))
+        if not self.nunca_enviado:
+            self.enviado = True
+        return {"files": [Path(str(path)).name]}
+
+    def fill(self, ref=None, selector=None, value="", **kw):
+        self.fills.append(str(value))
+        self.caption = (str(value) + " ERRADO") if self.caption_errada else str(value)
+        return {"filled": 1}
+
+    def type(self, ref=None, selector=None, text="", **kw):
+        self.caption = (str(text) + " ERRADO") if self.caption_errada else str(text)
+        return {"typed": len(str(text))}
+
+    def press(self, key="Escape"):
+        self.presses.append(str(key))
+
+    def click(self, ref=None, selector=None, **kw):
+        alvo = str(ref or selector or "")
+        self.clicks.append(alvo)
+        if ref == "e34" or "Photo/video" in alvo:
+            self.composer = True
+            return {"clicked": True}
+        if ref == "e210" or alvo == "Post":
+            self.publicar_clicks += 1
+            self.publicada = True
+            self.composer = False
+            self.enviado = False
+            return {"clicked": True}
+        return {"clicked": True}
+
+    def avaliar(self, expr, timeout=60.0):
+        e = str(expr or "")
+        if "clippia-fb-login:" in e:
+            return {"login": self.login, "href": self.url_atual}
+        if "clippia-fb-conta:" in e:
+            return self.conta
+        if "clippia-fb-dup" in e:
+            import re as _re2
+            m = _re2.search(r'"((?:[^"\\]|\\.)*)"', e)
+            frag = m.group(1) if m else ""
+            return ([{"href": POST_ANTIGO_FB, "text": LEGENDA_FB}]
+                    if (self.duplicado and frag and frag in LEGENDA_FB) else [])
+        if "clippia-fb-posts-antes" in e:
+            return list(self.posts_antes)
+        if "clippia-fb-composer" in e:
+            return bool(self.composer or self.enviado)
+        if "clippia-fb-editor" in e:
+            return bool(self.enviado)
+        if "clippia-fb-ler-legenda" in e:
+            return self.caption
+        if "clippia-fb-postar:postar" in e:
+            self.publicar_clicks += 1
+            self.publicada = True
+            self.composer = False
+            self.enviado = False
+            return True
+        if "clippia-fb-publicado" in e:
+            return bool(self.publicada)
+        if "clippia-fb-url-publica" in e:
+            return (self.url_publica if self.publicada and not self.sem_evidencia else "")
+        return None
+
 
 
 class DriverTikTok(unittest.TestCase):
@@ -695,14 +1126,17 @@ class Rota(unittest.TestCase):
         self.assertTrue(r["youtube"]["ok"])
 
     def test_fallback_nao_implementado_nomeado(self):
+        # Sem driver (plataforma fora de tiktok/x/instagram/youtube/facebook):
+        # fallback nomeado, nunca sucesso fingido. Facebook JÁ tem driver
+        # (DriverFacebook) — o caso facebook mudou p/ caption_vazia sem legenda.
         def via_publicar(pl):
             return BP.publicar_por_browser(pl, "x.mp4")
 
-        r = BP.executar_rota(["instagram"], postiz_fn=lambda pl: {"ok": False, "erro": "recusou"},
+        r = BP.executar_rota(["myspace"], postiz_fn=lambda pl: {"ok": False, "erro": "recusou"},
                              browser_fn=via_publicar)
-        self.assertFalse(r["instagram"]["ok"])
-        self.assertEqual(r["instagram"]["codigo"], "browser_fallback_nao_implementado")
-        self.assertIn("browser_fallback_nao_implementado:instagram", r["instagram"]["erro"])
+        self.assertFalse(r["myspace"]["ok"])
+        self.assertEqual(r["myspace"]["codigo"], "browser_fallback_nao_implementado")
+        self.assertIn("browser_fallback_nao_implementado:myspace", r["myspace"]["erro"])
 
     def test_ambiguo_postiz_nenhum_retry_nem_browser(self):
         browser = []
@@ -1197,6 +1631,385 @@ class DriverX(unittest.TestCase):
         self.assertEqual(r["url"], PUB_X)
 
 
+class DriverInstagram(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.mp4 = self.root / "clip.mp4"
+        self.mp4.write_bytes(b"fake-mp4-bytes")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def publica(self, sessao, **kw):
+        kw.setdefault("dormir", lambda s: None)
+        kw.setdefault("poll_s", 0.01)
+        kw.setdefault("upload_timeout_s", 0.3)
+        kw.setdefault("verify_timeout_s", 0.3)
+        kw.setdefault("temp_root", self.root / "temp")
+        return BP.publicar_instagram(self.mp4, LEGENDA_IG, sessao=sessao, **kw)
+
+    def test_fluxo_completo_upload_caption_share_url(self):
+        s = FakeSessaoInstagram()
+        r = self.publica(s, conta_esperada="kazliccmindset")
+        self.assertEqual(r["url"], PUB_IG)
+        self.assertEqual(r["metodo"], "browser")
+        self.assertEqual(r["plataforma"], "instagram")
+        self.assertEqual(r["video_id"], "DhjDbLgthZk")
+        self.assertEqual(s.caption, LEGENDA_IG)   # legenda preenchida exata
+        self.assertGreaterEqual(len(s.uploads), 1)
+        self.assertEqual(s.publicar_clicks, 1)    # Compartilhar 1x
+        self.assertTrue(s.fechada)
+        self.assertTrue(str(Path(s.uploads[0])).startswith(str(self.root / "temp")))
+
+    def test_conta_errada_bloqueia_antes_do_upload(self):
+        s = FakeSessaoInstagram(conta="outraconta")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="kazliccmindset")
+        self.assertEqual(cm.exception.codigo, "conta_errada")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_browser_divergente_na_sessao_bloqueia_antes_do_upload(self):
+        s = FakeSessaoInstagram(browser_id="personal")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="kazliccmindset", browser_id="clippia-kazlic-gmail-com")
+        self.assertEqual(cm.exception.codigo, "browser_errado")
+        self.assertEqual(s.uploads, [])
+
+    def test_anti_duplicata_aborta_antes_do_upload(self):
+        s = FakeSessaoInstagram(duplicado=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="kazliccmindset")
+        self.assertEqual(cm.exception.codigo, "duplicado_encontrado")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_login_necessario_sem_upload_nem_share(self):
+        s = FakeSessaoInstagram(login=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="kazliccmindset")
+        self.assertEqual(cm.exception.codigo, "login_necessario")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_caption_divergente_nao_publica(self):
+        s = FakeSessaoInstagram(caption_errada=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="kazliccmindset")
+        self.assertEqual(cm.exception.codigo, "caption_divergente")
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_upload_nao_confirmado(self):
+        s = FakeSessaoInstagram(nunca_enviado=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="kazliccmindset")
+        self.assertEqual(cm.exception.codigo, "upload_nao_confirmado")
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_publicacao_sem_evidencia(self):
+        s = FakeSessaoInstagram(sem_evidencia=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="kazliccmindset")
+        self.assertEqual(cm.exception.codigo, "publicacao_sem_evidencia")
+
+    def test_url_de_outro_handle_nao_conta_como_evidencia(self):
+        # Reel de outro handle no perfil não é evidência do nosso post.
+        s = FakeSessaoInstagram(url_publica="https://www.instagram.com/outro/reel/XYZ123/")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="kazliccmindset")
+        self.assertEqual(cm.exception.codigo, "publicacao_sem_evidencia")
+
+    def test_indice_com_mesma_legenda_bloqueia_antes_do_dom(self):
+        # Request/estado primeiro: o índice (posts.yaml/job) com a mesma
+        # legenda+plataforma barra ANTES de varrer o DOM do perfil.
+        s = FakeSessaoInstagram()
+        indice = [{"clip": "C001", "platform": "instagram",
+                   "id": "DhjNP5ONWDZ",
+                   "url": "https://www.instagram.com/kazliccmindset/reel/DhjNP5ONWDZ/",
+                   "title": LEGENDA_IG}]
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="kazliccmindset", indice_posts=indice)
+        self.assertEqual(cm.exception.codigo, "duplicado_encontrado")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_url_via_canonica_sem_link_href(self):
+        # Hardening: grade sem a[href] do Reel novo — a URL vem da canônica/
+        # página atual, sem registro manual.
+        s = FakeSessaoInstagram(sem_link_href=True, canonical_url=PUB_IG)
+        r = self.publica(s, conta_esperada="kazliccmindset")
+        self.assertEqual(r["url"], PUB_IG)
+
+    def test_plano_instagram_browser_so_com_flag_ligada(self):
+        self.assertEqual(BP.montar_plano_rota(["youtube", "instagram"], instagram_browser=False),
+                         {"youtube": "postiz", "instagram": "postiz"})
+        self.assertEqual(BP.montar_plano_rota(["youtube", "instagram"], instagram_browser=True),
+                         {"youtube": "postiz", "instagram": "browser"})
+
+    def test_instagram_browser_nunca_chama_postiz(self):
+        postiz, browser = [], []
+        r = BP.executar_rota(["instagram"],
+                             postiz_fn=lambda pl: postiz.append(pl) or {"ok": True, "url": "x"},
+                             browser_fn=lambda pl: browser.append(pl) or {"ok": True, "url": PUB_IG},
+                             instagram_browser=True)
+        self.assertEqual(postiz, [])
+        self.assertEqual(browser, ["instagram"])
+        self.assertEqual(r["instagram"]["metodo"], "browser")
+
+    def test_publicar_por_browser_instagram_usa_driver_novo(self):
+        s = FakeSessaoInstagram()
+        r = BP.publicar_por_browser("instagram", self.mp4, legenda=LEGENDA_IG, sessao=s,
+                                     conta_esperada="kazliccmindset",
+                                     dormir=lambda v: None, poll_s=0.01,
+                                     temp_root=self.root / "temp")
+        self.assertEqual(r["url"], PUB_IG)
+
+
+
+
+class DriverYouTube(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.mp4 = self.root / "clip.mp4"
+        self.mp4.write_bytes(b"fake-mp4-bytes")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def publica(self, sessao, **kw):
+        kw.setdefault("dormir", lambda s: None)
+        kw.setdefault("poll_s", 0.01)
+        kw.setdefault("upload_timeout_s", 0.3)
+        kw.setdefault("verify_timeout_s", 0.3)
+        kw.setdefault("temp_root", self.root / "temp")
+        return BP.publicar_youtube(self.mp4, LEGENDA_YT, titulo=TITULO_YT, sessao=sessao, **kw)
+
+    def test_fluxo_completo_upload_titulo_descricao_publicar_url(self):
+        s = FakeSessaoYouTube()
+        r = self.publica(s, conta_esperada=CANAL_YT)
+        self.assertEqual(r["url"], PUB_YT)
+        self.assertEqual(r["video_id"], VIDEO_ID_YT)
+        self.assertEqual(r["metodo"], "browser")
+        self.assertEqual(r["plataforma"], "youtube")
+        self.assertEqual(s.titulo, TITULO_YT)
+        self.assertEqual(s.descricao, LEGENDA_YT)
+        self.assertEqual(s.kids, "nao")
+        self.assertGreaterEqual(len(s.uploads), 1)
+        self.assertEqual(s.publicar_clicks, 1)
+        self.assertTrue(s.fechada)
+        self.assertTrue(str(Path(s.uploads[0])).startswith(str(self.root / "temp")))
+
+    def test_conta_errada_bloqueia_antes_do_upload(self):
+        s = FakeSessaoYouTube(conta="UCoutro00000000000000000")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada=CANAL_YT)
+        self.assertEqual(cm.exception.codigo, "conta_errada")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_conta_por_handle_resolve_para_id_do_canal(self):
+        # handles.youtube declara @handle; o Studio expõe o ID UC... — o driver
+        # resolve o handle p/ ID e só então compara (campanha kazlic real).
+        s = FakeSessaoYouTube(conta=CANAL_YT)
+        r = self.publica(s, conta_esperada="@KazliccMindset")
+        self.assertEqual(r["url"], PUB_YT)
+
+    def test_browser_divergente_na_sessao_bloqueia_antes_do_upload(self):
+        s = FakeSessaoYouTube(browser_id="personal")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada=CANAL_YT, browser_id="clippia-kazlic-gmail-com")
+        self.assertEqual(cm.exception.codigo, "browser_errado")
+        self.assertEqual(s.uploads, [])
+
+    def test_anti_duplicata_aborta_antes_do_upload(self):
+        s = FakeSessaoYouTube(duplicado=True, titulos=[TITULO_YT])
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada=CANAL_YT)
+        self.assertEqual(cm.exception.codigo, "duplicado_encontrado")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_login_necessario_sem_upload_nem_publicar(self):
+        s = FakeSessaoYouTube(login=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada=CANAL_YT)
+        self.assertEqual(cm.exception.codigo, "login_necessario")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_caption_divergente_nao_publica(self):
+        s = FakeSessaoYouTube(caption_errada=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada=CANAL_YT)
+        self.assertEqual(cm.exception.codigo, "caption_divergente")
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_upload_nao_confirmado(self):
+        s = FakeSessaoYouTube(nunca_enviado=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada=CANAL_YT)
+        self.assertEqual(cm.exception.codigo, "upload_nao_confirmado")
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_publicacao_sem_evidencia(self):
+        s = FakeSessaoYouTube(sem_evidencia=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada=CANAL_YT)
+        self.assertEqual(cm.exception.codigo, "publicacao_sem_evidencia")
+
+    def test_url_de_outro_canal_nao_conta_como_evidencia(self):
+        s = FakeSessaoYouTube(url_publica="https://youtube.com/shorts/OUTROCANAL1")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada=CANAL_YT)
+        # sem captura da URL do canal esperado, o driver falha fechado
+        self.assertEqual(cm.exception.codigo, "publicacao_sem_evidencia")
+
+    def test_plano_youtube_browser_so_com_flag_ligada(self):
+        self.assertEqual(BP.montar_plano_rota(["youtube"], youtube_browser=False),
+                         {"youtube": "postiz"})
+        self.assertEqual(BP.montar_plano_rota(["youtube"], youtube_browser=True),
+                         {"youtube": "browser"})
+
+    def test_youtube_browser_nunca_chama_postiz(self):
+        postiz, browser = [], []
+        r = BP.executar_rota(["youtube"],
+                             postiz_fn=lambda pl: postiz.append(pl) or {"ok": True, "url": "x"},
+                             browser_fn=lambda pl: browser.append(pl) or {"ok": True, "url": PUB_YT},
+                             youtube_browser=True)
+        self.assertEqual(postiz, [])
+        self.assertEqual(browser, ["youtube"])
+        self.assertEqual(r["youtube"]["metodo"], "browser")
+
+    def test_publicar_por_browser_youtube_usa_driver_novo(self):
+        s = FakeSessaoYouTube()
+        r = BP.publicar_por_browser("youtube", self.mp4, legenda=LEGENDA_YT, titulo=TITULO_YT,
+                                    sessao=s, conta_esperada=CANAL_YT,
+                                    dormir=lambda v: None, poll_s=0.01,
+                                    temp_root=self.root / "temp")
+        self.assertEqual(r["url"], PUB_YT)
+
+
+
+
+class DriverFacebook(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.mp4 = self.root / "clip.mp4"
+        self.mp4.write_bytes(b"fake-mp4-bytes")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def publica(self, sessao, **kw):
+        kw.setdefault("dormir", lambda s: None)
+        kw.setdefault("poll_s", 0.01)
+        kw.setdefault("upload_timeout_s", 0.3)
+        kw.setdefault("verify_timeout_s", 0.3)
+        kw.setdefault("temp_root", self.root / "temp")
+        return BP.publicar_facebook(self.mp4, LEGENDA_FB, sessao=sessao, **kw)
+
+    def test_fluxo_completo_upload_legenda_post_url(self):
+        s = FakeSessaoFacebook()
+        r = self.publica(s, conta_esperada="Kazlic Mindset")
+        self.assertEqual(r["url"], PUB_FB)
+        self.assertEqual(r["video_id"], POST_ID_FB)
+        self.assertEqual(r["metodo"], "browser")
+        self.assertEqual(r["plataforma"], "facebook")
+        self.assertEqual(s.caption, LEGENDA_FB)
+        self.assertGreaterEqual(len(s.uploads), 1)
+        self.assertEqual(s.publicar_clicks, 1)
+        self.assertTrue(s.fechada)
+        self.assertTrue(str(Path(s.uploads[0])).startswith(str(self.root / "temp")))
+
+    def test_conta_errada_bloqueia_antes_do_upload(self):
+        s = FakeSessaoFacebook(conta="Outra Pessoa")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="Kazlic Mindset")
+        self.assertEqual(cm.exception.codigo, "conta_errada")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_browser_divergente_na_sessao_bloqueia_antes_do_upload(self):
+        s = FakeSessaoFacebook(browser_id="personal")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="Kazlic Mindset", browser_id="clippia-kazlic-gmail-com")
+        self.assertEqual(cm.exception.codigo, "browser_errado")
+        self.assertEqual(s.uploads, [])
+
+    def test_indice_com_mesma_legenda_bloqueia_antes_do_dom(self):
+        s = FakeSessaoFacebook()
+        indice = [{"clip": "C002", "platform": "facebook", "id": POST_ID_FB,
+                   "url": PUB_FB, "title": LEGENDA_FB}]
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="Kazlic Mindset", indice_posts=indice)
+        self.assertEqual(cm.exception.codigo, "duplicado_encontrado")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_anti_duplicata_dom_aborta_antes_do_upload(self):
+        s = FakeSessaoFacebook(duplicado=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="Kazlic Mindset")
+        self.assertEqual(cm.exception.codigo, "duplicado_encontrado")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_login_necessario_sem_upload_nem_post(self):
+        s = FakeSessaoFacebook(login=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="Kazlic Mindset")
+        self.assertEqual(cm.exception.codigo, "login_necessario")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_caption_divergente_nao_publica(self):
+        s = FakeSessaoFacebook(caption_errada=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="Kazlic Mindset")
+        self.assertEqual(cm.exception.codigo, "caption_divergente")
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_upload_nao_confirmado(self):
+        s = FakeSessaoFacebook(nunca_enviado=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="Kazlic Mindset")
+        self.assertEqual(cm.exception.codigo, "upload_nao_confirmado")
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_publicacao_sem_evidencia(self):
+        s = FakeSessaoFacebook(sem_evidencia=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="Kazlic Mindset")
+        self.assertEqual(cm.exception.codigo, "publicacao_sem_evidencia")
+
+    def test_plano_facebook_browser_so_com_flag_ligada(self):
+        self.assertEqual(BP.montar_plano_rota(["facebook"], facebook_browser=False),
+                         {"facebook": "postiz"})
+        self.assertEqual(BP.montar_plano_rota(["facebook"], facebook_browser=True),
+                         {"facebook": "browser"})
+
+    def test_facebook_browser_nunca_chama_postiz(self):
+        postiz, browser = [], []
+        r = BP.executar_rota(["facebook"],
+                             postiz_fn=lambda pl: postiz.append(pl) or {"ok": True, "url": "x"},
+                             browser_fn=lambda pl: browser.append(pl) or {"ok": True, "url": PUB_FB},
+                             facebook_browser=True)
+        self.assertEqual(postiz, [])
+        self.assertEqual(browser, ["facebook"])
+        self.assertEqual(r["facebook"]["metodo"], "browser")
+
+    def test_publicar_por_browser_facebook_usa_driver_novo(self):
+        s = FakeSessaoFacebook()
+        r = BP.publicar_por_browser("facebook", self.mp4, legenda=LEGENDA_FB, sessao=s,
+                                    conta_esperada="Kazlic Mindset",
+                                    dormir=lambda v: None, poll_s=0.01,
+                                    temp_root=self.root / "temp")
+        self.assertEqual(r["url"], PUB_FB)
+
+
 class AjudaCli(unittest.TestCase):
     """--help coerente com a rota real (sem importar a CLI inteira nem rede)."""
 
@@ -1214,6 +2027,9 @@ class AjudaCli(unittest.TestCase):
             self.assertIn("browser", texto, nome)
             self.assertIn("--no-tiktok-browser", texto, nome)
             self.assertIn("--no-x-browser", texto, nome)
+            self.assertIn("--no-instagram-browser", texto, nome)
+            self.assertIn("--no-youtube-browser", texto, nome)
+            self.assertIn("--no-facebook-browser", texto, nome)
             self.assertIn("--no-browser-fallback", texto, nome)
             self.assertIn("--parallel-timeout", texto, nome)
         self.assertIn("Edge pessoal/browse", choices["post-send"].format_help())

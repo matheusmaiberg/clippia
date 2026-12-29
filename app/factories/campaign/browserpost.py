@@ -42,10 +42,40 @@ a caixa inline da home é fantasma escondida no DOM — o alvo é o do modal);
 habilitado); URL pública ``x.com/<handle>/status/<id>`` confirmada por
 polling (compara o id novo contra o snapshot pré-post).
 
-YouTube/Instagram/Facebook: Postiz primeiro (ver `postsend`); este módulo é
-só o fallback quando o Postiz recusa/falha de forma clara. Driver browser
-para essas plataformas ainda não implementado -> erro nomeado
-``browser_fallback_nao_implementado:<plataforma>`` (nunca posta às cegas).
+Instagram (driver completo, fluxo validado manualmente no C03 em 2026-12-29):
+aba no grupo ``instagram-<clip>`` no feed logado; conta travada no browser
+declarado (link "Foto do perfil de <user>" da home); anti-duplicata varrendo os
+Reels do perfil pelo fragmento da legenda; "Criar novo" -> "Postar" -> upload
+da cópia em Temp ("Selecionar do computador") -> Avançar (Cortar) -> Avançar
+(Editar) -> legenda (fill + readback exato) -> "Compartilhar" -> URL viva
+``/reel/<id>/`` confirmada contra o snapshot pré-post de Reels do perfil.
+``instagram_browser=True`` declara o browser-first (grupo kazlic); sem a flag,
+o Postiz segue primeiro.
+
+YouTube (driver completo, fluxo validado manualmente no C03 em 2026-12-29):
+aba no grupo ``youtube-<clip>`` no Studio do canal declarado; conta travada por
+id de canal UC.../handle (URL do Studio) no browser declarado; anti-duplicata
+varrendo os títulos da lista de conteúdo (aba Shorts) pelo fragmento do título;
+"Enviar vídeos" -> upload da cópia em Temp ("Selecionar arquivos") -> detalhes
+(título = ``legenda_curta`` sem a descrição, descrição = legenda completa;
+fill + readback exato dos dois) -> "Não é conteúdo para crianças" -> Verificações
+("Verificações concluídas" antes de publicar) -> Visibilidade "Público" ->
+"Publicar" -> "Vídeo publicado" -> URL viva ``/shorts/<id>`` confirmada contra o
+snapshot pré-upload de ids da lista. ``youtube_browser=True`` declara o
+browser-first (grupo kazlic via `posting_profiles`); sem a flag, o Postiz segue
+primeiro e o driver é o fallback 1x em falha clara.
+
+Facebook (driver completo, fluxo validado em sonda 2026-12-29): aba no grupo
+``facebook-<clip>`` na home logada; conta travada pelo nome de exibição lido no
+chrome logado (``aria-label`` do menu da conta / ``<title>``; vazio ou divergente
+= ``conta_errada`` fail-closed); anti-duplicata pelo índice da campanha
+(estado primeiro) + snapshot de posts/reels ``/reel/<id>/`` da home pelo
+fragmento da legenda; "Photo/video" -> upload da cópia em Temp pelo
+``input[type=file]`` -> editor com legenda (fill + readback exato) -> "Post" ->
+URL viva ``/reel/<id>/`` (ou ``/watch/?v=<id>``) nova contra o snapshot.
+``facebook_browser=True`` declara o browser-first (grupo/campanha com
+``facebook_browsers``/``posting_profiles``); sem a flag, o Postiz segue primeiro
+e o driver é o fallback 1x em falha clara.
 
 Erros nomeados: ``login_necessario``, ``upload_nao_confirmado``,
 ``caption_divergente``, ``verificacao_pendente``, ``publicacao_sem_evidencia``,
@@ -75,6 +105,12 @@ TIKTOK_UPLOAD_URL = "https://www.tiktok.com/tiktokstudio/upload"
 TIKTOK_CONTENT_URL = "https://www.tiktok.com/tiktokstudio/content"
 X_COMPOSE_URL = "https://x.com/compose/post"
 X_STATUS_RE = re.compile(r"https://x\.com/([A-Za-z0-9_]{1,15})/status/(\d+)")
+YOUTUBE_STUDIO_URL = "https://studio.youtube.com/"
+FACEBOOK_HOME_URL = "https://www.facebook.com/"
+FACEBOOK_REEL_RE = re.compile(r"https://(?:www\.)?facebook\.com/reel/(\d+)/?")
+FACEBOOK_WATCH_RE = re.compile(r"https://(?:www\.)?facebook\.com/watch/\?[^#]*\bv=(\d+)")
+YOUTUBE_SHORTS_RE = re.compile(r"https://(?:www\.)?youtube\.com/shorts/([\w-]+)/?")
+YOUTUBE_WATCH_RE = re.compile(r"https://(?:www\.)?youtube\.com/watch\?[^#]*\bv=([\w-]+)")
 LIMITE_COPIA_BYTES = 50 * 1024 * 1024
 PLATAFORMAS_FALLBACK = ("youtube", "instagram", "facebook")
 _URL_PUBLICA_RE = re.compile(r"https://www\.tiktok\.com/@[\w.]+\/video/\d+")
@@ -1145,13 +1181,1358 @@ def publicar_x(mp4, legenda_curta: str, *, sessao=None, sessao_factory=None,
     }
 
 
+INSTAGRAM_HOME_URL = "https://www.instagram.com/"
+INSTAGRAM_REEL_RE = re.compile(r"https://www\.instagram\.com/(?:[\w.]+/)?reel/([\w-]+)/?")
+
+# ---------------------------------------------------------------- JS do Instagram
+_JS_IG_LOGIN = """/*clippia-ig-login:login*/ (() => {
+  const h = location.href || '';
+  const loginPage = /\\/accounts\\/login|\\/login/i.test(h)
+    || !!document.querySelector('input[name="password"], input[name="username"]');
+  return {login: loginPage, href: h};
+})()"""
+
+# Dono da sessão IG: o header do perfil próprio mostra o username no link
+# "Foto do perfil de <user>" da sidebar/header logado; sem isso, vazio =
+# fail-closed no Python.
+_JS_IG_CONTA = """/*clippia-ig-conta:conta*/ (() => {
+  // Conta DONA da sessão: o link "Foto do perfil de <user>" DENTRO do contêiner
+  // da navegação lateral (o que contém o link Explorar). Fora dele, as
+  // sugestões têm o mesmo alt e dariam falso positivo (validado ao vivo).
+  const navA = [...document.querySelectorAll('a[href]')]
+    .find(a => /instagram\\.com\\/explore\\/?$/.test((a.href || '').split('?')[0]));
+  if (navA) {
+    let scope = navA;
+    for (let i = 0; i < 5 && scope.parentElement; i++) scope = scope.parentElement;
+    for (const a of scope.querySelectorAll('a[href]')) {
+      const img = a.querySelector('img[alt]');
+      const m = img ? (img.alt || '').match(/Foto do perfil de ([\\w.]+)/i) : null;
+      if (m) return m[1].toLowerCase();
+    }
+  }
+  const els = [...document.querySelectorAll('a[aria-label], button[aria-label], [role="link"][aria-label]')];
+  for (const el of els) {
+    const m = (el.getAttribute('aria-label') || '').match(/Foto do perfil de ([\\w.]+)/i);
+    if (m) return m[1].toLowerCase();
+  }
+  return '';
+})()"""
+
+# Diálogo de criação aberto (o "Criar novo post" com o input de arquivo).
+_JS_IG_DIALOGO = """/*clippia-ig-post:dialogo*/ (() => {
+  const d = document.querySelector('[role="dialog"]');
+  if (!d) return false;
+  return !!d.querySelector('input[type="file"]') || /criar novo post|create new post/i.test(d.innerText || '');
+})()"""
+
+# Passo pós-upload pronto: o diálogo avança para "Cortar" (e depois "Editar"
+# com a legenda) — qualquer um dos dois prova a mídia carregada (validado ao
+# vivo no diag-ig-upload: texto do diálogo = "Cortar Avançar").
+_JS_IG_EDITAR = """/*clippia-ig-post:editar*/ (() => {
+  const d = document.querySelector('[role="dialog"]');
+  if (!d) return false;
+  return /cortar|editar|edit|trim/i.test(d.innerText || '');
+})()"""
+
+# Botão Share habilitado (o passo final acende o Share após upload+legenda).
+# O "Compartilhar" do passo final é div[role="button"] (não <button>) —
+# validado ao vivo no diag-ig-share2 (snapshot expõe button "Compartilhar").
+_JS_IG_SHARE_PRONTO = """/*clippia-ig-post:share-pronto*/ (() => {
+  const d = document.querySelector('[role="dialog"]') || document;
+  const b = [...d.querySelectorAll('button, [role="button"]')].find(x => /^(share|compartilhar)$/i.test((x.innerText || x.getAttribute('aria-label') || '').trim()));
+  return !!(b && !b.disabled && b.getAttribute('aria-disabled') !== 'true');
+})()"""
+
+# Legenda atual do textbox (contenteditable/textarea) — readback exato.
+_JS_IG_LER_LEGENDA = """/*clippia-ig-post:ler-legenda*/ (() => {
+  const dlg = document.querySelector('[role="dialog"]') || document;
+  const el = dlg.querySelector('textarea[aria-label*="legenda" i], [contenteditable="true"][aria-label*="legenda" i], textarea[placeholder*="legenda" i], [contenteditable="true"][placeholder*="legenda" i]');
+  if (!el) return '';
+  return (el.value ?? el.innerText ?? '').trim();
+})()"""
+
+# Reels já existentes na página do perfil (antes do post: snapshot do diff).
+_JS_IG_REELS_ANTES = """/*clippia-ig-post:reels-antes*/ (() => {
+  const hrefs = [...document.querySelectorAll('main a[href]')].map(a => a.href || '')
+    .filter(h => /instagram\\.com\\/(?:[\\w.]+\\/)?reel\\/[\\w-]+/.test(h));
+  return [...new Set(hrefs.map(h => h.split('?')[0]))].slice(0, 50);
+})()"""
+
+# URL pública nova de Reel: href FORA do snapshot anterior E do handle esperado.
+_JS_IG_URL_PUBLICA = """/*clippia-ig-post:url-publica*/ (() => {
+  const antes = new Set(%s);
+  const handle = %s;
+  const hrefs = [...document.querySelectorAll('a[href]')].map(a => a.href || '')
+    .filter(h => /instagram\\.com\\/(?:[\\w.]+\\/)?reel\\/[\\w-]+/.test(h));
+  for (const h of hrefs) {
+    const clean = h.split('?')[0];
+    if (antes.has(clean)) continue;
+    const m = clean.match(/instagram\\.com\\/([\\w.]+)\\/reel\\//);
+    if (handle && m && m[1].toLowerCase() !== handle) continue;
+    return clean;
+  }
+  return '';
+})()"""
+
+# URL pública via canônica/página atual (segundo sinal pós-Share): quando a
+# grade não expõe a[href] do Reel novo, a página do post traz
+# link[rel=canonical] /reel/<id>/ (e o href atual pode já ser o do Reel).
+_JS_IG_URL_CANONICA = """/*clippia-ig-post:url-canonica*/ (() => {
+  const antes = new Set(%s);
+  const handle = %s;
+  const cands = [];
+  const canon = (document.querySelector('link[rel="canonical"]') || {}).href || '';
+  if (canon) cands.push(canon);
+  if (location.href) cands.push(location.href);
+  const metas = [...document.querySelectorAll('meta[property="og:url"], meta[name="twitter:url"]')]
+    .map(m => m.getAttribute('content') || '');
+  cands.push(...metas);
+  for (const h of cands) {
+    const clean = (h || '').split('?')[0];
+    if (!clean || antes.has(clean)) continue;
+    const m = clean.match(/instagram\\.com\\/([\\w.]+)\\/reel\\//);
+    if (handle && m && m[1].toLowerCase() !== handle) continue;
+    if (m) return clean + '/';
+  }
+  return '';
+})()"""
+
+# ---------------------------------------------------------------- JS do Facebook
+_JS_FB_LOGIN = """/*clippia-fb-login:login*/ (() => {
+  const h = location.href || '';
+  const loginPage = /\\/login|checkpoint/i.test(h)
+    || !!document.querySelector('input[name="email"], input[name="pass"], input[type="password"]');
+  return {login: loginPage, href: h};
+})()"""
+
+# Dono da sessão FB: nome de exibição logado. Chrome logado traz
+# aria-label="Account, your profile" (snapshot) — o nome vem do <title> ou do
+# aria-label do botão/links de menu da conta ("Kazlic Mindset" na home).
+# Só sinais NOMEADOS da conta própria (nunca o nome de outro autor do feed).
+_JS_FB_CONTA = """/*clippia-fb-conta:conta*/ (() => {
+  const t = (document.querySelector('title') || {}).textContent || '';
+  const tt = t.replace(/\\s*\\|.*$/, '').trim();
+  if (tt && !/facebook/i.test(tt)) return tt;
+  const els = [...document.querySelectorAll('[aria-label], a[href]')];
+  for (const el of els) {
+    const al = (el.getAttribute('aria-label') || '').trim();
+    const m = al.match(/Account, your profile|Conta, seu perfil/i)
+      ? (al.replace(/^(account|conta)[^:]*:\\s*/i, '').trim()) : '';
+    if (m && !/profile|perfil/i.test(m)) return m;
+  }
+  for (const el of document.querySelectorAll('a[href]')) {
+    const href = el.getAttribute('href') || '';
+    if (/me\\.php|profile\\.php|\\/profile\\/|\\/people\\//i.test(href)) {
+      const txt = (el.innerText || el.getAttribute('aria-label') || '').trim().split('\\n')[0];
+      if (txt && txt.length < 60) return txt;
+    }
+  }
+  return '';
+})()"""
+
+# Composer aberto (caixa "What's on your mind" clicável/contenteditable presente).
+_JS_FB_COMPOSER = """/*clippia-fb-composer:composer*/ (() => {
+  const eds = [...document.querySelectorAll('[contenteditable="true"]')];
+  if (eds.some(e => /what's on your mind|no que você está pensando|em que você está pensando/i.test(e.getAttribute('aria-label') || ''))) return true;
+  const btns = [...document.querySelectorAll('button, [role="button"]')];
+  return btns.some(b => /what's on your mind|no que você está pensando/i.test(b.getAttribute('aria-label') || b.innerText || ''));
+})()"""
+
+# Editor com a mídia anexada (upload concluído): input de arquivo usado ou
+# preview de vídeo/imagem dentro do composer.
+_JS_FB_EDITOR = """/*clippia-fb-editor:editor*/ (() => {
+  const dlg = document.querySelector('[role="dialog"]') || document;
+  return !!dlg.querySelector('video, img[src*="blob:"]');
+})()"""
+
+# Legenda atual do contenteditable do composer — readback exato.
+_JS_FB_LER_LEGENDA = """/*clippia-fb-ler-legenda:ler-legenda*/ (() => {
+  const dlg = document.querySelector('[role="dialog"]') || document.body || document;
+  const eds = [...dlg.querySelectorAll('[contenteditable="true"]')];
+  const el = eds.find(e => /what's on your mind|no que você está pensando|em que você está pensando/i.test(e.getAttribute('aria-label') || ''))
+    || eds.sort((a, b) => ((b.innerText || '').length) - ((a.innerText || '').length))[0];
+  return el ? (el.innerText || '').trim() : '';
+})()"""
+
+# Publicação confirmada na UI (composer fecha / toast), antes da URL.
+_JS_FB_PUBLICADO = """/*clippia-fb-publicado:publicado*/ (() => {
+  const t = document.body ? (document.body.innerText || '') : '';
+  return /your post is now published|seu post foi publicado|post publicado/i.test(t);
+})()"""
+
+# Posts/reels já visíveis na página (antes do post: snapshot do diff).
+# Chave canônica por ID (watch/?v=<id> distingue ids — path sozinho colapsa).
+_JS_FB_POSTS_ANTES = """/*clippia-fb-posts-antes:posts-antes*/ (() => {
+  const chave = (h) => {
+    const rm = (h || '').match(/facebook\\.com\\/reel\\/(\\d+)/);
+    if (rm) return 'reel/' + rm[1];
+    const wm = (h || '').match(/[?&]v=(\\d+)/);
+    if (wm && /facebook\\.com\\/watch\\//.test(h)) return 'watch/' + wm[1];
+    return ((h || '').split('?')[0] || '');
+  };
+  const hrefs = [...document.querySelectorAll('a[href]')].map(a => a.href || '')
+    .filter(h => /facebook\\.com\\/(reel\\/\\d+|watch\\/|permalink\\/|posts\\/)/.test(h));
+  return [...new Set(hrefs.map(chave).filter(Boolean))].slice(0, 50);
+})()"""
+
+# URL pública nova: id FORA do snapshot anterior (reel ou watch?v=).
+_JS_FB_URL_PUBLICA = """/*clippia-fb-url-publica:url-publica*/ (() => {
+  const antes = new Set(%s);
+  const hrefs = [...document.querySelectorAll('a[href]')].map(a => a.href || '')
+    .filter(h => /facebook\\.com\\/(reel\\/\\d+|watch\\/|permalink\\/|posts\\/)/.test(h));
+  for (const h of hrefs) {
+    const rm = h.match(/facebook\\.com\\/reel\\/(\\d+)/);
+    if (rm) {
+      const k = 'reel/' + rm[1];
+      if (!antes.has(k)) return h.split('?')[0];
+      continue;
+    }
+    const wm = h.match(/[?&]v=(\\d+)/);
+    if (wm && /facebook\\.com\\/watch\\//.test(h)) {
+      const k = 'watch/' + wm[1];
+      if (!antes.has(k)) return h.split('#')[0];
+    }
+  }
+  return '';
+})()"""
+
+# Anti-duplicata: varre os posts visíveis procurando o fragmento da legenda.
+_JS_FB_DUP = """/*clippia-fb-dup:dup*/ (() => {
+  const f = %s;
+  const links = [...document.querySelectorAll('a[href*="/reel/"], a[href*="/watch"], a[href*="permalink"], a[href*="/posts/"]')];
+  return links.map(a => ({href: (a.href || '').split('?')[0], text: (a.innerText || a.getAttribute('aria-label') || '').slice(0, 200)}))
+    .filter(x => (x.text || '').toLowerCase().includes(f.toLowerCase())).slice(0, 3);
+})()"""
+
+
+# Anti-duplicata: varre os Reels do perfil procurando a legenda/fragmento
+# já publicado (o perfil do IG novo tem poucos posts; sem busca textual no DOM web).
+_JS_IG_DUP = """/*clippia-ig-post:dup*/ (() => {
+  const f = %s;
+  const links = [...document.querySelectorAll('main a[href*="/reel/"]')];
+  return links.map(a => ({href: (a.href || '').split('?')[0], label: (a.getAttribute('aria-label') || a.innerText || '').slice(0, 200)}))
+    .filter(x => (x.label || '').includes(f)).slice(0, 3);
+})()"""
+
+
+def _norm_conta_facebook(txt: str) -> str:
+    """Normaliza nome/handle p/ comparar dono da conta FB: minúsculo, só [a-z0-9].
+
+    Facebook não tem username público estável p/ conta pessoal (nome de
+    exibição); "@KazliccMindset"/"Kazlic Mindset"/"kazlicmindset" são a MESMA
+    trava. Comparação curta (handle) casa se o nome lido COMEÇA com os tokens."""
+    n = re.sub(r"[^a-z0-9]", "", str(txt or "").lower())
+    # "kazlicmindset" vs "kazlicmindset" (nome com espaço) são o mesmo dono.
+    return n
+
+
+def mensagem_login_facebook() -> str:
+    return ("login_necessario: sessão não logada no Facebook no Edge pessoal via extensão browse, "
+            "no browser configurado do grupo (se houver `browser` no settings); faça login no Facebook "
+            "nesse browser e rode a postagem de novo (nada foi enviado; sem fallback p/ outro browser)")
+
+
+def _checar_login_facebook(sessao) -> None:
+    try:
+        href = str(sessao.href() or "")
+    except Exception:
+        href = ""
+    if "/login" in href.lower() or "checkpoint" in href.lower():
+        raise _erro(mensagem_login_facebook(), "login_necessario")
+    try:
+        res = sessao.avaliar(_JS_FB_LOGIN, timeout=15)
+    except Exception:
+        return
+    if isinstance(res, dict) and res.get("login"):
+        raise _erro(mensagem_login_facebook(), "login_necessario")
+    if res is True:
+        raise _erro(mensagem_login_facebook(), "login_necessario")
+
+
+def _checar_conta_facebook(sessao, conta_esperada: str, *, tentativas: int = 6, dormir=None,
+                           espera_s: float = 0.5) -> None:
+    """Trava do workspace no FB: nome de exibição LOGADO tem que ser o esperado (fail-closed)."""
+    esperada = _norm_conta_facebook(str(conta_esperada or "").strip().lstrip("@"))
+    if not esperada:
+        return
+    dormir = dormir or SLEEP
+    lida = ""
+    for i in range(max(1, int(tentativas))):
+        try:
+            lida = str(sessao.avaliar(_JS_FB_CONTA, timeout=15) or "").strip()
+        except Exception:
+            lida = ""
+        if lida:
+            break
+        if i + 1 < max(1, int(tentativas)):
+            dormir(max(0.01, float(espera_s or 0.5)))
+    n_lida = _norm_conta_facebook(lida)
+    # Nome de exibição com tokens extras ("Kazlic Mindset (Oficial)") ou
+    # handle curto ("kazlicmindset") casam se um contém o outro — mas o
+    # inverso (esperado LONGO contido num nome curto de terceiro) não passa:
+    # exige que a lida contenha a esperada OU comece igual por tokens.
+    ok = bool(n_lida) and (n_lida == esperada or n_lida.startswith(esperada))
+    if not ok:
+        raise _erro(f"conta_errada: Facebook logado é {lida or '?'} mas o workspace espera "
+                    f"{conta_esperada!r}; nada enviado (troque o perfil logado no navegador)", "conta_errada")
+
+
+def _esperar_facebook(sessao, js: str, *, timeout_s: float, poll_s: float, dormir, rotulo: str,
+                      checar_auth=None) -> object:
+    """Espera do Facebook: mesmo laço, com a auth DO Facebook."""
+    fim = time.monotonic() + max(0.0, float(timeout_s or 0))
+    checar = checar_auth or _checar_login_facebook
+    while True:
+        checar(sessao)
+        val = sessao.avaliar(js, timeout=15)
+        if val:
+            return val
+        if time.monotonic() >= fim:
+            return val
+        dormir(max(0.01, float(poll_s or 0.5)))
+
+
+def mensagem_login_instagram() -> str:
+    return ("login_necessario: sessão não logada no Instagram no Edge pessoal via extensão browse, "
+            "no browser configurado do grupo (se houver `browser` no settings); faça login no Instagram "
+            "nesse browser e rode a postagem de novo (nada foi enviado; sem fallback p/ outro browser)")
+
+
+def _checar_login_instagram(sessao) -> None:
+    try:
+        href = str(sessao.href() or "")
+    except Exception:
+        href = ""
+    if "/accounts/login" in href.lower() or "/login" in href.lower():
+        raise _erro(mensagem_login_instagram(), "login_necessario")
+    try:
+        res = sessao.avaliar(_JS_IG_LOGIN, timeout=15)
+    except Exception:
+        return
+    if isinstance(res, dict) and res.get("login"):
+        raise _erro(mensagem_login_instagram(), "login_necessario")
+    if res is True:
+        raise _erro(mensagem_login_instagram(), "login_necessario")
+
+
+def _checar_conta_instagram(sessao, conta_esperada: str, *, tentativas: int = 6, dormir=None,
+                            espera_s: float = 0.5) -> None:
+    """Trava do workspace no IG: a conta LOGADA tem que ser a do grupo (fail-closed)."""
+    esperada = str(conta_esperada or "").strip().lstrip("@").lower()
+    if not esperada:
+        return
+    dormir = dormir or SLEEP
+    lida = ""
+    for i in range(max(1, int(tentativas))):
+        try:
+            lida = str(sessao.avaliar(_JS_IG_CONTA, timeout=15) or "").strip().lstrip("@").lower()
+        except Exception:
+            lida = ""
+        if lida:
+            break
+        if i + 1 < max(1, int(tentativas)):
+            dormir(max(0.01, float(espera_s or 0.5)))
+    if lida != esperada:
+        raise _erro(f"conta_errada: Instagram logado é @{lida or '?'} mas o workspace espera "
+                    f"@{esperada}; nada enviado (troque o perfil logado no navegador)", "conta_errada")
+
+
+def _esperar_ig(sessao, js: str, *, timeout_s: float, poll_s: float, dormir, rotulo: str,
+                checar_auth=None) -> object:
+    """Espera do Instagram: mesmo laço, com a auth DO Instagram."""
+    fim = time.monotonic() + max(0.0, float(timeout_s or 0))
+    checar = checar_auth or _checar_login_instagram
+    while True:
+        checar(sessao)
+        val = sessao.avaliar(js, timeout=15)
+        if val:
+            return val
+        if time.monotonic() >= fim:
+            return val
+        dormir(max(0.01, float(poll_s or 0.5)))
+
+
+def publicar_facebook(mp4, legenda_curta: str, *, sessao=None, sessao_factory=None,
+                      grupo: str = "", clip_label: str = "", conta_esperada: str = "", origem: str = "",
+                      browser_id: str = "", titulo: str = "", indice_posts=None,
+                      upload_timeout_s: float = 180.0, verify_timeout_s: float = 120.0,
+                      poll_s: float = 1.0, dormir=None, temp_root=None, ffmpeg_runner=None,
+                      checar_auth=None) -> dict:
+    """Publica um MP4 no Facebook via browse (Edge pessoal).
+
+    Fluxo (validado em sonda 2026-12-29): home logada -> "Photo/video" ->
+    upload da cópia em Temp pelo ``input[type=file]`` -> editor com legenda
+    (fill + readback exato) -> "Post" -> URL viva ``/reel/<id>/`` (ou
+    ``/watch/?v=<id>``) nova contra o snapshot pré-post. Anti-duplicata antes
+    do upload: índice da campanha (estado primeiro) + varredura dos posts
+    visíveis pelo fragmento da legenda (DOM só confirma).
+    """
+    _checar = _checar_login_facebook if checar_auth is None else checar_auth
+    legenda = str(legenda_curta or titulo or "")
+    if not legenda.strip():
+        raise _erro("caption vazia (legenda_curta do post.yaml) para o Facebook; nada enviado", "caption_vazia")
+    dormir = dormir or SLEEP
+    prep = preparar_mp4(mp4, temp_root=temp_root, ffmpeg_runner=ffmpeg_runner,
+                        sufixo_reencode="fb49")
+    browser_id = str(browser_id or "").strip()
+    if sessao is None and sessao_factory is None:
+        g = grupo or f"facebook-{_slug(clip_label or prep['original'].stem)}"
+        sessao_factory = lambda: BrowseBridgeSessao(grupo=g, browser_id=browser_id)
+    if sessao is not None:
+        s = sessao
+        da_sessao = str(getattr(s, "browser_id", "") or "").strip()
+        if browser_id and da_sessao and da_sessao.lower() != browser_id.lower():
+            raise _erro(f"browser_errado: sessão aberta no browser {da_sessao!r}, não no "
+                        f"configurado {browser_id!r}; nada enviado", "browser_errado")
+    else:
+        try:
+            s = sessao_factory()
+        except Exception as e:
+            if str(getattr(e, "codigo", "") or "") == "browser_errado" or "browser_errado" in str(e):
+                raise _erro(str(e)[:400], "browser_errado") from e
+            raise
+    fragmento = legenda.strip()[:60]
+    conta_norm = _norm_conta_facebook(str(conta_esperada or "").strip().lstrip("@"))
+    # Request/estado primeiro: o índice da campanha (posts.yaml: job +
+    # post-state + ledger CR) barra a repostagem por legenda/ID ANTES de
+    # qualquer leitura de DOM; o DOM da home segue como confirmação.
+    posts_indice: list[str] = []
+    if indice_posts:
+        def _norm_txt(x):
+            return re.sub(r"\s+", " ", str(x or "").strip().lower())
+        frag_norm = _norm_txt(fragmento)
+        for row in indice_posts:
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("platform") or "").strip().lower() != "facebook":
+                continue
+            url_row = str(row.get("url") or "")
+            if url_row:
+                posts_indice.append(url_row)
+            titulo_row = _norm_txt(row.get("title") or row.get("caption") or row.get("legenda") or "")
+            if titulo_row and frag_norm and titulo_row.startswith(frag_norm[:40]):
+                raise _erro(f"duplicado_encontrado: índice já tem post com a mesma legenda "
+                            f"({fragmento!r}){': ' + url_row if url_row else ''}; nada enviado",
+                            "duplicado_encontrado")
+    with s:
+        s.navegar(FACEBOOK_HOME_URL)
+        _checar_login_facebook(s)
+        _checar_conta_facebook(s, conta_esperada, dormir=dormir)
+
+        # --- home: snapshot de posts existentes (anti-duplicata + diff pós-post) ---
+        dup = s.avaliar(_JS_FB_DUP % json.dumps(fragmento, ensure_ascii=False), timeout=20)
+        if isinstance(dup, list) and dup:
+            url_dup = str((dup[0] or {}).get("href") or "") if isinstance(dup[0], dict) else ""
+            raise _erro(f"duplicado_encontrado: já existe post com fragmento da legenda "
+                        f"({fragmento!r}) na home{': ' + url_dup if url_dup else ''}; nada enviado",
+                        "duplicado_encontrado")
+        antes = s.avaliar(_JS_FB_POSTS_ANTES, timeout=15)
+        posts_antes = [str(x) for x in antes] if isinstance(antes, list) else []
+        # Diff reforçado: snapshot vivo + índice (estado) — URL nova tem
+        # que estar fora dos DOIS (captura pós-post sem depender só do DOM).
+        def _chave_fb_id(u: str) -> str:
+            m = FACEBOOK_REEL_RE.search(str(u or ""))
+            if m:
+                return f"reel/{m.group(1)}"
+            m = FACEBOOK_WATCH_RE.search(str(u or ""))
+            if m:
+                return f"watch/{m.group(1)}"
+            return str(u or "").split("?")[0]
+
+        for u in posts_indice:
+            chave = _chave_fb_id(u)
+            if chave and chave not in posts_antes:
+                posts_antes.append(chave)
+
+        # --- composer: "Photo/video" (ou a caixa "What's on your mind...") ---
+        snap = s.snapshot(find="Photo/video")
+        _checar_login_facebook(s)
+        ref_pv = _ref_por_rotulo(snap, ("Photo/video", "Foto/vídeo"))
+        if ref_pv:
+            s.click(ref=ref_pv)
+        else:
+            ref_caixa = _ref_por_rotulo(s.snapshot(), ("What's on your mind", "No que você está pensando"))
+            if ref_caixa:
+                s.click(ref=ref_caixa)
+            else:
+                raise _erro("composer_nao_encontrado: 'Photo/video' não apareceu na home logada do Facebook; "
+                            "nada enviado (confira a tela)", "composer_nao_encontrado")
+        if not _esperar_facebook(s, _JS_FB_COMPOSER, timeout_s=upload_timeout_s, poll_s=poll_s,
+                                 dormir=dormir, rotulo="composer", checar_auth=_checar):
+            _checar(s)
+            raise _erro("composer_nao_abriu: editor do Facebook não apareceu após 'Photo/video'; "
+                        "nada enviado (confira a tela antes de repetir)", "composer_nao_abriu")
+
+        # --- upload pelo input de arquivo do composer (cópia em Temp) ---
+        snap = s.snapshot()
+        _checar_login_facebook(s)
+        ref_sel = _ref_por_rotulo(snap, ("Add photos/videos", "Adicionar fotos/vídeos", "Add photo/video"))
+        # O seletor do input (provado na sonda) é o caminho principal: o
+        # botão "Add photos/videos" pode não existir quando o upload já vem
+        # direto do "Photo/video"; ref só quando o snapshot o expõe.
+        try:
+            s.upload(ref=None, selector='input[type="file"]', path=str(prep["path"]))
+        except Exception:
+            if not ref_sel:
+                raise
+            s.upload(ref=ref_sel, selector=None, path=str(prep["path"]))
+        if not _esperar_facebook(s, _JS_FB_EDITOR, timeout_s=upload_timeout_s, poll_s=poll_s,
+                                 dormir=dormir, rotulo="editor", checar_auth=_checar):
+            _checar(s)
+            raise _erro("upload_nao_confirmado: editor com a mídia não apareceu após o upload; "
+                        "não publiquei (confira a tela antes de repetir)", "upload_nao_confirmado")
+
+        # --- legenda: fill + readback exato (2 tentativas; fallback type real) ---
+        caption_ok = False
+        for _tent in range(2):
+            snap = s.snapshot()
+            ref_desc = _ref_por_rotulo(snap, ("What's on your mind", "No que você está pensando"))
+            try:
+                if ref_desc:
+                    s.click(ref=ref_desc)
+                s.fill(ref=ref_desc or None,
+                       selector=None if ref_desc else '[contenteditable="true"][aria-label*="mind" i], [contenteditable="true"]',
+                       value=legenda, force=True)
+            except Exception:
+                pass
+            lido = s.avaliar(_JS_FB_LER_LEGENDA, timeout=15)
+            if str(lido or "").strip() == legenda.strip():
+                caption_ok = True
+                break
+            if ref_desc:
+                try:
+                    s.click(ref=ref_desc)
+                    s.type(ref=ref_desc, text=legenda)
+                except Exception:
+                    pass
+            lido = s.avaliar(_JS_FB_LER_LEGENDA, timeout=15)
+            if str(lido or "").strip() == legenda.strip():
+                caption_ok = True
+                break
+        if not caption_ok:
+            raise _erro("caption_divergente: texto preenchido difere da legenda_curta "
+                        f"(esperado={legenda[:120]!r}); não publiquei", "caption_divergente")
+
+        # --- publicar 1x ("Post") e comprovar a URL viva nova ---
+        # O snapshot escopado (<main>) não expõe o portal do dialog: o ref
+        # pode não existir (provado ao vivo). Fallback: JS exato no dialog
+        # ("Post"/"Publicar" sozinho, habilitado) — nunca substring do feed.
+        snap = s.snapshot()
+        ref_post = _ref_por_rotulo(snap, ("Post", "Publicar"))
+        if ref_post:
+            s.click(ref=ref_post)
+        else:
+            clicou = s.avaliar(
+                """/*clippia-fb-postar:postar*/ (() => {
+  const dlg = document.querySelector('[role="dialog"]') || document;
+  const b = [...dlg.querySelectorAll('button, [role="button"]')]
+    .find(x => /^(post|publicar)$/i.test((x.innerText || x.getAttribute('aria-label') || '').trim()));
+  if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
+  b.click();
+  return true;
+})()""", timeout=15)
+            if not clicou:
+                raise _erro("postar_nao_encontrado: botão 'Post' do composer não habilitou/encontrado; "
+                            "não publiquei (confira a tela antes de repetir)", "postar_nao_encontrado")
+        url_publica = ""
+
+        def _match_fb_url(u: str):
+            m = FACEBOOK_REEL_RE.search(u or "")
+            if m:
+                return m.group(1), (u.split("?")[0].rstrip("/") + "/")
+            m = FACEBOOK_WATCH_RE.search(u or "")
+            if m:
+                return m.group(1), u.split("#")[0]
+            return None, ""
+
+        fim_pub = time.monotonic() + max(0.0, float(verify_timeout_s or 0))
+        while True:
+            _checar_login_facebook(s)
+            cand = str(s.avaliar(
+                _JS_FB_URL_PUBLICA % json.dumps(posts_antes, ensure_ascii=False),
+                timeout=15) or "")
+            _vid, _url = _match_fb_url(cand)
+            if _vid:
+                url_publica = _url
+                break
+            if time.monotonic() >= fim_pub:
+                break
+            dormir(max(0.01, float(poll_s or 0.5)))
+        if not url_publica:
+            # botão Postou/compôs e fechou: a URL nova na home/perfil é a prova
+            try:
+                _esperar_facebook(s, _JS_FB_PUBLICADO, timeout_s=min(15.0, float(verify_timeout_s or 0)),
+                                  poll_s=poll_s, dormir=dormir, rotulo="publicado", checar_auth=_checar)
+            except Exception:
+                pass
+            cand = str(s.avaliar(
+                _JS_FB_URL_PUBLICA % json.dumps(posts_antes, ensure_ascii=False),
+                timeout=15) or "")
+            _vid, _url = _match_fb_url(cand)
+            if _vid:
+                url_publica = _url
+        if not url_publica:
+            raise _erro("publicacao_sem_evidencia: sem URL pública /reel/<id>/ (ou /watch/?v=) nova após o Post; "
+                        "confira o Facebook antes de repetir (risco de duplicar)", "publicacao_sem_evidencia")
+        video_id, url_publica = _match_fb_url(url_publica)
+
+    return {
+        "plataforma": "facebook",
+        "url": url_publica,
+        "video_id": video_id,
+        "metodo": "browser",
+        "origem": origem or ORIGEM,
+        "browser": browser_id or str(getattr(s, "browser_id", "") or ""),
+        "caption": legenda,
+        "mp4_original": str(prep["original"]),
+        "mp4_enviado": str(prep["path"]),
+        "sha256_copia": prep["sha256"],
+        "bytes_copia": prep["bytes"],
+        "reencodado": prep["reencodado"],
+        "anti_duplicata": {"metodo": "home_posts", "fragmento": fragmento},
+    }
+
+
+def publicar_instagram(mp4, legenda_curta: str, *, sessao=None, sessao_factory=None,
+                       grupo: str = "", clip_label: str = "", conta_esperada: str = "", origem: str = "",
+                       browser_id: str = "", titulo: str = "", indice_posts=None,
+                       upload_timeout_s: float = 180.0, verify_timeout_s: float = 120.0,
+                       poll_s: float = 1.0, dormir=None, temp_root=None, ffmpeg_runner=None,
+                       checar_auth=None) -> dict:
+    """Publica um MP4 como Reel no Instagram via browse (Edge pessoal).
+
+    Fluxo (validado manualmente no C03, 2026-12-29): home logada -> "Criar novo"
+    -> "Selecionar do computador" (upload da cópia em Temp) -> "Avançar" (Cortar)
+    -> "Avançar" (Editar) -> legenda (fill + readback exato) -> "Compartilhar" ->
+    "Reel compartilhado" -> URL viva ``/reel/<id>/`` conferida na página do post.
+    Anti-duplicata antes do upload: varre os Reels do perfil pelo fragmento da legenda.
+    """
+    _checar = _checar_login_instagram if checar_auth is None else checar_auth
+    legenda = str(legenda_curta or titulo or "")
+    if not legenda.strip():
+        raise _erro("caption vazia (legenda_curta do post.yaml) para o Instagram; nada enviado", "caption_vazia")
+    dormir = dormir or SLEEP
+    prep = preparar_mp4(mp4, temp_root=temp_root, ffmpeg_runner=ffmpeg_runner,
+                        sufixo_reencode="ig49")
+    browser_id = str(browser_id or "").strip()
+    if sessao is None and sessao_factory is None:
+        g = grupo or f"instagram-{_slug(clip_label or prep['original'].stem)}"
+        sessao_factory = lambda: BrowseBridgeSessao(grupo=g, browser_id=browser_id)
+    if sessao is not None:
+        s = sessao
+        da_sessao = str(getattr(s, "browser_id", "") or "").strip()
+        if browser_id and da_sessao and da_sessao.lower() != browser_id.lower():
+            raise _erro(f"browser_errado: sessão aberta no browser {da_sessao!r}, não no "
+                        f"configurado {browser_id!r}; nada enviado", "browser_errado")
+    else:
+        try:
+            s = sessao_factory()
+        except Exception as e:
+            if str(getattr(e, "codigo", "") or "") == "browser_errado" or "browser_errado" in str(e):
+                raise _erro(str(e)[:400], "browser_errado") from e
+            raise
+    fragmento = legenda.strip()[:60]
+    handle = str(conta_esperada or "").strip().lstrip("@").lower()
+    # Request/estado primeiro: o índice da campanha (posts.yaml: job +
+    # post-state + ledger CR) barra a repostagem por legenda/ID ANTES de
+    # qualquer leitura de DOM; o DOM do perfil segue como confirmação.
+    reels_indice: list[str] = []
+    if indice_posts:
+        def _norm_txt(x):
+            return re.sub(r"\s+", " ", str(x or "").strip().lower())
+        frag_norm = _norm_txt(fragmento)
+        for row in indice_posts:
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("platform") or "").strip().lower() != "instagram":
+                continue
+            url_row = str(row.get("url") or "")
+            if url_row:
+                reels_indice.append(url_row)
+            titulo_row = _norm_txt(row.get("title") or row.get("caption") or row.get("legenda") or "")
+            if titulo_row and frag_norm and titulo_row.startswith(frag_norm[:40]):
+                raise _erro(f"duplicado_encontrado: índice já tem Reel com a mesma legenda "
+                            f"({fragmento!r}){': ' + url_row if url_row else ''}; nada enviado",
+                            "duplicado_encontrado")
+    with s:
+        s.navegar(INSTAGRAM_HOME_URL)
+        _checar_login_instagram(s)
+        _checar_conta_instagram(s, handle, dormir=dormir)
+
+        # --- perfil: snapshot de Reels existentes (anti-duplicata + diff pós-post) ---
+        perfil_url = f"https://www.instagram.com/{handle}/" if handle else INSTAGRAM_HOME_URL
+        if handle:
+            s.navegar(perfil_url)
+            _checar_login_instagram(s)
+            dup = s.avaliar(_JS_IG_DUP % json.dumps(fragmento, ensure_ascii=False), timeout=20)
+            if isinstance(dup, list) and dup:
+                url_dup = str((dup[0] or {}).get("href") or "") if isinstance(dup[0], dict) else ""
+                raise _erro(f"duplicado_encontrado: já existe Reel com fragmento da legenda "
+                            f"({fragmento!r}) no perfil{': ' + url_dup if url_dup else ''}; nada enviado",
+                            "duplicado_encontrado")
+            antes = s.avaliar(_JS_IG_REELS_ANTES, timeout=15)
+            reels_antes = [str(x) for x in antes] if isinstance(antes, list) else []
+            # Diff reforçado: snapshot vivo + índice (estado) — URL nova tem
+            # que estar fora dos DOIS (captura pós-post sem depender só do DOM).
+            for u in reels_indice:
+                limpa = u.split("?")[0]
+                if limpa and limpa not in reels_antes:
+                    reels_antes.append(limpa)
+        else:
+            reels_antes = list(reels_indice)
+
+        # volta à home e abre o diálogo de criação ("Criar novo" -> "Postar")
+        s.navegar(INSTAGRAM_HOME_URL)
+        _checar_login_instagram(s)
+        snap = s.snapshot(find="Postar")
+        _checar_login_instagram(s)
+        # A nave lateral logada expõe "Postar" (ícone SVG, sem texto "Criar novo"
+        # no DOM; validado ao vivo): clica nele e o diálogo abre direto. RÓTULO
+        # EXATO aqui é obrigatório: o passe substring de _ref_por_rotulo casa
+        # "Re**postar**" do feed (provado ao vivo no diag-ig-flow) e clicaria no
+        # botão errado. O "Criar novo" textual (menu) entra como fallback exato.
+        def _ref_exato(texto_snap, rotulos):
+            baixos = [str(r).lower() for r in rotulos]
+            achados = []
+            for linha in str(texto_snap or "").splitlines():
+                if _rotulo_da_linha(linha) in baixos:
+                    m = re.search(r"\[ref=([^\s\]]+)\]", linha) or re.search(r"ref=(\S+)", linha)
+                    if m:
+                        achados.append(m.group(1).strip().strip('"'))
+            return achados[-1] if achados else ""
+
+        ref_criar = (_ref_exato(snap, ("Postar", "Post"))
+                     or _ref_exato(snap, ("Criar novo", "Create new"))
+                     or _ref_por_rotulo(snap, ("Criar novo", "Create new")))
+        # A nave lateral é ícone SVG (aria-label Postar/Post) sem texto no DOM:
+        # o snapshot escopado em <main> nem sempre a expõe. Seletor CSS ancorado
+        # no ícone é o caminho provado ao vivo (diag-ig-postar); snapshot é o
+        # fallback quando o ref existe.
+        if ref_criar:
+            s.click(ref=ref_criar)
+        else:
+            clicou = False
+            for sel_postar in ('a:has(svg[aria-label="Postar"])', 'a:has(svg[aria-label="Post"])'):
+                try:
+                    s.click(selector=sel_postar)
+                    clicou = True
+                    break
+                except Exception:
+                    continue
+            if not clicou:
+                raise _erro("criar_nao_encontrado: botão 'Postar'/'Criar novo' não apareceu na home logada do Instagram; "
+                            "nada enviado (confira a tela)", "criar_nao_encontrado")
+        snap = s.snapshot()
+        ref_postar = _ref_exato(snap, ("Postar", "Post"))
+        if ref_postar:
+            s.click(ref=ref_postar)
+        if not _esperar_ig(s, _JS_IG_DIALOGO, timeout_s=upload_timeout_s, poll_s=poll_s,
+                           dormir=dormir, rotulo="dialogo", checar_auth=_checar):
+            _checar(s)
+            raise _erro("dialogo_nao_abriu: seletor de mídia do Instagram não apareceu após 'Criar novo'; "
+                        "nada enviado (confira a tela antes de repetir)", "dialogo_nao_abriu")
+
+        # --- upload pelo "Selecionar do computador" do diálogo ---
+        snap = s.snapshot()
+        _checar_login_instagram(s)
+        ref_sel = _ref_por_rotulo(snap, ("Selecionar do computador", "Select from computer"))
+        s.upload(ref=ref_sel or None,
+                 selector=None if ref_sel else 'input[type="file"][accept*="video"]',
+                 path=str(prep["path"]))
+        if not _esperar_ig(s, _JS_IG_EDITAR, timeout_s=upload_timeout_s, poll_s=poll_s,
+                           dormir=dormir, rotulo="editar", checar_auth=_checar):
+            _checar(s)
+            raise _erro("upload_nao_confirmado: tela de edição do Reel não apareceu após o upload; "
+                        "não publiquei (confira a tela antes de repetir)", "upload_nao_confirmado")
+
+        # Cortar -> Editar -> Editar -> Novo reel (Avançar até a legenda;
+        # validado ao vivo: 3 cliques até "Novo reel" — laço com folga)
+        for _passo in range(5):
+            snap = s.snapshot()
+            ref_avancar = _ref_por_rotulo(snap, ("Avançar", "Next"))
+            ref_legenda = _ref_por_rotulo(snap, ("Adicione uma legenda", "Add a caption"))
+            if ref_legenda:
+                break
+            if not ref_avancar:
+                raise _erro("avancar_nao_encontrado: botão 'Avançar' sumiu antes da legenda; "
+                            "não publiquei (confira a tela)", "avancar_nao_encontrado")
+            s.click(ref=ref_avancar)
+            dormir(max(0.01, float(poll_s or 0.5)))
+        else:
+            raise _erro("legenda_nao_encontrada: campo de legenda não apareceu após os avanços; "
+                        "não publiquei (confira a tela)", "legenda_nao_encontrada")
+
+        # --- legenda: fill + readback exato (2 tentativas; fallback type real) ---
+        caption_ok = False
+        for _tent in range(2):
+            snap = s.snapshot()
+            ref_desc = _ref_por_rotulo(snap, ("Adicione uma legenda", "Add a caption"))
+            try:
+                if ref_desc:
+                    s.click(ref=ref_desc)
+                s.fill(ref=ref_desc or None,
+                       selector=None if ref_desc else '[contenteditable="true"][aria-label*="legenda" i]',
+                       value=legenda, force=True)
+            except Exception:
+                pass
+            lido = s.avaliar(_JS_IG_LER_LEGENDA, timeout=15)
+            if str(lido or "").strip() == legenda.strip():
+                caption_ok = True
+                break
+            if ref_desc:
+                try:
+                    s.click(ref=ref_desc)
+                    s.type(ref=ref_desc, text=legenda)
+                except Exception:
+                    pass
+            lido = s.avaliar(_JS_IG_LER_LEGENDA, timeout=15)
+            if str(lido or "").strip() == legenda.strip():
+                caption_ok = True
+                break
+        if not caption_ok:
+            raise _erro("caption_divergente: texto preenchido difere da legenda_curta "
+                        f"(esperado={legenda[:120]!r}); não publiquei", "caption_divergente")
+
+        # --- compartilhar 1x e comprovar a URL viva na página do Reel ---
+        if not _esperar_ig(s, _JS_IG_SHARE_PRONTO, timeout_s=upload_timeout_s, poll_s=poll_s,
+                           dormir=dormir, rotulo="share-pronto", checar_auth=_checar):
+            _checar(s)
+            raise _erro("upload_nao_confirmado: botão Compartilhar não habilitou após o upload; "
+                        "não publiquei (confira a tela antes de repetir)", "upload_nao_confirmado")
+        _clicar_por_rotulo(s, ("Compartilhar", "Share"))
+        url_publica = ""
+        fim_pub = time.monotonic() + max(0.0, float(verify_timeout_s or 0))
+        def _url_canonica():
+            return str(s.avaliar(
+                _JS_IG_URL_CANONICA % (json.dumps(reels_antes, ensure_ascii=False),
+                                       json.dumps(handle, ensure_ascii=False)),
+                timeout=15) or "")
+
+        while True:
+            _checar_login_instagram(s)
+            cand = str(s.avaliar(
+                _JS_IG_URL_PUBLICA % (json.dumps(reels_antes, ensure_ascii=False),
+                                      json.dumps(handle, ensure_ascii=False)),
+                timeout=15) or "")
+            if not INSTAGRAM_REEL_RE.search(cand):
+                cand = _url_canonica()
+            m = INSTAGRAM_REEL_RE.search(cand)
+            if m:
+                url_publica = cand.split("?")[0]
+                break
+            if time.monotonic() >= fim_pub:
+                break
+            dormir(max(0.01, float(poll_s or 0.5)))
+        if not url_publica:
+            # o diálogo fecha e a página do Reel é a prova mais confiável
+            if handle and INSTAGRAM_REEL_RE.search(url_publica or "") is None:
+                s.navegar(perfil_url)
+                _checar_login_instagram(s)
+                cand = str(s.avaliar(
+                    _JS_IG_URL_PUBLICA % (json.dumps(reels_antes, ensure_ascii=False),
+                                          json.dumps(handle, ensure_ascii=False)),
+                    timeout=15) or "")
+                if not INSTAGRAM_REEL_RE.search(cand):
+                    cand = _url_canonica()
+                if INSTAGRAM_REEL_RE.search(cand):
+                    url_publica = cand.split("?")[0]
+        if not url_publica:
+            raise _erro("publicacao_sem_evidencia: sem URL pública /reel/<id>/ após o Compartilhar; "
+                        "confira o Instagram antes de repetir (risco de duplicar)", "publicacao_sem_evidencia")
+        video_id = INSTAGRAM_REEL_RE.search(url_publica).group(1)
+
+    return {
+        "plataforma": "instagram",
+        "url": url_publica,
+        "video_id": video_id,
+        "metodo": "browser",
+        "origem": origem or ORIGEM,
+        "browser": browser_id or str(getattr(s, "browser_id", "") or ""),
+        "caption": legenda,
+        "mp4_original": str(prep["original"]),
+        "mp4_enviado": str(prep["path"]),
+        "sha256_copia": prep["sha256"],
+        "bytes_copia": prep["bytes"],
+        "reencodado": prep["reencodado"],
+        "anti_duplicata": {"metodo": "perfil_reels", "fragmento": fragmento},
+    }
+
+
+# ---------------------------------------------------------------- JS do YouTube
+_JS_YT_LOGIN = """/*clippia-yt-login:login*/ (() => {
+  const h = location.href || '';
+  const loginPage = /\\/accounts\\.|\\/signin|\\/login/i.test(h)
+    || !!document.querySelector('input[type="password"]');
+  return {login: loginPage, href: h};
+})()"""
+
+# Canal logado: id UC... da URL do Studio (canal/<id>) ou, fora dele, o handle
+# do link de perfil. Sem os dois = '' (fail-closed no Python). NUNCA o id de
+# outro canal da página (recomendações não têm /channel/UC na URL principal).
+_JS_YT_CONTA = """/*clippia-yt-conta:conta*/ (() => {
+  const m = location.href.match(/\\/channel\\/(UC[\\w-]+)/);
+  if (m) return m[1];
+  const h = (document.querySelector('link[rel="canonical"]') || {}).href || '';
+  const cm = h.match(/\\/channel\\/(UC[\\w-]+)/);
+  if (cm) return cm[1];
+  const hm = h.match(/youtube\\.com\\/@([\\w.-]+)/);
+  if (hm) return hm[1].toLowerCase();
+  return '';
+})()"""
+
+# Diálogo de envio aberto ("Arraste e solte os arquivos..." + input de arquivo).
+_JS_YT_DIALOGO = """/*clippia-yt-dialogo:dialogo*/ (() => {
+  const d = document.querySelector('[role="dialog"]');
+  if (!d) return false;
+  if (d.querySelector('input[type="file"]')) return true;
+  const deep = (sel, root, depth) => { root = root || document; depth = depth || 0; if (depth > 8) return []; let out = []; try { out = [...root.querySelectorAll(sel)]; } catch (e) {} if (root.shadowRoot) out.push(...deep(sel, root.shadowRoot, depth + 1)); for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) out.push(...deep(sel, el.shadowRoot, depth + 1)); } return out; };
+  if (deep('input[type="file"]', d).length > 0) return true;
+  return !!document.querySelector('input[type="file"]');
+})()"""
+
+# Tela de detalhes pronta (título editável presente após o upload iniciar).
+# O wizard vive em shadow DOM (ytcp-uploads-dialog): busca profunda a partir
+# do diálogo (fallback: documento inteiro).
+_JS_YT_DETALHES = """/*clippia-yt-detalhes:detalhes*/ (() => {
+  const deep = (sel, root, depth) => { root = root || document; depth = depth || 0; if (depth > 8) return []; let out = []; try { out = [...root.querySelectorAll(sel)]; } catch (e) {} if (root.shadowRoot) out.push(...deep(sel, root.shadowRoot, depth + 1)); for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) out.push(...deep(sel, el.shadowRoot, depth + 1)); } return out; };
+  const raiz = document;
+  return deep('#textbox[aria-label*="título" i], [aria-label*="título que descreva" i]', raiz).length > 0;
+})()"""
+
+# Título atual do textbox (contenteditable) — readback exato.
+_JS_YT_LER_TITULO = """/*clippia-yt-ler-titulo:ler-titulo*/ (() => {
+  const deep = (sel, root, depth) => { root = root || document; depth = depth || 0; if (depth > 8) return []; let out = []; try { out = [...root.querySelectorAll(sel)]; } catch (e) {} if (root.shadowRoot) out.push(...deep(sel, root.shadowRoot, depth + 1)); for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) out.push(...deep(sel, el.shadowRoot, depth + 1)); } return out; };
+  const raiz = document;
+  const el = deep('[aria-label*="título que descreva" i]', raiz)[0];
+  if (!el) return '';
+  return (el.value ?? el.innerText ?? '').trim();
+})()"""
+
+# Descrição atual — readback exato.
+_JS_YT_LER_DESCRICAO = """/*clippia-yt-ler-descricao:ler-descricao*/ (() => {
+  const deep = (sel, root, depth) => { root = root || document; depth = depth || 0; if (depth > 8) return []; let out = []; try { out = [...root.querySelectorAll(sel)]; } catch (e) {} if (root.shadowRoot) out.push(...deep(sel, root.shadowRoot, depth + 1)); for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) out.push(...deep(sel, el.shadowRoot, depth + 1)); } return out; };
+  const raiz = document;
+  const el = deep('[aria-label*="Fale sobre seu vídeo" i]', raiz)[0]
+    || deep('ytcp-mention-textbox[aria-label*="descri" i], #textbox[aria-label*="descri" i], div[aria-label*="Fale sobre" i]', raiz)[0];
+  if (!el) return '';
+  return (el.value ?? el.innerText ?? '').trim();
+})()"""
+
+# Rádio "Não é conteúdo para crianças" marcado (checked).
+_JS_YT_KIDS = """/*clippia-yt-kids:kids*/ (() => {
+  const deep = (sel, root, depth) => { root = root || document; depth = depth || 0; if (depth > 8) return []; let out = []; try { out = [...root.querySelectorAll(sel)]; } catch (e) {} if (root.shadowRoot) out.push(...deep(sel, root.shadowRoot, depth + 1)); for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) out.push(...deep(sel, el.shadowRoot, depth + 1)); } return out; };
+  const raiz = document;
+  const radios = deep('ytd-radio-button, input[type="radio"], [role="radio"]', raiz);
+  const nao = radios.find(r => /não é conteúdo para crianças|not made for kids/i.test((r.getAttribute('aria-label') || r.innerText || '')));
+  if (!nao) return '';
+  return (nao.checked || nao.getAttribute('aria-checked') === 'true' || (nao.firstElementChild && nao.firstElementChild.getAttribute && nao.firstElementChild.getAttribute('aria-checked') === 'true')) ? 'nao' : '';
+})()"""
+
+# Verificações concluídas (aba Verificações do wizard).
+_JS_YT_CHECKS_OK = """/*clippia-yt-checks-ok:checks-ok*/ (() => {
+  const t = document.body.innerText || '';
+  return /verificações concluídas|checks complete/i.test(t);
+})()"""
+
+# "Vídeo publicado" visível (confirmação do wizard após Publicar).
+_JS_YT_PUBLICADO = """/*clippia-yt-publicado:publicado*/ (() => {
+  const t = document.body.innerText || '';
+  return /vídeo publicado|video published/i.test(t);
+})()"""
+
+# Títulos já existentes na lista de conteúdo (aba Shorts/Vídeos) — anti-duplicata.
+# A lista do Studio é web-component (ytcp-video-row em shadow DOM): travessia
+# profunda de shadow roots, senão o anti-duplicata enxerga lista vazia.
+_JS_YT_TITULOS = """/*clippia-yt-titulos:titulos*/ (() => {
+  const deep = (sel, root, depth) => { root = root || document; depth = depth || 0; if (depth > 8) return []; let out = []; try { out = [...root.querySelectorAll(sel)]; } catch (e) {} if (root.shadowRoot) out.push(...deep(sel, root.shadowRoot, depth + 1)); for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) out.push(...deep(sel, el.shadowRoot, depth + 1)); } return out; };
+  const rows = deep('ytcp-video-row, tr, [role="row"]');
+  const out = [];
+  for (const r of rows) {
+    const txt = (r.innerText || '').replace(/\\s+/g, ' ').trim();
+    if (txt) out.push(txt.slice(0, 220));
+  }
+  return out.slice(0, 50);
+})()"""
+
+# Anti-duplicata: busca o fragmento do título nos títulos já listados (shadow DOM incluso).
+_JS_YT_DUP = """/*clippia-yt-dup:dup*/ (() => {
+  const f = %s;
+  const deep = (sel, root, depth) => { root = root || document; depth = depth || 0; if (depth > 8) return []; let out = []; try { out = [...root.querySelectorAll(sel)]; } catch (e) {} if (root.shadowRoot) out.push(...deep(sel, root.shadowRoot, depth + 1)); for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) out.push(...deep(sel, el.shadowRoot, depth + 1)); } return out; };
+  const rows = deep('ytcp-video-row, tr, [role="row"]');
+  const hits = rows.map(r => {
+    const as = deep('a[href]', r).map(a => a.href || '');
+    const href = as.find(h => /\\/video\\/[\\w-]+\\/edit|\\/shorts\\/[\\w-]+|watch\\?v=[\\w-]+/.test(h)) || as[0] || '';
+    return {href: href, text: ((r.innerText || '') + '').replace(/\\s+/g, ' ').slice(0, 220)};
+  }).filter(x => x.text.includes(f)).slice(0, 3);
+  return hits;
+})()"""
+
+# IDs de vídeos já existentes na lista ANTES do upload (snapshot p/ o diff pós-post).
+# Na lista, o id vem dos links /video/<id>/edit|comments dentro das linhas (shadow DOM).
+_JS_YT_IDS_ANTES = """/*clippia-yt-ids-antes:ids-antes*/ (() => {
+  const deep = (sel, root, depth) => { root = root || document; depth = depth || 0; if (depth > 8) return []; let out = []; try { out = [...root.querySelectorAll(sel)]; } catch (e) {} if (root.shadowRoot) out.push(...deep(sel, root.shadowRoot, depth + 1)); for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) out.push(...deep(sel, el.shadowRoot, depth + 1)); } return out; };
+  const hrefs = deep('a[href]').map(a => a.href || '')
+    .filter(h => /\\/video\\/[\\w-]+\\/(edit|comments)|\\/shorts\\/[\\w-]+|watch\\?[^#]*v=[\\w-]+/.test(h));
+  const ids = hrefs.map(h => { const m = h.match(/\\/video\\/([\\w-]+)\\//) || h.match(/shorts\\/([\\w-]+)/) || h.match(/v=([\\w-]+)/); return m ? m[1] : ''; }).filter(Boolean);
+  return [...new Set(ids)].slice(0, 50);
+})()"""
+
+# URL pública nova: /shorts/<id> (ou watch?v=<id>) FORA do snapshot anterior.
+_JS_YT_URL_PUBLICA = """/*clippia-yt-url-publica:url-publica*/ (() => {
+  const antes = new Set(%s);
+  const deep = (sel, root, depth) => { root = root || document; depth = depth || 0; if (depth > 8) return []; let out = []; try { out = [...root.querySelectorAll(sel)]; } catch (e) {} if (root.shadowRoot) out.push(...deep(sel, root.shadowRoot, depth + 1)); for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) out.push(...deep(sel, el.shadowRoot, depth + 1)); } return out; };
+  const hrefs = deep('a[href]').map(a => a.href || '')
+    .filter(h => /youtube\\.com\\/(shorts\\/[\\w-]+|watch\\?[^#]*v=[\\w-]+)/.test(h));
+  for (const h of hrefs) {
+    const clean = h.split('?')[0].split('&')[0];
+    const m = clean.match(/shorts\\/([\\w-]+)/) || clean.match(/v=([\\w-]+)/);
+    if (!m || antes.has(m[1])) continue;
+    return h.split('?feature=share')[0].split('&')[0];
+  }
+  return '';
+})()"""
+
+
+def mensagem_login_youtube() -> str:
+    return ("login_necessario: sessão não logada no YouTube Studio no Edge pessoal via "
+            "extensão browse, no browser configurado do grupo (se houver `youtube_browsers`/"
+            "`posting_profiles` no settings); faça login no YouTube Studio nesse browser e rode "
+            "a postagem de novo (nada foi enviado; sem fallback p/ outro browser)")
+
+
+def _checar_login_youtube(sessao) -> None:
+    try:
+        href = str(sessao.href() or "")
+    except Exception:
+        href = ""
+    if "/accounts." in href.lower() or "signin" in href.lower() or "/login" in href.lower():
+        raise _erro(mensagem_login_youtube(), "login_necessario")
+    try:
+        res = sessao.avaliar(_JS_YT_LOGIN, timeout=15)
+    except Exception:
+        return
+    if isinstance(res, dict) and res.get("login"):
+        raise _erro(mensagem_login_youtube(), "login_necessario")
+    if res is True:
+        raise _erro(mensagem_login_youtube(), "login_necessario")
+
+
+def _checar_conta_youtube(sessao, conta_esperada: str, *, tentativas: int = 6, dormir=None,
+                          espera_s: float = 0.5) -> None:
+    """Trava do workspace no YT: canal LOGADO tem que ser o do grupo (fail-closed).
+
+    Compara normalizado: id UC... (case-sensitive) ou @handle (case-insensitive).
+    Vazio repete até `tentativas` (SPA carregando); lido diferente ou vazio ao fim
+    = `conta_errada` (fail-closed, nada enviado)."""
+    esperada = str(conta_esperada or "").strip().lstrip("@")
+    if not esperada:
+        return
+    dormir = dormir or SLEEP
+    lida = ""
+    for i in range(max(1, int(tentativas))):
+        try:
+            lida = str(sessao.avaliar(_JS_YT_CONTA, timeout=15) or "").strip()
+        except Exception:
+            lida = ""
+        if lida:
+            break
+        if i + 1 < max(1, int(tentativas)):
+            dormir(max(0.01, float(espera_s or 0.5)))
+    def _norm(v: str) -> str:
+        v = str(v or "").strip().lstrip("@")
+        return v.lower() if not v.startswith("UC") else v
+    if _norm(lida) == _norm(esperada):
+        return
+    # Handle declarado (handles.youtube) x ID UC... lido no Studio (ou o
+    # inverso): resolve o handle na página pública do canal (canonical traz
+    # /channel/UC...) e compara por ID. Sem resolução batendo = fail-closed.
+    def _resolver_handle(handle: str) -> str:
+        try:
+            sessao.navegar(f"https://www.youtube.com/@{handle.lstrip('@')}")
+            return str(sessao.avaliar(_JS_YT_CONTA, timeout=15) or "").strip()
+        except Exception:
+            return ""
+    resolvida_lida = _resolver_handle(lida) if lida and not lida.startswith("UC") else lida
+    resolvida_esperada = (_resolver_handle(esperada)
+                          if esperada and not esperada.startswith("UC") else esperada)
+    if (resolvida_lida and resolvida_esperada
+            and (resolvida_lida.startswith("UC") or resolvida_esperada.startswith("UC"))
+            and _norm(resolvida_lida) == _norm(resolvida_esperada)):
+        return
+    raise _erro(f"conta_errada: canal YouTube logado é {lida or '?'} mas o workspace espera "
+                f"{esperada}; nada enviado (troque o perfil logado no navegador)", "conta_errada")
+
+
+def _esperar_yt(sessao, js: str, *, timeout_s: float, poll_s: float, dormir, rotulo: str,
+                checar_auth=None) -> object:
+    """Espera do YouTube: mesmo laço, com a auth DO YouTube."""
+    fim = time.monotonic() + max(0.0, float(timeout_s or 0))
+    checar = checar_auth or _checar_login_youtube
+    while True:
+        checar(sessao)
+        val = sessao.avaliar(js, timeout=15)
+        if val:
+            return val
+        if time.monotonic() >= fim:
+            return val
+        dormir(max(0.01, float(poll_s or 0.5)))
+
+
+def publicar_youtube(mp4, legenda_curta: str, *, titulo: str = "", sessao=None, sessao_factory=None,
+                     grupo: str = "", clip_label: str = "", conta_esperada: str = "", origem: str = "",
+                     browser_id: str = "", studio_url: str = "",
+                     upload_timeout_s: float = 300.0, verify_timeout_s: float = 180.0,
+                     poll_s: float = 1.0, dormir=None, temp_root=None, ffmpeg_runner=None,
+                     checar_auth=None) -> dict:
+    """Publica um MP4 no YouTube (Shorts quando vertical/curto) via Studio/browse.
+
+    Fluxo (validado manualmente no C03, 2026-12-29): lista de conteúdo do canal
+    declarado -> "Enviar vídeos" -> "Selecionar arquivos" (upload da cópia em
+    Temp) -> detalhes (título + descrição com readback exato dos dois) ->
+    "Não é conteúdo para crianças" -> Verificações concluídas -> Visibilidade
+    "Público" -> "Publicar" -> "Vídeo publicado" -> URL viva
+    ``youtube.com/shorts/<id>`` confirmada contra o snapshot pré-upload de ids.
+    Título default = primeira linha da legenda (<=100 chars); sem título válido,
+    falha fechada ANTES de qualquer upload (o Studio exige título).
+    """
+    _checar = _checar_login_youtube if checar_auth is None else checar_auth
+    legenda = str(legenda_curta or "")
+    if not legenda.strip():
+        raise _erro("caption vazia (legenda_curta do post.yaml) para o YouTube; nada enviado", "caption_vazia")
+    titulo_final = str(titulo or "").strip() or legenda.strip().splitlines()[0][:100].strip()
+    if not titulo_final:
+        raise _erro("titulo vazio para o YouTube (sem titulo nem primeira linha da legenda); nada enviado", "titulo_vazio")
+    dormir = dormir or SLEEP
+    prep = preparar_mp4(mp4, temp_root=temp_root, ffmpeg_runner=ffmpeg_runner,
+                        sufixo_reencode="yt49")
+    browser_id = str(browser_id or "").strip()
+    if sessao is None and sessao_factory is None:
+        g = grupo or f"youtube-{_slug(clip_label or prep['original'].stem)}"
+        sessao_factory = lambda: BrowseBridgeSessao(grupo=g, browser_id=browser_id)
+    if sessao is not None:
+        s = sessao
+        da_sessao = str(getattr(s, "browser_id", "") or "").strip()
+        if browser_id and da_sessao and da_sessao.lower() != browser_id.lower():
+            raise _erro(f"browser_errado: sessão aberta no browser {da_sessao!r}, não no "
+                        f"configurado {browser_id!r}; nada enviado", "browser_errado")
+    else:
+        try:
+            s = sessao_factory()
+        except Exception as e:
+            if str(getattr(e, "codigo", "") or "") == "browser_errado" or "browser_errado" in str(e):
+                raise _erro(str(e)[:400], "browser_errado") from e
+            raise
+    fragmento = titulo_final.strip()[:60]
+    canal = str(conta_esperada or "").strip().lstrip("@")
+    studio = str(studio_url or "").strip() or (
+        f"https://studio.youtube.com/channel/{canal}/videos/upload" if canal.startswith("UC")
+        else "https://studio.youtube.com/")
+    with s:
+        s.navegar(studio)
+        _checar_login_youtube(s)
+        _checar_conta_youtube(s, canal, dormir=dormir)
+
+        # --- lista de conteúdo: snapshot de ids + anti-duplicata por título ---
+        s.navegar(studio)
+        _checar_login_youtube(s)
+        dup = s.avaliar(_JS_YT_DUP % json.dumps(fragmento, ensure_ascii=False), timeout=20)
+        if isinstance(dup, list) and dup:
+            url_dup = str((dup[0] or {}).get("href") or "") if isinstance(dup[0], dict) else ""
+            raise _erro(f"duplicado_encontrado: já existe vídeo/Short com fragmento do título "
+                        f"({fragmento!r}) no canal{': ' + url_dup if url_dup else ''}; nada enviado",
+                        "duplicado_encontrado")
+        antes = s.avaliar(_JS_YT_IDS_ANTES, timeout=15)
+        ids_antes = [str(x) for x in antes] if isinstance(antes, list) else []
+
+        # --- "Enviar vídeos" -> diálogo -> upload da cópia ---
+        snap = s.snapshot()
+        _checar_login_youtube(s)
+        ref_enviar = _ref_por_rotulo(snap, ("Enviar vídeos", "Upload videos"))
+        if not ref_enviar:
+            raise _erro("enviar_nao_encontrado: botão 'Enviar vídeos' não apareceu na lista de conteúdo; "
+                        "nada enviado (confira a tela)", "enviar_nao_encontrado")
+        s.click(ref=ref_enviar)
+        if not _esperar_yt(s, _JS_YT_DIALOGO, timeout_s=upload_timeout_s, poll_s=poll_s,
+                           dormir=dormir, rotulo="dialogo", checar_auth=_checar):
+            _checar(s)
+            raise _erro("dialogo_nao_abriu: seletor de arquivos do Studio não apareceu após 'Enviar vídeos'; "
+                        "nada enviado (confira a tela antes de repetir)", "dialogo_nao_abriu")
+        snap = s.snapshot()
+        _checar_login_youtube(s)
+        ref_sel = _ref_por_rotulo(snap, ("Selecionar arquivos", "Select files"))
+        s.upload(ref=ref_sel or None,
+                 selector=None if ref_sel else 'input[type="file"]',
+                 path=str(prep["path"]))
+        detalhes_ok = bool(_esperar_yt(s, _JS_YT_DETALHES, timeout_s=upload_timeout_s, poll_s=poll_s,
+                                       dormir=dormir, rotulo="detalhes", checar_auth=_checar))
+        if not detalhes_ok:
+            # Fallback pelo snapshot (árvore acessível enxerga o textbox mesmo
+            # quando o seletor JS não casa no web-component).
+            try:
+                snap_txt = str(s.snapshot() or "")
+            except Exception:
+                snap_txt = ""
+            detalhes_ok = ("Adicione um título" in snap_txt or "Add a title" in snap_txt)
+        if not detalhes_ok:
+            _checar(s)
+            raise _erro("upload_nao_confirmado: tela de detalhes do Studio não apareceu após o upload; "
+                        "não publiquei (confira a tela antes de repetir)", "upload_nao_confirmado")
+
+        # --- título + descrição: fill + readback exato dos dois ---
+        def _preencher(rotulo: str, valor: str, ref_key: str) -> bool:
+            snap = s.snapshot()
+            ref = _ref_por_rotulo(snap, (rotulo,))
+            try:
+                if ref:
+                    s.click(ref=ref)
+                s.fill(ref=ref or None, selector=None,
+                       value=valor, force=True)
+            except Exception:
+                pass
+            lido = s.avaliar(_JS_YT_LER_TITULO if ref_key == "titulo" else _JS_YT_LER_DESCRICAO,
+                             timeout=15)
+            if str(lido or "").strip() == valor.strip():
+                return True
+            if ref:
+                try:
+                    s.click(ref=ref)
+                    s.type(ref=ref, text=valor)
+                except Exception:
+                    pass
+            lido = s.avaliar(_JS_YT_LER_TITULO if ref_key == "titulo" else _JS_YT_LER_DESCRICAO,
+                             timeout=15)
+            return str(lido or "").strip() == valor.strip()
+
+        ok_titulo = _preencher(
+            "Adicione um título que descreva o conteúdo do vídeo (insira uma @ para mencionar um canal)",
+            titulo_final, "titulo")
+        ok_desc = _preencher(
+            "Fale sobre seu vídeo para os espectadores (mencione canais usando @)",
+            legenda, "descricao")
+        if not (ok_titulo and ok_desc):
+            raise _erro("caption_divergente: título/descrição preenchidos diferem do esperado "
+                        f"(titulo_ok={ok_titulo} descricao_ok={ok_desc}); não publiquei",
+                        "caption_divergente")
+
+        # --- público infantil: "Não é conteúdo para crianças" (família) ---
+        snap = s.snapshot()
+        ref_kids = _ref_por_rotulo(snap, ("Não é conteúdo para crianças", "No, it's not made for kids"))
+        if ref_kids:
+            s.click(ref=ref_kids)
+        if str(s.avaliar(_JS_YT_KIDS, timeout=15) or "") != "nao":
+            raise _erro("kids_nao_confirmado: rádio 'Não é conteúdo para crianças' não ficou marcado; "
+                        "não publiquei (confira a tela)", "kids_nao_confirmado")
+
+        # --- verificações: Avançar p/ a aba Verificações e esperar concluir
+        # (gate fail-closed; o texto só aparece nesse passo do wizard) ---
+        _clicar_por_rotulo(s, ("Avançar", "Next"))
+        checks_ok = False
+        fim_checks = time.monotonic() + max(0.0, float(verify_timeout_s or 0))
+        while True:
+            _checar(s)
+            if s.avaliar(_JS_YT_CHECKS_OK, timeout=15):
+                checks_ok = True
+                break
+            try:
+                snap_txt = str(s.snapshot() or "")
+            except Exception:
+                snap_txt = ""
+            if "Verificações concluídas" in snap_txt or "Checks complete" in snap_txt:
+                checks_ok = True
+                break
+            if time.monotonic() >= fim_checks:
+                break
+            dormir(max(0.01, float(poll_s or 0.5)))
+        if not checks_ok:
+            _checar(s)
+            raise _erro("verificacao_pendente: checks do Studio não concluíram no prazo; "
+                        "não publiquei (confira a aba Verificações antes de repetir)",
+                        "verificacao_pendente")
+
+        # --- visibilidade pública + publicar 1x ---
+        _clicar_por_rotulo(s, ("Avançar", "Next"))
+        snap = s.snapshot()
+        ref_vis = _ref_por_rotulo(snap, ("Visibilidade", "Visibility"))
+        if ref_vis:
+            s.click(ref=ref_vis)
+            dormant = 0
+            while dormant < 20:
+                snap = s.snapshot()
+                ref_pub_radio = _ref_por_rotulo(snap, ("Público", "Public"))
+                if ref_pub_radio:
+                    s.click(ref=ref_pub_radio)
+                    break
+                dormir(max(0.01, float(poll_s or 0.5)))
+                dormant += 1
+        _clicar_por_rotulo(s, ("Publicar", "Publish"))
+        url_publica = ""
+        video_id = ""
+        fim_pub = time.monotonic() + max(0.0, float(verify_timeout_s or 0))
+        while True:
+            _checar_login_youtube(s)
+            try:
+                snap_pub = str(s.snapshot() or "")
+            except Exception:
+                snap_pub = ""
+            publicado = (bool(s.avaliar(_JS_YT_PUBLICADO, timeout=15))
+                         or "Vídeo publicado" in snap_pub or "Video published" in snap_pub)
+            cand = str(s.avaliar(
+                _JS_YT_URL_PUBLICA % json.dumps(ids_antes, ensure_ascii=False),
+                timeout=15) or "")
+            m = YOUTUBE_SHORTS_RE.search(cand) or YOUTUBE_WATCH_RE.search(cand)
+            if publicado and m:
+                # Fail-closed: se o snapshot da tela de conclusão expõe algum
+                # link /shorts|watch, o ID aceito tem que ser um deles (um link
+                # novo qualquer na página não vira evidência do nosso post).
+                ids_snap = {mm.group(1) for mm in YOUTUBE_SHORTS_RE.finditer(snap_pub)}
+                ids_snap |= {mm.group(1) for mm in YOUTUBE_WATCH_RE.finditer(snap_pub)}
+                if ids_snap and m.group(1) not in ids_snap:
+                    if time.monotonic() >= fim_pub:
+                        break
+                    dormir(max(0.01, float(poll_s or 0.5)))
+                    continue
+                video_id = m.group(1)
+                url_publica = f"https://youtube.com/shorts/{video_id}" if "/shorts/" in cand else cand.split("?")[0]
+                break
+            if time.monotonic() >= fim_pub:
+                break
+            dormir(max(0.01, float(poll_s or 0.5)))
+        if not url_publica:
+            raise _erro("publicacao_sem_evidencia: sem URL pública /shorts/<id> (ou watch?v=<id>) "
+                        "após o Publicar; confira o Studio antes de repetir (risco de duplicar)",
+                        "publicacao_sem_evidencia")
+
+    return {
+        "plataforma": "youtube",
+        "url": url_publica,
+        "video_id": video_id,
+        "metodo": "browser",
+        "origem": origem or ORIGEM,
+        "browser": browser_id or str(getattr(s, "browser_id", "") or ""),
+        "caption": legenda,
+        "titulo": titulo_final,
+        "mp4_original": str(prep["original"]),
+        "mp4_enviado": str(prep["path"]),
+        "sha256_copia": prep["sha256"],
+        "bytes_copia": prep["bytes"],
+        "reencodado": prep["reencodado"],
+        "anti_duplicata": {"metodo": "lista_conteudo_titulo", "fragmento": fragmento},
+    }
+
+
 def publicar_por_browser(plataforma: str, mp4, *, legenda: str = "", titulo: str = "", **kw) -> dict:
-    """Interface genérica por plataforma. TikTok/X implementados; demais = fallback nomeado."""
+    """Interface genérica por plataforma. TikTok/X/Instagram/YouTube/Facebook implementados; demais = fallback nomeado."""
     pl = str(plataforma or "").strip().lower()
     if pl == "tiktok":
         return publicar_tiktok(mp4, legenda or titulo, **kw)
     if pl == "x":
         return publicar_x(mp4, legenda or titulo, **kw)
+    if pl == "instagram":
+        return publicar_instagram(mp4, legenda or titulo, **kw)
+    if pl == "youtube":
+        return publicar_youtube(mp4, legenda or titulo, titulo=titulo, **kw)
+    if pl == "facebook":
+        return publicar_facebook(mp4, legenda or titulo, **kw)
     raise BrowserFallbackNaoImplementado(pl)
 
 
@@ -1181,16 +2562,27 @@ def eh_ambiguo(resultado_ou_erro) -> bool:
 
 
 def montar_plano_rota(plataformas, *, tiktok_browser: bool = True,
-                      x_browser: bool = False, no_x_browser: bool = False) -> dict:
+                      x_browser: bool = False, no_x_browser: bool = False,
+                      instagram_browser: bool = False,
+                      youtube_browser: bool = False,
+                      facebook_browser: bool = False) -> dict:
     """plataforma -> método primário. TikTok vai ao browser (app Postiz não
-    aprovado); X vai ao browser SOMENTE com `x_browser` ligado (grupo declara
-    `x_browsers` no settings) e sem `--no-x-browser`; YouTube/IG/FB vão ao
-    Postiz primeiro (browser só em fallback)."""
+    aprovado); X, Instagram, YouTube e Facebook vão ao browser SOMENTE com a
+    flag ligada (grupo/campanha declara `x_browsers`/`instagram_browsers`/
+    `youtube_browsers`/`facebook_browsers` ou `posting_profiles` no settings)
+    e sem `--no-*-browser`; sem a flag, Postiz primeiro (browser só em
+    fallback 1x em falha clara)."""
     def _metodo(pl: str) -> str:
         pl = str(pl)
         if pl == "tiktok" and tiktok_browser:
             return "browser"
         if pl == "x" and x_browser and not no_x_browser:
+            return "browser"
+        if pl == "instagram" and instagram_browser:
+            return "browser"
+        if pl == "youtube" and youtube_browser:
+            return "browser"
+        if pl == "facebook" and facebook_browser:
             return "browser"
         return "postiz"
     return {str(pl): _metodo(pl) for pl in (plataformas or [])}
@@ -1220,11 +2612,17 @@ def _resultado_falha(metodo: str, erro: str, codigo: str = "", **extra) -> dict:
 
 
 def _executar_uma(pl: str, *, postiz_fn, browser_fn, tiktok_browser: bool,
-                  x_browser: bool = False, no_x_browser: bool = False) -> dict:
+                  x_browser: bool = False, no_x_browser: bool = False,
+                  instagram_browser: bool = False,
+                  youtube_browser: bool = False,
+                  facebook_browser: bool = False) -> dict:
     """Uma plataforma, dedupe estrito. Falha AMBÍGUA do Postiz => sem retry
     (nem Postiz, nem browser), resultado ``postiz_ambiguo`` nomeado."""
     pl = str(pl)
-    if (pl == "tiktok" and tiktok_browser) or (pl == "x" and x_browser and not no_x_browser):
+    if (pl == "tiktok" and tiktok_browser) or (pl == "x" and x_browser and not no_x_browser) \
+            or (pl == "instagram" and instagram_browser) \
+            or (pl == "youtube" and youtube_browser) \
+            or (pl == "facebook" and facebook_browser):
         try:
             return _normalizar_resultado(browser_fn(pl), "browser")
         except Exception as e:
@@ -1338,6 +2736,9 @@ def _executor_daemon(workers: int, prefixo: str = "clippia-rota") -> _ExDaemon:
 
 def executar_rota(plataformas, *, postiz_fn, browser_fn, tiktok_browser: bool = True,
                   x_browser: bool = False, no_x_browser: bool = False,
+                  instagram_browser: bool = False,
+                  youtube_browser: bool = False,
+                  facebook_browser: bool = False,
                   parallel: bool = True, timeout_s: float = 0.0) -> dict:
     """Rota por plataforma com dedupe estrito (nunca duplica a mesma plataforma).
 
@@ -1357,12 +2758,18 @@ def executar_rota(plataformas, *, postiz_fn, browser_fn, tiktok_browser: bool = 
     if not parallel or len(plats) < 2:
         return {pl: _executar_uma(pl, postiz_fn=postiz_fn, browser_fn=browser_fn,
                                   tiktok_browser=tiktok_browser, x_browser=x_browser,
-                                  no_x_browser=no_x_browser) for pl in plats}
+                                  no_x_browser=no_x_browser,
+                                  instagram_browser=instagram_browser,
+                                  youtube_browser=youtube_browser,
+                                  facebook_browser=facebook_browser) for pl in plats}
     resultados: dict = {}
     ex = _executor_daemon(min(4, len(plats)), "clippia-rota")
     futs = {pl: ex.submit(_executar_uma, pl, postiz_fn=postiz_fn, browser_fn=browser_fn,
                           tiktok_browser=tiktok_browser, x_browser=x_browser,
-                          no_x_browser=no_x_browser) for pl in plats}
+                          no_x_browser=no_x_browser,
+                          instagram_browser=instagram_browser,
+                          youtube_browser=youtube_browser,
+                          facebook_browser=facebook_browser) for pl in plats}
     try:
         import time as _time
         fim = (_time.monotonic() + float(timeout_s)) if timeout_s and float(timeout_s) > 0 else None
@@ -1383,10 +2790,13 @@ def executar_rota(plataformas, *, postiz_fn, browser_fn, tiktok_browser: bool = 
 
 __all__ = [
     "SLEEP", "RUN_FFMPEG", "ORIGEM", "TIKTOK_UPLOAD_URL", "TIKTOK_CONTENT_URL",
-    "X_COMPOSE_URL", "LIMITE_COPIA_BYTES", "PLATAFORMAS_FALLBACK",
+    "X_COMPOSE_URL", "INSTAGRAM_HOME_URL", "YOUTUBE_STUDIO_URL", "FACEBOOK_HOME_URL",
+    "FACEBOOK_REEL_RE", "FACEBOOK_WATCH_RE", "LIMITE_COPIA_BYTES", "PLATAFORMAS_FALLBACK",
     "BrowserPostError", "LoginNecessarioTikTok", "LoginNecessarioX",
     "BrowserFallbackNaoImplementado",
-    "mensagem_login_tiktok", "mensagem_login_x", "BrowseBridgeSessao",
-    "preparar_mp4", "publicar_tiktok", "publicar_x", "publicar_por_browser",
+    "mensagem_login_tiktok", "mensagem_login_x", "mensagem_login_instagram", "mensagem_login_youtube",
+    "mensagem_login_facebook", "BrowseBridgeSessao",
+    "preparar_mp4", "publicar_tiktok", "publicar_x", "publicar_instagram", "publicar_youtube",
+    "publicar_facebook", "publicar_por_browser",
     "montar_plano_rota", "executar_rota", "eh_ambiguo", "CODIGO_POSTIZ_AMBIGUO",
 ]

@@ -287,6 +287,37 @@ class PostizWorkspacesTests(unittest.TestCase):
                 "x_browsers:\n"
                 "  double-coverage: {browser: double-coverage, surpresa: x}\n")
 
+    def test_youtube_browsers_parseia_canal_id_e_handle(self):
+        self._swap(
+            "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+            "youtube_browsers:\n"
+            "  kazlic:\n"
+            "    browser: clippia-kazlic-gmail-com\n"
+            "    youtube_channel: UCLijIMWUmdfxCEMORxZpv_g\n"
+            "  outro:\n"
+            "    browser: outro-browser\n"
+            "    youtube_channel: '@KazliccMindset'\n")
+        cfg = settings.youtube_browser_do_grupo("Kazlic")
+        self.assertEqual(cfg["browser"], "clippia-kazlic-gmail-com")
+        self.assertEqual(cfg["youtube_channel"], "UCLijIMWUmdfxCEMORxZpv_g")
+        cfg2 = settings.youtube_browser_do_grupo("outro")
+        self.assertEqual(cfg2["youtube_channel"], "kazliccmindset")
+        self.assertEqual(settings.youtube_browser_do_grupo("grupo-que-nao-existe"), {})
+
+    def test_youtube_browsers_sem_browser_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "youtube_browsers:\n"
+                "  k: {youtube_channel: '@KazliccMindset'}\n")
+
+    def test_youtube_browsers_campo_desconhecido_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "youtube_browsers:\n"
+                "  k: {browser: b, surpresa: x}\n")
+
     def test_yaml_real_nao_ativa_workspace_business(self):
         # Sem workspace criado/enviado ainda, business segue no legado (credencial global).
         self.assertNotIn("business", settings.load().campaigns.postiz_workspaces)
