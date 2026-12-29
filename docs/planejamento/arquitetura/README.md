@@ -34,5 +34,7 @@ Lar canônico da arquitetura do `app/`, um documento por tema (~22). Cada docume
 | 21 | `21-seo-postagem.md` | IA SEO: `creator_v3` e `swarm post` | **movido (2026-12-14)** |
 | 22 | `22-scraper-e-descoberta-de-campanha.md` | Bootstrap/scrape de campanha (novo — PRD `scraper-campanhas`) | **ponteiro** |
 | 23 | `23-manual-operacional-agente.md` | Manual operacional do agente novo canal/campanha: boot, coleta→projeção→transcribe→swarm, clip (guest×host, pré-voo, frames, TP), Postiz/TikTok, submit CR, armadilhas, gates do usuário, tempos medidos | **criado (2026-12-15)** |
+| 24 | `24-contas-da-marca-aquecimento-e-projeto-concat.md` | Contas da marca do zero (perfil browse dedicado, FB/YT/X/IG/Google), aquecimento legítimo, conexão no Content Rewards sem conta errada, estado kazlic e projeto Concat com assets | **criado (2026-12-29)** |
+| 25 | `25-bot-discord-e-servidor-consulta.md` | Bot Discord de consulta a clipes: coleta intocada no Windows, publicação read-only da prateleira em servidor (Coolify/Docker 1 container, SQLite WAL), pagamento cripto manual aprovado pelo operador (PRD `bot-discord`) | **proposto (2026-12-29)** |
 
 Regras para quem mover uma fatia: texto íntegro para o doc novo; no monolito fica o título + ponteiro de 1 linha; regenerar `architecture.indice.md` e rodar `indice_check.py` + `links.py --graph` no mesmo passo; atualizar o status aqui e no mapa.

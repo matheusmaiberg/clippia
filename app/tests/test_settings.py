@@ -1,11 +1,14 @@
 """settings/*.yaml é a fonte única de caminhos — sem opção de CLI para sobrescrever."""
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from core import settings
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core import settings  # noqa: E402
 
 
 class SettingsTests(unittest.TestCase):
@@ -203,6 +206,86 @@ class PostizWorkspacesTests(unittest.TestCase):
                 "postiz_workspaces:\n"
                 "  business: {email: clippia-business@gmail.com, api_key_env: POSTIZ_API_KEY_BUSINESS}\n"
                 "  Business: {email: clippia-business@gmail.com, api_key_env: POSTIZ_API_KEY_BUSINESS2}\n")
+
+    def test_workspace_com_tiktok_browser_parseia(self):
+        self._swap(
+            "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+            "postiz_workspaces:\n"
+            "  business:\n"
+            "    email: clippia-business@gmail.com\n"
+            "    api_key_env: POSTIZ_API_KEY_BUSINESS\n"
+            "    tiktok_username: '@ContaX'\n"
+            "    tiktok_browser: double-coverage\n")
+        ws = settings.postiz_workspace("business")
+        self.assertEqual(ws["tiktok_browser"], "double-coverage")
+
+    def test_tiktok_browser_invalido_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "postiz_workspaces:\n"
+                "  business: {email: clippia-business@gmail.com, api_key_env: POSTIZ_API_KEY_BUSINESS,\n"
+                "             tiktok_browser: 'browser com espaco'}\n")
+
+    def test_tiktok_browsers_parseia_e_normaliza(self):
+        self._swap(
+            "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+            "tiktok_browsers:\n"
+            "  double-coverage:\n"
+            "    browser: double-coverage\n"
+            "    tiktok_username: '@TherealCastClipps'\n")
+        cfg = settings.tiktok_browser_do_grupo("Double Coverage")
+        self.assertEqual(cfg["browser"], "double-coverage")
+        self.assertEqual(cfg["tiktok_username"], "therealcastclipps")
+        self.assertEqual(settings.tiktok_browser_do_grupo("grupo-que-nao-existe"), {})
+
+    def test_tiktok_browsers_sem_browser_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "tiktok_browsers:\n"
+                "  double-coverage: {tiktok_username: '@contax'}\n")
+
+    def test_tiktok_browsers_campo_desconhecido_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "tiktok_browsers:\n"
+                "  double-coverage: {browser: double-coverage, surpresa: x}\n")
+
+    def test_yaml_real_declara_double_coverage_sem_ativar_workspace(self):
+        # Sem workspace Postiz do grupo (env ausente não pode virar erro de credencial):
+        # só o mapa de browser/trava do autoposter está ativo.
+        self.assertNotIn("double-coverage", settings.load().campaigns.postiz_workspaces)
+        cfg = settings.tiktok_browser_do_grupo("double-coverage")
+        self.assertEqual(cfg["browser"], "double-coverage")
+        self.assertEqual(cfg["tiktok_username"], "therealcastclipps")
+
+    def test_x_browsers_parseia_e_normaliza(self):
+        self._swap(
+            "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+            "x_browsers:\n"
+            "  double-coverage:\n"
+            "    browser: double-coverage\n"
+            "    x_username: '@MailDoubleCov'\n")
+        cfg = settings.x_browser_do_grupo("Double Coverage")
+        self.assertEqual(cfg["browser"], "double-coverage")
+        self.assertEqual(cfg["x_username"], "maildoublecov")
+        self.assertEqual(settings.x_browser_do_grupo("grupo-que-nao-existe"), {})
+
+    def test_x_browsers_sem_browser_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "x_browsers:\n"
+                "  double-coverage: {x_username: '@maildoublecov'}\n")
+
+    def test_x_browsers_campo_desconhecido_e_erro_duro(self):
+        with self.assertRaises(SystemExit):
+            self._swap(
+                "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+                "x_browsers:\n"
+                "  double-coverage: {browser: double-coverage, surpresa: x}\n")
 
     def test_yaml_real_nao_ativa_workspace_business(self):
         # Sem workspace criado/enviado ainda, business segue no legado (credencial global).

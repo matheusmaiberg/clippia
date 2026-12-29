@@ -109,6 +109,45 @@ class WorkspacePostizCredsTests(unittest.TestCase):
                                  workspace=dict(WS))
         self.assertEqual(cap.get("conta_esperada"), "contax")
         self.assertIn("clippia-business@gmail.com", str(cap.get("origem", "")))
+        self.assertNotIn("browser_id", cap)  # sem browser declarado = legado
+
+    def test_plumbing_tiktok_com_browser_do_workspace(self):
+        cap = {}
+        self._com_seam_tiktok(cap)
+        ws = {**WS, "tiktok_browser": "double-coverage"}
+        PS._publicar_via_browser("tiktok", Path("x.mp4"), "leg", "", Namespace(), clip_label="C1",
+                                 workspace=ws)
+        self.assertEqual(cap.get("browser_id"), "double-coverage")
+        self.assertEqual(cap.get("conta_esperada"), "contax")
+        self.assertIn("double-coverage", str(cap.get("origem", "")))
+
+    def test_plumbing_tiktok_com_cfg_sem_workspace(self):
+        # Grupo sem workspace Postiz: trava+browser vêm do plano (tiktok_browsers do settings).
+        cap = {}
+        self._com_seam_tiktok(cap)
+        PS._publicar_via_browser("tiktok", Path("x.mp4"), "leg", "", Namespace(), clip_label="C1",
+                                 workspace={},
+                                 tiktok_browser_cfg={"browser": "double-coverage",
+                                                     "tiktok_username": "therealcastclipps"})
+        self.assertEqual(cap.get("browser_id"), "double-coverage")
+        self.assertEqual(cap.get("conta_esperada"), "therealcastclipps")
+        self.assertIn("double-coverage", str(cap.get("origem", "")))
+
+    def test_resolver_tiktok_browser_da_campanha(self):
+        import core.settings as ST
+        salvos = (ST.postiz_workspace, ST.tiktok_browser_do_grupo)
+        ST.postiz_workspace = lambda g: {}
+        ST.tiktok_browser_do_grupo = lambda g: (
+            {"browser": "double-coverage", "tiktok_username": "therealcastclipps"}
+            if str(g).lower() == "double-coverage" else {})
+        self.addCleanup(lambda: setattr(ST, "postiz_workspace", salvos[0]))
+        self.addCleanup(lambda: setattr(ST, "tiktok_browser_do_grupo", salvos[1]))
+        c = SimpleNamespace(influenciador="double-coverage", name="camp", root=None,
+                            config=lambda nome: Path("Z:/naoexiste/campanha.json"))
+        cfg = PS._tiktok_browser_da_campanha(c)
+        self.assertEqual(cfg["browser"], "double-coverage")
+        self.assertEqual(cfg["tiktok_username"], "therealcastclipps")
+        self.assertEqual(cfg["fonte"], "tiktok_browsers")
 
     def test_trilha_postiz_paralela_enxerga_workspace_do_plano(self):
         cap = {}
@@ -450,6 +489,10 @@ class TPostizV2(unittest.TestCase):
         out = o.getvalue()
         self.assertIn("grupo postiz: Double Coverage (cust-1)", out)
         self.assertIn("youtube", out)
+        # grupos listados 1x só (cmd reusava _grupo_resolvido via _customer_id e
+        # listava de novo p/ recuperar o nome: 2 chamadas integrations:groups)
+        grupos_calls = [c for c in self.chamadas if c and c[0] == "integrations:groups"]
+        self.assertEqual(len(grupos_calls), 1, self.chamadas)
 
     def test_postiz_accounts_geral(self):
         with contextlib.redirect_stdout(io.StringIO()) as o:
@@ -695,10 +738,17 @@ class TApiPostiz(unittest.TestCase):
         PS._api_creds = lambda: ("https://api.test/public/v1", "chave-teste-123")
         PS.API_LIGADA = True
         self._cmd, PS._comando = PS._comando, lambda exe: [exe]
+        # Rota X via browser é opt-in por settings (x_browsers): sem seam, o
+        # settings real (double-coverage) vazaria p/ esta suíte. Default = Postiz.
+        self._x_ativos = getattr(PS, "X_BROWSERS_ATIVOS", None)
+        if hasattr(PS, "X_BROWSERS_ATIVOS"):
+            PS.X_BROWSERS_ATIVOS = lambda c: False
 
     def tearDown(self):
         PS.RUN, PS.SLEEP, PS.HTTP, PS._api_creds = self._run, self._sleep, self._http, self._creds
         PS.API_LIGADA, PS._comando = self._api_ligada, self._cmd
+        if hasattr(PS, "X_BROWSERS_ATIVOS"):
+            PS.X_BROWSERS_ATIVOS = self._x_ativos
         self.tmp.cleanup()
 
     def fake_cli(self, cmd, **kw):

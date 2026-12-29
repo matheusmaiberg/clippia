@@ -16,6 +16,7 @@ aliases:
   guillaume-dulude: "podcast/guillaume-dulude/dr-guillaume-dulude"
   mike-tyson: "podcast/double-coverage/mike-tyson"
   jake-paul: "podcast/double-coverage/jake-paul"
+  patrick-bet-david: "podcast/double-coverage/patrick-bet-david"
   howard-lutnick: "podcast/garyvee/howard-lutnick"
   kazlic: "entertainment/kazlic/kazlic"
 
@@ -58,3 +59,48 @@ postiz_groups:
 #    email: clippia-business@gmail.com
 #    api_key_env: POSTIZ_API_KEY_BUSINESS
 #    tiktok_username: "@conta_do_grupo"
+#    tiktok_browser: "<id-ou-nome-do-browser-no-browse-status>"
+#
+# Browser browse do TikTok por grupo SEM workspace Postiz próprio (autoposter):
+# o post-send abre a aba SÓ neste browser (`browse tabs new --browser <id>`),
+# SEM fallback p/ o browser padrão; browser ausente/desconectado ou conta
+# logada diferente de tiktok_username = erro nomeado, nada enviado.
+# Chave = nome do grupo/influenciador (case-insensível, como postiz_workspace).
+tiktok_browsers:
+  double-coverage:
+    browser: double-coverage
+    tiktok_username: "@therealcastclipps"
+
+# Browser browse do X por grupo (método 2, via Bridge): com entrada, o X do
+# grupo sai pelo browser declarado em vez do Postiz (composer do X no Edge
+# pessoal conectado à extensão browse). Mesma trava fail-closed: browser
+# ausente/desconectado ou conta logada diferente de x_username = erro nomeado,
+# nada enviado. Sem entrada, X segue no Postiz. Chave = nome do grupo.
+x_browsers:
+  double-coverage:
+    browser: double-coverage
+    x_username: "@doublcoverage"
+
+# Perfil de POSTAGEM da marca por campanha (`clippia post`, semântica completa no
+# loader _posting_profiles_campanhas de app/core/settings.py): browser = perfil
+# browse onde se posta; cr_browser = perfil browse do Content Rewards (OUTRO
+# perfil — o autoposter asserta os DOIS via `browse status`, sem usar o default).
+# platforms = fila paga; tiktok_exists=false mantém o TikTok fora até a conta da
+# marca existir. postiz desligado (default) = ponte browse; ao ligar, declarar
+# api_key_env/url_env (só o NOME da env; o valor mora na env do usuário).
+posting_profiles:
+  kazlic:
+    browser: "edge-this-computer"
+    cr_browser: "personal"
+    platforms: [youtube, instagram, x]
+    tiktok_exists: false
+    handles:
+      youtube: "@KazliccMindset"
+      instagram: "@kazliccmindset"
+      x: "@KazliccMindset"
+      tiktok: "@kazliccmindset"
+    caption_requires: ["Kazlic", "#Kazlic"]
+    postiz:
+      enabled: false
+      api_key_env: POSTIZ_API_KEY_KAZLIC
+      url_env: POSTIZ_API_URL

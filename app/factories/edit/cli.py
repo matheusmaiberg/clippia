@@ -682,8 +682,30 @@ def cmd_post_build(a) -> None:
     done = []
     for d in _post_targets(c, a):
         nome = d.name
+        # Ajuste autoral explícito (--titulo/--visibilidade/--legenda-curta): caminho oficial
+        # sem --regen; funciona também sem spec vigente (MP4 manual do Concat).
+        _titulo = getattr(a, "titulo", None) or None
+        _vis = getattr(a, "visibilidade", None) or None
+        _leg = getattr(a, "legenda_curta", None) or None
+        autoral = _titulo is not None or _vis is not None or _leg is not None
+        if autoral and regen:
+            raise SystemExit(f"{nome}: --titulo/--visibilidade/--legenda-curta conflita com --regen "
+                             "(o ajuste autoral nao regenera o texto; use um ou outro)")
         vig = post_io.vigente(d)
         if vig is None:
+            if autoral and post_io.post_path(d).is_file():
+                existente_m = post_io.load_post(d)
+                novo_m = post_io.apply_authoral(existente_m, titulo=_titulo, visibilidade=_vis, legenda_curta=_leg)
+                ach_m = post_contract.validate(novo_m, policy)
+                dec_m = _decide_post(ach_m, mode="post_build", domain="post")
+                if dec_m.errors:
+                    raise SystemExit(f"{nome}: post invalido, nada gravado:\n{_post_erros_str(ach_m)}")
+                post_io.save_post(d, novo_m)
+                r = post_io.write_md(d, novo_m)
+                done.append({"clip": nome, "acao": "ajuste_autoral", "post": str(post_io.post_path(d)),
+                             "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito"))})
+                print(f"{nome}: ajuste autoral aplicado (sem spec vigente) + post.md derivado")
+                continue
             raise SystemExit(f"{nome}: sem versao vigente (nenhum clip.yaml/clip.json promovido ou único em _fontes/)")
         versao, spec_path = vig
         spec = _rs_post(spec_path)
@@ -712,6 +734,23 @@ def cmd_post_build(a) -> None:
         origem = existente.get("origem") or {}
         gerado = origem.get("gerado_por", "")
         divergente = post_contract.conteudo_sha1(existente) != origem.get("conteudo_sha1")
+        if autoral:
+            # 1 comando: aplica o campo, recomputa conteudo_sha1/base, re-deriva o .md e
+            # PRESERVA a origem (ia continua ia) — sem --regen, sem IA, qualquer origem.
+            novo = post_io.apply_authoral(existente, titulo=_titulo, visibilidade=_vis, legenda_curta=_leg,
+                                          spec=spec, versao=versao, spec_path=spec_path)
+            ach_novo = post_contract.validate(novo, policy)
+            dec_novo = _decide_post(ach_novo, mode="post_build", domain="post")
+            if dec_novo.errors:
+                raise SystemExit(f"{nome}: post invalido, nada gravado:\n{_post_erros_str(ach_novo)}")
+            post_io.save_post(d, novo)
+            r = post_io.write_md(d, novo)
+            if not r.get("escrito") and r.get("motivo") == "post_md_manual":
+                print(f"  aviso: [post_md_manual] post.md manual (sem cabecalho valido) nao foi tocado: {d / 'post.md'}")
+            done.append({"clip": nome, "acao": "ajuste_autoral", "post": str(ppath),
+                         "post_md": str(d / "post.md"), "post_md_escrito": bool(r.get("escrito"))})
+            print(f"{nome}: ajuste autoral aplicado (origem {gerado or 'ausente'} preservada) + post.md derivado")
+            continue
         if regen:
             # Regen explícito: permitido para qualquer origem (IA primeiro, fallback determinístico).
             post_, achados, via = _post_gerar_conteudo(c, d, nome, spec, spec_path, versao, words, existente, episode, provider, session_limit)
@@ -730,6 +769,8 @@ def cmd_post_build(a) -> None:
         if gerado == "ia":
             raise SystemExit(f"{nome}: post de origem ia nao e tocado pelo post-build; "
                              "se so falta o .md, rode `swarm post` (sem `--regen` re-deriva so o `.md` do cache); "
+                             "para ajustar titulo/visibilidade/legenda sem regenerar, use "
+                             "`post-build --titulo '<novo>' --visibilidade public`; "
                              "para gerar texto novo, use `swarm post --regen` ou `post-build --regen`")
         if refresh:
             if gerado != "render":
@@ -1351,6 +1392,9 @@ def register(sub) -> None:
     sp.add_argument("--regen", action="store_true", help="(alias) regenera conteúdo (IA primeiro, fallback determinístico)")
     sp.add_argument("--provider", default="nvidia", choices=("nvidia", "openrouter"), help="(alias) provedor de IA; indisponível => fallback determinístico")
     sp.add_argument("--session-limit", type=int, default=30, help="(alias) limite de requisições de IA")
+    sp.add_argument("--titulo", default=None, help="(alias) ajuste autoral do título (sem --regen; recomputa conteudo_sha1)")
+    sp.add_argument("--visibilidade", default=None, choices=("private", "unlisted", "public"), help="(alias) ajuste autoral da visibilidade do YouTube")
+    sp.add_argument("--legenda-curta", default=None, help="(alias) ajuste autoral da legenda curta")
     sp = sub.add_parser("post-build", help="gera/atualiza _fontes/post.yaml + post.md derivado dos clipes")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_post_build)
     sp.add_argument("--clip", default="", help="id do clipe, ex.: C08")
@@ -1359,6 +1403,9 @@ def register(sub) -> None:
     sp.add_argument("--regen", action="store_true", help="regenera conteúdo (IA primeiro, fallback determinístico); com post de origem ia/usuario exige esta flag explícita para sobrescrever")
     sp.add_argument("--provider", default="nvidia", choices=("nvidia", "openrouter"), help="provedor de IA (padrão nvidia); indisponível/erro => fallback determinístico")
     sp.add_argument("--session-limit", type=int, default=30, help="limite de requisições de IA nesta sessão (padrão 30)")
+    sp.add_argument("--titulo", default=None, help="ajuste autoral do título: atualiza o campo, recomputa conteudo_sha1/base, preserva a origem e re-deriva o post.md (sem --regen, sem IA; ex.: --titulo 'LeBron SUCKS #DoubleCoverage')")
+    sp.add_argument("--visibilidade", default=None, choices=("private", "unlisted", "public"), help="ajuste autoral da visibilidade do YouTube (mesma régua de --titulo)")
+    sp.add_argument("--legenda-curta", default=None, help="ajuste autoral da legenda curta (mesma régua de --titulo)")
     sp = sub.add_parser("post-check", help="só leitura: confere _fontes/post.yaml + post.md contra política e spec vigente")
     add_campaign_args(sp); sp.set_defaults(fn=cmd_post_check)
     sp.add_argument("--clip", default="", help="id do clipe, ex.: C08")

@@ -126,6 +126,12 @@ def _erro_candidate_videos(status: int, body, texto: str) -> CRSubmitError:
     return exc
 
 
+def _erro_browser_errado(mensagem: str) -> CRSubmitError:
+    exc = CRSubmitError(mensagem)
+    exc.codigo = "browser_errado"
+    return exc
+
+
 def _resumo_erro(body, status) -> str:
     if isinstance(body, dict):
         err = body.get("error") or {}
@@ -548,12 +554,23 @@ def _extrair_json_saida(texto: str):
     return t
 
 
+def _run_browse_texto(run, cmd, timeout):
+    """subprocess.run do browse em UTF-8: a saída traz acentos/emoji da UI e o
+    decode padrão do Windows (cp1252) estoura em thread de leitura (diagnose
+    C16: UnicodeDecodeError no eval da página de upload). Fake de teste que
+    só aceita `text=True` cai p/ o caminho antigo sem quebrar."""
+    try:
+        return run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    except TypeError:
+        return run(cmd, capture_output=True, text=True, timeout=timeout)
+
+
 def browse_conectado(browse_cmd: str = BROWSE_CMD, run=None, timeout: float = 10.0) -> bool:
     """True se o relay browse está conectado a um browser real (extensão)."""
     run = run or BROWSE_RUN
     cmd = [browse_cmd or BROWSE_CMD, "status", "--json"]
     try:
-        p = run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = _run_browse_texto(run, cmd, timeout=timeout)
     except Exception:
         return False
     if getattr(p, "returncode", 1) != 0:
@@ -571,11 +588,14 @@ class BrowseSessao(BrowserSession):
     modo = "extension"
 
     def __init__(self, grupo: str = "agent-contentrewards", browse_cmd: str = BROWSE_CMD,
-                 timeout_s: float = 60.0, run=None):
+                 timeout_s: float = 60.0, run=None, browser_id: str = ""):
         self.grupo = str(grupo or "agent-contentrewards")
         self.browse_cmd = browse_cmd or BROWSE_CMD
         self.timeout_s = timeout_s
         self._run = run or BROWSE_RUN
+        # Browser browse EXPLÍCITO (id/nome do `browse status`): "" = padrão do browse.
+        # Declarado => fail-closed em _abrir_tab (nunca cai silenciosamente p/ o padrão).
+        self.browser_id = str(browser_id or "").strip()
         self._tab = None
         self._abrir_tab()
 
@@ -583,7 +603,7 @@ class BrowseSessao(BrowserSession):
         timeout = self.timeout_s if timeout is None else timeout
         cmd = [self.browse_cmd, *args]
         try:
-            p = self._run(cmd, capture_output=True, text=True, timeout=max(10, float(timeout) + 10))
+            p = _run_browse_texto(self._run, cmd, timeout=max(10, float(timeout) + 10))
         except FileNotFoundError as e:
             raise CRSubmitError(
                 f"browse (extensão) indisponível: comando {self.browse_cmd!r} não encontrado no PATH") from e
@@ -598,12 +618,75 @@ class BrowseSessao(BrowserSession):
             return None
         return _extrair_json_saida(out)
 
+    def _status_browse(self):
+        res = self._chamar("status", "--json", timeout=15)
+        return res if isinstance(res, dict) else {}
+
+    @staticmethod
+    def _browsers_do_status(status: dict) -> list:
+        ext = status.get("extension") if isinstance(status, dict) else None
+        lista = ext.get("browsers") if isinstance(ext, dict) else None
+        return lista if isinstance(lista, list) else []
+
+    def _browser_configurado(self, status: dict):
+        """Entrada do `browse status` do browser declarado (por id OU nome), ou None."""
+        alvo = self.browser_id.strip().lower()
+        for b in self._browsers_do_status(status):
+            if not isinstance(b, dict):
+                continue
+            if alvo in (str(b.get("id") or "").strip().lower(), str(b.get("name") or "").strip().lower()):
+                return b
+        return None
+
+    def _checar_browser_configurado(self, status: dict) -> dict:
+        """Fail-closed: browser declarado ausente/desconectado = `browser_errado` ANTES da aba."""
+        entrada = self._browser_configurado(status)
+        conectados = [str(b.get("id") or b.get("name") or "?") for b in self._browsers_do_status(status)
+                      if isinstance(b, dict) and b.get("connected")]
+        if entrada is None or not entrada.get("connected"):
+            raise _erro_browser_errado(
+                f"browser_errado: browser browse configurado {self.browser_id!r} não está conectado "
+                f"(conectados: {', '.join(conectados) or 'nenhum'}); nada enviado — "
+                "SEM fallback p/ o browser padrão (conecte o browser do grupo na extensão browse)")
+        return entrada
+
     def _abrir_tab(self):
-        res = self._chamar("tabs", "new", "--url", "about:blank", "--group", self.grupo, "--keepOpen", timeout=30)
+        entrada = None
+        if self.browser_id:
+            entrada = self._checar_browser_configurado(self._status_browse())
+        args = ["tabs", "new", "--url", "about:blank", "--group", self.grupo, "--keepOpen"]
+        if self.browser_id:
+            args += ["--browser", self.browser_id]
+        res = self._chamar(*args, timeout=30)
         tab = res.get("tab") if isinstance(res, dict) else None
         if tab is None:
             raise CRSubmitError(f"browse (extensão) não devolveu id da aba nova: {str(res)[:200]}")
         self._tab = tab
+        if entrada is not None:
+            self._checar_tab_no_browser_configurado(entrada)
+
+    def _checar_tab_no_browser_configurado(self, entrada: dict) -> None:
+        """Se o status lista a aba aberta, ela tem que estar no browser configurado.
+
+        Aba listada em OUTRO browser = fecha só ela e erro `browser_errado` (nada
+        foi feito nela além de abrir). Aba ainda não listada no status: a garantia
+        é o `--browser` do `tabs new` + a checagem prévia de conectado."""
+        try:
+            tabs = self._status_browse().get("tabs") or []
+        except Exception:
+            return
+        for t in tabs if isinstance(tabs, list) else []:
+            if isinstance(t, dict) and str(t.get("tab")) == str(self._tab):
+                aberto_em = str(t.get("browser") or "")
+                esperados = {str(entrada.get("id") or "").strip().lower(),
+                             str(entrada.get("name") or "").strip().lower(),
+                             self.browser_id.strip().lower()}
+                if aberto_em.strip().lower() not in esperados:
+                    self.fechar()
+                    raise _erro_browser_errado(
+                        f"browser_errado: aba nova abriu no browser {aberto_em!r}, não no configurado "
+                        f"{self.browser_id!r}; aba fechada, nada enviado — SEM fallback p/ o padrão")
+                return
 
     def navegar(self, url: str, timeout_s: float = 30.0):
         if self._tab is None:
@@ -647,7 +730,7 @@ def perfil_padrao(cr_profile: str = "") -> Path:
 
 def criar_sessao_factory(*, browser: str = "auto", perfil: Path | None = None, headless: bool = False,
                          cdp_url: str = "", grupo: str = "agent-contentrewards",
-                         browse_cmd: str = BROWSE_CMD, browse_run=None):
+                         browse_cmd: str = BROWSE_CMD, browse_run=None, browser_id: str = ""):
     """Resolve modo -> (factory, modo_resolvido). Sem fallback silencioso quando o modo foi pedido explicitamente."""
     browser = str(browser or "auto").strip().lower()
     cdp_url_norm = normalizar_cdp_url(cdp_url)
@@ -663,7 +746,7 @@ def criar_sessao_factory(*, browser: str = "auto", perfil: Path | None = None, h
 
     if browser in ("extension", "browse"):
         def factory():
-            return BrowseSessao(grupo=grupo, browse_cmd=browse_cmd, run=browse_run)
+            return BrowseSessao(grupo=grupo, browse_cmd=browse_cmd, run=browse_run, browser_id=browser_id)
         return factory, "extension"
 
     if browser == "cdp":

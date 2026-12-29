@@ -139,6 +139,44 @@ def refresh_base(post: dict, spec: dict, versao: str, spec_path: Path) -> dict:
     return out
 
 
+def apply_authoral(post: dict, *, titulo: str | None = None, visibilidade: str | None = None,
+                   legenda_curta: str | None = None, spec: dict | None = None,
+                   versao: str | None = None, spec_path: Path | None = None) -> dict:
+    """Cópia com ajuste autoral explícito (via `post-build --titulo/--visibilidade/--legenda-curta`).
+
+    Atualiza só os campos pedidos (e o override da plataforma quando ele existe, pois ele
+    venceria `efetivo()`), recalcula `base` quando há spec vigente e recomputa
+    `origem.conteudo_sha1`. A `origem` é PRESERVADA (`gerado_por`/modelo/prompt/em intactos):
+    é o caminho oficial de 1 comando para corrigir um título da IA sem `--regen` (que
+    regeneraria o texto inteiro). Sem spec (MP4 manual do Concat) a `base` fica como está.
+    """
+    out = copy.deepcopy(post)
+    plataformas = out.setdefault("plataformas", {})
+    yt = plataformas.setdefault("youtube", {})
+    if titulo is not None:
+        out["titulo"] = titulo
+        if yt.get("titulo"):
+            yt["titulo"] = titulo
+    if legenda_curta is not None:
+        out["legenda_curta"] = legenda_curta
+        for pl, campo in (("instagram", "legenda"), ("tiktok", "legenda"), ("x", "texto")):
+            bloco = plataformas.get(pl)
+            if isinstance(bloco, dict) and bloco.get(campo):
+                bloco[campo] = legenda_curta
+    if visibilidade is not None:
+        yt["visibilidade"] = visibilidade
+    if spec is not None and spec_path is not None:
+        spec_path = Path(spec_path)
+        out["base"] = {"versao": versao or "", "clip_json": spec_path.name,
+                       "clip_json_sha1": sha1_file(spec_path),
+                       "texto_sha1": post_contract.texto_sha1(spec),
+                       "campos_sha1": post_contract.campos_sha1(spec),
+                       "trechos": post_contract.trechos(spec)}
+    origem = out.setdefault("origem", {})
+    origem["conteudo_sha1"] = post_contract.conteudo_sha1(out)
+    return out
+
+
 def write_md(clip_folder: Path, post: dict, *, force: bool = False) -> dict:
     """`post.md` derivado na raiz do clipe: `{"escrito": bool, "motivo": "ok" | "post_md_manual"}`.
 
@@ -185,8 +223,11 @@ def check_post(clip_folder: Path, policy) -> list[dict]:
                         "msg": f"post_invalido: {type(e).__name__}: {e}"})
     vig = vigente(clip_folder)
     if vig is None:
-        achados.append({"nivel": "ERRO", "codigo": "sem_versao_vigente", "caminho": "$",
-                        "msg": "sem versao vigente (nenhum clip.yaml/clip.json promovido ou unico em _fontes/)"})
+        # MP4 manual do Concat nasce sem spec da factory: post autoral é válido sem
+        # stale (o `validate` completo acima já rodou); sem spec vigente é AVISO, não ERRO.
+        achados.append({"nivel": "AVISO", "codigo": "sem_versao_vigente", "caminho": "$",
+                        "msg": "sem spec vigente (nenhum clip.yaml/clip.json promovido ou unico em _fontes/): "
+                               "post autoral/manual (ex.: MP4 do Concat) validado so contra a politica; stale nao se aplica"})
     else:
         spec = read_spec(vig[1])
         try:
@@ -205,7 +246,9 @@ def check_post(clip_folder: Path, policy) -> list[dict]:
         if atual != esperado:
             if (existente.get("origem") or {}).get("gerado_por", "") == "ia":
                 msg_md = ("post.md divergente de _fontes/post.yaml; para `post.yaml` de origem ia, "
-                          "rode `swarm post` (sem `--regen` re-deriva so o `.md`)")
+                          "rode `swarm post` (sem `--regen` re-deriva so o `.md`) ou "
+                          "`post-build --titulo/--visibilidade/--legenda-curta` para ajuste autoral "
+                          "(recomputa conteudo_sha1 e re-deriva o .md, sem regenerar o texto)")
             else:
                 msg_md = "post.md divergente de _fontes/post.yaml; regenere com post-build"
             achados.append({"nivel": "ERRO", "codigo": "post_md_divergente", "caminho": "$", "msg": msg_md})

@@ -85,9 +85,24 @@ class CampaignsCfg:
     domains: dict[str, str] = field(default_factory=dict)
     # Mapa opcional apelido -> grupo do Postiz (nome/id), p/ post-send sem postiz.group em campanha.json.
     postiz_groups: dict[str, str] = field(default_factory=dict)
-    # Mapa opcional grupo do Postiz -> workspace próprio {email, api_key_env[, tiktok_username]}.
+    # Mapa opcional grupo do Postiz -> workspace próprio {email, api_key_env[, tiktok_username[, tiktok_browser]]}.
     # Sem entrada = legado (credencial Postiz global). Chave nunca mora no YAML: só o NOME da env.
     postiz_workspaces: dict[str, dict] = field(default_factory=dict)
+    # Mapa opcional grupo -> browser browse do TikTok {browser[, tiktok_username]}, p/ grupos
+    # SEM workspace Postiz próprio: o autoposter abre a aba SÓ nesse browser (--browser),
+    # sem fallback p/ o padrão. Sem entrada = browser padrão do browse (legado).
+    tiktok_browsers: dict[str, dict] = field(default_factory=dict)
+    # Mapa opcional grupo -> browser browse do X {browser[, x_username]}: com entrada, o
+    # post-send publica o X pelo browser nesse perfil (método 2, via bridge) em vez do
+    # Postiz; sem entrada, X segue no Postiz (legado). Mesma trava fail-closed do TikTok.
+    x_browsers: dict[str, dict] = field(default_factory=dict)
+    # Mapa opcional apelido de campanha -> perfil de POSTAGEM da marca {browser,
+    # cr_browser, platforms[, tiktok_exists[, handles[, caption_requires[, postiz]]]]}
+    # (factories/campaign/postflow.py, `clippia post`): browser = perfil browse onde
+    # se posta; cr_browser = perfil browse do Content Rewards (OUTRO perfil, sempre).
+    # postiz.enabled=false (default) = ponte browse; true = executor Postiz opcional,
+    # com api_key_env/url_env sendo só o NOME das env vars (valor nunca no YAML/log).
+    posting_profiles: dict[str, dict] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -148,7 +163,10 @@ def load() -> Settings:
     )
     c = CampaignsCfg(aliases=_mapa(campaigns, "aliases", ()), domains=_domains_campanhas(campaigns),
                      postiz_groups=_postiz_groups_campanhas(campaigns),
-                     postiz_workspaces=_postiz_workspaces_campanhas(campaigns))
+                     postiz_workspaces=_postiz_workspaces_campanhas(campaigns),
+                     tiktok_browsers=_tiktok_browsers_campanhas(campaigns),
+                     x_browsers=_x_browsers_campanhas(campaigns),
+                     posting_profiles=_posting_profiles_campanhas(campaigns))
     return Settings(paths=p, naming=n, campaigns=c, engines=_engines_cfg())
 
 
@@ -256,7 +274,7 @@ def _postiz_workspaces_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
         vistos[norm] = grupo
         if not isinstance(v, dict):
             raise SystemExit(f"settings: campaigns.postiz_workspaces.{grupo} deve ser mapa {{email, api_key_env}}")
-        desconhecidos = sorted(set(v) - {"email", "api_key_env", "tiktok_username"})
+        desconhecidos = sorted(set(v) - {"email", "api_key_env", "tiktok_username", "tiktok_browser", "browse_browser"})
         if desconhecidos:
             raise SystemExit(f"settings: campaigns.postiz_workspaces.{grupo} campos desconhecidos: {desconhecidos}")
         # Sem ecoar os valores recebidos nos erros (se colarem a chave no campo errado, ela não vai pra log).
@@ -276,8 +294,208 @@ def _postiz_workspaces_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
                 raise SystemExit(f"settings: campaigns.postiz_workspaces.{grupo}.tiktok_username deve ser "
                                  "username válido (letras/dígitos/_/.), sem espaços")
             item["tiktok_username"] = tt
+        bruto_browser = v.get("tiktok_browser", v.get("browse_browser"))
+        if bruto_browser is not None:
+            item["tiktok_browser"] = _browser_browse_valido(
+                bruto_browser, f"settings: campaigns.postiz_workspaces.{grupo}.tiktok_browser")
         out[grupo.lower()] = item
     return out
+
+
+def _browser_browse_valido(valor: object, rotulo: str) -> str:
+    """Id/nome do browser no `browse status` (ex.: double-coverage): texto curto sem espaços."""
+    b = str(valor or "").strip()
+    if not b or len(b) > 64 or not re.fullmatch(r"[A-Za-z0-9._-]+", b):
+        raise SystemExit(f"{rotulo} deve ser o id/nome do browser browse (letras/dígitos/_/./-), sem espaços")
+    return b
+
+
+def _username_tiktok_valido(valor: object, rotulo: str) -> str:
+    tt = str(valor or "").strip().lstrip("@").lower()
+    if not re.fullmatch(r"[\w.]+", tt):
+        raise SystemExit(f"{rotulo} deve ser username válido (letras/dígitos/_/.), sem espaços")
+    return tt
+
+
+def _tiktok_browsers_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
+    """Mapa opcional `tiktok_browsers:` (grupo -> {browser[, tiktok_username]}), validado.
+
+    P/ grupos SEM workspace Postiz próprio: declara SÓ o browser browse do autoposter
+    TikTok (id/nome do `browse status`, ex.: double-coverage) e, opcionalmente, a trava
+    da conta logada. Sem entrada, o autoposter usa o browser padrão do browse (legado)."""
+    raw = campaigns.get("tiktok_browsers") or {}
+    if not isinstance(raw, dict):
+        raise SystemExit("settings: campaigns.tiktok_browsers deve ser mapa grupo -> {browser[, tiktok_username]}")
+    out: dict[str, dict] = {}
+    vistos: dict[str, str] = {}
+    for k, v in raw.items():
+        grupo = str(k).strip()
+        if not grupo:
+            raise SystemExit("settings: campaigns.tiktok_browsers tem grupo vazio")
+        norm = re.sub(r"[^a-z0-9]", "", grupo.lower())
+        if norm in vistos:
+            raise SystemExit(f"settings: campaigns.tiktok_browsers.{grupo} colide (normalizado) com {vistos[norm]}")
+        vistos[norm] = grupo
+        if not isinstance(v, dict):
+            raise SystemExit(f"settings: campaigns.tiktok_browsers.{grupo} deve ser mapa {{browser[, tiktok_username]}}")
+        desconhecidos = sorted(set(v) - {"browser", "tiktok_browser", "browse_browser", "tiktok_username"})
+        if desconhecidos:
+            raise SystemExit(f"settings: campaigns.tiktok_browsers.{grupo} campos desconhecidos: {desconhecidos}")
+        bruto = v.get("browser", v.get("tiktok_browser", v.get("browse_browser")))
+        item: dict[str, str] = {"browser": _browser_browse_valido(
+            bruto, f"settings: campaigns.tiktok_browsers.{grupo}.browser")}
+        if "tiktok_username" in v:
+            item["tiktok_username"] = _username_tiktok_valido(
+                v.get("tiktok_username"), f"settings: campaigns.tiktok_browsers.{grupo}.tiktok_username")
+        out[grupo.lower()] = item
+    return out
+
+
+def _username_x_valido(valor: object, rotulo: str) -> str:
+    xu = str(valor or "").strip().lstrip("@").lower()
+    if not re.fullmatch(r"[A-Za-z0-9_]{1,15}", xu):
+        raise SystemExit(f"{rotulo} deve ser username X válido (1-15 letras/dígitos/_), sem espaços")
+    return xu
+
+
+def _x_browsers_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
+    """Mapa opcional `x_browsers:` (grupo -> {browser[, x_username]}), validado.
+
+    Com entrada, o X do grupo sai pelo browser browse declarado (Edge pessoal via
+    Bridge, ex.: double-coverage logado no @maildoublecov), com a trava de conta
+    quando declarada. Sem entrada, o X segue no Postiz (legado)."""
+    raw = campaigns.get("x_browsers") or {}
+    if not isinstance(raw, dict):
+        raise SystemExit("settings: campaigns.x_browsers deve ser mapa grupo -> {browser[, x_username]}")
+    out: dict[str, dict] = {}
+    vistos: dict[str, str] = {}
+    for k, v in raw.items():
+        grupo = str(k).strip()
+        if not grupo:
+            raise SystemExit("settings: campaigns.x_browsers tem grupo vazio")
+        norm = re.sub(r"[^a-z0-9]", "", grupo.lower())
+        if norm in vistos:
+            raise SystemExit(f"settings: campaigns.x_browsers.{grupo} colide (normalizado) com {vistos[norm]}")
+        vistos[norm] = grupo
+        if not isinstance(v, dict):
+            raise SystemExit(f"settings: campaigns.x_browsers.{grupo} deve ser mapa {{browser[, x_username]}}")
+        desconhecidos = sorted(set(v) - {"browser", "x_browser", "browse_browser", "x_username"})
+        if desconhecidos:
+            raise SystemExit(f"settings: campaigns.x_browsers.{grupo} campos desconhecidos: {desconhecidos}")
+        bruto = v.get("browser", v.get("x_browser", v.get("browse_browser")))
+        item: dict[str, str] = {"browser": _browser_browse_valido(
+            bruto, f"settings: campaigns.x_browsers.{grupo}.browser")}
+        if "x_username" in v:
+            item["x_username"] = _username_x_valido(
+                v.get("x_username"), f"settings: campaigns.x_browsers.{grupo}.x_username")
+        out[grupo.lower()] = item
+    return out
+
+
+POSTING_PLATFORMS = ("youtube", "instagram", "x", "tiktok", "facebook")
+
+
+def _env_nome_valido(valor: object, rotulo: str) -> str:
+    """Só o NOME da env var (ex.: POSTIZ_API_KEY_KAZLIC) — o valor mora na env do
+    usuário do Windows, nunca no YAML nem no log."""
+    e = str(valor or "").strip()
+    if e and (len(e) > 64 or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", e)):
+        raise SystemExit(f"{rotulo} deve ser o nome da env var ([A-Z_][A-Z0-9_]*), nunca o valor da chave")
+    return e
+
+
+def _posting_profiles_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
+    """Mapa opcional `posting_profiles:` (apelido -> perfil de postagem da marca), validado.
+
+    Fonte do `clippia post` (factories/campaign/postflow.py): `browser`/`cr_browser`
+    são ids/nomes do `browse status` dos DOIS perfis envolvidos (postar × submeter
+    no Content Rewards) — ambos obrigatórios, sem default silencioso. `platforms`
+    = fila paga declarada (default youtube/instagram/x); `tiktok_exists` liga o
+    TikTok na fila (conta da marca ainda não criada = fora, sem erro). `postiz`
+    é o adapter OPCIONAL (default desligado): enabled + nomes das env vars."""
+    raw = campaigns.get("posting_profiles") or {}
+    if not isinstance(raw, dict):
+        raise SystemExit("settings: campaigns.posting_profiles deve ser mapa apelido -> {browser, cr_browser, ...}")
+    out: dict[str, dict] = {}
+    for k, v in raw.items():
+        chave = str(k).strip()
+        if not chave:
+            raise SystemExit("settings: campaigns.posting_profiles tem apelido vazio")
+        rot = f"settings: campaigns.posting_profiles.{chave}"
+        if not isinstance(v, dict):
+            raise SystemExit(f"{rot} deve ser mapa {{browser, cr_browser, platforms, handles, ...}}")
+        desconhecidos = sorted(set(v) - {"browser", "cr_browser", "platforms", "tiktok_exists",
+                                         "handles", "caption_requires", "postiz"})
+        if desconhecidos:
+            raise SystemExit(f"{rot} campos desconhecidos: {desconhecidos}")
+        item: dict[str, Any] = {
+            "browser": _browser_browse_valido(v.get("browser"), f"{rot}.browser"),
+            "cr_browser": _browser_browse_valido(v.get("cr_browser"), f"{rot}.cr_browser"),
+        }
+        plats_raw = v.get("platforms", ["youtube", "instagram", "x"])
+        if not isinstance(plats_raw, list) or not plats_raw:
+            raise SystemExit(f"{rot}.platforms deve ser lista não vazia de plataformas")
+        plats: list[str] = []
+        for p in plats_raw:
+            pl = str(p).strip().lower()
+            if pl not in POSTING_PLATFORMS:
+                raise SystemExit(f"{rot}.platforms: plataforma desconhecida {p!r} (use {POSTING_PLATFORMS})")
+            if pl not in plats:
+                plats.append(pl)
+        item["platforms"] = plats
+        tt = v.get("tiktok_exists", False)
+        if type(tt) is not bool:
+            raise SystemExit(f"{rot}.tiktok_exists deve ser true/false")
+        item["tiktok_exists"] = tt
+        handles_raw = v.get("handles") or {}
+        if not isinstance(handles_raw, dict):
+            raise SystemExit(f"{rot}.handles deve ser mapa plataforma -> @handle")
+        handles: dict[str, str] = {}
+        for pl, h in handles_raw.items():
+            pln = str(pl).strip().lower()
+            hv = str(h or "").strip()
+            if pln not in POSTING_PLATFORMS or not hv or len(hv) > 40 or any(c.isspace() for c in hv):
+                raise SystemExit(f"{rot}.handles.{pl} deve ser @handle curto sem espaços (plataforma válida)")
+            handles[pln] = hv
+        item["handles"] = handles
+        cap_raw = v.get("caption_requires") or []
+        if not isinstance(cap_raw, list) or any(not str(x).strip() or len(str(x)) > 40 for x in cap_raw):
+            raise SystemExit(f"{rot}.caption_requires deve ser lista de textos curtos não vazios (ex.: Kazlic, #Kazlic)")
+        item["caption_requires"] = [str(x).strip() for x in cap_raw]
+        pz = v.get("postiz") or {}
+        if not isinstance(pz, dict):
+            raise SystemExit(f"{rot}.postiz deve ser mapa {{enabled, api_key_env, url_env}}")
+        if sorted(set(pz) - {"enabled", "api_key_env", "url_env"}):
+            raise SystemExit(f"{rot}.postiz campos desconhecidos: {sorted(set(pz) - {'enabled', 'api_key_env', 'url_env'})}")
+        habilitado = pz.get("enabled", False)
+        if type(habilitado) is not bool:
+            raise SystemExit(f"{rot}.postiz.enabled deve ser true/false")
+        item["postiz"] = {
+            "enabled": habilitado,
+            "api_key_env": _env_nome_valido(pz.get("api_key_env"), f"{rot}.postiz.api_key_env"),
+            "url_env": _env_nome_valido(pz.get("url_env"), f"{rot}.postiz.url_env"),
+        }
+        if habilitado and not item["postiz"]["api_key_env"]:
+            raise SystemExit(f"{rot}.postiz.enabled=true exige api_key_env (nome da env com a chave do Postiz próprio)")
+        out[chave.lower()] = item
+    return out
+
+
+def posting_profile(nome: str) -> dict:
+    """Perfil de postagem declarado p/ o apelido/caminho da campanha (`posting_profiles:`,
+    casado como `postiz_groups`: chave exata normalizada, senão via alias). {} = sem declaração."""
+    s = load()
+    perfis = s.campaigns.posting_profiles
+    if not perfis:
+        return {}
+    chave = _norm_rel(nome)
+    if chave in perfis:
+        return dict(perfis[chave])
+    alvo = _norm_rel(s.campaigns.aliases.get(chave, chave))
+    for alias, valor in perfis.items():
+        if _norm_rel(s.campaigns.aliases.get(alias, alias)) == alvo:
+            return dict(valor)
+    return {}
 
 
 def _norm_grupo(txt: object) -> str:
@@ -293,6 +511,30 @@ def postiz_workspace(grupo: str) -> dict:
     if not chave:
         return {}
     for k, v in load().campaigns.postiz_workspaces.items():
+        if _norm_grupo(k) == chave:
+            return dict(v)
+    return {}
+
+
+def tiktok_browser_do_grupo(grupo: str) -> dict:
+    """Browser browse do TikTok declarado p/ o grupo (`tiktok_browsers:`, case-insensível);
+    {} = sem declaração (autoposter usa o browser padrão do browse, legado)."""
+    chave = _norm_grupo(grupo)
+    if not chave:
+        return {}
+    for k, v in load().campaigns.tiktok_browsers.items():
+        if _norm_grupo(k) == chave:
+            return dict(v)
+    return {}
+
+
+def x_browser_do_grupo(grupo: str) -> dict:
+    """Browser browse do X declarado p/ o grupo (`x_browsers:`, case-insensível);
+    {} = sem declaração (X segue no Postiz, legado)."""
+    chave = _norm_grupo(grupo)
+    if not chave:
+        return {}
+    for k, v in load().campaigns.x_browsers.items():
         if _norm_grupo(k) == chave:
             return dict(v)
     return {}

@@ -23,14 +23,26 @@ def _cfg(c: Campaign) -> dict[str, Any]:
     return campaign_cfg.load(c)
 
 
-def _input(c: Campaign, value: str, flag: str) -> Path | None:
-    """Input opcional: nome relativo dentro da campanha; caminho absoluto ou '..' é ERRO."""
+def _input(c: Campaign, value: str, flag: str, *, bases: tuple[Path, ...] | None = None) -> Path | None:
+    """Input opcional RELATIVO (subpastas OK): absoluto ou '..' é ERRO.
+
+    Resolve na primeira base onde o arquivo existe, senão na primeira base
+    (`bases` = pasta do clipe primeiro, raiz da campanha por último) — assim
+    `--spec _fontes/a/clip.yaml` encontra o spec manual do Concat relativo à
+    pasta do clipe, e `--spec cortes/<pasta>/_fontes/a/clip.yaml` (relativo à
+    campanha) segue funcionando.
+    """
     if not value:
         return None
     p = Path(value)
-    if p.is_absolute() or p.drive or ".." in p.parts or "/" in value or "\\" in value:
-        raise SystemExit(f"{flag} não aceita caminho ({value!r}); use um nome relativo dentro da campanha")
-    return c.root / p
+    if p.is_absolute() or p.drive or ".." in p.parts:
+        raise SystemExit(f"{flag} não aceita caminho absoluto ou '..' ({value!r}); use um caminho relativo à pasta do clipe ou à campanha")
+    cand_bases = list(bases) if bases else [c.root]
+    for base in cand_bases:
+        cand = Path(base) / p
+        if cand.exists():
+            return cand
+    return cand_bases[0] / p
 
 
 def _subjects(cfg: dict[str, Any], policy) -> list[str]:
@@ -42,7 +54,8 @@ def _subjects(cfg: dict[str, Any], policy) -> list[str]:
 
 def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint: Path | None = None) -> tuple[Path, Path, Path, Path, str]:
     """(spec, receita, preflight, score, rn) a partir dos artefatos já gravados pelo clip/render."""
-    spec_escolhido = _input(c, a.spec, "--spec")
+    _bases = (fonts.parent, c.root)
+    spec_escolhido = _input(c, a.spec, "--spec", bases=_bases)
     recipe_path, rn = None, ""
     recipe_dirs = [spec_hint.parent] if spec_hint and spec_hint.parent != fonts else []
     if spec_escolhido is None:
@@ -81,7 +94,7 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint
     version_preflight = spec_hint.parent / "preflight.md" if spec_hint else None
     # Primário: versionado em `_fontes/<v>/` (durável novo); fallback: flat legado em `_fontes/`.
     default_preflight = version_preflight if (version_preflight and version_preflight.exists()) else fonts / "preflight.md"
-    preflight_path = _input(c, a.preflight, "--preflight") or default_preflight
+    preflight_path = _input(c, a.preflight, "--preflight", bases=_bases) or default_preflight
     _score_bases = list(recipe_dirs) + [fonts]
     try:
         from core.cliplayout import render_cache_dir as _rcd_audit
@@ -92,7 +105,7 @@ def _resolve_inputs(c: Campaign, a, fonts: Path, spec: dict[str, Any], spec_hint
     except Exception:
         pass
     scores = sorted({s for base in _score_bases for s in base.glob("*.score.json")})
-    score_path = _input(c, a.score, "--score") or next((s for s in scores if rn and s.name.startswith(rn)), None)
+    score_path = _input(c, a.score, "--score", bases=_bases) or next((s for s in scores if rn and s.name.startswith(rn)), None)
     return spec_escolhido, Path(recipe_path), preflight_path, score_path if score_path else "", rn
 
 
@@ -125,7 +138,15 @@ def cmd_clip_audit(a) -> None:
     fonts = clip_dir / settings().naming.clipes["metadados"]
     promoted = promoted_clip(clip_dir)
     _sp_fonts = spec_path(fonts)
-    spec_p = _input(c, a.spec, "--spec") or (promoted[0] if promoted else (_sp_fonts if _sp_fonts.exists() else clip_dir / "clip.json"))
+    _spec_manual = None
+    if promoted is None and not _sp_fonts.exists():
+        # Spec manual do Concat: versão única (ou última com spec) em _fontes/<v>/.
+        from core.cliplayout import sole_version_spec as _sole_audit
+        _spec_manual = _sole_audit(clip_dir)
+        if _spec_manual is None and fonts.is_dir():
+            _cands = sorted(p for p in fonts.iterdir() if p.is_dir() and spec_path(p).is_file())
+            _spec_manual = spec_path(_cands[-1]) if _cands else None
+    spec_p = _input(c, a.spec, "--spec", bases=(clip_dir, c.root)) or (promoted[0] if promoted else (_sp_fonts if _sp_fonts.exists() else (_spec_manual or clip_dir / "clip.json")))
     if not spec_p.exists():
         raise SystemExit(f"spec não encontrado: {spec_p}")
     spec = read_spec(spec_p)
@@ -182,7 +203,7 @@ def register(sub) -> None:
     add_campaign_args(sp)
     sp.set_defaults(fn=cmd_clip_audit)
     sp.add_argument("--clip", required=True, help="id do clipe, ex.: C01_extraemily")
-    sp.add_argument("--spec", default="", help="clip.json explícito (nome relativo na campanha; padrão: <metadados>/<receita>.clip.json)")
+    sp.add_argument("--spec", default="", help="clip.yaml/clip.json explícito (relativo à pasta do clipe, ex.: _fontes/a/clip.yaml, ou à campanha; padrão: spec vigente/manual)")
     sp.add_argument("--recipe", default="", help="receita ESPERADA da campanha (padrão: receita_padrao de campanha.json em .clippia/)")
     sp.add_argument("--preflight", default="", help="preflight.md explícito (nome relativo na campanha; padrão: <metadados>/preflight.md)")
     sp.add_argument("--score", default="", help="score.json explícito (nome relativo na campanha; padrão: <metadados>/<receita>.score.json)")

@@ -1,0 +1,63 @@
+# Inventário read-only de contas por perfil de navegador (browse).
+# NÃO é config operacional: settings/campaigns.yaml (tiktok_browsers) continua a fonte que o autoposter lê.
+# Sem senhas/cookies/tokens. E-mail só hint exibido em página de conta ou fornecido pelo usuário.
+schema: accounts-inventory/1
+updated_at: "2026-12-27T18:59:51-03:00"
+profiles:
+  personal:
+    browse_id: personal
+    default: true
+    label: Matheus Almeida
+    label_source: "menu da conta Whop exibiu 'Matheus Almeida'"
+    email_hint: unknown
+    email_source: "não exibido nas páginas de conta verificadas (Whop/Content Rewards)"
+    accounts:
+      tiktok:
+        status: logged_out
+        username: unknown
+        source: "tiktokstudio/content redirecionou para /login ('Entrar no TikTok')"
+        verified_at: "2026-12-27T18:59:51-03:00"
+      whop:
+        status: logged_in
+        username: "@maibergs"
+        display_name: Matheus Almeida
+        source: "menu da conta Whop: 'Matheus Almeida / @maibergs · Creator'"
+        verified_at: "2026-12-27T18:59:51-03:00"
+      contentrewards:
+        status: logged_in
+        username: maibergs
+        source: "header da home exibiu 'maibergs' ao lado de 'Account menu'; sem e-mail exposto"
+        verified_at: "2026-12-27T18:59:51-03:00"
+      postiz:
+        status: unknown
+        username: unknown
+        source: "não checado (opcional; sem sessão web óbvia verificada)"
+        verified_at: "2026-12-27T18:59:51-03:00"
+  double-coverage:
+    browse_id: double-coverage
+    default: false
+    label: Double
+    label_source: "user-provided"
+    email_hint: maildoublecoverage@gmail.com
+    email_source: "user-provided (imagem do perfil 'Double • maildoubleco...'); nenhuma página verificada exibiu esse e-mail"
+    accounts:
+      tiktok:
+        status: logged_in
+        username: "@therealcastclipps"
+        source: "tiktokstudio/content: links /@therealcastclipps/video/..."
+        verified_at: "2026-12-27T18:59:51-03:00"
+      whop:
+        status: logged_out
+        username: unknown
+        source: "página da campanha exibiu 'Log in / Get started' no header; sem menu de conta"
+        verified_at: "2026-12-27T18:59:51-03:00"
+      contentrewards:
+        status: logged_out
+        username: unknown
+        source: "home exibiu 'Sign in' no header; sem menu de conta"
+        verified_at: "2026-12-27T18:59:51-03:00"
+      postiz:
+        status: unknown
+        username: unknown
+        source: "não checado (opcional; sem sessão web óbvia verificada)"
+        verified_at: "2026-12-27T18:59:51-03:00"

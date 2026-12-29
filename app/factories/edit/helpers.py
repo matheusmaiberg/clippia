@@ -84,17 +84,48 @@ def validar_spec_estrito(spec: dict) -> None:
 def _persistir_spec(c: Campaign, spec: dict, out_dir: Path, version: str = "", recipe_name: str = "", recipe_version: object = "", recipe_encode: dict | None = None) -> Path:
     """Grava o spec em `_fontes/<v>/clip.yaml` canônico (layout novo; legado `clip.json`) ANTES do
     pré-voo — inclusive com `--preflight-only`, que continua sem renderizar. Versão -a/-b...:
-    nunca sobrescreve spec de versão já ENTREGUE (mp4 `*-<v>.mp4` na raiz do clipe nem pasta
-    `_fontes/<v>/` existente). Guarda de identidade (B-lite): spec idêntico a versão existente
-    (mesmo content_hash) NÃO ganha letra nova — para nomeando a versão já feita e o mp4 dela."""
-    from core.cliplayout import version_dir, next_version, layout_of
+    nunca sobrescreve versão já ENTREGUE (mp4 `*-<v>.mp4` na raiz ou `saida.json`). Versão
+    explícita (`--version a`) NÃO entregue é respeitada: re-rodar o pré-voo regrava a MESMA
+    pasta `_fontes/<v>/` em vez de proliferar a próxima letra (que quebrava `post-check` com
+    `sem_versao_vigente`). Sem versão explícita, spec idêntico a versão não-entregue existente
+    reutiliza a pasta dela. Guarda de identidade (B-lite): spec idêntico a versão ENTREGUE
+    (mesmo content_hash) para nomeando a versão já feita e o mp4 dela."""
+    from core.cliplayout import version_dir, next_version, layout_of, spec_path as _spec_path_persist
     novo = layout_of(out_dir) == "novo"
     v = str(version or "")
     if novo:
-        if not v:
-            v = next_version(out_dir, "clip")
         def entregue(vv: str) -> bool:
-            return any(out_dir.glob(f"*-{vv}.mp4")) or version_dir(out_dir, vv).exists()
+            vd = version_dir(out_dir, vv)
+            return bool(any(out_dir.glob(f"*-{vv}.mp4"))) or (vd / "saida.json").is_file() or bool(list(vd.glob("*.mp4"))) if vd.is_dir() else bool(any(out_dir.glob(f"*-{vv}.mp4")))
+        def _spec_igual(vv: str) -> bool:
+            sp = _spec_path_persist(version_dir(out_dir, vv))
+            if not sp.is_file():
+                return False
+            try:
+                from core.cliplayout import read_spec as _rs_persist
+                from core.yamlstrict import canonical_dumps as _cd_persist
+                return _cd_persist(_rs_persist(sp)) == _cd_persist(spec)
+            except Exception:
+                return False
+        if bool(v):
+            # --version explícita respeitada quando a versão não foi entregue (pré-voo iterado
+            # regrava a mesma pasta; spec igual ou ajustado não ganha letra nova).
+            if version_dir(out_dir, v).exists() and not entregue(v):
+                destino = version_dir(out_dir, v) / "clip.yaml"
+                from core.yamlstrict import write_canonical as _wc_persist
+                _wc_persist(destino, spec)
+                return destino
+        else:
+            # Sem --version: spec idêntico ao de uma versão não-entregue reutiliza a pasta dela.
+            _fontes_persist = out_dir / settings().naming.clipes["metadados"]
+            if _fontes_persist.is_dir():
+                for _vd in sorted(p for p in _fontes_persist.iterdir() if p.is_dir()):
+                    if not entregue(_vd.name) and _spec_igual(_vd.name):
+                        destino = _vd / "clip.yaml"
+                        from core.yamlstrict import write_canonical as _wc_persist2
+                        _wc_persist2(destino, spec)
+                        return destino
+            v = next_version(out_dir, "clip")
         letras = "abcdefghijklmnopqrstuvwxyz"
         guard = 0
         while entregue(v) and guard < 30:

@@ -519,6 +519,7 @@ def register(sub) -> None:
     cliargs_add_campaign(sp)
     sp.add_argument("--episode", default=cliargs.DEFAULT_EPISODE, help="id do episódio")
     sp.add_argument("--from-legacy", default="", help="caminho do broll_lexico.json legado para migrar (determinístico, sem IA)")
+    sp.add_argument("--deterministico", action="store_true", help="rascunho barato SEM IA: pessoas (sequências capitalizadas frequentes) e broll_eventos (léxico conhecido presente) derivados da transcrição; edite antes de aprovar")
     sp.add_argument("--if-needed", action="store_true", help="pula o rascunho se documentos/gatilhos.yaml já existe e é válido (0 chamadas de LLM)")
     sp.set_defaults(fn=cmd_gatilhos_draft)
 
@@ -643,6 +644,9 @@ def cmd_gatilhos_draft(a) -> None:
         data = read_json(leg)
         rascunho = _monta_rascunho_de_legado(c.name, data)
         modo = "legado"
+    elif getattr(a, "deterministico", False):
+        rascunho = _rascunho_deterministico(c, episode)
+        modo = "deterministico"
     else:
         # IA :free lê fontes.yaml, REGRAS.md e a transcrição e produz o rascunho.
         rascunho = _rascunho_ia(c, episode)
@@ -669,6 +673,77 @@ def cmd_gatilhos_draft(a) -> None:
     return {"run": run_dir.name, "arquivo": str(caminho), "modo": modo}
 
 
+_STOP_NOME_PROPRIO = {"i", "the", "and", "but", "so", "yeah", "well", "like", "you", "he", "she", "it", "this", "that", "what", "when", "then", "now", "just", "really", "mr", "mrs", "ms", "dr"}
+
+
+def _rascunho_deterministico(c: Campaign, episode: str) -> str:
+    """Rascunho SEM IA (0 requisições, instantâneo): pessoas = sequências capitalizadas
+    frequentes da transcrição (nome completo + primeiro nome único como alias), eventos =
+    léxico filmável conhecido (`broll_lexico.json`) presente na fala. É rascunho editável:
+    o usuário confere pessoas/eventos antes do `gatilhos-approve` (nunca aprova sozinho)."""
+    import re as _re
+    import yaml as _yaml
+    try:
+        palavras = _carregar_transcricao_palavras(c, episode)
+    except Exception:
+        palavras = []
+    textos = [str(w.get("w", "")).strip() for w in palavras]
+    limpos = [_re.sub(r"[^A-Za-zÀ-ÿ'’.-]", "", t) for t in textos]
+
+    def _eh_nome(tok_limpo: str) -> bool:
+        return bool(tok_limpo) and tok_limpo[:1].isupper() and len(tok_limpo) >= 2
+
+    seq_freq: dict[str, int] = {}
+    i = 0
+    while i < len(limpos):
+        if _eh_nome(limpos[i]) and limpos[i].lower().strip(".'’") not in _STOP_NOME_PROPRIO:
+            j = i
+            while j < len(limpos) and _eh_nome(limpos[j]):
+                j += 1
+            if j - i >= 2:
+                nome = " ".join(limpos[i:j])
+                if nome.split()[0].lower().strip(".'’") not in _STOP_NOME_PROPRIO:
+                    seq_freq[nome] = seq_freq.get(nome, 0) + 1
+            i = max(j, i + 1)
+        else:
+            i += 1
+    seqs = [n for n, f in sorted(seq_freq.items(), key=lambda kv: (-kv[1], kv[0])) if f >= 2][:8]
+    vistos_primeiros = {n.split()[0].lower() for n in seqs}
+    single_freq: dict[str, int] = {}
+    for k, t in enumerate(limpos):
+        if not (_eh_nome(t) and len(t) >= 3 and t.lower().strip(".'’") not in _STOP_NOME_PROPRIO):
+            continue
+        prev = textos[k - 1] if k else ""
+        if k == 0 or prev[-1:] in ".?!":
+            continue  # capitalizado de início de frase não prova nome próprio
+        if t.lower() in vistos_primeiros:
+            continue
+        single_freq[t] = single_freq.get(t, 0) + 1
+    singles = [n for n, f in sorted(single_freq.items(), key=lambda kv: (-kv[1], kv[0])) if f >= 4][:5]
+    pessoas = [{"nome": n, "alias": [n, n.split()[0]]} for n in seqs] + [{"nome": n, "alias": [n]} for n in singles]
+    pessoas = pessoas[:10]
+    try:
+        lex_path = Path(__file__).resolve().parents[1] / "edit" / "broll_lexico.json"
+        lex = read_json(lex_path) if lex_path.is_file() else {}
+    except Exception:
+        lex = {}
+    fala_lower = " ".join(textos).lower()
+    eventos = sorted(lex.get("eventos") or []) if isinstance(lex.get("eventos"), dict) else [str(x) for x in (lex.get("eventos") or [])]
+    broll_eventos = [e for e in eventos if e.lower() in fala_lower]
+    doc = {
+        "schema": "gatilhos/1",
+        "campanha": c.name,
+        "versao": 1,
+        "origem": "rascunho_deterministico_transcricao",
+        "busca": {"sufixo": "", "aliases": [p["nome"] for p in pessoas]},
+        "pessoas": pessoas,
+        "broll_eventos": broll_eventos,
+        "stoplist": [str(x) for x in (lex.get("stop_capitalizadas") or [])],
+        "nota": "rascunho deterministico (sem IA): confira pessoas/broll_eventos na transcricao antes de aprovar",
+    }
+    return _yaml.safe_dump(doc, allow_unicode=True, sort_keys=False) + "\n"
+
+
 def _rascunho_ia(c: Campaign, episode: str) -> str:
     """Rascunho produzido por IA :free (fonts.yaml + REGRAS.md + transcrição).
 
@@ -678,8 +753,11 @@ def _rascunho_ia(c: Campaign, episode: str) -> str:
     from core.llm_setup import make_client
     from core.prompt_store import load as load_prompt
 
+    # Teto rígido de entrada: fontes/regras inteiros faziam o modelo de raciocínio gastar
+    # milhares de tokens "pensando" para devolver ~33 linhas (240 s / 8,6k completion).
     fontes = (c.documento("fontes.yaml")).read_text(encoding="utf-8") if (c.documento("fontes.yaml")).exists() else ""
     regras = (c.documento("regras")).read_text(encoding="utf-8") if (c.documento("regras")).exists() else ""
+    fontes, regras = fontes[:3000], regras[:3000]
     palavras = _carregar_transcricao_palavras(c, episode)
     trecho = " | ".join(f"{w.get('w','')}" for w in palavras[:200])
 
@@ -689,7 +767,7 @@ def _rascunho_ia(c: Campaign, episode: str) -> str:
     system = (
         "Você produz um RASCANHO de documentos/gatilhos.yaml (schema gatilhos/1) para a campanha. "
         "Use SÓ o que consta de fontes.yaml, REGRAS.md e da transcrição. Não invente termos. "
-        "Devolva SOMENTE o YAML do rascunho, sem explicações."
+        "Responda direto, sem raciocínio nem explicações: SOMENTE o YAML do rascunho (no máximo 40 linhas)."
     )
     usuario = (
         f"# CAMPANHA: {c.name}\n# EPISÓDIO: {episode}\n"
@@ -697,9 +775,13 @@ def _rascunho_ia(c: Campaign, episode: str) -> str:
         "Gere: schema, campanha, busca (sufixo + aliases), pessoas (nome + alias), "
         "broll_eventos (frases filmáveis citadas), stoplist (palavras abstratas a evitar), numeros.limiar_choque."
     )
+    # reasoning="off" (NVIDIA: enable_thinking=False) + teto de 900: sem isso o modelo
+    # esgotava o `max_tokens` pensando, o cliente dobrava até 64k (escalation) e o draft
+    # de ~33 linhas custava 240 s. Vazio com raciocínio off vira erro rápido, sem escalation.
+    # Para 0 requisições, use `gatilhos-draft --deterministico`.
     res = client.complete(model="nvidia/nemotron-3.5-lightning-30b-a3b", prompt_id="fx_selector",
                           prompt_sha1="", system=system, user=usuario,
-                          params={"temperature": 0.2, "max_tokens": 1500}, expect_json=False)
+                          params={"temperature": 0.2, "max_tokens": 900, "reasoning": "off"}, expect_json=False)
     return res.text
 
 

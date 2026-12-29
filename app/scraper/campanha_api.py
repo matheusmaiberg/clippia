@@ -42,6 +42,7 @@ from scraper.sources.browser_browse import (  # noqa: E402
     BrowseProviderError,
     construir_provider_browse,
 )
+from scraper.sources.contentrewards import mensagem_alvo_whop, whop_campaign_id  # noqa: E402
 
 BASE_URL = "https://contentrewards.com"
 STATUS_ENVIO = ("pending", "approved", "rejected")
@@ -65,7 +66,9 @@ class ResultadoColeta:
 
 
 def extrair_campaign_id(alvo: str) -> str:
-    """UUID puro ou extraído da URL; sem UUID = recusa nomeada."""
+    """UUID puro ou extraído da URL; Whop = recusa nomeada com o caminho certo; sem UUID = recusa nomeada."""
+    if whop_campaign_id(str(alvo or "")):
+        raise CampanhaApiError("alvo_whop", mensagem_alvo_whop(str(alvo or "")))
     campaign_id = extract_uuid(str(alvo or "").strip())
     if not campaign_id:
         raise CampanhaApiError(

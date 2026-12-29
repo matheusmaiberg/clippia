@@ -97,6 +97,14 @@ def _montar_sheet(pasta: Path, runner: Callable) -> Path | None:
         cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(tiles[0]),
                "-vf", "scale=1000:-2", "-frames:v", "1", "-q:v", "3", str(cheat)]
     else:
+        # Tile vertical (9:16): mesma grade do cheat sb0 -- `vstack` de tiles
+        # altos vira tira ilegivel; horizontal/desconhecido segue o legado abaixo.
+        from ..preview import _colunas_grade, _dimensoes_imagem, _montar_grade
+        dimensoes = _dimensoes_imagem(tiles[0])
+        if dimensoes and dimensoes[0] < dimensoes[1]:
+            cols = _colunas_grade(len(tiles), *dimensoes)
+            if cols > 1 and _montar_grade(tiles, cheat, runner, cols):
+                return cheat          # grade falhou: cai no vstack legado abaixo
         cmd = ["ffmpeg", "-y", "-loglevel", "error"]
         for t in tiles:
             cmd += ["-i", str(t)]

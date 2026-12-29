@@ -100,6 +100,49 @@ def _definir_workspace_da_campanha(c) -> dict:
     return ws
 
 
+def _x_browser_da_campanha(c) -> dict:
+    """Browser browse + trava do X da campanha (mesmos candidatos do workspace:
+    grupo configurado, grupo do settings, influenciador). `x_browsers.<grupo>`
+    do settings. {} = sem declaração: X segue no Postiz (legado)."""
+    from core.settings import x_browser_do_grupo
+    candidatos = []
+    for cand in (str(_cfg_postiz(c).get("group") or "").strip(), _grupo_settings(c),
+                 str(getattr(c, "influenciador", "") or "").strip()):
+        if cand and cand not in candidatos:
+            candidatos.append(cand)
+    for cand in candidatos:
+        cfg = x_browser_do_grupo(cand)
+        if cfg.get("browser"):
+            return {**cfg, "fonte": "x_browsers"}
+    return {}
+
+
+def _tiktok_browser_da_campanha(c) -> dict:
+    """Browser browse + trava do TikTok da campanha (fail-closed, sem fallback de perfil).
+
+    Fontes, nesta ordem, pelos mesmos candidatos do workspace (grupo configurado,
+    grupo do settings, influenciador): `postiz_workspaces.<grupo>.tiktok_browser`
+    (grupo COM workspace) e depois `tiktok_browsers.<grupo>` do settings (grupo
+    sem workspace Postiz próprio). {} = sem declaração: browser padrão do browse
+    e só a trava de conta quando o workspace declara `tiktok_username` (legado)."""
+    from core.settings import postiz_workspace, tiktok_browser_do_grupo
+    candidatos = []
+    for cand in (str(_cfg_postiz(c).get("group") or "").strip(), _grupo_settings(c),
+                 str(getattr(c, "influenciador", "") or "").strip()):
+        if cand and cand not in candidatos:
+            candidatos.append(cand)
+    for cand in candidatos:
+        ws = postiz_workspace(cand)
+        if ws.get("tiktok_browser"):
+            return {"browser": ws["tiktok_browser"],
+                    **({"tiktok_username": ws["tiktok_username"]} if ws.get("tiktok_username") else {}),
+                    "fonte": "postiz_workspaces"}
+        cfg = tiktok_browser_do_grupo(cand)
+        if cfg.get("browser"):
+            return {**cfg, "fonte": "tiktok_browsers"}
+    return {}
+
+
 def _workspace_bloqueia_cli(acao: str) -> None:
     """Com workspace ativo, o CLI `postiz` (credencial global) falaria com OUTRO workspace: bloqueia nomeado."""
     ws = workspace_postiz_atual()
@@ -596,6 +639,13 @@ def _canais_detalhados(a, c, *, emitir_avisos=True) -> dict:
             detalhes.append({"id": "browser:tiktok", "plataforma": pl,
                                "nome": "", "perfil": "", "username": ""})
             continue
+        if pl == "x" and _x_browser_ativo(a, c):
+            # X browser-first (grupo declara x_browsers): canal Postiz NÃO é
+            # exigido; integração sintética = só roteamento/registro (dedupe).
+            out["browser:x"] = pl
+            detalhes.append({"id": "browser:x", "plataforma": pl,
+                               "nome": "", "perfil": "", "username": ""})
+            continue
         if len(cand) == 0 and da_campanha:
             # postiz.platforms da campanha é desejo, não exigência: plataforma sem canal
             # no grupo (ex.: instagram fora do grupo business) era o "0 canais" que
@@ -871,7 +921,7 @@ def resolver_plano(a, campanha=None, *, emitir_avisos=True) -> dict:
             if emitir_avisos:
                 print(f"[pré-voo ignorado por decisão do usuário] {e[:160]}")
     # detalhes por plataforma (na ordem de PLATAFORMAS, só as resolvidas)
-    metodos = _metodos_rota(plats, a)
+    metodos = _metodos_rota(plats, a, c)
     detalhes = []
     for iid, pl in canais.items():
         det = next((d for d in canais_info["detalhes"] if d["id"] == iid and d["plataforma"] == pl), {"id": iid, "plataforma": pl, "nome": "", "perfil": "", "username": ""})
@@ -882,6 +932,9 @@ def resolver_plano(a, campanha=None, *, emitir_avisos=True) -> dict:
         "folder": folder,
         "grupo": canais_info["grupo"],
         "postiz_workspace": workspace_postiz_atual(),
+        "tiktok_browser_cfg": _tiktok_browser_da_campanha(c),
+        "x_browser_cfg": _x_browser_da_campanha(c),
+        "x_browser_ativo": _x_browser_ativo(a, c),
         "canais": canais,
         "plats": plats,
         "detalhes": detalhes,
@@ -998,16 +1051,35 @@ def _executar_postiz_corpo(plano: dict, a) -> None:
 
 # Rota browser (método 2): seams de teste; None = browserpost real (Edge pessoal via browse).
 BROWSERPOST_TIKTOK = None    # callable(mp4, caption, **kw) -> {"url": ...}
+BROWSERPOST_X = None         # callable(mp4, caption, **kw) -> {"url": ...}
 BROWSER_FALLBACK = None      # callable(plataforma, mp4, texto, titulo, **kw) -> {"url": ...}
+X_BROWSERS_ATIVOS = None     # callable(campanha) -> bool; None = consulta o settings (x_browsers)
 
 
 def _tiktok_browser_ativo(a) -> bool:
     return not getattr(a, "no_tiktok_browser", False)
 
 
-def _metodos_rota(plats, a) -> dict:
+def _x_browser_ativo(a, campanha=None) -> bool:
+    """X browser-first só quando o grupo DECLARA x_browsers (settings) e sem
+    `--no-x-browser`. Seam X_BROWSERS_ATIVOS (testes) sobrepõe a leitura real."""
+    if getattr(a, "no_x_browser", False):
+        return False
+    if X_BROWSERS_ATIVOS is not None:
+        try:
+            return bool(X_BROWSERS_ATIVOS(campanha))
+        except Exception:
+            pass
+    if campanha is None:
+        return False
+    return bool(_x_browser_da_campanha(campanha).get("browser"))
+
+
+def _metodos_rota(plats, a, campanha=None) -> dict:
     from factories.campaign.browserpost import montar_plano_rota
-    return montar_plano_rota(plats, tiktok_browser=_tiktok_browser_ativo(a))
+    camp = campanha if campanha is not None else getattr(a, "_campanha_rota", None)
+    return montar_plano_rota(plats, tiktok_browser=_tiktok_browser_ativo(a),
+                             x_browser=_x_browser_ativo(a, camp))
 
 
 def _eh_ambiguo_postiz(e) -> bool:
@@ -1084,21 +1156,62 @@ def _texto_rota_paralelo(plats, metodos: dict, a) -> list:
 
 
 def _publicar_via_browser(pl: str, mp4, texto: str, titulo: str, a, clip_label: str = "",
-                          workspace=None) -> dict:
+                          workspace=None, comentario_fixo: str = "", tiktok_browser_cfg=None,
+                          x_browser_cfg=None) -> dict:
     """Publica 1 plataforma pelo navegador (Edge/browse). Devolve {'url', ...}.
 
     Com workspace do grupo, o TikTok recebe a trava de conta (`conta_esperada`) e a origem
     do perfil; `workspace` vem explícito do plano (a trilha roda em thread, sem o ContextVar).
-    Sem workspace, comportamento atual (seams de teste não recebem kwargs novos)."""
+    Browser browse do grupo (`tiktok_browser_cfg` do plano, resolvido de
+    `postiz_workspaces.<grupo>.tiktok_browser`/`tiktok_browsers.<grupo>`): vira
+    `browser_id` explícito do driver — browser configurado ausente/desconectado é
+    `browser_errado` ANTES do upload, NUNCA fallback p/ o browser padrão.
+    Sem workspace e sem browser declarado, comportamento atual (seams de teste
+    não recebem kwargs novos).
+    `comentario_fixo` (cta/pergunta do plano) vai ao driver do TikTok: ele NÃO posta o
+    comentário, só registra o pendente nomeado até Privacidade=Todos."""
     ws = dict(workspace) if workspace is not None else workspace_postiz_atual()
+    cfg = dict(tiktok_browser_cfg or {})
+    if ws.get("tiktok_browser") and not cfg.get("browser"):
+        cfg["browser"] = ws["tiktok_browser"]
+        if ws.get("tiktok_username"):
+            cfg.setdefault("tiktok_username", ws["tiktok_username"])
     kw: dict = {}
+    if pl == "tiktok" and comentario_fixo:
+        kw["comentario_fixo"] = comentario_fixo
+    if pl == "tiktok" and cfg.get("browser"):
+        kw["browser_id"] = cfg["browser"]
     if ws and pl == "tiktok":
         if ws.get("tiktok_username"):
             kw["conta_esperada"] = ws["tiktok_username"]
-            kw["origem"] = f"perfil {ws.get('email', '?')} via browse"
+            sufixo = f" (browser {cfg['browser']})" if cfg.get("browser") else ""
+            kw["origem"] = f"perfil {ws.get('email', '?')} via browse{sufixo}"
+        elif cfg.get("tiktok_username"):
+            kw["conta_esperada"] = cfg["tiktok_username"]
+            kw["origem"] = (f"perfil {ws.get('email', '?')} via browse"
+                            + (f" (browser {cfg['browser']})" if cfg.get("browser") else ""))
         else:  # sem trava declarada, não inventar "perfil do grupo": sai na conta logada (legado) com aviso
             print(f"[postiz] AVISO: workspace {ws.get('email', '?')} sem tiktok_username — TikTok sai na conta "
                   "logada no Edge, sem trava de conta")
+    elif pl == "tiktok" and cfg.get("tiktok_username"):
+        kw["conta_esperada"] = cfg["tiktok_username"]
+        kw["origem"] = ("via browse" + (f" (browser {cfg['browser']})" if cfg.get("browser") else ""))
+    elif pl == "tiktok" and cfg.get("browser"):
+        print(f"[postiz] AVISO: browser {cfg['browser']} declarado sem tiktok_username — TikTok sai na conta "
+              "logada nesse browser, sem trava de conta")
+    if pl == "x":
+        xcfg = dict(x_browser_cfg or {})
+        if xcfg.get("browser"):
+            kw["browser_id"] = xcfg["browser"]
+        if xcfg.get("x_username"):
+            kw["conta_esperada"] = xcfg["x_username"]
+            kw["origem"] = ("via browse" + (f" (browser {xcfg['browser']})" if xcfg.get("browser") else ""))
+        elif xcfg.get("browser"):
+            print(f"[postiz] AVISO: browser {xcfg['browser']} declarado sem x_username — X sai na conta "
+                  "logada nesse browser, sem trava de conta")
+        if BROWSERPOST_X is not None:
+            r = BROWSERPOST_X(mp4, texto, clip_label=clip_label, **kw)
+            return {"url": str((r or {}).get("url") or ""), **(r or {})} if isinstance(r, dict) else {"url": str(r or "")}
     if pl == "tiktok" and BROWSERPOST_TIKTOK is not None:
         r = BROWSERPOST_TIKTOK(mp4, texto, clip_label=clip_label, **kw)
         return {"url": str((r or {}).get("url") or ""), **(r or {})} if isinstance(r, dict) else {"url": str(r or "")}
@@ -1120,6 +1233,13 @@ def _registra_publicacao_browser(plano, a, pl: str, iid: str, resultado: dict, m
     pf_erros = plano.get("preflight_erros") or []
     url = str((resultado or {}).get("url") or (resultado or {}).get("url_post")
               or (resultado or {}).get("releaseURL") or "")
+    # Estado pós-publicação do driver (TikTok: "em_analise_somente_eu"/"Todos" +
+    # comentário fixo pendente nomeado) — vai ao registro sem derrubar o post.
+    extra_browser: dict = {}
+    for _k in ("estado_publicacao", "privacidade", "sob_analise", "verificacoes",
+               "anti_duplicata", "comentario_fixo", "modal_publicar_agora_clicks", "browser"):
+        if isinstance(resultado, dict) and _k in resultado:
+            extra_browser[_k] = resultado[_k]
     with _REG_LOCK:
         if plano.get("_abandonada") is not None and plano["_abandonada"].is_set():
             return  # trilha abandonada (--parallel-timeout): nada de registro tardio
@@ -1129,6 +1249,7 @@ def _registra_publicacao_browser(plano, a, pl: str, iid: str, resultado: dict, m
             "via": "browser" if metodo == "browser" else "browser_fallback", "metodo": metodo,
             "url_post": url, "releaseURL": url, "erro": "", "codigo": "",
             "origem": str((resultado or {}).get("origem") or "Edge pessoal via extensão browse"),
+            **extra_browser,
             **({"erro_postiz": str(erro_postiz)[:400]} if erro_postiz else {}),
             **({"estado": "draft"} if plano.get("draft") else {}),
             **({"preflight_ignorado": pf_erros, "ignorado_em": datetime.now().isoformat(timespec="seconds")} if pf_erros else {})})
@@ -1151,7 +1272,10 @@ def _fallback_browser_restantes(plano, a, postiz_plats, erro_postiz) -> None:
             t = plano["textos"][pl]
             res = _publicar_via_browser(pl, plano["mp4_por_pl"][pl], t["texto"], t.get("titulo", ""), a,
                                         clip_label=str(getattr(a, "clip", "") or ""),
-                                        workspace=plano.get("postiz_workspace"))
+                                        workspace=plano.get("postiz_workspace"),
+                                        comentario_fixo=(plano.get("perguntas") or {}).get(pl, ""),
+                                        tiktok_browser_cfg=plano.get("tiktok_browser_cfg"),
+                                        x_browser_cfg=plano.get("x_browser_cfg"))
             _registra_publicacao_browser(plano, a, pl, iid, res, "browser_fallback",
                                          erro_postiz=str(erro_postiz))
             print(f"publicado {pl} via browser_fallback ({res.get('origem') or 'Edge pessoal/browse'}; Postiz falhou: {str(erro_postiz)[:120]}) -> {res.get('url', '')}")
@@ -1200,9 +1324,15 @@ def _executar_envio(plano: dict, a) -> None:
             t = plano["textos"][pl]
             res = _publicar_via_browser(pl, plano["mp4_por_pl"][pl], t["texto"], t.get("titulo", ""), a,
                                         clip_label=str(getattr(a, "clip", "") or ""),
-                                        workspace=plano.get("postiz_workspace"))
+                                        workspace=plano.get("postiz_workspace"),
+                                        comentario_fixo=(plano.get("perguntas") or {}).get(pl, ""),
+                                        tiktok_browser_cfg=plano.get("tiktok_browser_cfg"),
+                                        x_browser_cfg=plano.get("x_browser_cfg"))
             _registra_publicacao_browser(plano, a, pl, iid, res, "browser")
             print(f"publicado {pl} via browser ({res.get('origem') or 'Edge pessoal/browse'}) -> {res.get('url', '')} ({plano['registro_path']})")
+            _cf = res.get("comentario_fixo") if isinstance(res, dict) else None
+            if isinstance(_cf, dict) and _cf.get("status") == "pendente":
+                print(f"  comentario_fixo PENDENTE ({_cf.get('codigo', '')}): {_cf.get('motivo', '')}")
 
     plano_p = dict(plano)  # shallow: "_abandonada" (mesmo Event) e "registro" (dict) são compartilhados
     plano_p["canais"] = {i: p for i, p in plano["canais"].items() if p in postiz_plats}
@@ -1318,8 +1448,9 @@ def cmd_post_send(a, campanha=None) -> None:
         origem_metodo = " (Edge pessoal/browse)" if metodos.get(pl) == "browser" else ""
         print(f"[{'POSTAR' if a.confirm else 'DRY-RUN'}] {pl} id={iid} metodo={metodos.get(pl, 'postiz')}{origem_metodo} data={data}{extra}\n  arquivo: {mp4_por_pl[pl]}\n  texto: {t['texto']}\n  comentário fixado: {perguntas[pl]}")
     print("rota: " + ", ".join(f"{pl}->{metodos.get(pl, 'postiz')}" for pl in plats)
-          + " (youtube/instagram/facebook/x: Postiz primeiro, browser só em fallback;"
+          + " (youtube/instagram/facebook: Postiz primeiro, browser só em fallback;"
           + (" tiktok: browser (Edge pessoal/browse), Postiz fora da rota" if metodos.get("tiktok") == "browser" else " tiktok: Postiz (--no-tiktok-browser)")
+          + ("; x: browser (grupo com x_browsers), Postiz fora da rota" if (plano.get("x_browser_ativo") or metodos.get("x") == "browser") else "; x: Postiz (--no-x-browser ou sem x_browsers)")
           + ")")
     for _linha in _texto_rota_paralelo(plats, metodos, a):
         print(_linha)
@@ -1374,10 +1505,9 @@ def _cr_id_yaml(c) -> str:
 
 
 def _cr_campaign_id(a, c) -> str:
-    """Resolução do id: --campaign-id > documentos/campanha.yaml (external_id/url) > campanha.json."""
+    """Resolução do id: --campaign-id > documentos/campanha.yaml (external_id/url) > campanha.json.
+    Flag divergente do YAML recusa (campaign_id_conflitante), nunca vence em silêncio."""
     flag = str(getattr(a, "campaign_id", "") or "").strip()
-    if flag:      # curto-circuito como antes: flag vence sem ler yaml/json (nem que estejam ilegíveis)
-        return flag
     root = getattr(c, "root", None)
     if root is not None:
         return _CRN.resolver_campaign_id(Path(root), flag, campanha_json=_campanha_cfg(c))
@@ -1526,7 +1656,8 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         if CR_LOGIN is None:
             from factories.campaign import crsubmit
             sessao_factory, modo_resolvido = crsubmit.criar_sessao_factory(
-                browser=browser_modo, perfil=_cr_perfil(a), headless=False, cdp_url=cdp_url)
+                browser=browser_modo, perfil=_cr_perfil(a), headless=False, cdp_url=cdp_url,
+                browser_id=str(getattr(a, "browser_id", "") or ""))
         elif cdp_url:
             modo_resolvido = "cdp"
         elif browser_modo in ("extension", "browse"):
@@ -1608,9 +1739,10 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         try:
             destino = destino_info if destino_info is not None else _cr_destino(a, c)
         except SystemExit as exc:
-            dados["erro_submissao"] = "destino_desconhecido"
-            dados["erro_submissao_codigo"] = "destino_desconhecido"
-            print(f"ERRO submissão: destino_desconhecido: {exc} (nada submetido)")
+            cod = getattr(exc, "codigo", "") or "destino_desconhecido"
+            dados["erro_submissao"] = cod
+            dados["erro_submissao_codigo"] = cod
+            print(f"ERRO submissão: {cod}: {exc} (nada submetido)")
             e = SystemExit(1)
             e.dados = dados
             raise e
@@ -1619,8 +1751,12 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         dados["destino"] = destino
         dados["campaign_id"] = cid
         ledger = reg.get("contentrewards_submissoes") or []
+        # Dedupe por campanha: submissão ok registrada em OUTRA campaign_id não pula
+        # esta (incidente C16: ok na jake-paul bloqueava o reenvio à patrick-bet-david).
+        # Registro sem campaign_id (legado) conta como desta campanha.
         ledger_norm = {crsubmit.normalizar_url(x.get("url", "")) for x in ledger
-                       if isinstance(x, dict) and x.get("ok") and x.get("url")}
+                       if isinstance(x, dict) and x.get("ok") and x.get("url")
+                       and str(x.get("campaign_id") or "") in ("", cid)}
         itens = _CRN.montar_plano(coletado, cid, tiktok_url=tiktok_url)
         itens_tuplas = [(i["platform"], i["url"]) for i in itens]   # crsubmit.planejar fala tuplas, como sempre
         browser_modo = str(getattr(a, "browser", "auto") or "auto").strip().lower()
@@ -1630,7 +1766,8 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         if CR_SUBMIT is None and not getattr(a, "dry_run", False):
             sessao_factory, modo_resolvido = crsubmit.criar_sessao_factory(
                 browser=browser_modo, perfil=_cr_perfil(a),
-                headless=bool(getattr(a, "headless", False)), cdp_url=cdp_url)
+                headless=bool(getattr(a, "headless", False)), cdp_url=cdp_url,
+                browser_id=str(getattr(a, "browser_id", "") or ""))
         elif cdp_url:
             modo_resolvido = "cdp"
         elif browser_modo in ("extension", "browse"):
@@ -1739,6 +1876,13 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         raise e
     if pendentes:
         print(f"ERRO: pendente(s) ao fim do wait: {', '.join(sorted(pendentes))} — cadastre os links acima até {prazo.get('deadline_local', '?')} e trate o restante (--tiktok-url para TikTok manual)")
+        for _pl in sorted(pendentes):
+            print(f"  pendente {_pl}: {pendentes[_pl]}")
+        prox_pend = (f"rode de novo `clippia contentrewards-links --campaign <c> --clip {clip_id} --wait 0` "
+                     "quando publicar no Postiz (YT/IG vêm do posts:list); TikTok fora do Postiz: "
+                     f"`--tiktok-url <url>`; depois --submit --dry-run p/ conferir o plano")
+        print(f"proximo passo: {prox_pend}")
+        dados["proximo_passo"] = prox_pend
         e = SystemExit(1)
         e.dados = dados  # cli/output.py preserva em `dados` mesmo com exit !=0
         raise e
@@ -1848,7 +1992,7 @@ def cmd_post_upload(a, campanha=None) -> dict:
         tiktok_url = str(getattr(a, "tiktok_url", "") or "").strip()
         if tiktok_url:
             parts += ["--tiktok-url", tiktok_url]
-        for k in ("private", "draft", "again", "ignore_preflight", "no_tiktok_browser", "no_browser_fallback"):
+        for k in ("private", "draft", "again", "ignore_preflight", "no_tiktok_browser", "no_x_browser", "no_browser_fallback"):
             if getattr(a, k, False) or (k == "again" and force_again):
                 parts += [f"--{k.replace('_', '-')}"]
         if getattr(a, "no_parallel", False):
@@ -2104,8 +2248,9 @@ def cmd_postiz_accounts(a, campanha=None) -> None:
     if a.campaign:
         from core.paths import Campaign
         c = campanha if campanha is not None else Campaign.find(a.campaign)
-        gid = _customer_id(c)
-        gname = next((g["name"] for g in _grupos() if g["id"] == gid), "?")
+        # _grupo_resolvido já lista os grupos 1x e devolve id+nome (antes o cmd
+        # chamava _customer_id + _grupos de novo só p/ recuperar o nome: 2 GETs).
+        gid, gname, _fonte = _grupo_resolvido(c)
         lista = _lista_integracoes(gid)
         print(f"campanha: {c.name} (influenciador: {c.influenciador or '-'})")
         print(f"grupo postiz: {gname} ({gid})")
@@ -2141,6 +2286,7 @@ def add_parser(sub) -> None:
     u.add_argument("--interval", type=int, default=CR_INTERVALO_PADRAO_S, help=f"intervalo do polling em segundos (padrão {CR_INTERVALO_PADRAO_S})")
     u.add_argument("--tiktok-url", default="", help="link manual do TikTok publicado fora do Postiz (resolve pendência tiktok na coleta)")
     u.add_argument("--no-tiktok-browser", action="store_true", help="desliga a rota browser do TikTok (Edge pessoal/browse) e volta o TikTok ao Postiz")
+    u.add_argument("--no-x-browser", action="store_true", help="desliga a rota browser do X (Edge pessoal/browse, grupo com x_browsers) e volta o X ao Postiz")
     u.add_argument("--no-browser-fallback", action="store_true", help="desliga o fallback browser 1x das plataformas via Postiz (youtube/instagram/facebook/x) em falha clara do Postiz")
     u.add_argument("--no-parallel", action="store_true", help="executa TikTok(browser) e bloco Postiz em sequência em vez de trilhas paralelas")
     u.add_argument("--parallel-timeout", type=float, default=0.0, help="segundos máximos das trilhas paralelas (0 = sem timeout extra); estouro = paralelo_timeout nomeado, sem retry (resultado ambíguo)")
@@ -2162,6 +2308,7 @@ def add_parser(sub) -> None:
     p.add_argument("--ignore-preflight", action="store_true", help="posta mesmo com ERRO no pré-voo (só por decisão explícita do usuário; fica registrado)")
     p.add_argument("--via", choices=("auto", "api", "cli"), default="auto", help="auto (padrão): API 1 chamada agrupada, CLI só em recusa; api: exige API; cli: caminho antigo 1 posts:create por integração")
     p.add_argument("--no-tiktok-browser", action="store_true", help="desliga a rota browser do TikTok (Edge pessoal/browse) e volta o TikTok ao Postiz")
+    p.add_argument("--no-x-browser", action="store_true", help="desliga a rota browser do X (Edge pessoal/browse, grupo com x_browsers) e volta o X ao Postiz")
     p.add_argument("--no-browser-fallback", action="store_true", help="desliga o fallback browser 1x das plataformas via Postiz (youtube/instagram/facebook/x) em falha clara do Postiz")
     p.add_argument("--no-parallel", action="store_true", help="executa TikTok(browser) e bloco Postiz em sequência em vez de trilhas paralelas")
     p.add_argument("--parallel-timeout", type=float, default=0.0, help="segundos máximos das trilhas paralelas (0 = sem timeout extra); estouro = paralelo_timeout nomeado, sem retry (resultado ambíguo)")
@@ -2178,6 +2325,7 @@ def add_parser(sub) -> None:
         r.add_argument("--tiktok-url", default="", help="link manual do TikTok publicado fora do Postiz (TikTok Studio) — resolve a pendência tiktok")
         r.add_argument("--browser", choices=("auto", "extension", "cdp", "profile"), default="auto",
                        help="sessão do browser: auto (padrão, prefere o Edge pessoal via extensão browse conectada; se --cr-cdp-url/env, usa CDP; senão profile legado opt-in) | extension (Edge pessoal via browse) | cdp (anexa via CDP) | profile (perfil legado opt-in)")
+        r.add_argument("--browser-id", default="", help="browser browse EXPLÍCITO do submit (id/nome do `browse status`, ex.: personal) — fail-closed sem fallback p/ o default quando declarado; vazio = padrão do browse (só modo extension)")
         r.add_argument("--submit", action="store_true", help="após coletar, submete cada link publicado no destino da campanha (roteado por url/source em campanha.yaml/campanha.json): Content Rewards via API na página logada; Whop/Reach via DOM (Enviar clipe) na página da campanha (sessão do browser; sem IA no loop)")
         r.add_argument("--dry-run", action="store_true", help="com --submit (ou sozinho): só monta e imprime o que seria enviado (POSTs no Content Rewards; ações DOM no Whop), sem submeter")
         r.add_argument("--campaign-id", default="", help="id da campanha no destino (UUID no Content Rewards; prod_... no Whop/Reach) — ou documentos/campanha.yaml (external_id/url/source) ou contentrewards.*/whop.* em campanha.json")

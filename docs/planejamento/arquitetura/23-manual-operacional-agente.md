@@ -21,6 +21,8 @@
 
 ## 1. Campanha nova do zero
 
+> **Contas da marca ainda não existem?** Criar/configurar/aquecer (perfil browse dedicado da marca, FB/YouTube/X/Instagram/Google, conexão no Content Rewards sem autorizar conta errada, projeto Concat já com os assets) → **`24-contas-da-marca-aquecimento-e-projeto-concat.md`** (evidência kazlic, 2026-12-29). Sem senhas/códigos naquele doc — só onde recuperar.
+
 ### 1.1 Coleta (scraper)
 
 - [ ] Edge pareado no ar (CDP 9222, logado no Content Rewards) — sem ele o tick degrada com `browser_cdp_erro` em tudo.
@@ -75,6 +77,7 @@ Ordem: **render conferido (§3) → post-build/post-check limpos → post-send/p
 - [ ] Conferir `releaseURL` publicado: `postiz posts:list` (CLI **externo** do Postiz, não é subcomando `clippia`; filtros `--customer <id>`, `--startDate/--endDate` ISO) filtrado pela janela do post — URL presente = publicado de verdade, não só agendado.
 - [ ] **Submissão ao destino em ≤30 min** da postagem (YouTube/Instagram/TikTok nas plataformas pagas; Facebook postado, mas fora das pagas do Whop jake-paul — a UI recusa, não insista). Coletor somente-leitura: `clippia contentrewards-links --campaign <c> --clip C## [--wait <s>] [--interval <s>] [--tiktok-url <url>]` (poll `postiz posts:list` por `postId`, fallback `posts:missing`; deadline = envio+30min em `dados`, com `dados.destino` resolvido best-effort; exit ≠0 se pendente, preserva links parciais). Submissão automática roteada por destino: `clippia contentrewards-links --campaign <c> --clip C## --submit [--campaign-id <id>] [--dry-run]` — Content Rewards (`contentrewards.com`) via API dentro da página logada (`crsubmit.submeter`: candidate-videos p/ dedupe → POST submissions) × Whop/Reach (`reachclipping.whop.site`) via DOM (`whopsubmit.submeter_whop`: Submit clip → "Or paste a link" → "Clip link 1" → "I've read…" → Submit → "Clip submitted!"/"In review", validado ao vivo 2026-12-22 no C018); resolução por host/`source` da campanha (`contentrewards.destino_submissao`); `destino_desconhecido` = nada submetido. Origem padrão na CLI (`--browser auto`) = prefere o Edge pessoal via extensão browse conectada (com `--cr-cdp-url`/env explícito usa CDP; sem browse conectado cai no profile legado — não usar como caminho novo; login único manual no site do destino; deslogado = `login_necessario`, sem preencher nada). Manual comprovado segue como fallback nos dois destinos: página da campanha → "Enviar clipe"/Submit clip → colar o link → "Li os requisitos"/"I've read" → conferir "Clipe enviado"/"In review" por plataforma. Estourou a janela? Mirar <30 min, usar sem pânico. Detalhe/fatos: `arquitetura/21-seo-postagem.md` §§Métodos de postagem e submissão roteada.
 - [ ] Registrar a URL manual no tracking da campanha (`url_post`/`postiz_id` quando houver) p/ `metrics`/submitter enxergarem os dois caminhos.
+- [ ] **Marca com perfis browse dedicados (kazlic): `clippia post`** — fila YT→CR→IG→CR→X→CR com assert dos dois perfis (`--check-profiles`), estado idempotente `.clippia/post/<CLIP>.json` (`post-state/1`), relógio de 30 min por plataforma e bloqueio TikTok após 3 falhas de verificação; sem ação = dry-run. Runbook completo: `24-contas-da-marca-aquecimento-e-projeto-concat.md` §4.1. Postiz continua opcional atrás de `posting_profiles.<camp>.postiz.enabled` (default desligado = ponte browse).
 
 ## 3. Clip novo ponta a ponta (tempos medidos)
 

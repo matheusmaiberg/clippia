@@ -185,11 +185,54 @@ def _decimais_exatos(value: Any) -> Any:
     return value
 
 
+_WHOP_ID_RE = re.compile(r"prod_[A-Za-z0-9]+")
+
+
+def whop_campaign_id(target: str) -> str | None:
+    """Id Whop (`prod_...`) de um alvo: URL em host *.whop.site/*.whop.com com
+    `/campaigns/<id>` ou id puro `prod_...`. None se não é alvo Whop."""
+    text = str(target or "").strip()
+    if not text:
+        return None
+    if _WHOP_ID_RE.fullmatch(text):
+        return text
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return None
+    host = (parsed.hostname or "").lower()
+    if host in ("whop.site", "whop.com") or host.endswith(".whop.site") or host.endswith(".whop.com"):
+        achado = _WHOP_ID_RE.search(parsed.path or "")
+        return achado.group(0) if achado else None
+    return None
+
+
+def mensagem_alvo_whop(target: str) -> str:
+    """Erro nomeado do caminho Whop: o collector CR (API `/api/campaign/campaigns/<UUID>`
+    + payload RSC `campaigns/detail`) não coleta Whop — lá a submissão é DOM
+    (`factories.campaign.whopsubmit`), sem API equivalente no repo. Fabricar um
+    snapshot CR para Whop seria gambiarra; o caminho correto é o `campanha.yaml`
+    mínimo que `destino_submissao` já lê."""
+    cid = whop_campaign_id(target) or "prod_..."
+    url = str(target or "").strip()
+    if not url.startswith("http"):
+        url = f"https://reachclipping.whop.site/campaigns/{cid}"
+    return (
+        f"alvo_whop: {target!r} é campanha Whop/Reach (external_id {cid}), não Content "
+        "Rewards — `scraper collect` só coleta CR (UUID + API campaigns/detail). "
+        "Caminho Whop: crie/edite documentos/campanha.yaml da campanha com "
+        f"`source: reach-whop`, `external_id: {cid}`, `url: {url}` e o briefing/regras "
+        "copiados da página Whop; a submissão é via post-send (DOM Whop), não pelo scraper."
+    )
+
+
 def _resolve_target(target: str, base_url: str) -> tuple[str, str, bool]:
     """(external_id, url canônica, grouped) a partir de URL ou UUID puro."""
     text = (target or "").strip()
     if extract_uuid(text, full=True):
         return text, canonical_campaign_url(text, base_url), False
+    if whop_campaign_id(text):
+        raise CollectionError("alvo_whop", mensagem_alvo_whop(text))
     external_id = external_id_from_url(text)
     if not external_id:
         raise CollectionError(

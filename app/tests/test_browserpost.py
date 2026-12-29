@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import threading
@@ -20,27 +21,44 @@ from factories.campaign import postsend as PS  # noqa: E402
 
 LEGENDA = "Dana walked out LIVE #DoubleCoverage #JakePaul"
 PUB = "https://www.tiktok.com/@conta/video/1234567890"
+LEGENDA_X = "Frank Sanchez Hits Harder Than Anthony Joshua, Jake Paul Says #joshua #frank #hurt #him #terms"
+LEG_X = "Frank Sanchez Hits Harder Than Anthony Joshua, Jake Paul Says"
+import urllib.parse as _up
+PUB_X = "https://x.com/maildoublecov/status/1950000000000000001"
 
 
 class FakeSessao:
     """Página fake do TikTok Studio: despacha `avaliar` pelos marcadores do driver."""
 
     def __init__(self, *, login=False, duplicado=False, caption_errada=False, nunca_enviado=False,
-                 config_pendente=False, sem_evidencia=False, conta=""):
+                 config_pendente=False, sem_evidencia=False, conta="", direitos_pendente=False,
+                 conteudo_pendente=None, modal_publicar=False, sob_analise=False, browser_id="",
+                 conta_no_upload=None):
+        self.browser_id = browser_id
+        # conta lida na página de UPLOAD (None = semântica antiga: mesma conta do content).
+        # conta_no_upload="" simula a página real de upload, que não expõe @ nenhum.
+        self.conta_no_upload = conta_no_upload
         self.conta = conta
         self.login = login
         self.duplicado = duplicado
         self.caption_errada = caption_errada
         self.nunca_enviado = nunca_enviado
-        self.config_pendente = config_pendente
+        # legado: config_pendente=True = conteúdo simples pendente (não bloqueante)
+        self.direitos_pendente = direitos_pendente
+        self.conteudo_pendente = config_pendente if conteudo_pendente is None else conteudo_pendente
         self.sem_evidencia = sem_evidencia
+        self.modal_publicar = modal_publicar   # 1º Publicar só abre o modal
+        self.sob_analise = sob_analise         # linha pós-post: Somente eu/em análise
         self.url_atual = ""
         self.caption = ""
+        self.busca = ""
         self.enviado = False
         self.capa = False
         self.dialog = False
+        self.modal = False
         self.publicada = False
         self.publicar_clicks = 0
+        self.publicar_agora_clicks = 0
         self.uploads, self.fills, self.presses, self.clicks = [], [], [], []
         self.fechada = False
 
@@ -63,10 +81,19 @@ class FakeSessao:
         return self.url_atual
 
     def snapshot(self):
+        if self.modal:
+            return ('- button "Publicar agora" [ref=e91]\n'
+                    '- button "Cancelar" [ref=e92]')
         if self.dialog:
-            return ('- button "Salvar" [ref=e50]\n'
+            # "Salvar rascunho" (oculto no editor) ANTES do "Salvar" do diálogo:
+            # o matcher antigo (substring) clicava nele e estourava "ref is hidden".
+            return ('- button "Salvar rascunho" [ref=e71]\n'
+                    '- button "Salvar" [ref=e50]\n'
                     '- button "Upload cover image" [ref=e40]\n'
                     '- button "Frame preview" [ref=e41]')
+        if not self.enviado and "tiktokstudio/content" in self.url_atual:
+            return ('- textbox "Pesquise a descrição da publicação" [ref=e5]\n'
+                    '- generic "Publicações"')
         if not self.enviado:
             return '- button "Selecionar vídeo" [ref=e10]'
         return ('- textbox "Descrição" [ref=e24]\n'
@@ -84,8 +111,14 @@ class FakeSessao:
 
     def fill(self, ref=None, selector=None, value="", **kw):
         self.fills.append(str(value))
+        if ref == "e5":      # busca do Studio/content (anti-duplicata §1.3)
+            self.busca = str(value)
+            return {"filled": 1}
         self.caption = (str(value) + " ERRADO") if self.caption_errada else str(value)
         return {"filled": 1}
+
+    def type(self, ref=None, selector=None, text="", **kw):
+        return {"typed": len(str(text))}
 
     def press(self, key="Escape"):
         self.presses.append(str(key))
@@ -97,18 +130,26 @@ class FakeSessao:
             self.dialog = True
         elif ref == "e50" or "Salvar" in alvo:
             self.dialog = False
-        elif ref == "e90" or "Publicar" in alvo:
-            self.publicar_clicks += 1
+        elif ref == "e91" or "Publicar agora" in alvo:
+            self.publicar_agora_clicks += 1
+            self.modal = False
             self.publicada = True
             self.url_atual = BP.TIKTOK_CONTENT_URL
+        elif ref == "e90" or "Publicar" in alvo:
+            self.publicar_clicks += 1
+            if self.modal_publicar and not self.publicada:
+                self.modal = True          # Publicar sozinho NÃO publica: abre o modal
+            else:
+                self.publicada = True
+                self.url_atual = BP.TIKTOK_CONTENT_URL
         return {"clicked": True}
 
     def avaliar(self, expr, timeout=60.0):
         e = str(expr or "")
         if ":login" in e:
             return {"login": self.login, "href": self.url_atual}
-        if ":dup" in e:
-            return [{"href": PUB, "text": LEGENDA}] if self.duplicado else []
+        if ":dup" in e:      # duplicata só aparece DEPOIS da busca preenchida
+            return [{"href": PUB, "text": LEGENDA}] if (self.duplicado and self.busca) else []
         if ":enviado" in e:
             return self.enviado
         if ":ler-descricao" in e:
@@ -119,13 +160,145 @@ class FakeSessao:
             self.capa = True
             return 1
         if ":conta" in e:
+            if self.conta_no_upload is not None and "tiktokstudio/upload" in self.url_atual:
+                return self.conta_no_upload
             return self.conta
+        if ":modal-publicar" in e:
+            return self.modal
+        if ":estado-pos" in e:
+            return {"sob_analise": self.sob_analise, "somente_eu": self.sob_analise,
+                    "todos": not self.sob_analise, "texto": LEGENDA}
         if ":config" in e:
             return {"agora": True, "todos": True, "som_original": True,
-                    "verificacao_pendente": self.config_pendente,
-                    "verificacoes_ok": not self.config_pendente}
+                    "direitos_pendente": self.direitos_pendente,
+                    "direitos_ok": not self.direitos_pendente,
+                    "conteudo_pendente": self.conteudo_pendente,
+                    "conteudo_ok": not self.conteudo_pendente,
+                    "verificacao_pendente": self.direitos_pendente or self.conteudo_pendente,
+                    "verificacoes_ok": not self.direitos_pendente and not self.conteudo_pendente}
         if ":url-publica" in e:
             return PUB if (self.publicada and not self.sem_evidencia) else ""
+        return None
+
+
+class FakeSessaoX:
+    """Página fake do compose do X (modal): despacha `avaliar` pelos marcadores do driver."""
+
+    def __init__(self, *, login=False, duplicado=False, caption_errada=False, nunca_enviado=False,
+                 sem_evidencia=False, conta="maildoublecov", browser_id="",
+                 rascunho_previo=False, url_publica=None):
+        self.browser_id = browser_id
+        self.conta = conta
+        self.login = login
+        self.duplicado = duplicado
+        self.caption_errada = caption_errada
+        self.nunca_enviado = nunca_enviado
+        self.sem_evidencia = sem_evidencia
+        self.rascunho_previo = rascunho_previo   # texto/mídia no compose ao abrir
+        self.url_publica = url_publica or PUB_X
+        self.url_atual = ""
+        self.caption = "RASCUNHO VELHO" if rascunho_previo else ""
+        self.enviado = False
+        self.publicada = False
+        self.descarta_clicks = 0
+        self.publicar_clicks = 0
+        self.close_clicks = 0
+        self.save_post = False        # diálogo "Save post?" aberto (só com rascunho)
+        self.uploads, self.fills, self.presses, self.clicks = [], [], [], []
+        self.fechada = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.fechar()
+        return False
+
+    def fechar(self):
+        self.fechada = True
+
+    def navegar(self, url, timeout_s=30.0):
+        self.url_atual = str(url)
+        # o compose reabre com qualquer rascunho salvo do navegador (sessão)
+        if "compose" in self.url_atual and self.rascunho_previo:
+            self.caption = "RASCUNHO VELHO"
+            self.enviado = True
+
+    def href(self):
+        return self.url_atual
+
+    def snapshot(self):
+        if self.save_post:
+            return ('- heading "Save post?" [ref=e99]\n'
+                    '- button "Discard" [ref=e98]\n'
+                    '- button "Save" [ref=e97]')
+        return ('- button "Close" [ref=e84]\n'
+                '- textbox "What\'s happening?" [ref=e86]\n'
+                '- button "Add media" [ref=e87]\n'
+                '- button "Post" [ref=e96]')
+
+    def upload(self, ref=None, selector=None, path="", **kw):
+        self.uploads.append(str(path))
+        if not self.nunca_enviado:
+            self.enviado = True      # mídia anexada; o texto não é tocado pelo upload
+        return {"files": [Path(str(path)).name]}
+
+    def fill(self, ref=None, selector=None, value="", **kw):
+        self.fills.append(str(value))
+        self.caption = (str(value) + " ERRADO") if self.caption_errada else str(value)
+        return {"filled": 1}
+
+    def type(self, ref=None, selector=None, text="", **kw):
+        self.caption = (str(text) + " ERRADO") if self.caption_errada else str(text)
+        return {"typed": len(str(text))}
+
+    def press(self, key="Escape"):
+        self.presses.append(str(key))
+
+    def click(self, ref=None, selector=None, **kw):
+        alvo = str(ref or selector or "")
+        self.clicks.append(alvo)
+        if ref == "e86" or "happening" in alvo:
+            return {"clicked": True}
+        if ref == "e84" or alvo == "Close":
+            self.close_clicks += 1
+            if self.caption.strip() or self.enviado:
+                self.save_post = True
+            return {"clicked": True}
+        if ref == "e98" or "Discard" in alvo:
+            self.descarta_clicks += 1
+            self.save_post = False
+            self.caption = ""
+            self.enviado = False
+            return {"clicked": True}
+        if ref == "e96" or alvo == "Post":
+            self.publicar_clicks += 1
+            self.publicada = True
+            self.url_atual = "https://x.com/home"
+            return {"clicked": True}
+        return {"clicked": True}
+
+    def avaliar(self, expr, timeout=60.0):
+        e = str(expr or "")
+        if ":x-login" in e:
+            return {"login": self.login, "href": self.url_atual}
+        if ":x-conta" in e:
+            return self.conta
+        if ":x-dup" in e:
+            import re as _re
+            m = _re.search(r'"((?:[^"\\]|\\.)*)"', e)
+            frag = m.group(1) if m else ""
+            return [{"href": PUB_X, "text": LEGENDA_X}] if (self.duplicado and frag and frag in LEGENDA_X) else []
+        if ":x-post-pronto" in e:
+            return bool(self.enviado and (self.publicada or self.caption.strip()))
+        if ":x-ler-texto" in e:
+            return self.caption
+        if ":x-media-pronta" in e:
+            return self.enviado
+        if ":x-compose-fechado" in e:
+            return self.publicada
+        if ":x-url-publica" in e:
+            return (self.url_publica if self.publicada and not self.sem_evidencia else "")
         return None
 
 
@@ -164,6 +337,11 @@ class DriverTikTok(unittest.TestCase):
         self.assertTrue(r["thumbnail"]["aplicada"])
         self.assertIn("thumb externa não aplicada", r["thumbnail"]["limitacao"])
         self.assertIn("Escape", s.presses)
+        self.assertEqual(s.busca, LEGENDA[:40])          # busca §1.3 antes do upload
+        self.assertEqual(r["anti_duplicata"]["metodo"], "busca_studio_content")
+        self.assertEqual(r["estado_publicacao"], "publicado")
+        self.assertEqual(r["privacidade"], "Todos")
+        self.assertEqual(r["comentario_fixo"]["status"], "pendente")
 
     def test_conta_errada_bloqueia_antes_do_upload(self):
         s = FakeSessao(conta="outraconta")
@@ -173,12 +351,96 @@ class DriverTikTok(unittest.TestCase):
         self.assertEqual(s.uploads, [])
         self.assertEqual(s.publicar_clicks, 0)
 
+    def test_browser_divergente_na_sessao_bloqueia_antes_do_upload(self):
+        s = FakeSessao(conta="therealcastclipps", browser_id="personal")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="therealcastclipps", browser_id="double-coverage")
+        self.assertEqual(cm.exception.codigo, "browser_errado")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_browser_certo_na_sessao_publica_e_registra_browser(self):
+        s = FakeSessao(conta="therealcastclipps", browser_id="double-coverage")
+        r = self.publica(s, conta_esperada="therealcastclipps", browser_id="double-coverage")
+        self.assertEqual(r["url"], PUB)
+        self.assertEqual(r["browser"], "double-coverage")
+
     def test_conta_certa_publica_e_registra_origem_do_perfil(self):
         s = FakeSessao(conta="minhaconta")
         r = self.publica(s, conta_esperada="@MinhaConta",
                          origem="perfil clippia-business@gmail.com via browse")
         self.assertEqual(r["url"], PUB)
         self.assertEqual(r["origem"], "perfil clippia-business@gmail.com via browse")
+
+    def test_checar_conta_js_le_video_do_proprio_canal(self):
+        # Diagnose C16: no Studio/content os únicos @ são /@dono/video/<id> — a
+        # trava tem que ler o dono; feed com donos diferentes segue vazio (fail-closed).
+        self.assertIn("donos.size === 1", BP._JS_CONTA)
+        self.assertIn("/video\\/", BP._JS_CONTA)  # casa links de vídeo /@dono/video/<id>
+
+    def test_ref_por_rotulo_exato_nao_casa_salvar_rascunho(self):
+        snap = ('- button "Salvar rascunho" [ref=e71]\n'
+                '- button "Salvar" [ref=e50]')
+        self.assertEqual(BP._ref_por_rotulo(snap, ("Salvar", "Save")), "e50")
+        # sem rótulo exato, o passe substring segue como rede
+        self.assertEqual(BP._ref_por_rotulo(snap, ("rascunho",)), "e71")
+
+    def test_ref_por_rotulo_duplicado_fica_com_a_ultima(self):
+        # Editor pós-upload traz o rótulo duplicado (oculto + visível): o
+        # snapshot lista o oculto antes; a ÚLTIMA linha é a visível.
+        snap = ('- button "Publicar" [ref=e123]\n'
+                '- button "Publicar" [ref=e130]')
+        self.assertEqual(BP._ref_por_rotulo(snap, ("Publicar", "Post")), "e130")
+
+    def test_conta_nao_lida_bloqueia(self):
+        s = FakeSessao(conta="")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="therealcastclipps")
+        self.assertEqual(cm.exception.codigo, "conta_errada")
+        self.assertEqual(s.uploads, [])
+
+    def test_click_bridge_responde_beforeunload_e_repete_uma_vez(self):
+        # Regressão C16 (3ª rodada): o Studio instala beforeunload na página de
+        # upload; o 1º clique (Publicar) morria com "dialog is open". A sessão
+        # Bridge aceita o diálogo e repete o clique UMA vez.
+        chamadas = []
+        dialog_respondido = {"ok": False}
+
+        def fake_run(cmd, capture_output=True, text=True, timeout=None):
+            chamadas.append([str(c) for c in cmd])
+            if cmd[1] == "status":
+                return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
+                    "extension": {"browsers": [
+                        {"id": "double-coverage", "name": "double-coverage", "connected": True},
+                        {"id": "personal", "name": "Personal", "connected": True}]},
+                    "tabs": [{"tab": 999, "browser": "double-coverage"}]}))
+            if cmd[1] == "tabs":
+                return SimpleNamespace(returncode=0, stdout='{"tab": 999, "browser": "double-coverage"}', stderr="")
+            if cmd[1] == "dialog":
+                dialog_respondido["ok"] = True
+                return SimpleNamespace(returncode=0, stdout='{"handled": true}', stderr="")
+            if cmd[1] == "click" and not dialog_respondido["ok"]:
+                return SimpleNamespace(
+                    returncode=1, stdout="",
+                    stderr='A beforeunload dialog is open: "". The page is paused')
+            return SimpleNamespace(returncode=0, stdout='{"clicked": true}', stderr="")
+
+        sessao = BP.BrowseBridgeSessao(grupo="tiktok-c16", run=fake_run, browser_id="double-coverage")
+        sessao._tab = 999
+        r = sessao.click(selector='button:has-text("Publicar")')
+        self.assertEqual(r.get("clicked"), True)
+        self.assertEqual([c[1] for c in chamadas].count("dialog"), 1)
+        self.assertIn("--action", chamadas[[c[1] for c in chamadas].index("dialog")])
+        self.assertEqual([c[1] for c in chamadas].count("click"), 2)
+
+    def test_conta_provada_no_content_nao_recheca_no_upload(self):
+        # Regressão C16 (2ª rodada): conta certa no Studio/content, mas a página
+        # de upload não expõe @ nenhum — a recheca devolvia vazio e bloqueava
+        # com conta_errada @? ANTES de subir. A prova do content vale p/ a sessão.
+        s = FakeSessao(conta="therealcastclipps", conta_no_upload="", browser_id="double-coverage")
+        r = self.publica(s, conta_esperada="therealcastclipps", browser_id="double-coverage")
+        self.assertEqual(r["url"], PUB)
+        self.assertGreaterEqual(len(s.uploads), 1)
 
     def test_thumb_externa_existente_e_usada(self):
         thumb = self.root / "thumb.png"
@@ -196,6 +458,9 @@ class DriverTikTok(unittest.TestCase):
         self.assertEqual(cm.exception.codigo, "duplicado_encontrado")
         self.assertEqual(s.uploads, [])
         self.assertEqual(s.publicar_clicks, 0)
+        # a conferência usou a BUSCA do Studio (tiktok.md §1.3), não só a lista
+        self.assertEqual(s.busca, LEGENDA[:40])
+        self.assertIn("Enter", s.presses)
 
     def test_login_necessario_sem_publicar_nem_upload(self):
         s = FakeSessao(login=True)
@@ -221,12 +486,45 @@ class DriverTikTok(unittest.TestCase):
         self.assertEqual(cm.exception.codigo, "upload_nao_confirmado")
         self.assertEqual(s.publicar_clicks, 0)
 
-    def test_verificacao_pendente_nao_publica(self):
-        s = FakeSessao(config_pendente=True)
+    def test_conteudo_simples_pendente_publica_com_aviso(self):
+        # Caso C16: "verificação de conteúdo simples" em andamento ~10min NÃO
+        # liberou e publicar manualmente funcionou (entrou em análise). O gate
+        # espera só a graça (config_timeout_s) e publica registrando o aviso.
+        s = FakeSessao(config_pendente=True)   # legado = conteúdo simples pendente
+        r = self.publica(s)
+        self.assertEqual(r["url"], PUB)
+        self.assertEqual(s.publicar_clicks, 1)
+        self.assertTrue(r["verificacoes"]["conteudo_pendente"])
+        self.assertFalse(r["verificacoes"]["direitos_pendente"])
+
+    def test_direitos_autorais_pendente_bloqueia(self):
+        s = FakeSessao(direitos_pendente=True)
         with self.assertRaises(BP.BrowserPostError) as cm:
             self.publica(s)
         self.assertEqual(cm.exception.codigo, "verificacao_pendente")
+        self.assertIn("direitos autorais", str(cm.exception))
         self.assertEqual(s.publicar_clicks, 0)
+
+    def test_modal_publicar_agora_e_clicado_e_publica(self):
+        s = FakeSessao(modal_publicar=True)
+        r = self.publica(s)
+        self.assertEqual(r["url"], PUB)
+        self.assertEqual(s.publicar_clicks, 1)
+        self.assertEqual(s.publicar_agora_clicks, 1)
+        self.assertEqual(r["modal_publicar_agora_clicks"], 1)
+
+    def test_em_analise_registra_estado_e_comentario_pendente(self):
+        s = FakeSessao(sob_analise=True)
+        r = self.publica(s, comentario_fixo="Comentário fixado teste")
+        self.assertEqual(r["url"], PUB)
+        self.assertEqual(r["estado_publicacao"], "em_analise_somente_eu")
+        self.assertEqual(r["privacidade"], "Somente eu")
+        self.assertTrue(r["sob_analise"])
+        cf = r["comentario_fixo"]
+        self.assertEqual(cf["status"], "pendente")
+        self.assertEqual(cf["codigo"], "comentario_fixo_pendente_privacidade")
+        self.assertIn("Privacidade=Todos", cf["motivo"])
+        self.assertEqual(cf["texto"], "Comentário fixado teste")
 
     def test_publicacao_sem_evidencia(self):
         s = FakeSessao(sem_evidencia=True)
@@ -234,6 +532,98 @@ class DriverTikTok(unittest.TestCase):
             self.publica(s)
         self.assertEqual(cm.exception.codigo, "publicacao_sem_evidencia")
         self.assertEqual(s.publicar_clicks, 1)
+
+
+class FakeRunBrowse:
+    """Fake do subprocesso `browse`: status/tabs/navigate/eval/snapshot sem navegador real."""
+
+    def __init__(self, *, browsers, conta="", tab_browser="double-coverage", tab_id=999):
+        self.browsers = browsers
+        self.conta = conta
+        self.tab_browser = tab_browser
+        self.tab_id = tab_id
+        self.cmds = []
+
+    def __call__(self, cmd, **kw):
+        self.cmds.append(list(cmd))
+        ok = lambda out, rc=0: SimpleNamespace(returncode=rc, stdout=out, stderr="")  # noqa: E731
+        args = list(cmd[1:])
+        if args[:1] == ["status"]:
+            return ok(json.dumps({"connected": True, "extension": {"browsers": self.browsers},
+                                  "tabs": [{"tab": self.tab_id, "browser": self.tab_browser,
+                                            "url": "about:blank"}]}))
+        if args[:2] == ["tabs", "new"]:
+            return ok(json.dumps({"tab": self.tab_id}))
+        if args[:1] == ["eval"]:
+            expr = args[args.index("--expression") + 1] if "--expression" in args else ""
+            if ":login" in expr:
+                return ok(json.dumps({"login": False, "href": "https://www.tiktok.com/tiktokstudio/content"}))
+            if ":conta" in expr:
+                return ok(json.dumps(self.conta))
+            return ok(json.dumps(None))
+        if args[:1] == ["snapshot"]:
+            return ok('- textbox "Pesquise a descrição da publicação" [ref=e5]')
+        return ok(json.dumps({"ok": True}))
+
+
+BROWSERS_CLI = [
+    {"id": "personal", "name": "Personal", "default": True, "connected": True},
+    {"id": "double-coverage", "name": "double-coverage", "default": False, "connected": True},
+]
+
+
+class BrowseBridgeCli(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.mp4 = self.root / "clip.mp4"
+        self.mp4.write_bytes(b"fake-mp4-bytes")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _publica(self, fake):
+        return BP.publicar_tiktok(
+            self.mp4, LEGENDA, conta_esperada="therealcastclipps", browser_id="double-coverage",
+            sessao_factory=lambda: BP.BrowseBridgeSessao(grupo="tiktok-c16", run=fake,
+                                                         browser_id="double-coverage"),
+            dormir=lambda s: None, poll_s=0.01, config_timeout_s=0.3, verify_timeout_s=0.3,
+            upload_timeout_s=0.3, temp_root=self.root / "temp")
+
+    def test_aba_abre_com_browser_configurado(self):
+        fake = FakeRunBrowse(browsers=BROWSERS_CLI)
+        sessao = BP.BrowseBridgeSessao(grupo="tiktok-c16", run=fake, browser_id="double-coverage")
+        novos = [c for c in fake.cmds if c[1:3] == ["tabs", "new"]]
+        self.assertEqual(len(novos), 1)
+        self.assertEqual(novos[0][novos[0].index("--browser") + 1], "double-coverage")
+        self.assertEqual(str(sessao._tab), "999")
+        sessao.fechar()
+
+    def test_browser_configurado_desconectado_erro_antes_da_aba_e_do_upload(self):
+        fake = FakeRunBrowse(browsers=[
+            {"id": "personal", "name": "Personal", "default": True, "connected": True},
+            {"id": "double-coverage", "name": "double-coverage", "default": False, "connected": False}])
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self._publica(fake)
+        self.assertEqual(cm.exception.codigo, "browser_errado")
+        self.assertIn("SEM fallback", str(cm.exception))
+        self.assertFalse([c for c in fake.cmds if c[1:3] == ["tabs", "new"]])  # nem abriu aba
+        self.assertFalse([c for c in fake.cmds if c[1:2] == ["upload"]])
+
+    def test_aba_em_outro_browser_erro_e_fecha(self):
+        fake = FakeRunBrowse(browsers=BROWSERS_CLI, tab_browser="personal")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self._publica(fake)
+        self.assertEqual(cm.exception.codigo, "browser_errado")
+        self.assertTrue([c for c in fake.cmds if c[1:3] == ["tabs", "close"]])  # fechou a aba errada
+        self.assertFalse([c for c in fake.cmds if c[1:2] == ["upload"]])
+
+    def test_conta_errada_via_cli_bloqueia_antes_do_upload(self):
+        fake = FakeRunBrowse(browsers=BROWSERS_CLI, conta="outraconta")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self._publica(fake)
+        self.assertEqual(cm.exception.codigo, "conta_errada")
+        self.assertFalse([c for c in fake.cmds if c[1:2] == ["upload"]])  # nada enviado
 
 
 class PrepararMp4(unittest.TestCase):
@@ -398,21 +788,30 @@ class PostSendRota(unittest.TestCase):
             {"caption_short": f"Legenda #DoubleCoverage", "youtube_description": "Descricao #DoubleCoverage",
              "titles": ["Titulo"], "cta_question": "Opinião?"}), encoding="utf-8")
         self.c = Campaign(root)
+        self._salvo_x_ativos = getattr(PS, "X_BROWSERS_ATIVOS", None)
         self.chamadas = []
         self.canais = [dict(c) for c in CANAIS]
         self.falha_create = False
         self.falha_ids = set()       # ids de integração cujo posts:create falha (falha clara)
         self.cria_erro = ""          # texto devolvido no create falho (ex.: ambíguo)
         self.eventos_par = None      # {"ordem": list, "browser": Event, "postiz": Event} p/ provar paralelismo
-        self._salvos = (PS.RUN, PS.SLEEP, PS._comando, PS.API_LIGADA, PS.BROWSERPOST_TIKTOK, PS.BROWSER_FALLBACK)
+        self._salvos = (PS.RUN, PS.SLEEP, PS._comando, PS.API_LIGADA, PS.BROWSERPOST_TIKTOK, PS.BROWSER_FALLBACK,
+                        PS.BROWSERPOST_X if hasattr(PS, "BROWSERPOST_X") else None)
         PS.RUN, PS.SLEEP = self.fake, lambda s: None
         PS._comando = lambda exe: [exe]
         PS.API_LIGADA = False
         PS.BROWSERPOST_TIKTOK = None
         PS.BROWSER_FALLBACK = None
+        if hasattr(PS, "BROWSERPOST_X"):
+            PS.BROWSERPOST_X = None
 
     def tearDown(self):
-        PS.RUN, PS.SLEEP, PS._comando, PS.API_LIGADA, PS.BROWSERPOST_TIKTOK, PS.BROWSER_FALLBACK = self._salvos
+        (PS.RUN, PS.SLEEP, PS._comando, PS.API_LIGADA, PS.BROWSERPOST_TIKTOK, PS.BROWSER_FALLBACK,
+         _bx) = self._salvos
+        if hasattr(PS, "BROWSERPOST_X"):
+            PS.BROWSERPOST_X = _bx
+        if hasattr(PS, "X_BROWSERS_ATIVOS"):
+            PS.X_BROWSERS_ATIVOS = self._salvo_x_ativos
         self.tmp.cleanup()
 
     def fake(self, cmd, **kw):
@@ -438,7 +837,7 @@ class PostSendRota(unittest.TestCase):
         base = dict(campaign="x", clip="C20", episode="", platforms="tiktok,youtube", integration="",
                     when="+12m", public=False, private=False, confirm=False, again=False,
                     ignore_preflight=False, via="auto", versions="", draft=False,
-                    no_tiktok_browser=False, no_browser_fallback=False,
+                    no_tiktok_browser=False, no_x_browser=False, no_browser_fallback=False,
                     no_parallel=False, parallel_timeout=0.0)
         return Namespace(**{**base, **kw})
 
@@ -448,6 +847,7 @@ class PostSendRota(unittest.TestCase):
         return o.getvalue()
 
     def test_dry_run_imprime_rota_sem_chamar_browser(self):
+        PS.X_BROWSERS_ATIVOS = lambda c: True  # grupo declara x_browsers (determinístico)
         chamadas_browser, fallback = [], []
         PS.BROWSERPOST_TIKTOK = lambda mp4, texto, **k: chamadas_browser.append(1) or {"url": PUB}
         PS.BROWSER_FALLBACK = lambda *a, **k: fallback.append(a) or {"url": "x"}
@@ -458,6 +858,7 @@ class PostSendRota(unittest.TestCase):
         self.assertIn("metodo=browser", out)
         self.assertIn("paralelo:", out)          # dry-run fiel: trilhas previstas
         self.assertIn("browser(tiktok) ∥ postiz(youtube)", out)
+        self.assertIn("x: browser", out)
         self.assertIn("fallback previsto:", out)
         self.assertIn("browser_fallback_nao_implementado", out)
         creates = [c for c in self.chamadas if c and c[0] == "posts:create"]
@@ -492,6 +893,63 @@ class PostSendRota(unittest.TestCase):
         yt = next(p for p in reg["posts"] if p["plataforma"] == "youtube")
         self.assertEqual(yt["metodo"], "postiz")
         self.assertEqual(yt["via"], "cli")
+
+    def test_registro_browser_preserva_estado_e_comentario_pendente(self):
+        cap = {}
+
+        def tt(mp4, texto, **k):
+            cap.update(k)
+            return {"url": PUB, "estado_publicacao": "em_analise_somente_eu",
+                    "privacidade": "Somente eu", "sob_analise": True,
+                    "verificacoes": {"conteudo_pendente": True},
+                    "comentario_fixo": {"status": "pendente", "codigo": "comentario_fixo_pendente_privacidade",
+                                        "motivo": "x", "texto": cap.get("comentario_fixo", "")}}
+        PS.BROWSERPOST_TIKTOK = tt
+        self.roda(confirm=True, platforms="tiktok", no_parallel=True)
+        self.assertEqual(cap.get("comentario_fixo"), "Opinião?")   # cta_question do plano
+        reg = json.loads((self.c.interno / "postiz" / "C20.json").read_text(encoding="utf-8"))
+        entry = next(p for p in reg["posts"] if p["plataforma"] == "tiktok")
+        self.assertEqual(entry["estado_publicacao"], "em_analise_somente_eu")
+        self.assertEqual(entry["privacidade"], "Somente eu")
+        self.assertEqual(entry["comentario_fixo"]["codigo"], "comentario_fixo_pendente_privacidade")
+        self.assertEqual(reg["falhas"] if "falhas" in reg else [], [])   # post NÃO virou falha
+
+    def test_confirm_x_browser_quando_grupo_declara_x_browsers(self):
+        # Grupo/grupo do settings declara x_browsers double-coverage: X sai pelo
+        # browser (seam BROWSERPOST_X), NUNCA pelo Postiz — mesmo havendo canal
+        # X conectado no grupo (x1). Sem declaração, o caminho continua Postiz.
+        self.assertTrue(hasattr(PS, "X_BROWSERS_ATIVOS"))
+        PS.X_BROWSERS_ATIVOS = lambda c: True
+        PS.BROWSERPOST_TIKTOK = lambda mp4, texto, **k: {"url": PUB}
+        cap = {}
+
+        def x_seam(mp4, texto, **k):
+            cap.update(k)
+            return {"url": PUB_X}
+        PS.BROWSERPOST_X = x_seam
+        self.canais = [dict(c) for c in CANAIS] + [
+            {"id": "x1", "identifier": "x", "name": "X DC", "profile": "maildoublecov",
+             "username": "maildoublecov", "disabled": False, "customer": {"id": "cust-1"}}]
+        self.roda(confirm=True, platforms="tiktok,x")
+        creates = [c for c in self.chamadas if c and c[0] == "posts:create"]
+        self.assertEqual([c for c in creates if any("x1" in str(part) for part in c)], [])
+        reg = json.loads((self.c.interno / "postiz" / "C20.json").read_text(encoding="utf-8"))
+        entry = next(p for p in reg["posts"] if p["plataforma"] == "x")
+        self.assertEqual(entry["via"], "browser")
+        self.assertEqual(entry["metodo"], "browser")
+        self.assertEqual(entry["url_post"], PUB_X)
+
+    def test_no_x_browser_volta_x_ao_postiz(self):
+        PS.BROWSERPOST_X = lambda mp4, texto, **k: {"url": PUB_X}
+        self.canais = [dict(c) for c in CANAIS] + [
+            {"id": "x1", "identifier": "x", "name": "X DC", "profile": "maildoublecov",
+             "username": "maildoublecov", "disabled": False, "customer": {"id": "cust-1"}}]
+        self.roda(confirm=True, platforms="x", no_x_browser=True)
+        creates = [c for c in self.chamadas if c and c[0] == "posts:create"]
+        self.assertTrue(any("x1" in str(part) for c in creates for part in c))
+        reg = json.loads((self.c.interno / "postiz" / "C20.json").read_text(encoding="utf-8"))
+        entry = next(p for p in reg["posts"] if p["plataforma"] == "x")
+        self.assertEqual(entry["metodo"], "postiz")
 
     def test_no_tiktok_browser_volta_ao_postiz(self):
         chamadas_browser = []
@@ -610,6 +1068,135 @@ class PostSendRota(unittest.TestCase):
         self.assertEqual(reg["falhas"][0]["plataforma"], "youtube")
 
 
+class DriverX(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.mp4 = self.root / "clip.mp4"
+        self.mp4.write_bytes(b"fake-mp4-bytes")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def publica(self, sessao, **kw):
+        kw.setdefault("dormir", lambda s: None)
+        kw.setdefault("poll_s", 0.01)
+        kw.setdefault("upload_timeout_s", 0.3)
+        kw.setdefault("verify_timeout_s", 0.3)
+        kw.setdefault("temp_root", self.root / "temp")
+        kw.setdefault("busca_url", "https://x.com/search?q=" + _up.quote(LEGENDA_X[:60], safe="") + "&src=typed_query&f=live")
+        return BP.publicar_x(self.mp4, LEGENDA_X, sessao=sessao, **kw)
+
+    def test_fluxo_completo_upload_caption_post_url(self):
+        s = FakeSessaoX()
+        r = self.publica(s)
+        self.assertEqual(r["url"], PUB_X)
+        self.assertEqual(r["metodo"], "browser")
+        self.assertEqual(r["plataforma"], "x")
+        self.assertEqual(s.caption, LEGENDA_X)   # composer foi limpo p/ o texto do clipe
+        self.assertGreaterEqual(len(s.uploads), 1)
+        self.assertEqual(s.publicar_clicks, 1)
+        self.assertTrue(s.fechada)
+        self.assertTrue(str(Path(s.uploads[0])).startswith(str(self.root / "temp")))
+
+    def test_conta_errada_bloqueia_antes_do_upload(self):
+        s = FakeSessaoX(conta="outraconta")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="maildoublecov")
+        self.assertEqual(cm.exception.codigo, "conta_errada")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_browser_divergente_na_sessao_bloqueia_antes_do_upload(self):
+        s = FakeSessaoX(browser_id="personal")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="maildoublecov", browser_id="double-coverage")
+        self.assertEqual(cm.exception.codigo, "browser_errado")
+        self.assertEqual(s.uploads, [])
+
+    def test_anti_duplicata_aborta_antes_do_upload(self):
+        s = FakeSessaoX(duplicado=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s)
+        self.assertEqual(cm.exception.codigo, "duplicado_encontrado")
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_login_necessario_sem_upload_nem_post(self):
+        s = FakeSessaoX(login=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s)
+        self.assertEqual(cm.exception.codigo, "login_necessario")
+        self.assertIn("X", str(cm.exception))
+        self.assertEqual(s.uploads, [])
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_caption_divergente_nao_publica(self):
+        s = FakeSessaoX(caption_errada=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s)
+        self.assertEqual(cm.exception.codigo, "caption_divergente")
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_upload_nao_confirmado(self):
+        s = FakeSessaoX(nunca_enviado=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s)
+        self.assertEqual(cm.exception.codigo, "upload_nao_confirmado")
+        self.assertEqual(s.publicar_clicks, 0)
+
+    def test_publicacao_sem_evidencia(self):
+        s = FakeSessaoX(sem_evidencia=True)
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s)
+        self.assertEqual(cm.exception.codigo, "publicacao_sem_evidencia")
+
+    def test_url_de_outro_handle_nao_conta_como_evidencia(self):
+        # Regressão C016: o feed expôs /NickHarrisFWST/status/... novo e o driver
+        # registrou sucesso sem post nosso. Com conta_esperada, só o handle certo vale.
+        s = FakeSessaoX(url_publica="https://x.com/NickHarrisFWST/status/2137370992573829148")
+        with self.assertRaises(BP.BrowserPostError) as cm:
+            self.publica(s, conta_esperada="maildoublecov")
+        self.assertEqual(cm.exception.codigo, "publicacao_sem_evidencia")
+
+    def test_rascunho_previo_e_descartado_antes_do_fluxo(self):
+        s = FakeSessaoX(rascunho_previo=True)
+        r = self.publica(s)
+        self.assertEqual(r["url"], PUB_X)
+        self.assertGreaterEqual(s.descarta_clicks, 1)
+        self.assertEqual(s.caption, LEGENDA_X)
+
+    def test_plano_x_browser_so_com_x_browser_ligado(self):
+        # Sem x_browser ligado (default False): X segue no Postiz (legado).
+        self.assertEqual(BP.montar_plano_rota(["tiktok", "x"], x_browser=False),
+                         {"tiktok": "browser", "x": "postiz"})
+        # Com x_browser ligado: X vai ao browser junto do TikTok.
+        self.assertEqual(BP.montar_plano_rota(["tiktok", "x"], x_browser=True),
+                         {"tiktok": "browser", "x": "browser"})
+        # --no-x-browser desliga de novo.
+        self.assertEqual(BP.montar_plano_rota(["x"], x_browser=True, no_x_browser=True),
+                         {"x": "postiz"})
+
+    def test_x_browser_nunca_chama_postiz(self):
+        postiz, browser = [], []
+        r = BP.executar_rota(["x"],
+                             postiz_fn=lambda pl: postiz.append(pl) or {"ok": True, "url": "x"},
+                             browser_fn=lambda pl: browser.append(pl) or {"ok": True, "url": PUB_X},
+                             x_browser=True)
+        self.assertEqual(postiz, [])
+        self.assertEqual(browser, ["x"])
+        self.assertEqual(r["x"]["metodo"], "browser")
+
+    def test_publicar_por_browser_x_usa_driver_novo(self):
+        # publicar_por_browser("x") despacha p/ publicar_x (não mais o fallback nomeado).
+        s = FakeSessaoX()
+        r = BP.publicar_por_browser("x", self.mp4, legenda=LEGENDA_X, sessao=s,
+                                     dormir=lambda v: None, poll_s=0.01,
+                                     busca_url="https://x.com/search?q=" + _up.quote(LEGENDA_X[:60], safe="") + "&src=typed_query&f=live",
+                                     temp_root=self.root / "temp")
+        self.assertEqual(r["url"], PUB_X)
+
+
 class AjudaCli(unittest.TestCase):
     """--help coerente com a rota real (sem importar a CLI inteira nem rede)."""
 
@@ -626,6 +1213,7 @@ class AjudaCli(unittest.TestCase):
             texto = choices[nome].format_help()
             self.assertIn("browser", texto, nome)
             self.assertIn("--no-tiktok-browser", texto, nome)
+            self.assertIn("--no-x-browser", texto, nome)
             self.assertIn("--no-browser-fallback", texto, nome)
             self.assertIn("--parallel-timeout", texto, nome)
         self.assertIn("Edge pessoal/browse", choices["post-send"].format_help())

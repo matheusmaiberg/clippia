@@ -15,6 +15,7 @@ a migracao depois. Escrita do indice e atomica (`.tmp`+rename via
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -210,9 +211,122 @@ def baixar_storyboard(url: str, dest_dir: Path, runner: Callable = subprocess.ru
     return extrair_partes_mhtml(mhtmls[0], dest_dir)
 
 
+def _dimensoes_imagem(imagem: Path) -> tuple[int, int] | None:
+    """(largura, altura) do header WebP/PNG/JPEG, sem subprocesso; None se ilegivel.
+
+    So leitura de bytes (stdlib): permite detectar tile vertical sem gastar um
+    comando do `runner` injetado -- chamadas fake de teste e folhas reais seguem
+    o mesmo caminho de montagem.
+    """
+    try:
+        dados = Path(imagem).read_bytes()
+    except OSError:
+        return None
+    try:
+        if dados[:8] == b"\x89PNG\r\n\x1a\n" and len(dados) >= 24:          # IHDR
+            return int.from_bytes(dados[16:20], "big"), int.from_bytes(dados[20:24], "big")
+        if dados[:4] == b"RIFF" and dados[8:12] == b"WEBP" and len(dados) >= 30:
+            tipo = dados[12:16]
+            if tipo == b"VP8X":
+                return (int.from_bytes(dados[24:27], "little") + 1,
+                        int.from_bytes(dados[27:30], "little") + 1)
+            if tipo == b"VP8L" and len(dados) >= 25:
+                v = int.from_bytes(dados[21:25], "little")
+                return (v & 0x3FFF) + 1, ((v >> 14) & 0x3FFF) + 1
+            if tipo == b"VP8 ":
+                return (int.from_bytes(dados[26:28], "little") & 0x3FFF,
+                        int.from_bytes(dados[28:30], "little") & 0x3FFF)
+            return None
+        if dados[:2] == b"\xff\xd8":                                        # JPEG: SOFn
+            i = 2
+            while i + 9 < len(dados):
+                if dados[i] != 0xFF:
+                    i += 1
+                    continue
+                marcador = dados[i + 1]
+                if marcador in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                                0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    return (int.from_bytes(dados[i + 7:i + 9], "big"),
+                            int.from_bytes(dados[i + 5:i + 7], "big"))
+                if marcador == 0x01 or 0xD0 <= marcador <= 0xD9:
+                    i += 2
+                    continue
+                tamanho = int.from_bytes(dados[i + 2:i + 4], "big")
+                if tamanho < 2:
+                    return None
+                i += 2 + tamanho
+    except (IndexError, ValueError, OverflowError):
+        return None
+    return None
+
+
+def _colunas_grade(n: int, largura: int, altura: int) -> int:
+    """Colunas p/ grade de tiles verticais: menor desvio de aspecto quadrado da
+    folha inteira, penalizando celula vazia (pad preto so na ultima linha)."""
+    if n <= 1 or largura <= 0 or altura <= 0:
+        return 1
+    melhor, melhor_score = 1, math.inf
+    for cols in range(1, n + 1):
+        linhas = -(-n // cols)
+        vazias = cols * linhas - n
+        aspecto = (cols * largura) / (linhas * altura)
+        score = abs(math.log(aspecto)) + 0.5 * vazias
+        if score < melhor_score:
+            melhor, melhor_score = cols, score
+    return melhor
+
+
+def _montar_grade(partes: list[Path], cheat: Path, runner: Callable, cols: int,
+                  tile_w: int = 720) -> bool:
+    """Grade hstack/vstack das partes escaladas p/ `tile_w` de largura (sem distorcer).
+
+    Linha final incompleta e completada com `pad` ate a largura cheia -- a unica
+    area preta e a celula vazia do fim, nunca barras entre tiles.
+    """
+    cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+    for p in partes:
+        cmd += ["-i", str(p)]
+    # hstack/vstack exigem a dimensao cruzada igual: cada parte e ajustada a
+    # celula (tile_w x altura da 1a parte) SEM distorcer (fit + pad centrado);
+    # parte homogenea encaixa exata, so o slide final menor ganha pad.
+    dimensoes = _dimensoes_imagem(Path(partes[0]))
+    if dimensoes and dimensoes[0] > 0:
+        tile_h = max(2, round(tile_w * dimensoes[1] / dimensoes[0] / 2) * 2)
+        filtros = [f"[{i}:v]scale={tile_w}:{tile_h}:force_original_aspect_ratio=decrease,"
+                   f"pad={tile_w}:{tile_h}:(ow-iw)/2:(oh-ih)/2:black[v{i}]"
+                   for i in range(len(partes))]
+    else:
+        filtros = [f"[{i}:v]scale={tile_w}:-2[v{i}]" for i in range(len(partes))]
+    rotulos_linha: list[str] = []
+    for r in range(-(-len(partes) // cols)):
+        pedaco = list(range(r * cols, min((r + 1) * cols, len(partes))))
+        if len(pedaco) == 1:
+            rotulo = f"v{pedaco[0]}"
+        else:
+            rotulo = f"g{r}"
+            filtros.append("".join(f"[v{i}]" for i in pedaco) + f"hstack=inputs={len(pedaco)}[{rotulo}]")
+        if len(pedaco) < cols:                       # ultima linha: completa a largura
+            filtros.append(f"[{rotulo}]pad={cols * tile_w}:ih:0:0:black[g{r}p]")
+            rotulo = f"g{r}p"
+        rotulos_linha.append(rotulo)
+    if len(rotulos_linha) == 1:
+        saida = rotulos_linha[0]
+    else:
+        filtros.append("".join(f"[{l}]" for l in rotulos_linha)
+                       + f"vstack=inputs={len(rotulos_linha)}[out]")
+        saida = "out"
+    cmd += ["-filter_complex", ";".join(filtros), "-map", f"[{saida}]",
+            "-frames:v", "1", "-q:v", "3", str(cheat)]
+    r = runner(cmd, capture_output=True, text=True, timeout=120)
+    return r.returncode == 0 and cheat.exists()
+
+
 def montar_cheat(partes: list[Path], cheat: Path, runner: Callable = subprocess.run) -> bool:
     """cheat.jpg = grade das folhas sb0 via ffmpeg (padrao das folhas .frames.jpg:
-    `scale` + empilhamento; 1 folha vira jpg escalado, N folhas empilham na vertical)."""
+    `scale` + empilhamento; 1 folha vira jpg escalado, N folhas empilham na vertical).
+    Tile vertical (Shorts 9:16): grade em colunas calculada pela razao -- empilhar
+    N sprites verticais em coluna unica (`vstack` a 720 px) gera tira 720xN*1296
+    ilegivel p/ a visao; horizontal/desconhecido mantem o `vstack` legado."""
     if not partes:
         return False
     cheat = Path(cheat)
@@ -220,6 +334,11 @@ def montar_cheat(partes: list[Path], cheat: Path, runner: Callable = subprocess.
         cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(partes[0]),
                "-vf", "scale=1000:-2", "-frames:v", "1", "-q:v", "3", str(cheat)]
     else:
+        dimensoes = _dimensoes_imagem(Path(partes[0]))
+        if dimensoes and dimensoes[0] < dimensoes[1]:
+            cols = _colunas_grade(len(partes), *dimensoes)
+            if cols > 1 and _montar_grade(partes, cheat, runner, cols):
+                return True          # grade falhou: cai no vstack legado abaixo
         cmd = ["ffmpeg", "-y", "-loglevel", "error"]
         for p in partes:
             cmd += ["-i", str(p)]

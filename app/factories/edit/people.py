@@ -155,6 +155,35 @@ def overlay_mentions(overlay: list[str], registry: dict[str, dict]) -> list[tupl
     return out
 
 
+_HONORIFICOS = {"mr", "mrs", "ms", "miss", "dr", "doctor", "coach", "the", "st", "sir"}
+
+
+def nomeado_na_fala(pid: str, falado: str, registry: dict[str, dict]) -> bool:
+    """True se a fala nomeia `pid`: frase completa/alias como sequência de tokens, OU o
+    primeiro nome ÚNICO no registro ("LeBron" sozinho nomeia LeBron James; dois "Paulo", não).
+    Honorífico não é primeiro nome. Mesma régua do pronome no pré-voo — usada também pelo
+    detector `tela_cita_quem_ninguem_fala`, que antes só casava o nome completo."""
+    pessoa = registry.get(pid) or {}
+    falado_toks = tok(falado)
+    if not falado_toks:
+        return False
+    for n in pessoa.get("nomes") or []:
+        nt = tok(str(n))
+        if nt and any(falado_toks[k:k + len(nt)] == nt for k in range(len(falado_toks) - len(nt) + 1)):
+            return True
+    primeiros: dict[str, set[str]] = {}
+    for outro_pid, p in registry.items():
+        for n in p.get("nomes") or []:
+            nt = tok(str(n))
+            if len(nt) > 1 and nt[0] not in _HONORIFICOS:
+                primeiros.setdefault(nt[0], set()).add(outro_pid)
+    for n in pessoa.get("nomes") or []:
+        nt = tok(str(n))
+        if len(nt) > 1 and nt[0] not in _HONORIFICOS and nt[0] in falado_toks and primeiros.get(nt[0]) == {pid}:
+            return True
+    return False
+
+
 def all_mentions(words: list[dict], segments: list[tuple[float, float]], registry: dict[str, dict]) -> list[tuple[float, str, str]]:
     """TODAS as vezes que um famoso é nomeado (ordem de reprodução), sem repetir a mesma pessoa em seguida: o split mostra a foto de quem
     está sendo falado naquele momento."""

@@ -196,10 +196,9 @@ def findings(script: list[dict], overlay: list[str], registry: dict[str, dict], 
     if first_non_hook and OPENERS.match(first_non_hook["text"]):
         out.append({"nivel": "AVISO", "codigo": "comeca_no_meio", "t": first_non_hook["t"],
                     "msg": f"a fala depois do gancho começa no meio da conversa: «{first_non_hook['text'][:60]}»"})
-    said = {pid for _, pid in named}
+    falado = " ".join(ln["text"] for ln in script)
     for pid, _ in people.overlay_mentions(overlay, registry):
-        txt = " ".join(ln["text"] for ln in script).lower()
-        if not any(n in txt for n in registry[pid]["nomes"]):
+        if not people.nomeado_na_fala(pid, falado, registry):
             out.append({"nivel": "AVISO", "codigo": "tela_cita_quem_ninguem_fala", "t": 0.0,
                         "msg": f"o texto de tela cita {pid}, mas o roteiro falado nunca diz o nome"})
     return out

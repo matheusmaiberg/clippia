@@ -974,8 +974,8 @@ def scan_clips(campaign_root: Path) -> list[ClipRef]:
 
     clips = []
     for d in sorted(cortes_root.iterdir()):
-        if not d.is_dir():
-            continue
+        if not d.is_dir() or d.name.startswith("_"):
+            continue  # convenção interna (_arquivo etc.): ignora silenciosamente, sem ruído a cada scan
         layout = layout_of(d)
         if not layout:
             warnings.warn(f"pasta ignorada (sem prefixo numérico): {d.name}", UserWarning, stacklevel=2)
@@ -993,8 +993,8 @@ def iter_clip_folders(campaign_root: Path, layout: str | None = None):
     if not cortes_root.exists():
         return
     for d in sorted(cortes_root.iterdir()):
-        if not d.is_dir():
-            continue
+        if not d.is_dir() or d.name.startswith("_"):
+            continue  # convenção interna (_arquivo etc.): silencioso, como em scan_clips
         l = layout_of(d)
         if layout and l != layout:
             continue

@@ -31,6 +31,8 @@ PRD: [`../../prds/scraper-campanhas/prd.md`](../../prds/scraper-campanhas/prd.md
 | `arquitetura/21-seo-postagem.md` | IA SEO creator_v3/swarm post | 06_swarm | **movido em 2026-12-14** (monolito = ponteiro) |
 | `arquitetura/22-scraper-e-descoberta-de-campanha.md` | (novo) bootstrap/scrape — PRD scraper-campanhas | 00_contexto | **ponteiro** (nasce apontando p/ PRD §7.12 + `app/scraper/README.md`) |
 | `arquitetura/23-manual-operacional-agente.md` | (novo, 2026-12-15) manual operacional ponta a ponta coleta→submit CR, com tempos medidos da guillaume | 00_contexto / 10_workflow | **criado** (checklist executável; VERIFICAR marcados no texto) |
+| `arquitetura/24-contas-da-marca-aquecimento-e-projeto-concat.md` | (novo, 2026-12-29) contas da marca do zero + aquecimento legítimo + conexão CR + projeto Concat da campanha (evidência kazlic) | 00_contexto / 10_workflow | **criado** (runbook replicável; sem segredos) |
+| `arquitetura/25-bot-discord-e-servidor-consulta.md` | (novo, 2026-12-29) bot Discord read-only sobre prateleira publicada (Coolify/Docker, SQLite, cripto manual) — PRD `bot-discord` | scraper (22) / 00_contexto | **proposto** (nasce com o PRD; atualizar na implementação T1–T5) |
 
 ## Regras por fatia
 

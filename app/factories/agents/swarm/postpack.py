@@ -202,7 +202,9 @@ def run(c: Campaign, cid: str, spec_name: str, regen: bool, client, catalog, run
         origem_ex = existente.get("origem") or {}
         if origem_ex.get("gerado_por") == "usuario" or post.conteudo_sha1(existente) != origem_ex.get("conteudo_sha1"):
             raise SystemExit(f"{cid}: _fontes/post.yaml tem origem 'usuario' ou foi editado à mão (conteudo_sha1 diverge); "
-                             "use --regen para sobrescrever")
+                             "para ajuste autoral sem regenerar o texto use "
+                             "`clippia post-build --campaign <c> --clip <C##> --titulo '<novo>' --visibilidade public` "
+                             "(recomputa conteudo_sha1 e re-deriva o post.md); --regen sobrescreve tudo via IA")
         if origem_ex.get("gerado_por") == "ia":
             post_io.write_md(clip_folder, existente)
             log(f"[{cid}] post.yaml existente (origem ia) em {post_io.post_path(clip_folder)} (use --regen para refazer; 0 requisição)")

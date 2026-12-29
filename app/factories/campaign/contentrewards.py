@@ -39,17 +39,44 @@ _ERRO_ID = ("submissão automática exige o id da campanha (Content Rewards ou W
 
 
 # ---------------------------------------------------------------- resolução do ID
+_YAML_TOPO_RE = re.compile(
+    r"(source|campaign_url|external_id|campaign_id|campaignId|url|id)\s*:\s*(.+?)\s*$")
+
+
+def _yaml_topo_fallback(texto: str) -> dict:
+    """Fallback do campanha.yaml INVÁLIDO: só chaves top-level (coluna 0) de
+    destino/id. O YAML gerado pelo scraper pode vir inválido (ex.: dois-pontos
+    sem aspas em `status_text:` — caso patrick-bet-david 2026-12-27) e o parse
+    tolerante antigo descartava o arquivo inteiro, incluindo `source`/
+    `external_id`/`url` válidos no topo -> destino_desconhecido no --submit."""
+    out: dict = {}
+    for linha in str(texto or "").splitlines():
+        if not linha or linha[0] in " \t#":
+            continue
+        m = _YAML_TOPO_RE.match(linha)
+        if m and m.group(1) not in out:
+            v = m.group(2).strip().strip('"').strip("'")
+            if v and not v.startswith(("[", "{")):
+                out[m.group(1)] = v
+    return out
+
+
 def _campanha_yaml_dict(caminho) -> dict:
-    """documentos/campanha.yaml como dict; ausente/ilegível/não-dict = {} (segue p/ o fallback)."""
+    """documentos/campanha.yaml como dict; ausente/ilegível/não-dict = {} (segue p/ o fallback).
+    YAML inválido: extrai só source/url/id do topo (ver `_yaml_topo_fallback`)."""
     p = Path(caminho)
     if not p.is_file():
         return {}
     try:
+        texto = p.read_text(encoding="utf-8-sig")
+    except OSError:
+        return {}
+    try:
         import yaml
 
-        dados = yaml.safe_load(p.read_text(encoding="utf-8-sig"))
+        dados = yaml.safe_load(texto)
     except Exception:
-        return {}
+        return _yaml_topo_fallback(texto)
     return dados if isinstance(dados, dict) else {}
 
 
@@ -113,8 +140,23 @@ def _id_do_campanha_json(cfg) -> str:
     return ""
 
 
+def _validar_flag_contra_yaml(flag: str, yaml_id: str) -> None:
+    """Flag --campaign-id divergente do external_id/url de documentos/campanha.yaml =
+    submissão pra campanha errada (incidente C16 patrick->jake-paul): recusa nomeada,
+    nada submetido. Sem yaml_id (ou flag igual) segue a precedência histórica."""
+    flag = str(flag or "").strip()
+    yaml_id = str(yaml_id or "").strip()
+    if flag and yaml_id and flag != yaml_id:
+        raise _erro_nomeado(
+            f"campaign_id_conflitante: --campaign-id {flag} != documentos/campanha.yaml ({yaml_id}); "
+            "nada submetido — remova --campaign-id ou corrija documentos/campanha.yaml",
+            "campaign_id_conflitante")
+
+
 def _id_final(flag: str, yaml_id: str, campanha_json) -> str:
-    """Ordem fixa: flag > documentos/campanha.yaml > contentrewards.* em campanha.json."""
+    """Ordem fixa: flag > documentos/campanha.yaml > contentrewards.* em campanha.json.
+    Flag divergente do YAML recusa (campaign_id_conflitante) em vez de vencer."""
+    _validar_flag_contra_yaml(flag, yaml_id)
     flag = str(flag or "").strip()
     if flag:
         return flag
@@ -137,10 +179,11 @@ def resolver_campaign_id(campaign_root, campaign_id_flag: str = "", campanha_jso
     Sem nenhuma fonte: SystemExit com a mensagem histórica.
     """
     flag = str(campaign_id_flag or "").strip()
-    if flag:
-        return flag
     root = Path(campaign_root)
     yaml_id = id_do_campanha_yaml(root / "documentos" / "campanha.yaml")
+    _validar_flag_contra_yaml(flag, yaml_id)
+    if flag:
+        return flag
     if yaml_id:
         return yaml_id
     cfg = campanha_json
@@ -282,6 +325,7 @@ def destino_submissao(campaign_root=None, campaign_id_flag: str = "", campanha_j
             if achado:
                 yaml_id = achado
                 break
+    _validar_flag_contra_yaml(flag, yaml_id)
     campaign_id = flag or yaml_id or _id_do_campanha_json(cfg)
 
     if not tipo and any(_eh_url_campanha(u) for u in urls):
@@ -391,6 +435,9 @@ def estado_plataforma(entry: dict, item, tiktok_url: str = "", erro_consulta: st
     out = {"plataforma": pl, "integracao": entry.get("integracao", ""), "post_id": post_id(entry),
            "state": "", "url": "", "release_id": "", "release_url": "", "fonte": "",
            "metodo": _metodo, "via": _via, "url_post": str(entry.get("url_post") or ""),
+           "estado_publicacao": str(entry.get("estado_publicacao") or ""),
+           "privacidade": str(entry.get("privacidade") or ""),
+           "comentario_fixo": entry.get("comentario_fixo") if isinstance(entry.get("comentario_fixo"), dict) else {},
            "erro": str(entry.get("erro") or ""), "codigo": str(entry.get("codigo") or ""),
            "origem": str(entry.get("origem") or ("Edge pessoal via extensão browse" if _via.startswith("browser") else "")),
            "published_at": str(entry.get("data") or ""), "erro_postiz": "", "terminal": False, **prazo_de(entry.get("data"))}
@@ -419,7 +466,9 @@ def estado_plataforma(entry: dict, item, tiktok_url: str = "", erro_consulta: st
                         break
             if url_browser.startswith("http"):
                 break
-    if entry.get("via") in ("browser", "browser_fallback") and url_browser.startswith("http"):
+    # via browser* (browser/browser_fallback/browser-manual do registro manual
+    # do C16 patrick-bet-david) com URL: publicado sem precisar do posts:list.
+    if _via.startswith("browser") and url_browser.startswith("http"):
         out.update(url=url_browser, url_post=url_browser, release_url=url_browser,
                    fonte="browser (Edge pessoal via browse)", status="publicado")
         return out
@@ -432,7 +481,9 @@ def estado_plataforma(entry: dict, item, tiktok_url: str = "", erro_consulta: st
                    motivo=f"{pl}: ERROR {out['erro_postiz']}".strip() if out["erro_postiz"] else f"{pl}: ERROR")
         return out
     if estado != "PUBLISHED":
-        out.update(status="pendente", motivo=f"{pl}: state={out['state'] or '?'} (aguardando publicar; publishDate={entry.get('data')})")
+        out.update(status="pendente", motivo=f"{pl}: state={out['state'] or '?'} (aguardando publicar; publishDate={entry.get('data')}); "
+                                             "próximo passo: rode de novo `clippia contentrewards-links --campaign <c> --clip <C##> --wait 0` "
+                                             "quando o Postiz publicar")
         return out
     url, fonte = url_publica(pl, item)
     if url:
@@ -440,7 +491,9 @@ def estado_plataforma(entry: dict, item, tiktok_url: str = "", erro_consulta: st
         return out
     out.update(status="pendente",
                motivo=(f"{pl}: PUBLISHED sem releaseURL/link resolvível (releaseId={out['release_id']!r}); "
-                       "link pendente de resolução — não montar URL no chute"))
+                       "link pendente de resolução — não montar URL no chute; próximo passo: confira o post "
+                       "no Postiz e rode `clippia contentrewards-links --campaign <c> --clip <C##> --wait 0` "
+                       "de novo (sem releaseURL na lista, o link não é derivável da releaseId)"))
     return out
 
 
@@ -457,14 +510,27 @@ def coletar(reg_posts: list, *, consultar, wait_s: int = CR_ESPERA_PADRAO_S, int
     """
     plataformas, pendentes, tentativas_missing = {}, {}, set()
     fim = time.monotonic() + max(0, wait_s)
+    # Tudo resolvível só pelo registro (browser* com URL / --tiktok-url): NÃO
+    # consulta o Postiz (posts:list é a chamada cara do caminho e a sessão do
+    # C16 queimava o wait inteiro por causa do via=browser-manual não reconhecido).
+    def _resolvido_no_registro(entry) -> bool:
+        try:
+            return estado_plataforma(entry, None, tiktok_url).get("status") == "publicado"
+        except Exception:
+            return False
+
+    sem_consulta = bool(reg_posts) and all(_resolvido_no_registro(e) for e in reg_posts)
     n = 0
     while True:
         n += 1
         erro = ""
-        try:
-            items = consultar(reg_posts)
-        except (Exception, SystemExit) as e:  # consulta falhou (_json levanta SystemExit): pendência narrável, retenta até o wait
-            items, erro = [], f"consulta ao Postiz falhou: {e}"
+        if sem_consulta:
+            items = []
+        else:
+            try:
+                items = consultar(reg_posts)
+            except (Exception, SystemExit) as e:  # consulta falhou (_json levanta SystemExit): pendência narrável, retenta até o wait
+                items, erro = [], f"consulta ao Postiz falhou: {e}"
         plataformas, pendentes = {}, {}
         for entry in reg_posts:
             pl = str(entry.get("plataforma") or "?")

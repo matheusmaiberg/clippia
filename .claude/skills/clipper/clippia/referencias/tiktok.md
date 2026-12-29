@@ -11,7 +11,17 @@ TikTok = **Edge pessoal do usuário** via extensão browse/Bridge, TikTok Studio
 web. Origem é sempre esse Edge pessoal via extensão browse (Bridge/relay) —
 em todo lugar deste arquivo e do fluxo automático; nunca perfil dedicado,
 Edge separado ou `--user-data-dir` próprio como recomendação (só existe o
-modo profile legado opt-in do Content Rewards, fora deste fluxo). A rota
+modo profile legado opt-in do Content Rewards, fora deste fluxo).
+**Seleção de browser/perfil (fail-closed, sem fallback):** quando o grupo
+declara browser no settings (`postiz_workspaces.<grupo>.tiktok_browser` ou o
+mapa `tiktok_browsers.<grupo>.browser` em `settings/campaigns.yaml` — hoje o
+grupo `double-coverage` → browser `double-coverage`, conta
+`@therealcastclipps`), o autoposter abre a aba SÓ nesse browser
+(`browse tabs new --browser <id>`). Browser configurado ausente/desconectado,
+aba aberta em outro browser, ou conta logada diferente da declarada =
+erro nomeado (`browser_errado`/`conta_errada`) ANTES do upload, nada enviado —
+**nunca** cai silenciosamente p/ o browser padrão/pessoal. Sem declaração,
+vale o browser padrão do browse (legado). A rota
 automática (padrão) é `browserpost.publicar_tiktok` (via
 `post-send --confirm`/`post-upload --confirm`, trilha browser em paralelo
 com o bloco Postiz); o procedimento manual abaixo é só a
@@ -113,10 +123,14 @@ UI PT-BR). Equivalentes em UI EN, se a conta estiver em inglês: “Select video
 Selecionar vídeo, “Post” = Publicar, “Everyone” = Todos, “Post now” = Agora,
 “Edit cover” = Editar capa, “Add comment...” = Adicionar comentário...:
 
-1. `browse.status` → confirme `connected: true`. Sem browser, siga o
-   `nextStep` retornado e reporte; não invente login.
+1. `browse.status` → confirme `connected: true` **e**, se o grupo declara
+   browser no settings (ver Regra-mãe), o browser configurado listado com
+   `connected: true` — sem ele, PARE com `browser_errado` (nada enviado);
+   nunca poste pelo browser padrão/pessoal nesse caso. Sem browser nenhum,
+   siga o `nextStep` retornado e reporte; não invente login.
 2. `navigate` **sem `tab`** (abre aba nova sua, com `group` próprio, ex.:
-   `"tiktok-dana-c011"`):
+   `"tiktok-dana-c011"`; no fluxo automático com browser declarado, a aba
+   abre com `--browser <id-configurado>`):
    **URL exata de upload: `https://www.tiktok.com/tiktokstudio/upload`**
    (`allowedOrigins`: `["https://www.tiktok.com", "*.tiktok.com"]`).
    Guarde o `tab` retornado e passe-o a todas as tools seguintes.
@@ -217,18 +231,28 @@ Tela “Configurações” do editor, estado da sessão validada:
 | Preview: “Som original - Casts Clipps” | **áudio original do vídeo** | **não** abrir “Sons” p/ adicionar som do TikTok; botões Editar/Sons/Texto intocados |
 | “Exibir mais” | não expandido | não abrir/mexer |
 
-- Verificações: na sessão, “verificação de conteúdo simples” começou como
-  “Verificação em andamento. Isso levará cerca de 10 minutos…” e **liberou
-  (“Nenhum problema encontrado…”) enquanto a capa era feita**. Espere liberar
-  antes de “Publicar” quando esse aviso estiver visível; direitos autorais já
-  veio “Nenhum problema encontrado”.
+- Verificações: na sessão validada, “verificação de conteúdo simples” começou
+  como “Verificação em andamento. Isso levará cerca de 10 minutos…” e **liberou
+  (“Nenhum problema encontrado…”) enquanto a capa era feita**. Mas no C16
+  (2026-12-27) ela **não liberou nem após ~10 min** — e publicar assim mesmo
+  funcionou (vídeo entrou “Conteúdo sob análise/Somente eu”, §6.3). Regra
+  atual (automático e manual): espere uma graça curta (~1 min) pelos sinais
+  limparem; **conteúdo simples pendente NÃO bloqueia** — publique e registre
+  o aviso (“sob análise” esperado no passo seguinte). Só **direitos autorais
+  de música** pendente ao fim da graça bloqueia: pare, confira a tela e
+  reporte. A automação (`browserpost.publicar_tiktok`) já separa os dois
+  sinais e grava `verificacoes` no resultado/registro.
 - Chips “Histórico” de hashtags e botões “Hashtag”/“@Mencionar”: não clicar.
 
 ## 6. Publicar + comprovação (critério de “postou mesmo”)
 
 1. Clique **“Publicar”** (botão inferior direito; sessão: selector
    `button:has-text("Publicar")` com screenshot fresco antes).
-   O retorno do clique **não** é prova.
+   O retorno do clique **não** é prova. **Modal:** com verificação pendente
+   (ou por confirmação da UI), “Publicar” sozinho **não publica** — aparece
+   o modal **“Publicar agora”**: clique nele (caso C16, 2026-12-27: só o
+   “Publicar agora” publicou). A automação clica o modal quando ele aparece
+   e registra `modal_publicar_agora_clicks`.
 2. Aguarde e re-snapshot (`wait_for ms≈8000` + snapshot/eval URL):
    sucesso = redireciona para `https://www.tiktok.com/tiktokstudio/content`,
    “Publicações” incrementa (sessão: 27) e a **primeira linha** é o seu post
@@ -249,9 +273,14 @@ Tela “Configurações” do editor, estado da sessão validada:
    `· <tempo> atrás`, **caption integral** (DOM; na tela o TikTok trunca com
    “mais”), duração `00:xx / 00:24`, e o link “Som original”.
    Verificação final: volte ao Studio e confira a miniatura da linha = capa (§4).
-- Se após “Publicar” a página ficar no upload sem redirecionar, re-snapshot:
-   pode ser verificação pendente ou erro nomeado na UI — reporte o texto
-   visível; não clique “Publicar” de novo às cegas (risco de duplicar).
+- Se após “Publicar”/“Publicar agora” a página ficar no upload sem
+   redirecionar, re-snapshot: pode ser o modal ainda aberto, verificação
+   pendente ou erro nomeado na UI — reporte o texto visível; não clique
+   “Publicar” de novo às cegas (risco de duplicar). Se o post entrar em
+   análise (“Somente eu”), **não é falha**: registre URL + estado e deixe o
+   comentário fixo (§7) como **pendente nomeado até Privacidade=Todos** —
+   a automação grava `estado_publicacao`/`privacidade`/`comentario_fixo`
+   no registro sem derrubar o post.
 
 ## 7. Comentário fixo (primeiro comentário da conta) — TEXTO POR CLIP
 
@@ -332,6 +361,18 @@ Tela “Configurações” do editor, estado da sessão validada:
 - Relay travado/caído (`browse status` ≠ `connected:true`): ver
   `referencias/comandos.md` §Métodos — nunca pipe de `browse restart`
   (trava o EOF); relançar `browse serve` desanexado e reconferir o status.
+- **Armadilhas do matcher de rótulos do autoposter** (caso C16, 2026-12-27):
+  o snapshot do editor traz botões ocultos/duplicados com o mesmo nome — além
+  de "Salvar rascunho" (oculto) que casava com o "Salvar" do diálogo de capa,
+  o editor pós-upload traz o "Publicar" duplicado (oculto + visível). O
+  matcher prefere o rótulo EXATO e, havendo duplicados, a ÚLTIMA linha (a
+  visível); clicar na ref oculta espera 10 s e falha com `is hidden`.
+  Na página de upload NÃO há @ nenhum (só 2 links): a trava de conta é lida
+  uma vez no Studio/content (links `/@dono/video/<id>` do próprio canal) e
+  NÃO é relida no upload, senão lê vazio e barra a conta certa. No Whop,
+  repetir o `--submit` de um link já cadastrado devolve
+  "Couldn't submit your clip / That clip has <url>" — duplicata, não falha:
+  confira "Your submissions" antes de repetir.
 - UI pode abrir modal/diálogo (JS) que pausa a página: responda com a tool
   de dialog quando o retorno indicar `dialog`.
 - Contadores/tempos relativos do TikTok lagam (“19 s atrás” repetido, 0/0/0
@@ -350,7 +391,7 @@ TikTok — <clip/conta>
 [ ] Upload: “Enviado” visível no card do editor
 [ ] Caption substituída (sem nome de arquivo) e reverificada por innerText
 [ ] Capa enviada via “Upload cover image” + Salvar (ou limitação+fallback registrados)
-[ ] Config: Agora / Todos / som original / verificações ok / sem localização
+[ ] Config: Agora / Todos / som original / direitos autorais ok (conteúdo simples pendente = publicar + registrar aviso) / sem localização
 [ ] Publicar → redirect Studio/content + linha no topo (duração/data)
 [ ] Privacidade saiu de “Somente eu” (análise) para “Todos” (ou pendente registrado)
 [ ] URL/ID público aberto e conferido (conta, caption integral, duração, som original)

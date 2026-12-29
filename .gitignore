@@ -64,3 +64,6 @@ app/tests/parity_out/
 
 # VSCode multi-root workspace (local)
 *.code-workspace
+
+# ---------------------------------------------------------------- subrepo clippia-bot (bot Discord, repo próprio em server/)
+/server/

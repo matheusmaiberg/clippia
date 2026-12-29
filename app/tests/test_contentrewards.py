@@ -222,8 +222,12 @@ class Submit(unittest.TestCase):
         # Sem external_id: vale o UUID da url do YAML.
         self._yaml(f"url: https://contentrewards.com/c/campaigns/{self.YAML_ID}\n")
         self.assertEqual(PS._cr_campaign_id(self.args(campaign_id=""), self.c), self.YAML_ID)
-        # Flag explícita vence YAML e JSON.
-        self.assertEqual(PS._cr_campaign_id(self.args(campaign_id=self.FLAG_ID), self.c), self.FLAG_ID)
+        # Flag divergente do YAML: recusa nomeada (nunca submete pra campanha errada).
+        with self.assertRaises(SystemExit) as cm:
+            PS._cr_campaign_id(self.args(campaign_id=self.FLAG_ID), self.c)
+        self.assertIn("campaign_id_conflitante", str(cm.exception))
+        # Flag igual ao YAML: ok.
+        self.assertEqual(PS._cr_campaign_id(self.args(campaign_id=self.YAML_ID), self.c), self.YAML_ID)
         # Sem YAML: fallback campanha.json.
         (self.root / "documentos" / "campanha.yaml").unlink()
         self.assertEqual(PS._cr_campaign_id(self.args(campaign_id=""), self.c), self.JSON_ID)
@@ -273,6 +277,26 @@ class Submit(unittest.TestCase):
         self.assertIn("PULAR ja_cadastrado youtube", o.getvalue())
         corpo_yt = [s for s in cm.exception.dados["submissoes"] if s["plataforma"] == "youtube"][0]
         self.assertEqual(corpo_yt["acao"], "pular")
+
+    def test_ledger_de_outra_campanha_nao_pula_no_dry_run(self):
+        reg = json.loads(self.reg_p.read_text(encoding="utf-8"))
+        reg["contentrewards_submissoes"] = [{"plataforma": "youtube", "url": f"https://www.youtube.com/shorts/{YT_ID}",
+                                             "ok": True, "submission_id": "sub-youtube", "http": 201,
+                                             "campaign_id": self.FLAG_ID}]
+        self.reg_p.write_text(json.dumps(reg), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as o, self.assertRaises(SystemExit) as cm:
+            PS.cmd_contentrewards(self.args(dry_run=True), self.c)
+        self.assertIn("[DRY-RUN submit] POST https://contentrewards.com/api/submission/submissions", o.getvalue())
+        corpo_yt = [s for s in cm.exception.dados["submissoes"] if s["plataforma"] == "youtube"][0]
+        self.assertEqual(corpo_yt["acao"], "submeter")
+
+    def test_flag_divergente_do_yaml_recusa_submit_sem_enviar(self):
+        self._yaml(f"external_id: {self.YAML_ID}\n")
+        with contextlib.redirect_stdout(io.StringIO()) as o, self.assertRaises(SystemExit) as cm:
+            PS.cmd_contentrewards(self.args(submit=True, campaign_id=self.FLAG_ID), self.c)
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(cm.exception.dados["erro_submissao_codigo"], "campaign_id_conflitante")
+        self.assertIn("campaign_id_conflitante", o.getvalue())
 
     def test_submit_candidate_422_loga_proxima_acao_sem_secretos(self):
         from factories.campaign import crsubmit
@@ -385,7 +409,10 @@ class NucleoDesacoplado(unittest.TestCase):
             yaml_p = root / "documentos" / "campanha.yaml"
             yaml_p.write_text(f"external_id: {self.YAML_ID}\nurl: https://contentrewards.com/c/campaigns/{self.JSON_ID}\n", encoding="utf-8")
             self.assertEqual(CRN.resolver_campaign_id(root), self.YAML_ID)                    # external_id direto vence a url
-            self.assertEqual(CRN.resolver_campaign_id(root, self.FLAG_ID), self.FLAG_ID)     # flag vence tudo
+            with self.assertRaises(SystemExit) as cm:                                        # flag divergente do YAML recusa
+                CRN.resolver_campaign_id(root, self.FLAG_ID)
+            self.assertEqual(getattr(cm.exception, "codigo", ""), "campaign_id_conflitante")
+            self.assertEqual(CRN.resolver_campaign_id(root, self.YAML_ID), self.YAML_ID)     # flag igual ao YAML ok
             yaml_p.write_text(f"url: https://contentrewards.com/c/campaigns/{self.YAML_ID}\n", encoding="utf-8")
             self.assertEqual(CRN.resolver_campaign_id(root), self.YAML_ID)                    # UUID da url
             yaml_p.unlink()
@@ -395,6 +422,61 @@ class NucleoDesacoplado(unittest.TestCase):
                 CRN.resolver_campaign_id(root, "", campanha_json={})
             for trecho in ("--campaign-id <uuid>", "documentos/campanha.yaml", "campanha.json"):
                 self.assertIn(trecho, str(cm.exception))
+
+    def test_destino_flag_divergente_do_yaml_recusa(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "camp"
+            (root / "documentos").mkdir(parents=True)
+            (root / "documentos" / "campanha.yaml").write_text(
+                "source: reach-whop\n"
+                "external_id: prod_ABC123\n"
+                "url: https://reachclipping.whop.site/campaigns/prod_ABC123\n", encoding="utf-8")
+            with self.assertRaises(SystemExit) as cm:
+                CRN.destino_submissao(root, "prod_ERRADO")
+            self.assertEqual(getattr(cm.exception, "codigo", ""), "campaign_id_conflitante")
+            self.assertEqual(CRN.destino_submissao(root, "prod_ABC123")["campaign_id"], "prod_ABC123")
+
+    def test_destino_com_campanha_yaml_invalido_usa_topo(self):
+        # patrick-bet-david 2026-12-27: campanha.yaml do scraper é YAML inválido
+        # (dois-pontos sem aspas) e o parser tolerante descartava source/url/id
+        # válidos do topo -> destino_desconhecido no --submit. Fallback lê o topo.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "camp"
+            (root / "documentos").mkdir(parents=True)
+            (root / "documentos" / "campanha.yaml").write_text(
+                "source: reach-whop\n"
+                "external_id: prod_ABC123\n"
+                "url: https://reachclipping.whop.site/campaigns/prod_ABC123\n"
+                'status_text: ativa (re-puxada em 2026-12-27: "Launched"; Budget $0\n',
+                encoding="utf-8")
+            destino = CRN.destino_submissao(root)
+        self.assertEqual(destino["tipo"], "whop")
+        self.assertEqual(destino["campaign_id"], "prod_ABC123")
+
+    def test_coletar_browser_manual_sem_consultar_postiz(self):
+        # Registro manual do C16 (via=browser-manual, url_post preenchido): o
+        # coletor reconhece como publicado SEM consultar o posts:list (nem
+        # queimar o wait) — antes saía "post ? ausente no posts:list".
+        tt_url = "https://www.tiktok.com/@clutchythereal/video/7724076351401004295"
+        entrada = {"plataforma": "tiktok", "via": "browser-manual", "metodo": "browse Edge pessoal",
+                   "url_post": tt_url, "data": DATA,
+                   "estado_publicacao": "em_analise_somente_eu", "privacidade": "Somente eu",
+                   "comentario_fixo": {"status": "pendente", "codigo": "comentario_fixo_pendente_privacidade"}}
+        chamadas = []
+
+        def consultar(_reg):
+            chamadas.append(1)
+            raise AssertionError("posts:list não devia ser consultado")
+        with contextlib.redirect_stdout(io.StringIO()):
+            coletado = CRN.coletar([entrada], consultar=consultar, wait_s=60, intervalo_s=15,
+                                   dormir=lambda s: None)
+        self.assertEqual(chamadas, [])
+        self.assertEqual(coletado["links"], {"tiktok": tt_url})
+        self.assertEqual(coletado["pendentes"], {})
+        st = coletado["plataformas"]["tiktok"]
+        self.assertEqual(st["estado_publicacao"], "em_analise_somente_eu")
+        self.assertEqual(st["privacidade"], "Somente eu")
+        self.assertEqual(st["comentario_fixo"]["status"], "pendente")
 
     def test_coletar_com_consultar_fake_e_montar_plano_submeter(self):
         esperas = []

@@ -48,6 +48,8 @@ from .sources.contentrewards import (
     CollectResult,
     canonical_campaign_url,
     external_id_from_url,
+    mensagem_alvo_whop,
+    whop_campaign_id,
 )
 from .sources.discover import DiscoverCard, coletar_discover
 from .sources.org import coletar_campanhas_org, resolver_org_target
@@ -774,8 +776,10 @@ def run_tick(
 
 
 def external_id_do_target(target: str) -> str:
-    """UUID do target (URL CR ou id puro); sem UUID = erro nomeado, zero escrita."""
+    """UUID do target (URL CR ou id puro); Whop = erro nomeado com o caminho certo; sem UUID = erro nomeado, zero escrita."""
     texto = str(target or "").strip()
+    if whop_campaign_id(texto):
+        raise ValueError(mensagem_alvo_whop(texto))
     achado = external_id_from_url(texto) or external_id_from_url(f"/c/campaigns/{texto}")
     if achado is None:
         raise ValueError(f"target_invalido: sem UUID de campanha (URL CR ou id puro): {target!r}")

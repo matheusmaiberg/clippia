@@ -10,6 +10,8 @@ from pathlib import Path
 def register(sub: argparse._SubParsersAction) -> None:
     from .postsend import add_parser as _post_send
     _post_send(sub)
+    from .postflow import add_parser as _post_flow
+    _post_flow(sub)
     p_new = sub.add_parser("campaign-init", help="Cria a estrutura padrão de uma campanha nova (pastas de settings/paths.yaml, .clippia, identidade)")
     p_new.add_argument("--campaign", required=True, help="Apelido de settings/campaigns.yaml ou caminho relativo (ex.: podcast/inside-deal/ryan-serhant)")
     p_new.set_defaults(fn=cmd_init_campaign)
