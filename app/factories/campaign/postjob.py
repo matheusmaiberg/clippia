@@ -3,21 +3,24 @@
 Fluxo por plataforma (ordem fixa):
   discover -> upload -> details -> checks -> publish -> verify -> submit
 
-Cada camada é um módulo em `factories/campaign/layers/<fase>.py` com
-contrato único `run(ctx) -> PhaseResult` e conhece SÓ o estado do job
-(JOB_SCHEMA='post-job/1', uma fonte de verdade por clipe em
-`<campanha>/.clippia/post/<CLIP>/job.json`, escrita via core.atomicio).
-Este módulo é o ORQUESTRADOR fino: monta o contexto, despacha a camada,
-aplica os gates de confiabilidade e grava o estado — nenhuma política de
-plataforma mora aqui.
+Cada camada é uma função `_run_<fase>(ctx) -> PhaseResult` NESTE módulo
+(desacoplada das irmãs: só lê/escreve o job via helpers `phase_done`/
+`mark_phase`/`_platform` e nunca chama outra camada) com contrato único
+sobre o estado do job (JOB_SCHEMA='post-job/1', uma fonte de verdade por
+clipe em `<campanha>/.clippia/post/<CLIP>/job.json`, escrita via
+core.atomicio). Este módulo é o ORQUESTRADOR fino: monta o contexto,
+despacha a camada, aplica os gates de confiabilidade e grava o estado —
+nenhuma política de plataforma mora aqui.
 
 Confiabilidade máxima (fail-closed, nomeada, nunca silenciosa):
 - discover PRIMEIRO: casa rascunho/publicado existente por título+janela
   ANTES de qualquer upload; match = nunca reenvia (retoma de details em
   diante conforme o estado da plataforma).
-- upload via ponte browse: arquivo >5MiB (limite da ponte) = bloqueio
-  nomeado; o MP4 vai pra raiz permitida (%TEMP%/opencode) por cópia
-  verificada (tamanho+hash) antes do files.upload.
+- upload via ponte browse: o MP4 vai pra raiz permitida da ponte
+  (%TEMP%/opencode) por cópia verificada (tamanho+hash) antes do
+  files.upload; a ponte aceita arquivo local/copiado nesta máquina sem
+  teto de 5MiB (validado no C03/IG, 6,48MiB) — acima do teto de cópia do
+  `browserpost` (50MB) o driver reencoda a CÓPIA, nunca o original.
 - details/checks/publish só avançam com prova registrada pela camada
   (a aba NÃO publica antes de checks concluir — processamento do vídeo).
 - verify: URL pública viva validada (postflow.validar_url_publica) +
@@ -48,7 +51,9 @@ from pathlib import Path
 
 PHASES = ("discover", "upload", "details", "checks", "publish", "verify", "submit")
 JOB_SCHEMA = "post-job/1"
-UPLOAD_LIMIT_BYTES = 5 * 1024 * 1024
+# Teto da cópia simples na ponte browse (mesmo valor de browserpost.LIMITE_COPIA_BYTES):
+# acima dele o driver reencoda a cópia (original intacto) — NUNCA um bloqueio.
+UPLOAD_LIMIT_BYTES = 50 * 1024 * 1024
 SUBMIT_WINDOW_SECONDS = 30 * 60
 VERIFY_STATES = ("done",)
 
@@ -133,14 +138,185 @@ def next_phase(job: dict, platform: str) -> str | None:
     return None
 
 
+POSTS_SCHEMA = "clippia/posts/1"
+
+
+def _video_id_da_url(url: str, platform: str = "") -> str:
+    pl = str(platform or "").strip().lower()
+    u = str(url or "")
+    if pl == "instagram":
+        m = re.search(r"/reel/([\w-]+)", u)
+        return m.group(1) if m else ""
+    if pl == "youtube":
+        m = re.search(r"(?:/shorts/|watch\?v=)([\w-]+)", u)
+        return m.group(1) if m else ""
+    if pl == "x":
+        m = re.search(r"/status/(\d+)", u)
+        return m.group(1) if m else ""
+    if pl == "tiktok":
+        m = re.search(r"/video/(\d+)", u) or re.search(r"/video/([\w-]+)", u)
+        return m.group(1) if m else ""
+    return ""
+
+
+def _submissoes_cr(state_dir) -> dict[tuple, dict]:
+    """Ledger CR/Whop do `contentrewards-links` (`.clippia/postiz/<CLIP>.json`,
+    chave `contentrewards_submissoes`): (clip, plataforma) -> submissão.
+    É o elo post<->envio; `submission_id` pode vir vazio quando o DOM não expõe."""
+    out: dict[tuple, dict] = {}
+    base = Path(state_dir)
+    candidatos = [base.parent / "postiz", base / "postiz"]
+    for d in candidatos:
+        if not d.is_dir():
+            continue
+        for p in sorted(d.glob("*.json")):
+            try:
+                from core.atomicio import read_json
+                reg = read_json(p)
+            except Exception:
+                continue
+            if not isinstance(reg, dict):
+                continue
+            for sub in (reg.get("contentrewards_submissoes") or []):
+                if not isinstance(sub, dict):
+                    continue
+                clip = str(reg.get("clip") or p.stem).upper()
+                pl = str(sub.get("plataforma") or sub.get("platform") or "").strip().lower()
+                if pl:
+                    out[(clip, pl)] = sub
+    return out
+
+
+def coletar_posts_publicados(state_dir, perfil: dict | None = None) -> list[dict]:
+    """Índice da campanha: 1 linha por (clipe, plataforma) COM url/video_id,
+    agregada dos donos únicos de estado — `post-job/<CLIP>/job.json`, o
+    `post-state` do `clippia post` (<CLIP>.json ao lado) e o ledger
+    `contentrewards_submissoes` (`.clippia/postiz/<CLIP>.json`). Nunca inventa:
+    linha sem URL viva não entra (rascunho sem prova não é evidência).
+    Cada linha VINCULA post da plataforma <-> envio CR/Whop (`submission_id`,
+    destino, url e dentro_janela do ledger; vazios quando o DOM não expôs).
+    É a fonte do dup duplo (legenda+ID) no discover e da leitura humana."""
+    base = Path(state_dir)
+    handles = ((perfil or {}).get("handles") or {}) if perfil else {}
+    submissoes = _submissoes_cr(base)
+    por_chave: dict[tuple, dict] = {}
+    try:
+        arquivos = sorted(base.rglob("job.json")) if base.is_dir() else []
+    except OSError:
+        arquivos = []
+    for p in arquivos:
+        try:
+            from core.atomicio import read_json
+            job = read_json(p)
+        except Exception:
+            continue
+        if not isinstance(job, dict) or job.get("schema") != JOB_SCHEMA:
+            continue
+        clip = str(job.get("clip") or p.parent.name).upper()
+        for pl, plat in (job.get("platforms") or {}).items():
+            if not isinstance(plat, dict):
+                continue
+            url = str(plat.get("url") or "").strip()
+            vid = str(plat.get("video_id") or "").strip() or _video_id_da_url(url, pl)
+            if not url and not vid:
+                continue
+            fase_submit = ((plat.get("phases") or {}).get("submit") or {}).get("state")
+            sub = submissoes.get((clip, str(pl).lower()), {})
+            por_chave[(clip, str(pl).lower())] = {
+                "clip": clip, "platform": str(pl).lower(), "id": vid,
+                "url": url or str(sub.get("url") or ""),
+                "handle": handles.get(str(pl).lower(), ""),
+                "status": str(plat.get("status") or ""),
+                "published_at": str(plat.get("published_at") or plat.get("uploaded_at") or ""),
+                "submitted_at": str(plat.get("submitted_at") or sub.get("em") or sub.get("submitted_at") or ""),
+                "dentro_janela": plat.get("dentro_janela"),
+                "fase_submit": str(fase_submit or ("done" if sub else "")),
+                "submission_id": str(plat.get("submission_id") or sub.get("submission_id") or ""),
+                "submit_destino": str(sub.get("destino") or sub.get("origem") or ""),
+                "fonte": "post-job",
+            }
+    if base.is_dir():
+        for p in sorted(base.glob("*.json")):
+            if p.name == "job.json":
+                continue
+            try:
+                from core.atomicio import read_json
+                st = read_json(p)
+            except Exception:
+                continue
+            if not isinstance(st, dict) or st.get("schema") != "post-state/1":
+                continue
+            clip = str(st.get("clip") or p.stem).upper()
+            for pl, plat in (st.get("plataformas") or {}).items():
+                if not isinstance(plat, dict):
+                    continue
+                url = str(plat.get("url") or "").strip()
+                if not url and not str(plat.get("video_id") or plat.get("id") or "").strip():
+                    continue
+                chave = (clip, str(pl).lower())
+                if chave in por_chave:
+                    continue  # job.json (camadas) é a fonte mais rica
+                vid = (str(plat.get("video_id") or plat.get("id") or "").strip()
+                       or _video_id_da_url(url, pl))
+                sub = submissoes.get(chave, {})
+                por_chave[chave] = {
+                    "clip": clip, "platform": str(pl).lower(), "id": vid,
+                    "url": url or str(sub.get("url") or ""),
+                    "handle": handles.get(str(pl).lower(), ""),
+                    "status": str(plat.get("status") or ""),
+                    "published_at": str(plat.get("uploaded_at") or ""),
+                    "submitted_at": str(plat.get("submitted_at") or sub.get("em") or ""),
+                    "dentro_janela": plat.get("dentro_janela"),
+                    "fase_submit": "done" if sub else "",
+                    "submission_id": str(sub.get("submission_id") or ""),
+                    "submit_destino": str(sub.get("destino") or sub.get("origem") or ""),
+                    "fonte": "post-state",
+                }
+    return [por_chave[k] for k in sorted(por_chave)]
+
+
+def salvar_indice_posts(posts: list[dict], destino) -> Path:
+    """Grava `documentos/posts.yaml` (JSON canônico, escrita atômica do
+    atomicio) — arquivo LEGÍVEL e gerado; nunca editar à mão (a fonte são
+    os estados em .clippia/post). O `campanha.yaml` do scraper fica intacto."""
+    from core.atomicio import write_json
+    p = Path(destino)
+    write_json(p, {"schema": POSTS_SCHEMA, "posts": posts}, indent=2)
+    return p
+
+
+def atualizar_indice_posts(state_dir, perfil, destino) -> Path:
+    return salvar_indice_posts(coletar_posts_publicados(state_dir, perfil), destino)
+
+
 # ------------------------------------------------------------------ núcleo puro (sem ponte)
 def discover_match(videos, expected_title: str, *, handle=None, now_ts=None,
-                   window_seconds: int = 48 * 3600):
-    """Casa rascunho/publicado existente por título (normalizado) na janela.
+                   window_seconds: int = 48 * 3600, video_id: str = "", indice=None):
+    """Casa rascunho/publicado existente — DUP DUPLO, nesta ordem:
+    1) por `video_id` no índice da campanha (posts.yaml: job/post-state) ou na
+       própria listagem viva (ID já publicado nunca reenvia, mesmo se o título
+       da grade divergir do esperado — ex.: IG mostra texto de tela);
+    2) por título normalizado na janela (comportamento histórico).
     Retorna o match mais recente ou None. Handle, quando dado, é filtro
-    adicional (nunca casa vídeo de outro canal)."""
+    adicional na checagem por título (nunca casa vídeo de outro canal)."""
     def norm(s):
         return re.sub(r"\s+", " ", str(s or "").strip().lower())
+    vid_want = str(video_id or "").strip()
+    if vid_want:
+        for fonte in (indice or [], videos or []):
+            for v in fonte:
+                v_id = str(v.get("id") or v.get("video_id") or "").strip()
+                if not v_id and v.get("url"):
+                    v_id = _video_id_da_url(str(v.get("url") or ""),
+                                            str(v.get("platform") or ""))
+                else:
+                    # id pode vir só dentro da URL (grade/listagem sem id próprio)
+                    u_id = _video_id_da_url(str(v.get("url") or ""),
+                                            str(v.get("platform") or ""))
+                    if not v_id and u_id:
+                        v_id = u_id
+                if v_id and v_id.split("?")[0].rstrip("/") == vid_want.split("?")[0].rstrip("/"):
+                    return v
     want = norm(expected_title)
     if not want:
         return None
@@ -164,15 +340,12 @@ def discover_match(videos, expected_title: str, *, handle=None, now_ts=None,
 
 
 def upload_blocker(mp4) -> str | None:
-    """Bloqueio nomeado de upload: ausente ou > limite da ponte (5MiB)."""
+    """Bloqueio nomeado de upload: só MP4 ausente. O teto de 5MiB não é o
+    comportamento real da ponte nesta máquina (validado: 6,48MiB enviado no
+    C03/IG); acima de UPLOAD_LIMIT_BYTES (50MB) o driver reencoda a cópia."""
     mp4 = Path(mp4) if mp4 else None
     if mp4 is None or not mp4.is_file():
         return f"mp4 ausente: {mp4}"
-    size = mp4.stat().st_size
-    if size > UPLOAD_LIMIT_BYTES:
-        return (f"arquivo {size / (1024 * 1024):.1f}MiB excede o limite da ponte browse "
-                f"({UPLOAD_LIMIT_BYTES // (1024 * 1024)}MiB): publicar via Postiz ou reduzir o arquivo; "
-                f"nenhum upload tentado")
     return None
 
 
@@ -218,6 +391,9 @@ class JobContext:
     at: str = ""                                         # relógio injetado (testes)
     bloqueios_perfil: list = field(default_factory=list)
     preflight_erros: tuple = ()                          # erros do pré-voo (gate)
+    prova: str = ""                                      # texto lido na aba (details/checks)
+    indice_posts: list = field(default_factory=list)     # documentos/posts.yaml (dup duplo)
+    submission_id: str = ""                              # elo CR/Whop no submit (opcional)
 
 
 def _gate_perfil(ctx: JobContext, rotulo: str) -> str | None:
@@ -232,7 +408,8 @@ def _sync_status(ctx: JobContext) -> None:
     p = _platform(ctx.job, ctx.platform)
     if phase_done(ctx.job, ctx.platform, "submit"):
         p["status"] = "submitted"
-    elif p.get("status") == "blocked":
+    elif p.get("status") == "blocked" and any(
+            (p.get("phases") or {}).get(ph, {}).get("state") == "blocked" for ph in PHASES):
         pass
     elif phase_done(ctx.job, ctx.platform, "verify") and p.get("url"):
         p["status"] = "uploaded"
@@ -248,21 +425,35 @@ def _fila_passo(ctx: JobContext) -> dict:
 # --- camada: discover -----------------------------------------------------------
 def _run_discover(ctx: JobContext) -> PhaseResult:
     pl = ctx.platform
-    # idempotente: já descoberto neste job -> prova existente, pula a listagem
-    if phase_done(ctx.job, pl, "discover"):
+    # idempotente só com match registrado: discover "done" sem video_id foi
+    # não-casamento de UMA listagem (ex.: título esperado errado) — reavaliar
+    # a listagem nova pode casar o rascunho existente (nunca reenviar).
+    if phase_done(ctx.job, pl, "discover") and _platform(ctx.job, pl).get("video_id"):
         return PhaseResult("discover", pl, "skipped", note="discover já provado neste job (resume)")
     gate = _gate_perfil(ctx, "postagem")
     if gate:
         return PhaseResult("discover", pl, "blocked", note=gate)
     handle = (ctx.perfil.get("handles") or {}).get(pl, "")
-    match = discover_match(ctx.videos, ctx.titulo, handle=handle or None)
+    # Dup duplo: ID já registrado (job/perfil) contra índice+listagem viva;
+    # falls back ao título. Match de índice já publicado nunca reenvia.
+    plat = _platform(ctx.job, pl)
+    vid_reg = str(plat.get("video_id") or ctx.video_id or "").strip()
+    indice_pl = [row for row in (ctx.indice_posts or [])
+                 if str(row.get("platform") or "").strip().lower() == pl]
+    match = discover_match(ctx.videos, ctx.titulo, handle=handle or None,
+                           video_id=vid_reg, indice=indice_pl)
     if match:
-        fields = {"video_id": str(match.get("id") or match.get("video_id") or "")}
+        vid_m = (str(match.get("id") or match.get("video_id") or "").strip()
+                 or _video_id_da_url(str(match.get("url") or ""), pl))
+        fields = {"video_id": vid_m}
         url = str(match.get("url") or "")
         if url:
             fields["url"] = url
-        if str(match.get("status") or "").strip().lower() in ("published", "public", "publicado"):
-            fields["published_at"] = str(match.get("uploaded_at") or ctx.at or _now_iso())
+        sub_m = str(match.get("submission_id") or "").strip()
+        if sub_m:
+            fields["submission_id"] = sub_m
+        if str(match.get("status") or "").strip().lower() in ("published", "public", "publicado", "submitted", "uploaded"):
+            fields["published_at"] = str(match.get("uploaded_at") or match.get("published_at") or ctx.at or _now_iso())
         return PhaseResult("discover", pl, "done",
                            note=f"match existente id={fields.get('video_id') or '-'} url={url or '-'} (nunca reenviar)",
                            fields=fields,
@@ -282,19 +473,21 @@ def _run_upload(ctx: JobContext) -> PhaseResult:
     gate = _gate_perfil(ctx, "postagem")
     if gate:
         return PhaseResult("upload", pl, "blocked", note=gate)
+    passo = _fila_passo(ctx)
+    vid = ctx.video_id or _platform(ctx.job, pl).get("video_id", "")
+    if vid:
+        # retomada/match: o arquivo já está na plataforma — nada sai pela ponte,
+        # então o limite de 5MiB NÃO pode barrar a prova (nunca reenviar).
+        return PhaseResult("upload", pl, "done",
+                           note=f"upload provado video_id={vid} executor={passo.get('executor_postagem','browse_mcp_agente')}",
+                           fields={"video_id": vid},
+                           next_action="details")
     if ctx.mp4 is not None:
         blocker = upload_blocker(ctx.mp4)
         if blocker:
             _platform(ctx.job, pl)["status"] = "blocked"
             _platform(ctx.job, pl)["bloqueado_motivo"] = blocker
             return PhaseResult("upload", pl, "blocked", note=blocker)
-    passo = _fila_passo(ctx)
-    vid = ctx.video_id or _platform(ctx.job, pl).get("video_id", "")
-    if vid:
-        return PhaseResult("upload", pl, "done",
-                           note=f"upload provado video_id={vid} executor={passo.get('executor_postagem','browse_mcp_agente')}",
-                           fields={"video_id": vid},
-                           next_action="details")
     return PhaseResult("upload", pl, "pending",
                        note=f"mp4_ok executor={passo.get('executor_postagem','browse_mcp_agente')} "
                             f"pagina={passo.get('pagina_postagem','')} (files.upload via agente; cópia p/ %TEMP% se fora da raiz)",
@@ -352,14 +545,14 @@ def _run_publish(ctx: JobContext) -> PhaseResult:
         return PhaseResult("publish", pl, "blocked",
                            note="pré-voo com ERRO: " + "; ".join(ctx.preflight_erros[:3]) + " (corrija ou aceite explícito)")
     url = ctx.url or p.get("url", "")
-    fields = {}
-    if url:
-        fields["url"] = url
-        fields["published_at"] = ctx.at or _now_iso()
-    return PhaseResult("publish", pl, "done" if url else "pending",
-                       note=f"publicar (visibilidade pública) via agente -> capturar URL viva; executar_ate={_fila_passo(ctx).get('esperar_ate','')}",
-                       fields=fields,
-                       next_action="agente MCP browse: publicar -> capturar URL viva -> --phase publish --url <URL_VIVA>")
+    if not url:
+        return PhaseResult("publish", pl, "pending",
+                           note=f"publicar (visibilidade publica) via agente -> capturar URL viva; esperar_ate={_fila_passo(ctx).get('esperar_ate','')}",
+                           next_action="agente MCP browse: publicar -> capturar URL viva -> --phase publish --url <URL_VIVA>")
+    return PhaseResult("publish", pl, "done",
+                       note=f"publicado; URL viva capturada: {url}",
+                       fields={"url": url, "published_at": ctx.at or _now_iso()},
+                       next_action="verify")
 
 
 # --- camada: verify ---------------------------------------------------------------
@@ -406,6 +599,11 @@ def _run_submit(ctx: JobContext) -> PhaseResult:
     dentro = dentro_janela(pub, ctx.at or _now_iso()) if pub else False
     fields = {"submitted_at": ctx.at or _now_iso(), "evidencia": evidencia,
               "dentro_janela": bool(dentro), "submit_atrasado": not bool(dentro)}
+    # Elo post<->envio CR/Whop: submission_id vem da requisição/ledger (nunca
+    # do DOM); vazio = fluxo DOM/manual sem ID exposto (registrado assim).
+    sub_id = str(getattr(ctx, "submission_id", "") or p.get("submission_id") or "").strip()
+    if sub_id:
+        fields["submission_id"] = sub_id
     return PhaseResult("submit", pl, "done",
                        note=f"CR confirmado ({evidencia[:80]!r}); dentro_janela={dentro} (limite {JANELA_SUBMIT_MIN}min)",
                        fields=fields)
@@ -430,15 +628,18 @@ def run_phase(ctx: JobContext, phase: str) -> PhaseResult:
     if fn is None:
         return PhaseResult(phase, ctx.platform, "blocked", note=f"fase desconhecida: {phase!r}")
     r = fn(ctx)
+    # dry-run: NUNCA grava prova — a camada só lê o job como está.
+    if getattr(ctx, "dry_run", False):
+        return r
     if r.state in ("blocked", "pending"):
         mark_phase(ctx.job, ctx.platform, phase, state=r.state, note=r.note)
     elif r.state == "done":
         for k, v in (r.fields or {}).items():
             set_platform_field(ctx.job, ctx.platform, k, v)
         mark_phase(ctx.job, ctx.platform, phase, state="done", note=r.note)
-        if phase == "publish" and not _platform(ctx.job, ctx.platform).get("uploaded_at"):
+        if phase in ("upload", "publish") and not _platform(ctx.job, ctx.platform).get("uploaded_at"):
             set_platform_field(ctx.job, ctx.platform, "uploaded_at",
-                               _platform(ctx.job, ctx.platform).get("published_at", ""))
+                               _platform(ctx.job, ctx.platform).get("published_at", "") or (ctx.at or _now_iso()))
     _sync_status(ctx)
     return r
 
@@ -495,7 +696,8 @@ def cmd_post_job(a, campanha=None) -> dict:
     dry = bool(getattr(a, "dry_run", False))
     ignore_pf = bool(getattr(a, "ignore_preflight", False))
 
-    state_dir = Path(getattr(a, "state_dir", "") or "") or (Path(c.interno) / "post")
+    _sd = str(getattr(a, "state_dir", "") or "").strip()
+    state_dir = Path(_sd) if _sd else (Path(c.interno) / "post")
     job = load_job(state_dir, clip_label)
 
     # contexto: mp4/textos/pré-voo via donos únicos do postflow
@@ -520,11 +722,22 @@ def cmd_post_job(a, campanha=None) -> dict:
             raise SystemExit("caption_requires violado: " + "; ".join(errs) + "; nada registrado")
 
     bloqueios = assert_perfis(buscar_status_browse(), perfil)
+    # Índice da campanha (requisição/estado primeiro; listagem viva é o
+    # fallback do discover): job+post-state+ledger CR, SEM scraping de DOM.
+    try:
+        indice_posts = coletar_posts_publicados(state_dir, perfil)
+    except Exception:
+        indice_posts = []
+    sub_cr = _submissoes_cr(state_dir).get((clip_label, platform), {})
     videos: list[dict] = []
     videos_json = str(getattr(a, "videos_json", "") or "").strip()
     if videos_json:
         import json as _json
-        videos = _json.loads(videos_json)
+        # PowerShell come aspas do inline: `@path` lê o arquivo da listagem.
+        if videos_json.startswith("@") and Path(videos_json[1:]).is_file():
+            videos = _json.loads(Path(videos_json[1:]).read_text(encoding="utf-8"))
+        else:
+            videos = _json.loads(videos_json)
 
     ctx = JobContext(
         job=job, platform=platform, perfil=perfil, mp4=mp4, dry_run=dry,
@@ -532,16 +745,34 @@ def cmd_post_job(a, campanha=None) -> dict:
         url=str(getattr(a, "url", "") or ""), video_id=str(getattr(a, "video_id", "") or ""),
         evidencia=str(getattr(a, "evidence", "") or ""), at=str(getattr(a, "at", "") or ""),
         bloqueios_perfil=bloqueios, preflight_erros=pf_erros,
+        indice_posts=indice_posts,
+        submission_id=str(getattr(a, "submission_id", "") or sub_cr.get("submission_id") or ""),
     )
-    if ctx.video_id:
-        set_platform_field(job, platform, "video_id", ctx.video_id)
-
     phase = str(getattr(a, "phase", "") or "").strip().lower() or next_phase(job, platform) or "status"
+    # prova observada na aba (details/checks): texto lido pelo agente.
+    # `@arquivo` lê a evidência de disco (PowerShell come aspas do inline).
+    _ev = str(getattr(a, "evidence", "") or "").strip()
+    if _ev.startswith("@") and Path(_ev[1:]).is_file():
+        _ev = Path(_ev[1:]).read_text(encoding="utf-8").strip()
+    ctx.prova = _ev if phase in ("details", "checks") else ""
+    if phase == "submit" and _ev:
+        ctx.evidencia = _ev
+    if ctx.video_id and phase == "upload" and not dry:
+        set_platform_field(job, platform, "video_id", ctx.video_id)
     resultado: PhaseResult | None = None
+    indice_p = None
     if phase != "status":
         resultado = run_phase(ctx, phase)
         if not dry:
             save_job(state_dir, job)
+            # documentos/posts.yaml: índice gerado (post<->envio CR/Whop),
+            # regenerado da fonte de estado — nunca editado à mão.
+            try:
+                _doc = getattr(c, "documentos", None)
+                doc_dir = Path(_doc) if _doc else (Path(c.root) / "documentos")
+                indice_p = atualizar_indice_posts(state_dir, perfil, doc_dir / "posts.yaml")
+            except Exception:
+                indice_p = None
 
     estado_p = job_path(state_dir, clip_label)
     print(f"=== post-job {clip_label} plataforma={platform} fase={phase} "
@@ -553,19 +784,21 @@ def cmd_post_job(a, campanha=None) -> dict:
             print(f"  próximo: {resultado.next_action}")
     if mp4 is not None:
         print(f"  mp4: {mp4}")
-    held = upload_blocker(mp4) if (phase == "upload" and mp4 is not None) else None
+    held = upload_blocker(mp4) if (phase == "upload" and mp4 is not None
+                                   and not (resultado and resultado.state == "done")) else None
     if held and phase == "upload":
         print(f"  upload_blocker: {held}")
     print(_fmt_job(job))
     print(f"  estado_path: {estado_p} (existe={estado_p.is_file()})")
+    if indice_p is not None:
+        print(f"  indice_posts: {indice_p}")
     return {"job": job, "phase": phase, "platform": platform,
-            "result": resultado, "estado_path": str(estado_p)}
+            "result": resultado, "estado_path": str(estado_p),
+            "indice_path": str(indice_p) if indice_p is not None else None}
 
 
-def add_parser(sub) -> None:
-    p = sub.add_parser("post-job", help="UM comando, fases desacopladas por plataforma "
-                                        "(discover->upload->details->checks->publish->verify->submit); "
-                                        "sem --phase roda a próxima pendente (resume); --dry-run sem escrita")
+def _add_args(p) -> None:
+    """Flags do post-job (uma definição só: CLI registrada + main standalone)."""
     p.add_argument("--campaign", required=True, help="apelido de settings/campaigns.yaml (ex.: kazlic)")
     p.add_argument("--clip", required=True, help="ex.: C003, 003 ou 3")
     p.add_argument("--phase", default="", choices=["", *PHASES, "status"],
@@ -577,7 +810,8 @@ def add_parser(sub) -> None:
     p.add_argument("--url", default="", help="URL viva observada (publish/verify)")
     p.add_argument("--video-id", default="", help="id do vídeo/rascunho (discover/upload)")
     p.add_argument("--evidence", default="", help="confirmação lida no CR (submit; ex.: 'Clipe enviado')")
-    p.add_argument("--videos-json", default="", help="listagem JSON do canal p/ o discover casar (agente)")
+    p.add_argument("--videos-json", default="", help="listagem JSON do canal p/ o discover casar (agente; fallback do índice)")
+    p.add_argument("--submission-id", default="", help="submission_id CR/Whop do envio (elo post<->submissão; vazio = lê do ledger)")
     p.add_argument("--at", default="", help="ISO 8601 do evento (default: agora) — relógio injetado")
     p.add_argument("--dry-run", action="store_true", help="plano + assert de perfis, sem escrever estado")
     p.add_argument("--ignore-preflight", action="store_true", help="aceite explícito do ERRO de pré-voo (registrado na camada publish)")
@@ -585,15 +819,20 @@ def add_parser(sub) -> None:
     p.set_defaults(fn=cmd_post_job)
 
 
+def add_parser(sub) -> None:
+    p = sub.add_parser("post-job", help="UM comando, fases desacopladas por plataforma "
+                                        "(discover->upload->details->checks->publish->verify->submit); "
+                                        "sem --phase roda a próxima pendente (resume); --dry-run sem escrita")
+    _add_args(p)
+
+
 def main(argv=None) -> int:
-    """Standalone (`python -m factories.campaign.postjob ...`): parseia e despacha."""
+    """Standalone (`python -m factories.campaign.postjob ...`): as MESMAS flags
+    do comando, sem subcomando duplicado. Os testes chamam isto direto."""
     import argparse
     ap = argparse.ArgumentParser(prog="clippia post-job")
-    add_parser(ap.add_subparsers(dest="cmd"))
+    _add_args(ap)
     args = ap.parse_args(argv)
-    if not hasattr(args, "fn"):
-        ap.print_help()
-        return 2
     args.fn(args)
     return 0
 

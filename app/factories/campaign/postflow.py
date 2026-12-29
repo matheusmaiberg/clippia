@@ -64,7 +64,7 @@ ESPERAR_ATE = {
 
 _URL_RES = {
     "youtube": re.compile(r"^https://(?:www\.)?youtube\.com/(shorts/[\w-]+|watch\?[^#]*\bv=[\w-]+)"),
-    "instagram": re.compile(r"^https://(?:www\.)?instagram\.com/(reel|p)/[\w-]+/?(?:[?#].*)?$"),
+    "instagram": re.compile(r"^https://(?:www\.)?instagram\.com/(?:[\w.]+/)?(reel|p)/[\w-]+/?(?:[?#].*)?$"),
     "x": re.compile(r"^https://x\.com/([A-Za-z0-9_]{1,15})/status/\d+"),
     "tiktok": re.compile(r"^https://(?:www\.)?tiktok\.com/@([\w.]+)/video/\d+"),
 }
