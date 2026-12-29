@@ -2,6 +2,8 @@
 
 Você recebe a transcrição de um episódio de podcast dividida em **unidades** numeradas, uma por linha:
 `[uID | segundo_de_início] marcas texto`. Monte os **10 melhores clipes** para Short vertical de **{DUR_MIN} a {DUR_MAX} s**.
+Critério de escolha, nesta ordem: (1) gancho que para o dedo nos 3 primeiros segundos sozinho (confissão, número absurdo, contradição, nome forte, pergunta aberta); (2) payoff que responde ao gancho e muda a leitura do início; (3) pico emocional legível no texto (risada, choque, divergência real); (4) uma frase citável que a pessoa repetiria para outra; (5) lado claro para defender nos comentários, sem fabricar polêmica. Arco completo mas morno perde para trecho curto com esses sinais. Nada que exija conhecimento de fora do episódio.
+
 
 {DUR_RULE}
 
@@ -38,8 +40,8 @@ As partes (`parts`) são listadas **na ordem em que serão reproduzidas**: a 1ª
 - **Nunca escreva segundos.** Só IDs de unidade (`u0412`). Não invente IDs. O código calcula os tempos.
 - `u_start`/`u_end` de cada parte são IDs existentes, na ordem (u_start <= u_end). `drop` é uma lista de IDs dentro dessa parte.
 - `hook`: cópia **literal** (trecho do texto da unidade) da parte `hook`.
-- `overlay`: 1 ou 2 linhas de texto na tela, em INGLÊS, MAIÚSCULAS, até 24 caracteres cada, que reforçam o gancho sem repeti-lo (a 2ª linha pode ser o "mistério"). Nada em japonês. Se a fala dos 3 s iniciais não nomeia DE QUEM é a história, a 1ª linha do `overlay` DEVE nomear a pessoa/tema (sem isso o pré-voo acusa `gancho_sem_sujeito`).
-- `title`: título do post em inglês (até 90 caracteres), honesto com o que o clipe entrega. `sense_check`: 1 frase dizendo se a reordenação muda o sentido e por que NÃO muda.
+- `overlay`: 1 ou 2 linhas de texto na tela, em INGLÊS, MAIÚSCULAS (estilo visual da fonte, não vale para o título), até 24 caracteres cada, que reforçam o gancho sem repeti-lo (a 2ª linha pode ser o "mistério"). Nada em japonês. Se a fala dos 3 s iniciais não nomeia DE QUEM é a história, a 1ª linha do `overlay` DEVE nomear a pessoa/tema (sem isso o pré-voo acusa `gancho_sem_sujeito`).
+- `title`: título do post em inglês (até 90 caracteres), **sentence case** (só a primeira letra e nomes próprios/siglas em caixa alta, nunca tudo em maiúsculas), honesto com o que o clipe entrega: nome da pessoa + detalhe concreto do roteiro (idade, número, lugar, ação) ou fala literal curta, sem adjetivo inflado, travessão ou contraste montado. `sense_check`: 1 frase dizendo se a reordenação muda o sentido e por que NÃO muda.
 - Clipes sem sobreposição de histórias entre si; ordene do melhor (rank 1) ao pior.
 
 ## Saída

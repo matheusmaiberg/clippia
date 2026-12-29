@@ -14,6 +14,14 @@ Você recebe o MAPA do episódio (pessoas, marcas, tom e capítulos; feito por o
 {DUR_RULE}
 
 Monte de **{N_FICHAS_MIN} a {N_FICHAS_MAX} FICHAS**, uma por história/momento candidato deste trecho (histórias, frases fortes, reviravoltas, humor, brigas, revelações, números absurdos), em ordem. Seja generoso: o usuário escolhe no fim, então inclua TAMBÉM as histórias polêmicas ou duras; o que importa é prender. Não escolha nada abaixo do segundo **{T_MIN}**. Se o trecho for só patrocínio ou conversa sem história, devolva menos fichas (lista vazia se nada). Não escolha uma história que o trecho corta no meio (começa ou termina fora do texto): prefira a que está inteira aqui. Cada ficha tem:
+## O que torna viral (priorize nesta ordem, ao escolher e ao apontar os ganchos)
+1. **Gancho que para o dedo em até 3 s**: confissão, número absurdo, contradição, nome famoso em situação inesperada ou frase que abre uma pergunta. Se nenhum `hook_option` segura sozinho, sem contexto, a ficha é fraca.
+2. **Loop curiosidade → payoff**: a abertura deixa uma pergunta e o `payoff_uid` responde literalmente. Gancho sem pagamento não viraliza, só frustra.
+3. **Pico emocional**: risada, choque, vergonha, raiva ou revelação. As marcas `{...}` são evidência; confira no texto antes de apostar nelas.
+4. **Frase citável**: uma linha que a pessoa repita para outra pessoa (é o que se compartilha e se salva).
+5. **Divisão de opinião**: dois lados defensáveis a partir do que foi dito geram comentário. Nunca fabrique polêmica sem lastro no trecho.
+6. **Autocontido**: um espectador frio entende sem o episódio anterior. Falta de contexto vira `context_missing`, não desculpa para perder um momento forte.
+
 - `u_start`, `u_end`: faixa da história, **no máximo 100 s de fala** (do início real da história até o payoff; se a conversa continua depois, pare no payoff). O código corta fichas acima de 110 s. Só IDs que aparecem no trecho.
 - `kind` (historia|frase|humor|reacao|outro) e `why` (1 frase: por que prende).
 - `narrator`: **quem NARRA** (quem fala a maior parte da história): o nome da pessoa (use os nomes do mapa). Não confunda quem CONTA com de quem a história FALA: se o apresentador conta o que aconteceu com o convidado, o narrador é o apresentador. Confira nas unidades.

@@ -15,6 +15,13 @@ Sua única tarefa é dar **uma nota de 0 a 10** a cada momento: **o quanto um es
 
 {DUR_RULE}
 
+## O que sobe a nota viral (some às âncoras abaixo)
+- **Gancho de 3 s**: em silêncio, a primeira frase sozinha já diz quem e o que está em jogo (nome, número, confissão, contradição). Se precisa da pergunta do host para fazer sentido, cai.
+- **Loop fechado**: o payoff responde à promessa do gancho e muda a leitura do início (é o que faz assistir de novo).
+- **Pico emocional legível no texto**: risada, choque ou divergência real entre duas pessoas/lados. Pico sem lastro no roteiro não conta.
+- **Citável/compartilhável**: uma frase que o espectador repetiria para outra pessoa, ou um lado claro para defender nos comentários.
+- **Sem taxa de entrada**: nada de referência interna, apelido sem nome ou capítulo anterior. Se precisa saber de fora, o teto da nota é 6.
+
 ## Âncoras da nota
 - **9–10:** gancho que para o dedo nos 3 primeiros segundos, história concreta e completa, payoff que responde ao gancho, entendível sem contexto.{MEDIDAS}
 - **7–8:** bom arco, um defeito pequeno (gancho morno, payoff fraco, uma frase de enrolação).

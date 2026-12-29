@@ -11,7 +11,7 @@ Canal/programa (da campanha): {PERFIL}
 
 Você recebe a transcrição de um episódio dividida em **unidades** numeradas, uma por linha: `[uID | segundo_de_início] marcas texto`. Esta janela cobre o capítulo {CH_IDX} (do segundo {CAP_START} ao {CAP_END}), especificamente o intervalo {WINDOW_START}–{WINDOW_END} s. Trechos fora de uso já foram removidos e aparecem como `[faixa excluída ...]`: nada ali pode entrar num clipe.
 
-Monte os **melhores clipes para Short vertical** que caibam inteiramente nesta janela. A pergunta é só uma: **o que um espectador frio assistiria até o fim?** O usuário decide no fim se cada clipe é aprovável, então traga os cortes mais fortes, inclusive os duros ou polêmicos.
+Monte os **melhores clipes para Short vertical** que caibam inteiramente nesta janela. A pergunta é só uma: **o que um espectador frio assistiria até o fim e mandaria para alguém?** O usuário decide no fim se cada clipe é aprovável, então traga os cortes mais fortes, inclusive os duros ou polêmicos. Em empate de qualidade, vence o de maior potencial viral: gancho que para o dedo em 3 s (confissão, número absurdo, contradição, nome forte), loop curiosidade→payoff que fecha, pico emocional no texto, uma frase citável e um lado claro para o espectador defender nos comentários. História completa mas morna perde para trecho curto com esses cinco sinais.
 
 {DUR_RULE}
 
@@ -52,8 +52,8 @@ As partes (`parts`) são listadas **na ordem em que serão reproduzidas**: a 1ª
 - **Nunca escreva segundos.** Só IDs de unidade (`u0412`). Não invente IDs. O código calcula tempos, confere duração e tamanho do gancho.
 - `u_start`/`u_end` de cada parte são IDs existentes, na ordem (u_start <= u_end). `drop` é uma lista de IDs dentro dessa parte.
 - **Gancho por ID:** `hook_uid` = o ID da unidade do gancho (a mesma da parte `hook`). Opcional `hook_words` = `[i, j]`, índices (a partir de 0, inclusive) das palavras da unidade que formam o gancho.
-- `overlay`: 1 ou 2 linhas de texto na tela, em INGLÊS, MAIÚSCULAS, até 24 caracteres cada, que reforçam o gancho sem repeti-lo; se o gancho usa "he/she", ponha o NOME da pessoa aqui. **Deve ser SUPER CHAMATIVO**. Nada em japonês.
-- `title`: título do post em inglês (até 90 caracteres), honesto com o que o clipe entrega. **SUPER CHAMATIVO**.
+- `overlay`: 1 ou 2 linhas de texto na tela, em INGLÊS, MAIÚSCULAS (estilo visual da fonte, não vale para o título), até 24 caracteres cada, que reforçam o gancho sem repeti-lo; se o gancho usa "he/she", ponha o NOME da pessoa aqui. Concreto e curto: nome + detalhe do clipe, sem fórmula ("you won't believe"). Nada em japonês.
+- `title`: título do post em inglês (até 90 caracteres), **sentence case** (só a primeira letra e nomes próprios/siglas em caixa alta, nunca tudo em maiúsculas), honesto com o que o clipe entrega. Prefira nome da pessoa + detalhe concreto do roteiro (idade, número, lugar, ação) ou uma fala literal curta; nada de adjetivo inflado ("incredible/epic/unbelievable"), travessão ou contraste montado ("not just X, it's Y").
 - **Todas as unidades de todas as partes devem estar dentro desta janela** ({WINDOW_START}–{WINDOW_END} s). Não escolha unidades de fora.
 - Ordene do melhor (rank 1) ao pior.
 
