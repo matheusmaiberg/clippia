@@ -8,6 +8,7 @@ listing sem --submit é zero-escrita repetível (matar/relançar = retomar).
 """
 import argparse
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -534,6 +535,122 @@ class TestSubmitQueue(unittest.TestCase):
         self.assertEqual(chamadas, [])
         self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
                                        "youtube", "submit"))
+
+    # ------------------------------------------------- lock cross-processo (Task 2)
+    def _segurar_lock_externo(self):
+        """Outro handle segurando <state_dir>/submit-queue.lock via lock de SO
+        direto (msvcrt no Windows, flock no POSIX) — independente do helper
+        do módulo sob teste."""
+        path = self.state_dir / "submit-queue.lock"
+        fh = open(path, "a+b")
+        fh.seek(0)
+        if not fh.read(1):
+            fh.write(b"\0")
+            fh.flush()
+        fh.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.addCleanup(self._liberar_lock_externo, fh)
+        return fh
+
+    @staticmethod
+    def _liberar_lock_externo(fh):
+        if fh.closed:
+            return
+        try:
+            fh.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
+
+    def test_lock_externo_bloqueia_submit_e_apos_liberar_submete(self):
+        # Instância única: trava externa segurada -> SystemExit nomeado com
+        # ZERO chamadas ao seam; após liberar, submete normal; a run
+        # sequencial seguinte (lock liberado pela anterior) também funciona.
+        _job(self.state_dir, "C001")
+        chamadas = []
+
+        def fake(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            return {"ok": True, "evidencia": "Clipe enviado",
+                    "submission_id": "sid-lock-1"}
+
+        fh_ext = self._segurar_lock_externo()
+        with self.assertRaises(SystemExit) as cm:
+            self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                      submit_fn=fake)
+        msg = str(cm.exception)
+        self.assertIn("submit_queue_lock", msg)
+        self.assertIn("nada enviado", msg)
+        self.assertEqual(chamadas, [])  # zero seam com a trava segurada
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                       "youtube", "submit"))
+        # após liberar: submete normal (perfil {} = submit_lock default True)
+        self._liberar_lock_externo(fh_ext)
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake)
+        self.assertEqual(chamadas, ["C001"])
+        self.assertEqual(dados["fila"][0]["resultado"], "done")
+        self.assertTrue((self.state_dir / "submit-queue.lock").exists())
+        # segunda run sequencial liberada funciona (nada reenviado)
+        dados2 = self._cmd(self._args("2026-12-29T10:26:00+00:00", submit=True),
+                           submit_fn=fake)
+        self.assertEqual(chamadas, ["C001"])
+        self.assertEqual(dados2["fila"], [])
+
+    def test_list_only_com_lock_externo_passa_e_nao_cria_lock(self):
+        # Sem --submit: nunca trava nem escreve o arquivo de lock.
+        _job(self.state_dir, "C001")
+        lock_path = self.state_dir / "submit-queue.lock"
+        self.assertFalse(lock_path.exists())
+        chamadas = []
+        fake = lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"}  # noqa: E731
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00"), submit_fn=fake)
+        self.assertEqual(dados["fila"][0]["resultado"], "listado")
+        self.assertFalse(lock_path.exists())  # list-only não criou o lock
+        self.assertEqual(chamadas, [])
+        # mesmo com a trava segurada externamente, listar passa
+        self._segurar_lock_externo()
+        dados2 = self._cmd(self._args("2026-12-29T10:25:00+00:00"), submit_fn=fake)
+        self.assertEqual(dados2["fila"][0]["resultado"], "listado")
+        self.assertEqual(chamadas, [])
+
+    def test_submit_lock_true_explicito_bloqueia_com_lock_externo(self):
+        _job(self.state_dir, "C001")
+        self._segurar_lock_externo()
+        chamadas = []
+        with self.assertRaises(SystemExit) as cm:
+            self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                      submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"},
+                      perfil={"submit_lock": True})
+        self.assertIn("submit_queue_lock", str(cm.exception))
+        self.assertIn("nada enviado", str(cm.exception))
+        self.assertEqual(chamadas, [])
+
+    def test_submit_lock_false_nao_trava_mesmo_com_lock_externo(self):
+        # knob False no perfil: submit NÃO adquire a trava e submete normal.
+        _job(self.state_dir, "C001")
+        self._segurar_lock_externo()
+        chamadas = []
+
+        def fake(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            return {"ok": True, "evidencia": "Clipe enviado",
+                    "submission_id": "sid-sem-lock"}
+
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake, perfil={"submit_lock": False})
+        self.assertEqual(chamadas, ["C001"])
+        self.assertEqual(dados["fila"][0]["resultado"], "done")
 
     def test_seam_none_sem_destino_falha_nomeado_sem_marcar(self):
         _job(self.state_dir, "C001")

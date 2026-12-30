@@ -33,6 +33,12 @@ Crash-safety do submit (evidence-first, idempotente):
   (ledger sub.url/url_post ou url do job c/ submission_id); sem isso o
   item segue o fluxo normal e pode submeter quando due.
 
+- instância única cross-processo: com `--submit` (e `submit_lock`
+  não-False no perfil), a fila segura `<state_dir>/submit-queue.lock`
+  (lock de SO não-bloqueante, uma tentativa sem polling; a morte do
+  processo libera sozinho, sem PID/stale) e, sem a trava, levanta
+  SystemExit nomeado antes de qualquer envio. Listagem nunca trava.
+
 Sem `--submit`: só LISTA a fila — zero escrita, zero rede.
 O submit real (seam None) reutiliza o dono único
 `contentrewards.submeter` (roteia p/ crsubmit ou whopsubmit conforme o
@@ -318,19 +324,67 @@ def _adotar(state_dir, perfil, clip: str, platform: str, sid: str, fonte: str,
     return True, f"adotado_sem_reenvio (registro direto do fato evidenciado; gate: {r.note[:160]})"
 
 
-def cmd_submit_queue(a, campanha=None, *, submit_fn=None, state_dir=None,
-                     perfil=None, posts_path=None) -> dict:
-    """Lista a fila (default) ou submete só os due (com --submit).
+def _lock_path(state_dir) -> Path:
+    return Path(state_dir) / "submit-queue.lock"
 
-    Stateless: relê todo o estado a cada run. Sem --submit: zero escrita,
-    zero rede. Com --submit: no máximo 1 tentativa por item por run,
-    isolamento por item (crash de um não afeta os outros nem desfaz o que
-    já foi provado e salvo), evidência real obrigatória p/ marcar done."""
+
+def _adquirir_lock_fila(state_dir):
+    """Trava cross-processo NÃO-bloqueante da fila (instância única):
+    `<state_dir>/submit-queue.lock` com `msvcrt.locking` LK_NBLCK no
+    Windows / `fcntl.flock` LOCK_EX|LOCK_NB no POSIX — uma tentativa, sem
+    polling/sleep. Retorna o handle segurado (liberar em
+    `_liberar_lock_fila`); indisponível = SystemExit nomeado ANTES de
+    qualquer envio. A morte do processo libera o lock de SO sozinho —
+    sem lógica de PID/stale."""
+    path = _lock_path(state_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(path, "a+b")
+    try:
+        fh.seek(0)
+        if not fh.read(1):
+            fh.write(b"\0")
+            fh.flush()
+        fh.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        fh.close()
+        raise SystemExit(
+            f"submit_queue_lock: lock indisponivel em {path} "
+            f"(outra instancia do submit-queue ativa); nada enviado [{exc}]") from exc
+    return fh
+
+
+def _liberar_lock_fila(fh) -> None:
+    """Unlock + close da trava da fila (chamar sempre em `finally`)."""
+    if fh is None:
+        return
+    try:
+        try:
+            fh.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+    finally:
+        fh.close()
+
+
+def _resolver_contexto_submit_queue(a, campanha, perfil, state_dir):
+    """(campanha, state_p, perfil_r) da fila — resolução única usada pela
+    trava (wrapper) e pelo corpo, p/ os dois olharem o mesmo estado/perfil."""
     if campanha is None:
         from core.paths import Campaign
         campanha = Campaign.find(a.campaign)
     c = campanha
-    agora = _agora_iso(str(getattr(a, "at", "") or ""))
     _sd = str(state_dir) if state_dir else str(getattr(a, "state_dir", "") or "").strip()
     if _sd:
         state_p = Path(_sd)
@@ -345,6 +399,45 @@ def cmd_submit_queue(a, campanha=None, *, submit_fn=None, state_dir=None,
             perfil_r = resolver_perfil(a, c) or {}
         except Exception:
             perfil_r = {}
+    return c, state_p, perfil_r
+
+
+def cmd_submit_queue(a, campanha=None, *, submit_fn=None, state_dir=None,
+                     perfil=None, posts_path=None) -> dict:
+    """Lista a fila (default) ou submete só os due (com --submit).
+
+    Stateless: relê todo o estado a cada run. Sem --submit: zero escrita,
+    zero rede. Com --submit: no máximo 1 tentativa por item por run,
+    isolamento por item (crash de um não afeta os outros nem desfaz o que
+    já foi provado e salvo), evidência real obrigatória p/ marcar done.
+
+    Instância única: com --submit e `submit_lock` não-False no perfil
+    resolvido (default True quando ausente, ex.: perfil {} de teste),
+    segura a trava cross-processo ANTES de qualquer leitura/envio;
+    indisponível = SystemExit nomeado (`submit_queue_lock: ...; nada
+    enviado`), sem polling. Listagem nunca trava nem escreve o lock."""
+    c_r, state_r, perfil_r = _resolver_contexto_submit_queue(
+        a, campanha, perfil, state_dir)
+    lock_on = (bool(perfil_r.get("submit_lock", True))
+               if isinstance(perfil_r, dict) else True)
+    lock_fh = None
+    if bool(getattr(a, "submit", False)) and lock_on:
+        lock_fh = _adquirir_lock_fila(state_r)
+    try:
+        return _cmd_submit_queue_corpo(
+            a, c_r, submit_fn=submit_fn, state_dir=state_r, perfil=perfil_r,
+            posts_path=posts_path)
+    finally:
+        _liberar_lock_fila(lock_fh)
+
+
+def _cmd_submit_queue_corpo(a, campanha, *, submit_fn=None, state_dir=None,
+                            perfil=None, posts_path=None) -> dict:
+    """Corpo de `cmd_submit_queue` (chamado já com a trava adquirida quando
+    aplicável; a resolução abaixo é idempotente p/ valores já resolvidos)."""
+    c, state_p, perfil_r = _resolver_contexto_submit_queue(
+        a, campanha, perfil, state_dir)
+    agora = _agora_iso(str(getattr(a, "at", "") or ""))
     clip_f = _clip_filtro(str(getattr(a, "clip", "") or ""))
     plat_f = str(getattr(a, "platform", "") or "").strip().lower()
     if plat_f and plat_f not in PLATAFORMAS:
