@@ -220,7 +220,9 @@ class TestDryRunSemEfeitos(BasePostflow):
             dados = PF.cmd_post(self.args(dry_run=True, caption="Kazlic humbled them in 10 seconds #Kazlic"), campanha=self.c)
         txt = out.getvalue()
         self.assertLess(txt.index("youtube"), txt.index("instagram"))
-        self.assertLess(txt.index("instagram"), txt.index("x"))
+        # token discriminante da plataforma x: "x" sozinho casaria o sufixo
+        # aleatório do caminho temp do mp4 (flake pré-existente)
+        self.assertLess(txt.index("instagram"), txt.index("\n  x:"))
         self.assertIn("@KazliccMindset", txt)
         self.assertIn("@kazliccmindset", txt)
         self.assertIn("#Kazlic", txt)

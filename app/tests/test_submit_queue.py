@@ -471,6 +471,70 @@ class TestSubmitQueue(unittest.TestCase):
         self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
                                        "youtube", "submit"))
 
+    # ------------------------------------------------- gates fail-closed (hardening)
+    def test_classificar_invalido_primeiro_sobre_expirado(self):
+        # Expirado + submit_at lixo = invalido (nunca promete enviável como expired).
+        c = SQ.classificar_item("2026-12-29T09:00:00+00:00", "nao-e-iso",
+                                "2026-12-29T10:25:00+00:00")
+        self.assertEqual(c["estado"], "invalido")
+
+    def test_classificar_publicado_lixo_ou_vazio_e_invalido(self):
+        self.assertEqual(
+            SQ.classificar_item("lixo-nao-e-iso", "", "2026-12-29T10:25:00+00:00")["estado"],
+            "invalido")
+        self.assertEqual(
+            SQ.classificar_item("", "", "2026-12-29T10:25:00+00:00")["estado"],
+            "invalido")
+        self.assertEqual(
+            SQ.classificar_item("", "2026-12-29T10:20:00+00:00",
+                                "2026-12-29T10:25:00+00:00")["estado"],
+            "invalido")
+
+    def test_classificar_fronteiras_atuais_intactas(self):
+        pub = "2026-12-29T10:00:00+00:00"
+        sub = "2026-12-29T10:20:00+00:00"
+        # submit_at == agora: due
+        self.assertEqual(SQ.classificar_item(pub, sub, sub)["estado"], "due")
+        # exatamente 30:00 desde publicado: due (janela inclusiva)
+        self.assertEqual(SQ.classificar_item(pub, sub, "2026-12-29T10:30:00+00:00")["estado"],
+                         "due")
+        # +1s além de 30min: expired
+        self.assertEqual(SQ.classificar_item(pub, sub, "2026-12-29T10:30:01+00:00")["estado"],
+                         "expired")
+        # submit_at futuro dentro da janela: scheduled (intacto)
+        self.assertEqual(SQ.classificar_item(pub, "2026-12-29T10:29:00+00:00",
+                                             "2026-12-29T10:25:00+00:00")["estado"],
+                         "scheduled")
+
+    def test_fila_published_invalido_nao_liberado_por_force(self):
+        # Gate invalido bloqueia mesmo com --force-expired: zero seam, nada marcado.
+        _job(self.state_dir, "C001", published_at="lixo-nao-e-iso", submit_at="")
+        chamadas = []
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True,
+                                     force_expired=True),
+                          submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"})
+        e = dados["fila"][0]
+        self.assertEqual(e["estado"], "invalido")
+        self.assertEqual(e["resultado"], "bloqueado")
+        self.assertIn("published_at_invalido", e["nota"])
+        self.assertEqual(chamadas, [])
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                       "youtube", "submit"))
+
+    def test_fila_submit_at_invalido_nao_liberado_por_force(self):
+        _job(self.state_dir, "C001", submit_at="nao-e-iso")
+        chamadas = []
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True,
+                                     force_expired=True),
+                          submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"})
+        e = dados["fila"][0]
+        self.assertEqual(e["estado"], "invalido")
+        self.assertEqual(e["resultado"], "bloqueado")
+        self.assertIn("submit_at_invalido", e["nota"])
+        self.assertEqual(chamadas, [])
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                       "youtube", "submit"))
+
     def test_seam_none_sem_destino_falha_nomeado_sem_marcar(self):
         _job(self.state_dir, "C001")
         SQ.SUBMIT_FN = None

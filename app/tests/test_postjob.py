@@ -80,7 +80,9 @@ class TestPostJob(unittest.TestCase):
         PJ.mark_phase(self.job, "youtube", "verify")
         self.assertTrue(PJ.submit_gate(self.job, "youtube"))  # sem url: bloqueado
         PJ.set_platform_field(self.job, "youtube", "url", "https://youtube.com/shorts/x")
-        self.assertIsNone(PJ.submit_gate(self.job, "youtube"))
+        PJ.set_platform_field(self.job, "youtube", "published_at", "2026-12-29T10:00:00+00:00")
+        self.assertIsNone(PJ.submit_gate(
+            self.job, "youtube", now_ts=PJ._parse_iso("2026-12-29T10:05:00+00:00")))
 
     def test_submit_gate_janela_30min(self):
         PJ.mark_phase(self.job, "youtube", "verify")
@@ -244,6 +246,56 @@ class TestPostJob(unittest.TestCase):
                               now_ts=PJ._parse_iso("2026-12-29T10:25:00+00:00"))
         self.assertIsNotNone(gate)
         self.assertIn("submit_at_invalido", gate)
+
+    def test_gate_published_at_invalido_lixo_bloqueia_nomeado(self):
+        # Fail-closed: relógio publicado ilegível bloqueia ANTES de expirado/submit_at.
+        job = self._job_pronto_p_verify(published_at="lixo-nao-e-iso")
+        PJ.mark_phase(job, "youtube", "verify")
+        gate = PJ.submit_gate(job, "youtube",
+                              now_ts=PJ._parse_iso("2026-12-29T10:25:00+00:00"))
+        self.assertIsNotNone(gate)
+        self.assertIn("published_at_invalido", gate)
+        self.assertNotIn("expirada", gate)
+
+    def test_gate_published_at_vazio_sem_uploaded_bloqueia_nomeado(self):
+        job = self._job_pronto_p_verify(published_at="")
+        PJ.mark_phase(job, "youtube", "verify")
+        PJ.set_platform_field(job, "youtube", "uploaded_at", "")
+        gate = PJ.submit_gate(job, "youtube",
+                              now_ts=PJ._parse_iso("2026-12-29T10:25:00+00:00"))
+        self.assertIsNotNone(gate)
+        self.assertIn("published_at_invalido", gate)
+
+    def test_gate_uploaded_at_valido_supre_published_vazio(self):
+        # raw = published_at or uploaded_at: fallback legado válido libera.
+        job = self._job_pronto_p_verify(published_at="")
+        PJ.mark_phase(job, "youtube", "verify")
+        PJ.set_platform_field(job, "youtube", "uploaded_at", "2026-12-29T10:00:00+00:00")
+        self.assertIsNone(PJ.submit_gate(
+            job, "youtube", now_ts=PJ._parse_iso("2026-12-29T10:25:00+00:00")))
+
+    def test_run_submit_published_invalido_nao_liberado_por_force(self):
+        # --force-expired só levanta o gate "expirada": published_at_invalido bloqueia.
+        job = self._job_pronto_p_verify(published_at="lixo-nao-e-iso")
+        PJ.mark_phase(job, "youtube", "verify")
+        ctx = self._ctx(job, at="2026-12-29T10:25:00+00:00",
+                        evidencia="Clipe enviado", force=True)
+        r = PJ.run_phase(ctx, "submit")
+        self.assertEqual(r.state, "blocked")
+        self.assertIn("published_at_invalido", r.note)
+        self.assertFalse(PJ.phase_done(job, "youtube", "submit"))
+
+    def test_run_submit_submit_at_invalido_nao_liberado_por_force(self):
+        # Dentro da janela (gate = submit_at_invalido): force NÃO levanta.
+        job = self._job_pronto_p_verify()
+        PJ.mark_phase(job, "youtube", "verify")
+        PJ.set_platform_field(job, "youtube", "submit_at", "nao-e-iso")
+        ctx = self._ctx(job, at="2026-12-29T10:25:00+00:00",
+                        evidencia="Clipe enviado", force=True)
+        r = PJ.run_phase(ctx, "submit")
+        self.assertEqual(r.state, "blocked")
+        self.assertIn("submit_at_invalido", r.note)
+        self.assertFalse(PJ.phase_done(job, "youtube", "submit"))
 
     def test_m1_job_legado_verificado_sem_backfill_so_transicao_fresca_grava(self):
         # M1: tocar job legado verificado NÃO inventa submit_at retroativo.

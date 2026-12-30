@@ -394,6 +394,64 @@ class PostingProfilesSubmitDelayTests(unittest.TestCase):
         # settings/campaigns.yaml real declara submit_delay_min: 20 para kazlic.
         self.assertEqual(settings.posting_profile("kazlic")["submit_delay_min"], 20)
 
+    # --- knobs do submit endurecido: submit_lock / submit_max_attempts ---
+    def test_submit_lock_default_true_quando_ausente(self):
+        self._swap(self._yaml())
+        self.assertIs(settings.posting_profile("camp")["submit_lock"], True)
+
+    def test_submit_lock_explicito_ok(self):
+        self._swap(self._yaml("    submit_lock: false\n"))
+        self.assertIs(settings.posting_profile("camp")["submit_lock"], False)
+        self._swap(self._yaml("    submit_lock: true\n"))
+        self.assertIs(settings.posting_profile("camp")["submit_lock"], True)
+
+    def test_submit_lock_tipo_errado_e_erro_nomeado(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._swap(self._yaml("    submit_lock: 'true'\n"))
+        self.assertIn("submit_lock deve ser", str(cm.exception))
+
+    def test_submit_lock_int_e_erro_nomeado(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._swap(self._yaml("    submit_lock: 1\n"))
+        self.assertIn("submit_lock deve ser", str(cm.exception))
+
+    def test_submit_max_attempts_default_3_quando_ausente(self):
+        self._swap(self._yaml())
+        self.assertEqual(settings.posting_profile("camp")["submit_max_attempts"], 3)
+
+    def test_submit_max_attempts_limites_1_e_10_ok(self):
+        self._swap(self._yaml("    submit_max_attempts: 1\n"))
+        self.assertEqual(settings.posting_profile("camp")["submit_max_attempts"], 1)
+        self._swap(self._yaml("    submit_max_attempts: 10\n"))
+        self.assertEqual(settings.posting_profile("camp")["submit_max_attempts"], 10)
+
+    def test_submit_max_attempts_zero_e_erro_nomeado(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._swap(self._yaml("    submit_max_attempts: 0\n"))
+        self.assertIn("submit_max_attempts deve ser", str(cm.exception))
+
+    def test_submit_max_attempts_11_e_erro_nomeado(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._swap(self._yaml("    submit_max_attempts: 11\n"))
+        self.assertIn("submit_max_attempts deve ser", str(cm.exception))
+
+    def test_submit_max_attempts_tipo_errado_e_erro_nomeado(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._swap(self._yaml("    submit_max_attempts: '3'\n"))
+        self.assertIn("submit_max_attempts deve ser", str(cm.exception))
+
+    def test_submit_max_attempts_bool_e_erro_nomeado(self):
+        # bool é subclasse de int em Python: type is int rejeita true/false.
+        with self.assertRaises(SystemExit) as cm:
+            self._swap(self._yaml("    submit_max_attempts: true\n"))
+        self.assertIn("submit_max_attempts deve ser", str(cm.exception))
+
+    def test_kazlic_yaml_real_declara_submit_lock_e_max_attempts(self):
+        # settings/campaigns.yaml real declara os dois knobs para kazlic.
+        perfil = settings.posting_profile("kazlic")
+        self.assertIs(perfil["submit_lock"], True)
+        self.assertEqual(perfil["submit_max_attempts"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

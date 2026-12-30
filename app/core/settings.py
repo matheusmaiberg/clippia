@@ -577,7 +577,8 @@ def _posting_profiles_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
         if not isinstance(v, dict):
             raise SystemExit(f"{rot} deve ser mapa {{browser, cr_browser, platforms, handles, ...}}")
         desconhecidos = sorted(set(v) - {"browser", "cr_browser", "platforms", "tiktok_exists",
-                                         "handles", "caption_requires", "postiz", "submit_delay_min"})
+                                         "handles", "caption_requires", "postiz", "submit_delay_min",
+                                         "submit_lock", "submit_max_attempts"})
         if desconhecidos:
             raise SystemExit(f"{rot} campos desconhecidos: {desconhecidos}")
         item: dict[str, Any] = {
@@ -642,6 +643,17 @@ def _posting_profiles_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
             raise SystemExit(f"{rot}.submit_delay_min deve ser int entre 0 e 25 (default 20; "
                              "margem dentro da janela de 30min do CR)")
         item["submit_delay_min"] = delay_bruto
+        # submit_lock/submit_max_attempts: knobs do submit endurecido (instance
+        # lock + teto de tentativas da fila). Ausente = True/3 explícitos no item
+        # (leitura uniforme); tipo errado/fora de 1..10 = erro nomeado.
+        lock_bruto = v.get("submit_lock", True)
+        if type(lock_bruto) is not bool:
+            raise SystemExit(f"{rot}.submit_lock deve ser true/false (default true)")
+        item["submit_lock"] = lock_bruto
+        tent_bruto = v.get("submit_max_attempts", 3)
+        if type(tent_bruto) is not int or not (1 <= tent_bruto <= 10):
+            raise SystemExit(f"{rot}.submit_max_attempts deve ser int entre 1 e 10 (default 3)")
+        item["submit_max_attempts"] = tent_bruto
         out[chave.lower()] = item
     return out
 

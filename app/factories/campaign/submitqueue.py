@@ -90,16 +90,17 @@ def _clip_filtro(raw: str) -> str:
 
 
 def classificar_item(published_at: str, submit_at: str, agora_iso: str) -> dict:
-    """due (agora >= submit_at e dentro da janela) / scheduled (agora <
-    submit_at, mostra faltam) / expired (agora > published+30min) /
-    invalido (submit_at presente mas ilegível: listing nunca promete
-    enviável; o gate do postjob bloqueia nomeado)."""
+    """invalido PRIMEIRO (submit_at presente mas ilegível OU published_at
+    ausente/ilegível: listing nunca promete enviável; o gate do postjob
+    bloqueia nomeado) / expired (agora > published+30min) / scheduled
+    (agora < submit_at, mostra faltam) / due (agora >= submit_at e dentro
+    da janela)."""
     rest = PF.restantes_s(published_at, agora_iso) if published_at else None
     faltam = PF.faltam_s(submit_at, agora_iso) if submit_at else None
-    if rest is not None and rest < 0:
-        estado = "expired"
-    elif submit_at and faltam is None:
+    if (submit_at and faltam is None) or PF._dt(published_at) is None:
         estado = "invalido"
+    elif rest is not None and rest < 0:
+        estado = "expired"
     elif faltam is not None and faltam > 0:
         estado = "scheduled"
     else:
@@ -264,6 +265,9 @@ def _submeter_real(a, campanha, state_dir, clip: str, platform: str, url: str) -
 
 def _nota_listagem(e: dict) -> str:
     if e["estado"] == "invalido":
+        if PF._dt(e.get("published_at")) is None:
+            return (f"published_at_invalido: {e.get('published_at')!r} nao e ISO legivel "
+                    "(gate bloqueia nomeado; corrija o estado — listing nunca promete enviavel)")
         return (f"submit_at_invalido: {e['submit_at']!r} nao e ISO legivel "
                 "(gate bloqueia nomeado; corrija o estado — listing nunca promete enviavel)")
     if e["estado"] == "scheduled":
@@ -380,6 +384,12 @@ def cmd_submit_queue(a, campanha=None, *, submit_fn=None, state_dir=None,
                     e["resultado"] = "pulado_agendado"
                     e["nota"] = (f"submit_agendado_para {e['submit_at']} (faltam {e['faltam_s']}s; "
                                  "nada enviado nem adotado)")
+                    continue
+                # invalido PRIMEIRO: nunca adota nem submete nesta run — nem
+                # com --force-expired (force só levanta o gate "expirada").
+                if e["estado"] == "invalido":
+                    e["resultado"] = "bloqueado"
+                    e["nota"] = _nota_listagem(e)
                     continue
                 # Dedupe (due/expired): fato já evidenciado com URL igual é
                 # adotado com zero chamadas — registrar envio real passado

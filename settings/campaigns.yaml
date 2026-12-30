@@ -95,6 +95,8 @@ posting_profiles:
     platforms: [youtube, instagram, x]
     tiktok_exists: false
     submit_delay_min: 20
+    submit_lock: true
+    submit_max_attempts: 3
     handles:
       youtube: "@KazliccMindset"
       instagram: "@kazliccmindset"

@@ -352,17 +352,21 @@ def upload_blocker(mp4) -> str | None:
 
 
 def submit_gate(job: dict, platform: str, *, now_ts=None) -> str | None:
-    """None = liberado. Bloqueia sem verify, sem URL, fora de 30min, ou CEDO
-    demais (agora < submit_at agendado — fail-closed, nada é enviado).
+    """None = liberado. Bloqueia sem verify, sem URL, com relógio publicado
+    ausente/ilegível (published_at_invalido, PRIMEIRO — fail-closed), fora de
+    30min, com submit_at ilegível, ou CEDO demais (agora < submit_at agendado).
     submit_at vazio/ausente (job legado) = sem bloqueio cedo (compat)."""
     p = _platform(job, platform)
     if not phase_done(job, platform, "verify"):
         return "verify não concluído: URL viva ainda não conferida (submit bloqueado)"
     if not p.get("url"):
         return "url viva ausente no estado (submit bloqueado)"
-    pub = _parse_iso(p.get("published_at") or p.get("uploaded_at"))
+    raw = p.get("published_at") or p.get("uploaded_at")
+    pub = _parse_iso(raw)
+    if not raw or pub is None:
+        return f"published_at_invalido: {raw!r} não é ISO legível (submit bloqueado; corrija o estado)"
     now = now_ts or _now_ts()
-    if pub is not None and now - pub > SUBMIT_WINDOW_SECONDS:
+    if now - pub > SUBMIT_WINDOW_SECONDS:
         return (f"janela de {SUBMIT_WINDOW_SECONDS // 60}min do CR expirada "
                 f"({int(now - pub)}s desde a publicação); submit bloqueado — aceite explícito exigido")
     sa = str(p.get("submit_at") or "").strip()
