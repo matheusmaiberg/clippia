@@ -112,6 +112,36 @@ def restantes_s(uploaded_at_iso: str, agora_iso: str) -> int | None:
     return int((ini + timedelta(minutes=JANELA_SUBMIT_MIN) - fim).total_seconds())
 
 
+# --- submit atrasado: atraso é SÓ estado em disco (submit_at), nunca espera em
+# guia/sessão/processo. Helpers puros, donos únicos da aritmética do relógio.
+def submit_at_de(published_at_iso: str, delay_min) -> str:
+    """`published_at + delay_min` em ISO UTC. "" se published_at inválido/ausente
+    ou delay_min é None (legado sem atraso = sem submit_at)."""
+    if delay_min is None:
+        return ""
+    d = _dt(published_at_iso)
+    if d is None:
+        return ""
+    try:
+        return _iso(d + timedelta(minutes=int(delay_min)))
+    except (TypeError, ValueError):
+        return ""
+
+
+def faltam_s(submit_at_iso: str, agora_iso: str) -> int | None:
+    """Segundos até o submit_at (negativo = já vencido/agendado passado)."""
+    alvo, agora = _dt(submit_at_iso), _dt(agora_iso)
+    if alvo is None or agora is None:
+        return None
+    return int((alvo - agora).total_seconds())
+
+
+def vencido(submit_at_iso: str, agora_iso: str) -> bool:
+    """True quando agora >= submit_at (a fila pode submeter)."""
+    f = faltam_s(submit_at_iso, agora_iso)
+    return f is not None and f <= 0
+
+
 def validar_url_publica(plataforma: str, url: str, handle: str = "") -> bool:
     """URL pública VIVA da plataforma (nunca a página de upload/Studio). x/tiktok
     conferem o handle da marca quando declarado."""

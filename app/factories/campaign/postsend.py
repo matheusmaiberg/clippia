@@ -2602,9 +2602,28 @@ def add_parser(sub) -> None:
     _del_add_args(dp)
     dp.set_defaults(fn=_cmd_delete_post)
 
+    # submit-queue: fila desacoplada do submit CR/Whop — dono do fluxo é
+    # factories.campaign.submitqueue (estado em disco, sem guia esperando);
+    # aqui só o registro fino do parser, mesmo padrão do delete-post.
+    # NOTA (escopo): --submit-delay-min NÃO foi exposto no post-send/post-upload:
+    # o atraso não muda a publicação (post-send segue publicando como hoje);
+    # ele só agenda o submit (submit_at no post-job) — flag mora no post-job
+    # (e o perfil vem de posting_profiles.submit_delay_min).
+    from factories.campaign.submitqueue import _add_args as _sq_add_args
+    sq = sub.add_parser("submit-queue", help="fila desacoplada de submit CR/Whop: atraso é só submit_at em disco (nenhuma guia espera); sem --submit só lista due/scheduled/expired (zero escrita); com --submit submete só os due com evidência real (idempotente, adota ledger sem reenviar)")
+    _sq_add_args(sq)
+    sq.set_defaults(fn=_cmd_submit_queue)
+
 
 def _cmd_delete_post(a, campanha=None) -> dict:
     """Ponte fina p/ `factories.campaign.postdelete.cmd_delete_post` (import
     preguiçoso: postdelete não entra no caminho de envio)."""
     from factories.campaign.postdelete import cmd_delete_post
     return cmd_delete_post(a, campanha)
+
+
+def _cmd_submit_queue(a, campanha=None) -> dict:
+    """Ponte fina p/ `factories.campaign.submitqueue.cmd_submit_queue` (import
+    preguiçoso, mesmo padrão do delete-post)."""
+    from factories.campaign.submitqueue import cmd_submit_queue
+    return cmd_submit_queue(a, campanha)

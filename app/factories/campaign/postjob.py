@@ -83,7 +83,8 @@ def job_path(state_dir, clip: str) -> Path:
 
 def _platform_new() -> dict:
     return {"status": "pending", "url": "", "video_id": "", "uploaded_at": "",
-            "published_at": "", "submitted_at": "", "evidencia": "",
+            "published_at": "", "submitted_at": "", "submit_at": "",
+            "submit_delay_min": None, "evidencia": "",
             "dentro_janela": None, "submit_atrasado": None, "tentativas": 0,
             "verificacao_falhas": 0, "bloqueado_motivo": "", "atualizado_em": "",
             "phases": {}, "historico": []}
@@ -228,6 +229,7 @@ def coletar_posts_publicados(state_dir, perfil: dict | None = None) -> list[dict
                 "handle": handles.get(str(pl).lower(), ""),
                 "status": str(plat.get("status") or ""),
                 "published_at": str(plat.get("published_at") or plat.get("uploaded_at") or ""),
+                "submit_at": str(plat.get("submit_at") or ""),
                 "submitted_at": str(plat.get("submitted_at") or sub.get("em") or sub.get("submitted_at") or ""),
                 "dentro_janela": plat.get("dentro_janela"),
                 "fase_submit": str(fase_submit or ("done" if sub else "")),
@@ -350,7 +352,9 @@ def upload_blocker(mp4) -> str | None:
 
 
 def submit_gate(job: dict, platform: str, *, now_ts=None) -> str | None:
-    """None = liberado. Bloqueia sem verify, sem URL, ou fora de 30min."""
+    """None = liberado. Bloqueia sem verify, sem URL, fora de 30min, ou CEDO
+    demais (agora < submit_at agendado — fail-closed, nada é enviado).
+    submit_at vazio/ausente (job legado) = sem bloqueio cedo (compat)."""
     p = _platform(job, platform)
     if not phase_done(job, platform, "verify"):
         return "verify não concluído: URL viva ainda não conferida (submit bloqueado)"
@@ -361,6 +365,16 @@ def submit_gate(job: dict, platform: str, *, now_ts=None) -> str | None:
     if pub is not None and now - pub > SUBMIT_WINDOW_SECONDS:
         return (f"janela de {SUBMIT_WINDOW_SECONDS // 60}min do CR expirada "
                 f"({int(now - pub)}s desde a publicação); submit bloqueado — aceite explícito exigido")
+    sa = str(p.get("submit_at") or "").strip()
+    if sa:
+        alvo = _parse_iso(sa)
+        if alvo is None:
+            return f"submit_at_invalido: {sa!r} não é ISO legível (submit bloqueado; corrija o estado)"
+        if now < alvo:
+            faltam = int(alvo - now)
+            mins = (faltam + 59) // 60
+            return (f"submit_agendado_para {sa} (faltam {mins}min; nada enviado) — "
+                    "submit só após o atraso agendado (estado em disco; nenhuma guia fica aberta esperando)")
     return None
 
 
@@ -394,6 +408,8 @@ class JobContext:
     prova: str = ""                                      # texto lido na aba (details/checks)
     indice_posts: list = field(default_factory=list)     # documentos/posts.yaml (dup duplo)
     submission_id: str = ""                              # elo CR/Whop no submit (opcional)
+    submit_delay_min: int | None = None                  # None = perfil.submit_delay_min; sem perfil = legado sem atraso
+    submit_force_expired: bool = False                   # só fila com --force-expired: registra o aceite no job
 
 
 def _gate_perfil(ctx: JobContext, rotulo: str) -> str | None:
@@ -403,8 +419,58 @@ def _gate_perfil(ctx: JobContext, rotulo: str) -> str | None:
     return None
 
 
-def _sync_status(ctx: JobContext) -> None:
+def _delay_resolvido(ctx: JobContext) -> int | None:
+    """Atraso do submit: override do ctx vence; senão perfil.submit_delay_min;
+    sem nenhum dos dois = None (legado sem atraso, submit_at fica vazio)."""
+    v = getattr(ctx, "submit_delay_min", None)
+    if type(v) is int:
+        return v
+    pv = (ctx.perfil or {}).get("submit_delay_min") if isinstance(ctx.perfil, dict) else None
+    return pv if type(pv) is int else None
+
+
+def _resolver_delay_cli(raw) -> int | None:
+    """Valida --submit-delay-min da CLI: -1 = usa o perfil (None no ctx),
+    0..25 = override (0 = imediato legado). Fora disso: SystemExit nomeado.
+    Chamado no topo do cmd (fail-fast, antes de tocar campanha/estado)."""
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        raise SystemExit(f"--submit-delay-min inválido: {raw!r} (use -1 = perfil, ou 0..25)")
+    if v < -1 or v > 25:
+        raise SystemExit(f"--submit-delay-min inválido: {v} "
+                         "(use -1 = usa perfil.submit_delay_min, ou 0..25; 0 = imediato legado)")
+    return None if v < 0 else v
+
+
+def _sincronizar_submit_at(ctx: JobContext, *, gravar: bool = False) -> None:
+    """Grava submit_at = published_at + delay SÓ quando o published_at está
+    nascendo nesta run (fields da fase) ou publish/verify transfere fresco
+    (run_phase decide `gravar`) — mero toque em job legado verificado NÃO
+    inventa submit_at retroativo (legado segue "" = sem bloqueio cedo).
+    Estado em disco apenas; nenhuma guia fica aberta esperando o relógio.
+    Idempotente: submit_at já gravado nunca é recalculado no resume."""
+    if not gravar:
+        return
+    p = _platform(ctx.job, ctx.platform)
+    if p.get("submit_at"):
+        return
+    pub = str(p.get("published_at") or "").strip()
+    if not pub:
+        return
+    delay = _delay_resolvido(ctx)
+    if delay is None:
+        return
+    from factories.campaign.postflow import submit_at_de
+    sa = submit_at_de(pub, delay)
+    if sa:
+        p["submit_at"] = sa
+        p["submit_delay_min"] = delay
+
+
+def _sync_status(ctx: JobContext, *, gravar_submit_at: bool = False) -> None:
     """Espelha o status agregado da plataforma a partir das fases provadas."""
+    _sincronizar_submit_at(ctx, gravar=gravar_submit_at)
     p = _platform(ctx.job, ctx.platform)
     if phase_done(ctx.job, ctx.platform, "submit"):
         p["status"] = "submitted"
@@ -585,6 +651,9 @@ def _run_submit(ctx: JobContext) -> PhaseResult:
     if phase_done(ctx.job, pl, "submit"):
         return PhaseResult("submit", pl, "skipped", note="submit já provado neste job (resume)")
     gate = submit_gate(ctx.job, pl, now_ts=_parse_iso(ctx.at) if ctx.at else None)
+    force_expired = bool(getattr(ctx, "submit_force_expired", False))
+    if gate and force_expired and "expirada" in gate:
+        gate = None  # aceite explícito (--force-expired da fila): registrado nos fields abaixo
     if gate:
         return PhaseResult("submit", pl, "blocked", note=gate)
     gate_cr = _gate_perfil(ctx, "cr")
@@ -604,8 +673,17 @@ def _run_submit(ctx: JobContext) -> PhaseResult:
     sub_id = str(getattr(ctx, "submission_id", "") or p.get("submission_id") or "").strip()
     if sub_id:
         fields["submission_id"] = sub_id
+    if p.get("submit_at"):
+        fields["submit_at"] = p["submit_at"]
+    if force_expired and not dentro:
+        fields["submit_force_expired"] = True
+    sa_txt = str(p.get("submit_at") or "-")
+    delay_txt = p.get("submit_delay_min")
     return PhaseResult("submit", pl, "done",
-                       note=f"CR confirmado ({evidencia[:80]!r}); dentro_janela={dentro} (limite {JANELA_SUBMIT_MIN}min)",
+                       note=(f"CR confirmado ({evidencia[:80]!r}); dentro_janela={dentro} "
+                             f"(limite {JANELA_SUBMIT_MIN}min); submit_at={sa_txt} "
+                             f"atraso_aplicado_min={delay_txt if delay_txt is not None else '-'}"
+                             + ("; force_expired=True (aceite explícito registrado)" if fields.get("submit_force_expired") else "")),
                        fields=fields)
 
 
@@ -640,7 +718,12 @@ def run_phase(ctx: JobContext, phase: str) -> PhaseResult:
         if phase in ("upload", "publish") and not _platform(ctx.job, ctx.platform).get("uploaded_at"):
             set_platform_field(ctx.job, ctx.platform, "uploaded_at",
                                _platform(ctx.job, ctx.platform).get("published_at", "") or (ctx.at or _now_iso()))
-    _sync_status(ctx)
+    # submit_at só nasce quando published_at nasce/transfere NESTA run:
+    # fields com published_at (discover-match publicado/publish) ou a
+    # transição fresca de publish/verify. Skipped/blocked/outras fases = não.
+    _gravar_sa = r.state == "done" and ("published_at" in (r.fields or {})
+                                         or phase in ("publish", "verify"))
+    _sync_status(ctx, gravar_submit_at=_gravar_sa)
     return r
 
 
@@ -672,6 +755,7 @@ def _resolve_mp4(campanha, folder, a) -> Path:
 def cmd_post_job(a, campanha=None) -> dict:
     """UM comando: --phase <fase> (default: próxima pendente) por plataforma.
     Sem --phase, roda a PRÓXIMA fase pendente da plataforma (resume)."""
+    _delay_ctx = _resolver_delay_cli(getattr(a, "submit_delay_min", -1))  # fail-fast nomeado
     from core.cliplayout import parse_clip_ref
     if campanha is None:
         from core.paths import Campaign
@@ -747,6 +831,7 @@ def cmd_post_job(a, campanha=None) -> dict:
         bloqueios_perfil=bloqueios, preflight_erros=pf_erros,
         indice_posts=indice_posts,
         submission_id=str(getattr(a, "submission_id", "") or sub_cr.get("submission_id") or ""),
+        submit_delay_min=_delay_ctx,
     )
     phase = str(getattr(a, "phase", "") or "").strip().lower() or next_phase(job, platform) or "status"
     # prova observada na aba (details/checks): texto lido pelo agente.
@@ -812,6 +897,8 @@ def _add_args(p) -> None:
     p.add_argument("--evidence", default="", help="confirmação lida no CR (submit; ex.: 'Clipe enviado')")
     p.add_argument("--videos-json", default="", help="listagem JSON do canal p/ o discover casar (agente; fallback do índice)")
     p.add_argument("--submission-id", default="", help="submission_id CR/Whop do envio (elo post<->submissão; vazio = lê do ledger)")
+    p.add_argument("--submit-delay-min", type=int, default=-1,
+                   help="atraso (só estado em disco) publicar->submeter no CR: -1 = perfil.submit_delay_min (default 20), 0 = imediato legado, 1..25 = override desta execução")
     p.add_argument("--at", default="", help="ISO 8601 do evento (default: agora) — relógio injetado")
     p.add_argument("--dry-run", action="store_true", help="plano + assert de perfis, sem escrever estado")
     p.add_argument("--ignore-preflight", action="store_true", help="aceite explícito do ERRO de pré-voo (registrado na camada publish)")

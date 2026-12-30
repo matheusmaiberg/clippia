@@ -1,0 +1,488 @@
+"""`clippia submit-queue`: fila DESACOPLADA de submit CR/Whop — atraso é só
+estado em disco (submit_at no job), sem guia/sessão aberta esperando.
+
+Crash-safety provada com fakes: seam que levanta no item 2 de 3 não derruba
+os outros nem marca o item falho; rerun completa sem reenviar quem já foi;
+submission_id preexistente no ledger é adotado com zero chamadas ao seam;
+listing sem --submit é zero-escrita repetível (matar/relançar = retomar).
+"""
+import argparse
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from factories.campaign import postjob as PJ  # noqa: E402
+from factories.campaign import submitqueue as SQ  # noqa: E402
+
+URL = "https://youtube.com/shorts/abc123XYZ-_"
+
+
+def _job(state_dir, clip, platform="youtube", published_at="2026-12-29T10:00:00+00:00",
+         submit_at="2026-12-29T10:20:00+00:00", url=URL, verify=True):
+    job = PJ.load_job(state_dir, clip)
+    for ph in ("discover", "upload", "details", "checks", "publish"):
+        PJ.mark_phase(job, platform, ph)
+    if verify:
+        PJ.mark_phase(job, platform, "verify")
+    PJ.set_platform_field(job, platform, "url", url)
+    PJ.set_platform_field(job, platform, "published_at", published_at)
+    if submit_at:
+        PJ.set_platform_field(job, platform, "submit_at", submit_at)
+    PJ.set_platform_field(job, platform, "status", "uploaded")
+    PJ.save_job(state_dir, job)
+    return job
+
+
+class _Campanha:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.name = "kazlic"
+        self.interno = self.root / ".clippia"
+        self.documentos = self.root / "documentos"
+
+
+class TestSubmitQueue(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.state_dir = self.tmp / ".clippia" / "post"
+        self.state_dir.mkdir(parents=True)
+        self.camp = _Campanha(self.tmp)
+        self.posts_path = self.tmp / "documentos" / "posts.yaml"
+        SQ.SUBMIT_FN = None
+        self.addCleanup(setattr, SQ, "SUBMIT_FN", None)
+
+    def _args(self, at, submit=False, clip="", platform="", force_expired=False):
+        return argparse.Namespace(
+            campaign="kazlic", clip=clip, platform=platform, submit=submit,
+            force_expired=force_expired, at=at, state_dir=str(self.state_dir),
+            browser="auto", browser_id="", headless=False, cr_cdp_url="")
+
+    def _cmd(self, a, **kw):
+        kw.setdefault("campanha", self.camp)
+        kw.setdefault("perfil", {})
+        kw.setdefault("posts_path", self.posts_path)
+        kw.setdefault("state_dir", self.state_dir)
+        return SQ.cmd_submit_queue(a, **kw)
+
+    def _bytes(self):
+        return {str(p): p.read_bytes()
+                for p in sorted(self.state_dir.rglob("*.json")) if p.is_file()}
+
+    def _tres_itens(self):
+        _job(self.state_dir, "C001", published_at="2026-12-29T10:00:00+00:00",
+             submit_at="2026-12-29T10:20:00+00:00")   # due às 10:25
+        _job(self.state_dir, "C002", published_at="2026-12-29T10:10:00+00:00",
+             submit_at="2026-12-29T10:30:00+00:00")   # scheduled (faltam 5min)
+        _job(self.state_dir, "C003", published_at="2026-12-29T09:00:00+00:00",
+             submit_at="2026-12-29T09:20:00+00:00")   # expired (janela 30min)
+
+    def _por_clip(self, dados):
+        return {e["clip"]: e for e in dados["fila"]}
+
+    def _gravar_ledger(self, clip, sub):
+        postiz = self.tmp / ".clippia" / "postiz"
+        postiz.mkdir(parents=True, exist_ok=True)
+        (postiz / f"{clip}.json").write_text(json.dumps({
+            "clip": clip, "contentrewards_submissoes": [sub]}), encoding="utf-8")
+
+    # -------------------------------------------------------------- listagem
+    def test_lista_due_scheduled_expired_sem_submit_zero_escrita(self):
+        self._tres_itens()
+        antes = self._bytes()
+        chamadas = []
+        fake = lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "Clipe enviado"}  # noqa: E731
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00"), submit_fn=fake)
+        por = self._por_clip(dados)
+        self.assertEqual(por["C001"]["estado"], "due")
+        self.assertEqual(por["C001"]["submit_at"], "2026-12-29T10:20:00+00:00")
+        self.assertEqual(por["C001"]["restantes_s"], 300)
+        self.assertEqual(por["C002"]["estado"], "scheduled")
+        self.assertEqual(por["C002"]["faltam_s"], 300)
+        self.assertEqual(por["C003"]["estado"], "expired")
+        self.assertLess(por["C003"]["restantes_s"], 0)
+        # zero escrita, zero seam, nenhum índice criado
+        self.assertEqual(self._bytes(), antes)
+        self.assertEqual(chamadas, [])
+        self.assertFalse(self.posts_path.exists())
+        # rerun (simula matar/relançar entre runs): mesma fila, ainda zero escrita
+        dados2 = self._cmd(self._args("2026-12-29T10:25:00+00:00"), submit_fn=fake)
+        self.assertEqual(self._por_clip(dados2)["C002"]["estado"], "scheduled")
+        self.assertEqual(self._bytes(), antes)
+
+    def test_filtros_clip_e_platform(self):
+        self._tres_itens()
+        _job(self.state_dir, "C001", platform="instagram",
+             published_at="2026-12-29T10:00:00+00:00",
+             submit_at="2026-12-29T10:20:00+00:00",
+             url="https://www.instagram.com/kazliccmindset/reel/xyz/")
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", clip="C002"))
+        self.assertEqual([e["clip"] for e in dados["fila"]], ["C002"])
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", platform="instagram"))
+        self.assertEqual([(e["clip"], e["platform"]) for e in dados["fila"]],
+                         [("C001", "instagram")])
+
+    def test_sem_verify_ou_submitted_deletado_fora_da_fila(self):
+        _job(self.state_dir, "C001", verify=False)
+        job = _job(self.state_dir, "C002")
+        PJ.mark_phase(job, "youtube", "submit")
+        PJ.set_platform_field(job, "youtube", "status", "submitted")
+        PJ.save_job(self.state_dir, job)
+        job = _job(self.state_dir, "C003")
+        PJ.set_platform_field(job, "youtube", "status", "deleted")
+        PJ.save_job(self.state_dir, job)
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00"))
+        self.assertEqual(dados["fila"], [])
+
+    # ---------------------------------------------------------------- submit
+    def test_submit_so_due_scheduled_intocado_expired_nomeado(self):
+        self._tres_itens()
+        chamadas = []
+
+        def fake(clip, platform, url, evidencia):
+            chamadas.append((clip, platform, url))
+            return {"ok": True, "evidencia": "Clipe enviado",
+                    "submission_id": f"sid-{clip}"}
+
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake)
+        por = self._por_clip(dados)
+        self.assertEqual(chamadas, [("C001", "youtube", URL)])  # só o due, 1x
+        job1 = PJ.load_job(self.state_dir, "C001")
+        self.assertTrue(PJ.phase_done(job1, "youtube", "submit"))
+        self.assertEqual(job1["platforms"]["youtube"]["status"], "submitted")
+        self.assertEqual(job1["platforms"]["youtube"]["submitted_at"],
+                         "2026-12-29T10:25:00+00:00")
+        self.assertEqual(job1["platforms"]["youtube"]["submission_id"], "sid-C001")
+        self.assertEqual(por["C002"]["resultado"], "pulado_agendado")
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C002"),
+                                       "youtube", "submit"))
+        self.assertEqual(por["C003"]["resultado"], "bloqueado_expirado")
+        self.assertIn("expirada", por["C003"]["nota"])
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C003"),
+                                       "youtube", "submit"))
+        # índice regenerado com o submitted
+        self.assertTrue(self.posts_path.exists())
+        idx = json.loads(self.posts_path.read_text(encoding="utf-8"))
+        linha = next(p for p in idx["posts"] if p["clip"] == "C001")
+        self.assertEqual(linha["status"], "submitted")
+        self.assertEqual(linha["submission_id"], "sid-C001")
+
+    def test_idempotencia_segunda_rodada_nada_reenvia(self):
+        self._tres_itens()
+        chamadas = []
+
+        def fake(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            return {"ok": True, "evidencia": "Clipe enviado", "submission_id": "sid-1"}
+
+        a = self._args("2026-12-29T10:25:00+00:00", submit=True)
+        self._cmd(a, submit_fn=fake)
+        self.assertEqual(chamadas, ["C001"])
+        self._cmd(a, submit_fn=fake)
+        self.assertEqual(chamadas, ["C001"])  # nada novo
+
+    def test_evidencia_vazia_bloqueia_sem_marcar(self):
+        _job(self.state_dir, "C001")
+        chamadas = []
+
+        def fake(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            return {"ok": True, "evidencia": ""}
+
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake)
+        self.assertEqual(chamadas, ["C001"])  # exatamente 1 tentativa na run
+        e = dados["fila"][0]
+        self.assertEqual(e["resultado"], "bloqueado")
+        self.assertIn("sem_evidencia", e["nota"])
+        job = PJ.load_job(self.state_dir, "C001")
+        self.assertFalse(PJ.phase_done(job, "youtube", "submit"))
+        self.assertNotEqual(job["platforms"]["youtube"].get("status"), "submitted")
+
+    def test_crash_no_item2_isola_e_rerun_completa_sem_reenviar(self):
+        # (a) addendum: seam levantando no item 2 de 3 — guia fechou no meio.
+        for clip in ("C001", "C002", "C003"):
+            _job(self.state_dir, clip)
+        chamadas = []
+
+        def fake_quebra(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            if clip == "C002":
+                raise RuntimeError("sessao morreu: guia fechou no meio do submit")
+            return {"ok": True, "evidencia": "Clipe enviado",
+                    "submission_id": f"sid-{clip}"}
+
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake_quebra)
+        por = self._por_clip(dados)
+        self.assertEqual(chamadas, ["C001", "C002", "C003"])  # 1x cada, sem retry na run
+        self.assertEqual(por["C001"]["resultado"], "done")
+        self.assertEqual(por["C003"]["resultado"], "done")  # item3 processou apesar do crash
+        self.assertIn(por["C002"]["resultado"], ("falhou", "bloqueado"))
+        self.assertIn("guia fechou", por["C002"]["nota"])
+        # persistido em disco: 1 e 3 done, 2 segue due (nunca half-marked)
+        self.assertTrue(PJ.phase_done(PJ.load_job(self.state_dir, "C001"), "youtube", "submit"))
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C002"), "youtube", "submit"))
+        self.assertTrue(PJ.phase_done(PJ.load_job(self.state_dir, "C003"), "youtube", "submit"))
+        # rerun: completa o 2 sem reenviar 1 e 3 (contagem de chamadas prova)
+        chamadas.clear()
+
+        def fake_ok(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            return {"ok": True, "evidencia": "Clipe enviado",
+                    "submission_id": f"sid-{clip}"}
+
+        self._cmd(self._args("2026-12-29T10:26:00+00:00", submit=True),
+                  submit_fn=fake_ok)
+        self.assertEqual(chamadas, ["C002"])
+        self.assertTrue(PJ.phase_done(PJ.load_job(self.state_dir, "C002"), "youtube", "submit"))
+
+    def test_adota_submission_id_do_ledger_sem_chamar_seam(self):
+        # (b) addendum: envio já existe no ledger CR — adotar, nunca reenviar.
+        _job(self.state_dir, "C001", published_at="2026-12-29T10:00:00+00:00",
+             submit_at="2026-12-29T10:20:00+00:00")
+        postiz = self.tmp / ".clippia" / "postiz"
+        postiz.mkdir(parents=True)
+        (postiz / "C001.json").write_text(json.dumps({
+            "clip": "C001",
+            "contentrewards_submissoes": [{
+                "plataforma": "youtube", "url": URL, "ok": True,
+                "submission_id": "sub-ja-enviado-9", "http": 201,
+                "campaign_id": "uuid-x",
+                "em": "2026-12-29T10:21:00+00:00"}]}), encoding="utf-8")
+        chamadas = []
+
+        def fake(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            return {"ok": True, "evidencia": "Clipe enviado"}
+
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake)
+        self.assertEqual(chamadas, [])  # zero seam: adotou
+        e = dados["fila"][0]
+        self.assertEqual(e["resultado"], "adotado")
+        job = PJ.load_job(self.state_dir, "C001")
+        self.assertTrue(PJ.phase_done(job, "youtube", "submit"))
+        self.assertEqual(job["platforms"]["youtube"]["submission_id"],
+                         "sub-ja-enviado-9")
+
+    def test_adota_ledger_mesmo_com_item_hoje_expirado(self):
+        # Fato já evidenciado no passado adota SEM --force-expired e sem
+        # seam: force só governa envio NOVO tardio, nunca o registro do fato.
+        _job(self.state_dir, "C001", published_at="2026-12-29T09:00:00+00:00",
+             submit_at="2026-12-29T09:20:00+00:00")
+        postiz = self.tmp / ".clippia" / "postiz"
+        postiz.mkdir(parents=True)
+        (postiz / "C001.json").write_text(json.dumps({
+            "clip": "C001",
+            "contentrewards_submissoes": [{
+                "plataforma": "youtube", "url": URL, "ok": True,
+                "submission_id": "sub-tardio-7", "http": 201,
+                "em": "2026-12-29T09:25:00+00:00"}]}), encoding="utf-8")
+        chamadas = []
+        dados = self._cmd(
+            self._args("2026-12-29T10:25:00+00:00", submit=True),
+            submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"})
+        self.assertEqual(chamadas, [])
+        self.assertEqual(dados["fila"][0]["resultado"], "adotado")
+        plat = PJ.load_job(self.state_dir, "C001")["platforms"]["youtube"]
+        self.assertEqual(plat["submission_id"], "sub-tardio-7")
+        self.assertEqual(plat["submitted_at"], "2026-12-29T09:25:00+00:00")
+
+    def test_force_expired_exige_flag_e_registra_no_job(self):
+        _job(self.state_dir, "C001", published_at="2026-12-29T09:00:00+00:00",
+             submit_at="2026-12-29T09:20:00+00:00")
+        chamadas = []
+
+        def fake(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            return {"ok": True, "evidencia": "Clipe enviado (manual tardio)"}
+
+        self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                  submit_fn=fake)
+        self.assertEqual(chamadas, [])  # sem flag: expired nunca submete
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True,
+                                     force_expired=True),
+                          submit_fn=fake)
+        self.assertEqual(chamadas, ["C001"])
+        self.assertEqual(dados["fila"][0]["resultado"], "done")
+        plat = PJ.load_job(self.state_dir, "C001")["platforms"]["youtube"]
+        self.assertTrue(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                      "youtube", "submit"))
+        self.assertTrue(plat.get("submit_force_expired"))  # registro explícito no job
+        self.assertTrue(plat.get("submit_atrasado"))
+
+    # --------------------------------------------------- FIX LOOP round 1
+    def test_ledger_url_vazia_nao_adota_e_seam_submete_quando_due(self):
+        # I1: evidência sem URL nunca adota — item due segue p/ o seam real.
+        _job(self.state_dir, "C001")
+        self._gravar_ledger("C001", {"plataforma": "youtube", "url": "", "ok": True,
+                                     "submission_id": "sid-sem-url",
+                                     "em": "2026-12-29T10:21:00+00:00"})
+        chamadas = []
+
+        def fake(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            return {"ok": True, "evidencia": "Clipe enviado", "submission_id": "sid-novo"}
+
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake)
+        self.assertEqual(chamadas, ["C001"])
+        self.assertEqual(dados["fila"][0]["resultado"], "done")
+        plat = PJ.load_job(self.state_dir, "C001")["platforms"]["youtube"]
+        self.assertEqual(plat["submission_id"], "sid-novo")  # não adotou o sem-url
+
+    def test_ledger_url_diferente_nao_adota(self):
+        # I1: URL de evidência divergente nunca adota.
+        _job(self.state_dir, "C001")
+        self._gravar_ledger("C001", {
+            "plataforma": "youtube", "url": "https://youtube.com/shorts/OUTROVID123",
+            "ok": True, "submission_id": "sid-de-outro-post",
+            "em": "2026-12-29T10:21:00+00:00"})
+        chamadas = []
+
+        def fake(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            return {"ok": True, "evidencia": "Clipe enviado", "submission_id": "sid-deste"}
+
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake)
+        self.assertEqual(chamadas, ["C001"])
+        self.assertEqual(dados["fila"][0]["resultado"], "done")
+        self.assertEqual(PJ.load_job(self.state_dir, "C001")
+                         ["platforms"]["youtube"]["submission_id"], "sid-deste")
+
+    def test_job_sid_exige_url_igual_e_casando_adota_sem_seam(self):
+        # I1 job: sid no job só adota com a URL do job igual à do item.
+        plat = {"submission_id": "sid-no-job", "url": URL}
+        self.assertEqual(SQ._fonte_adocao("C001", "youtube", URL, plat, {}),
+                         ("sid-no-job", "submission_id ja registrado no job/indice", ""))
+        self.assertEqual(
+            SQ._fonte_adocao("C001", "youtube", "https://youtube.com/shorts/OUTRA1234",
+                             plat, {}), ("", "", ""))
+        # via cmd (due, URL casando do próprio job): adota, zero seam
+        job = _job(self.state_dir, "C001")
+        PJ.set_platform_field(job, "youtube", "submission_id", "sid-no-job")
+        PJ.save_job(self.state_dir, job)
+        chamadas = []
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"})
+        self.assertEqual(chamadas, [])
+        self.assertEqual(dados["fila"][0]["resultado"], "adotado")
+
+    def test_scheduled_com_ledger_nao_adota_e_so_depois_do_submit_at_adota(self):
+        # I2: scheduled nunca é marcado done por adoção; após submit_at, adota.
+        _job(self.state_dir, "C001", published_at="2026-12-29T10:10:00+00:00",
+             submit_at="2026-12-29T10:30:00+00:00")
+        self._gravar_ledger("C001", {"plataforma": "youtube", "url": URL, "ok": True,
+                                     "submission_id": "sid-agendado",
+                                     "em": "2026-12-29T10:32:00+00:00"})
+        chamadas = []
+        fake = lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"}  # noqa: E731
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake)
+        e = dados["fila"][0]
+        self.assertEqual(e["estado"], "scheduled")
+        self.assertEqual(e["resultado"], "pulado_agendado")
+        self.assertEqual(chamadas, [])
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                       "youtube", "submit"))
+        dados2 = self._cmd(self._args("2026-12-29T10:31:00+00:00", submit=True),
+                           submit_fn=fake)
+        self.assertEqual(chamadas, [])  # adotou sem seam, depois do submit_at
+        self.assertEqual(dados2["fila"][0]["resultado"], "adotado")
+        self.assertTrue(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                      "youtube", "submit"))
+
+    def test_destino_systemexit_item1_isola_regenera_indice_e_agrega(self):
+        # M3: destino falhando num item não derruba os outros nem o índice.
+        for clip in ("C001", "C002", "C003"):
+            _job(self.state_dir, clip)
+        chamadas = []
+
+        def fake(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            if clip == "C001":
+                raise SystemExit("destino_desconhecido: sem id de campanha")
+            return {"ok": True, "evidencia": "Clipe enviado",
+                    "submission_id": f"sid-{clip}"}
+
+        with self.assertRaises(SystemExit) as cm:
+            self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                      submit_fn=fake)
+        self.assertIn("destino_desconhecido", str(cm.exception))
+        self.assertIn("C001/youtube", str(cm.exception))
+        self.assertEqual(chamadas, ["C001", "C002", "C003"])
+        por = {e["clip"]: e for e in cm.exception.dados["fila"]}
+        self.assertEqual(por["C001"]["resultado"], "bloqueado")
+        self.assertIn("destino_falhou", por["C001"]["nota"])
+        self.assertEqual(por["C002"]["resultado"], "done")
+        self.assertEqual(por["C003"]["resultado"], "done")
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                       "youtube", "submit"))
+        self.assertTrue(PJ.phase_done(PJ.load_job(self.state_dir, "C002"),
+                                      "youtube", "submit"))
+        self.assertTrue(PJ.phase_done(PJ.load_job(self.state_dir, "C003"),
+                                      "youtube", "submit"))
+        idx = json.loads(self.posts_path.read_text(encoding="utf-8"))
+        subs = {p["clip"]: p["status"] for p in idx["posts"]}
+        self.assertEqual(subs["C002"], "submitted")  # índice regenerado apesar da falha
+        self.assertEqual(subs["C003"], "submitted")
+
+    def test_http_sozinho_sem_evidencia_bloqueia(self):
+        # M5: http 200 sem sid/texto de confirmação não é prova.
+        _job(self.state_dir, "C001")
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=lambda *a: {"ok": True, "http": 200})
+        e = dados["fila"][0]
+        self.assertEqual(e["resultado"], "bloqueado")
+        self.assertIn("sem_evidencia", e["nota"])
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                       "youtube", "submit"))
+
+    def test_sid_sozinho_do_resultado_marca_done(self):
+        # M5: submission_id lido do resultado é prova real suficiente.
+        _job(self.state_dir, "C001")
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=lambda *a: {"ok": True, "submission_id": "sid-lido-1"})
+        self.assertEqual(dados["fila"][0]["resultado"], "done")
+        plat = PJ.load_job(self.state_dir, "C001")["platforms"]["youtube"]
+        self.assertEqual(plat["submission_id"], "sid-lido-1")
+        self.assertIn("sid-lido-1", plat["evidencia"])
+
+    def test_submit_at_invalido_lista_invalido_e_gate_bloqueia(self):
+        # M4: listing rotula invalido (nunca due) e o submit bloqueia nomeado.
+        _job(self.state_dir, "C001", submit_at="nao-e-iso")
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00"))
+        e = dados["fila"][0]
+        self.assertEqual(e["estado"], "invalido")
+        self.assertIn("submit_at_invalido", e["nota"])
+        chamadas = []
+        dados2 = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                           submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"})
+        e2 = dados2["fila"][0]
+        self.assertEqual(e2["resultado"], "bloqueado")
+        self.assertIn("submit_at_invalido", e2["nota"])
+        self.assertEqual(chamadas, [])  # gate barrou antes do seam
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                       "youtube", "submit"))
+
+    def test_seam_none_sem_destino_falha_nomeado_sem_marcar(self):
+        _job(self.state_dir, "C001")
+        SQ.SUBMIT_FN = None
+        with self.assertRaises(SystemExit) as cm:
+            self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                      submit_fn=None)
+        msg = str(cm.exception)
+        self.assertTrue("destino_desconhecido" in msg or "campaign_id" in msg
+                        or "external_id" in msg, msg)
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                       "youtube", "submit"))
+
+
+if __name__ == "__main__":
+    unittest.main()

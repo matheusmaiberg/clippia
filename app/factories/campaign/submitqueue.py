@@ -1,0 +1,525 @@
+"""`clippia submit-queue`: fila DESACOPLADA do submit CR/Whop.
+
+O atraso publicar->submeter é SÓ estado em disco (`submit_at` gravado no
+job pelo postjob a partir de `published_at + submit_delay_min`): nenhuma
+guia, sessão ou processo fica aberta esperando o relógio. Publicar termina
+e a guia fecha normalmente; ~20min depois (ainda dentro da janela de
+30min do CR) esta fila submete — descorrelacionada do momento do publish.
+
+A fila é stateless/recuperável: cada run relê `job.json` (via donos únicos
+`postjob.load_job`/`coletar_posts_publicados`) + ledger CR e re-deriva
+due/scheduled/expired do relógio. Matar o processo, fechar a guia ou
+reiniciar entre runs não perde nem duplica nada: o próximo run retoma
+exatamente do estado em disco.
+
+Crash-safety do submit (evidence-first, idempotente):
+- antes de qualquer ação CR/Whop, o estado é relido: submit já done =
+  pular com zero chamadas externas;
+- dedupe antes de reenviar: submission_id/evidência já existente no job,
+  no índice ou no ledger CR (`_submissoes_cr`) é ADOTADO no job (mark done
+  com essa evidência real) em vez de submeter de novo;
+- submit só é marcado done com evidência real lida de volta (confirmação
+  do CR/Whop ou http/submission_id da API): seam que levanta ou volta sem
+  evidência deixa o item due p/ a próxima run — nunca half-marked, nunca
+  sucesso fingido;
+- isolamento por item: a escrita de cada item aprovado é atômica
+  (`core.atomicio` via `save_job`) logo após a sua evidência, antes do
+  próximo item; um item que quebra não bloqueia nem desfaz os outros;
+- no máximo 1 tentativa por item por run (sem retry automático); expired
+  nunca submete sem `--force-expired` (aceite registrado no job);
+  scheduled nunca submete NEM é adotado/marcado done (gate
+  `submit_agendado` do postjob; adoção só após o submit_at da run seguinte).
+- adoção exige URL de evidência não-vazia e igual (normalizada) à do item
+  (ledger sub.url/url_post ou url do job c/ submission_id); sem isso o
+  item segue o fluxo normal e pode submeter quando due.
+
+Sem `--submit`: só LISTA a fila — zero escrita, zero rede.
+O submit real (seam None) reutiliza o dono único
+`contentrewards.submeter` (roteia p/ crsubmit ou whopsubmit conforme o
+destino resolvido por `destino_submissao`); destino não resolvido =
+SystemExit nomeado, nunca sucesso silencioso.
+"""
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+from factories.campaign import postflow as PF
+from factories.campaign import postjob as PJ
+
+# Seam injetável de submit: callable(clip, plataforma, url, evidencia) ->
+# dict/bool. dict com evidencia/confirmacao lida ("" = sem prova) e
+# submission_id real quando houver; None = caminho real (contentrewards).
+SUBMIT_FN = None
+
+PLATAFORMAS = ("youtube", "instagram", "x", "tiktok", "facebook")
+
+
+def _norm_url(url: str) -> str:
+    """Chave de igualdade de URL p/ adoção/dedupe: dono único
+    `crsubmit.normalizar_url` (trim, '/' final, watch?v= -> shorts/) +
+    query/fragment descartados e scheme/host minúsculos (I1)."""
+    try:
+        from factories.campaign.crsubmit import normalizar_url
+        u = str(normalizar_url(url) or "")
+    except Exception:
+        u = str(url or "").strip()
+    u = u.split("#", 1)[0].split("?", 1)[0].strip()
+    m = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*)://([^/]+)(.*)$", u)
+    if m:
+        return f"{m.group(1).lower()}://{m.group(2).lower()}{m.group(3).rstrip('/')}"
+    return u.rstrip("/")
+
+
+def _agora_iso(at: str = "") -> str:
+    txt = str(at or "").strip()
+    if txt and PJ._parse_iso(txt) is None:
+        raise SystemExit(f"--at inválido: {at!r} (use ISO 8601, ex.: 2026-12-29T10:25:00+00:00)")
+    return PF._agora(txt)
+
+
+def _clip_filtro(raw: str) -> str:
+    txt = str(raw or "").strip().upper()
+    if not txt:
+        return ""
+    m = re.fullmatch(r"C?(\d+)", txt)
+    if not m:
+        raise SystemExit(f"--clip inválido: {raw!r} (ex.: C001)")
+    return f"C{int(m.group(1)):03d}"
+
+
+def classificar_item(published_at: str, submit_at: str, agora_iso: str) -> dict:
+    """due (agora >= submit_at e dentro da janela) / scheduled (agora <
+    submit_at, mostra faltam) / expired (agora > published+30min) /
+    invalido (submit_at presente mas ilegível: listing nunca promete
+    enviável; o gate do postjob bloqueia nomeado)."""
+    rest = PF.restantes_s(published_at, agora_iso) if published_at else None
+    faltam = PF.faltam_s(submit_at, agora_iso) if submit_at else None
+    if rest is not None and rest < 0:
+        estado = "expired"
+    elif submit_at and faltam is None:
+        estado = "invalido"
+    elif faltam is not None and faltam > 0:
+        estado = "scheduled"
+    else:
+        estado = "due"
+    return {"estado": estado, "faltam_s": faltam, "restantes_s": rest}
+
+
+def _fonte_adocao(clip: str, platform: str, url: str, plat: dict, ledger: dict):
+    """(submission_id, fonte, em_iso) de evidência JÁ existente p/ adoção
+    sem reenvio — I1 ESTRITO: exige URL de evidência NÃO-VAZIA e igual
+    (normalizada) à URL do item. Ledger: sub.url/sub.url_post. Job:
+    url_post/submitted_url/submission_url ou o próprio url do job quando
+    há submission_id. Evidência sem URL ou com URL divergente NÃO adota
+    (o item segue o fluxo due/scheduled/expired normal).
+    ("", "", "") = nada para adotar."""
+    alvo = _norm_url(url)
+    if not alvo:
+        return "", "", ""
+    sub = ledger.get((clip, platform), {}) or {}
+    if sub and sub.get("ok") is not False:
+        sub_url = str(sub.get("url") or sub.get("url_post") or "").strip()
+        if sub_url and _norm_url(sub_url) == alvo:
+            sid = str(sub.get("submission_id") or "").strip()
+            if sid or sub.get("ok") is True:
+                return sid, "ledger CR/Whop (contentrewards_submissoes)", \
+                    str(sub.get("em") or sub.get("submitted_at") or "")
+    sid_job = str((plat or {}).get("submission_id") or "").strip()
+    if sid_job:
+        ev_url = str((plat or {}).get("url_post") or (plat or {}).get("submitted_url")
+                     or (plat or {}).get("submission_url") or (plat or {}).get("url") or "").strip()
+        if ev_url and _norm_url(ev_url) == alvo:
+            return sid_job, "submission_id ja registrado no job/indice", ""
+    return "", "", ""
+
+
+def listar_fila(state_dir, perfil, agora_iso: str, clip_filtro: str = "",
+                platform_filtro: str = "") -> list[dict]:
+    """Candidatos da fila: verify done + URL viva + submit pendente (status
+    != submitted/deleted, fase submit != done). Leitura pura (zero escrita)
+    via donos únicos: `coletar_posts_publicados` + `load_job` + ledger."""
+    base = Path(state_dir)
+    rows = PJ.coletar_posts_publicados(base, perfil or {})
+    ledger = PJ._submissoes_cr(base)
+    cache_job: dict[str, dict | None] = {}
+
+    def _job_de(clip):
+        if clip not in cache_job:
+            cache_job[clip] = PJ.load_job(base, clip) \
+                if PJ.job_path(base, clip).is_file() else None
+        return cache_job[clip]
+
+    fila = []
+    for row in rows:
+        clip, pl = row["clip"], row["platform"]
+        if clip_filtro and clip != clip_filtro:
+            continue
+        if platform_filtro and pl != platform_filtro:
+            continue
+        job = _job_de(clip)
+        if job is None:
+            continue  # sem job.json não há verify provado: fora da fila
+        plat = (job.get("platforms") or {}).get(pl) or {}
+        if str(plat.get("status") or "") in ("submitted", "deleted"):
+            continue
+        if PJ.phase_done(job, pl, "submit") or not PJ.phase_done(job, pl, "verify"):
+            continue
+        url = str(plat.get("url") or row.get("url") or "")
+        if not url:
+            continue
+        published_at = str(plat.get("published_at") or plat.get("uploaded_at")
+                           or row.get("published_at") or "")
+        submit_at = str(plat.get("submit_at") or row.get("submit_at") or "")
+        cls = classificar_item(published_at, submit_at, agora_iso)
+        sid_ex, fonte_ex, em_ex = _fonte_adocao(clip, pl, url, plat, ledger)
+        fila.append({
+            "clip": clip, "platform": pl, "url": url,
+            "published_at": published_at, "submit_at": submit_at,
+            "deadline": PF.deadline_de(published_at) if published_at else "",
+            "estado": cls["estado"], "faltam_s": cls["faltam_s"],
+            "restantes_s": cls["restantes_s"],
+            "submission_id_existente": sid_ex, "adocao_fonte": fonte_ex,
+            "adocao_em": em_ex, "resultado": "", "nota": "",
+        })
+    return fila
+
+
+def _extrair_resultado(res):
+    """Seam -> (ok, evidencia, submission_id, erro). M5 ESTRITO: prova real
+    = texto de confirmação explícito do resultado OU submission_id lido do
+    resultado. http sozinho e acao=pular sem sid/evidência NÃO viram texto
+    fabricado: evidencia volta "" e quem chama bloqueia `sem_evidencia`."""
+    if res is True:
+        return True, "", "", ""
+    if res is False or res is None:
+        return False, "", "", "seam retornou sem sucesso"
+    if isinstance(res, str):
+        return True, res.strip(), "", ""
+    if isinstance(res, dict):
+        ev = str(res.get("evidencia") or res.get("confirmacao")
+                 or res.get("evidence") or "").strip()
+        sid = str(res.get("submission_id") or "").strip()
+        if not ev and sid:
+            ev = f"submission_id={sid} (lido do resultado do destino)"
+        ok = res.get("ok")
+        if ok is None:
+            ok = bool(ev or sid)
+        return bool(ok), ev, sid, str(res.get("erro") or "")
+    return False, "", "", f"retorno de seam inesperado: {type(res).__name__}"
+
+
+def _submeter_real(a, campanha, state_dir, clip: str, platform: str, url: str) -> dict:
+    """Caminho REAL pelo dono único: destino_submissao -> contentrewards.
+    submeter (crsubmit p/ CR, whopsubmit p/ Whop/Reach). Destino não
+    resolvido levanta SystemExit nomeado (nada é submetido)."""
+    from factories.campaign.contentrewards import (
+        destino_submissao, perfil_padrao, submeter as cr_submeter)
+    root = Path(campanha.root) if getattr(campanha, "root", None) else None
+    # campanha_json trivial da raiz (.clippia/campanha.json) quando existir;
+    # --campaign-id da fila segue estacionado (sem flag nova nesta task).
+    campanha_json = None
+    if root is not None:
+        try:
+            import json as _json
+            _p = root / ".clippia" / "campanha.json"
+            if _p.is_file():
+                _d = _json.loads(_p.read_text(encoding="utf-8"))
+                campanha_json = _d if isinstance(_d, dict) else None
+        except Exception:
+            campanha_json = None
+    destino = destino_submissao(root, campanha_json=campanha_json)
+    cid = destino["campaign_id"]
+    from factories.campaign.crsubmit import criar_sessao_factory, normalizar_url
+    # CDP env fallback, molde _cr_cdp do postsend (flag > env CLIPPIA_CR_CDP_URL)
+    _cdp = str(getattr(a, "cr_cdp_url", "") or os.environ.get("CLIPPIA_CR_CDP_URL", "") or "").strip()
+    sessao_factory, _modo = criar_sessao_factory(
+        browser=str(getattr(a, "browser", "auto") or "auto"),
+        perfil=perfil_padrao(str(getattr(a, "cr_profile", "") or "")),
+        headless=bool(getattr(a, "headless", False)),
+        cdp_url=_cdp,
+        browser_id=str(getattr(a, "browser_id", "") or ""))
+    # ledger_norm espelhando o postsend: só ok, só desta campaign_id (legado sem id conta)
+    ledger_norm = {normalizar_url(s.get("url", ""))
+                   for s in PJ._submissoes_cr(state_dir).values()
+                   if isinstance(s, dict) and s.get("ok") and s.get("url")
+                   and str(s.get("campaign_id") or "") in ("", cid)}
+    saida = cr_submeter(cid, [{"platform": platform, "url": url}], destino=destino,
+                        sessao_factory=sessao_factory, ledger_norm=ledger_norm)
+    resultados = (saida or {}).get("resultados") or []
+    # match ESTRITO por plataforma + URL normalizada igual (M2/I1)
+    match = next((r for r in resultados
+                  if str(r.get("plataforma") or r.get("platform") or "").lower() == platform
+                  and r.get("url") and _norm_url(str(r["url"])) == _norm_url(url)),
+                 None)
+    if match is None:
+        return {"ok": False, "erro": "sem_resultado_da_submissao: destino nao retornou resultado com a url do item"}
+    return {"ok": bool(match.get("ok")), "acao": str(match.get("acao") or ""),
+            "erro": str(match.get("erro") or ""),
+            "evidencia": str(match.get("evidencia") or match.get("confirmacao") or ""),
+            "submission_id": str(match.get("submission_id") or ""),
+            "http": match.get("http", 0)}
+
+
+def _nota_listagem(e: dict) -> str:
+    if e["estado"] == "invalido":
+        return (f"submit_at_invalido: {e['submit_at']!r} nao e ISO legivel "
+                "(gate bloqueia nomeado; corrija o estado — listing nunca promete enviavel)")
+    if e["estado"] == "scheduled":
+        return (f"submit_agendado_para {e['submit_at']} "
+                f"(faltam {e['faltam_s']}s; estado em disco — rode de novo depois, nada fica aberto esperando)")
+    if e["estado"] == "expired":
+        return "janela do CR expirada (published+30min); nada submetido sem aceite explícito (--force-expired)"
+    if e.get("adocao_fonte"):
+        return f"due; envio ja evidenciado ({e['adocao_fonte']}) — com --submit a fila adota, sem reenviar"
+    return "due: dentro da janela e no horario agendado; submeta com --submit"
+
+
+def _adotar(state_dir, perfil, clip: str, platform: str, sid: str, fonte: str,
+            em_iso: str, agora_iso: str):
+    """Marca submit done a partir da evidência já existente (ledger/job),
+    com ZERO chamadas externas. Via _run_submit com o relógio do envio
+    real (em) quando legível; se o gate de janela ainda bloquear um fato
+    já evidenciado, registra o fato direto (sem novo envio)."""
+    job = PJ.load_job(state_dir, clip)
+    plat = (job.get("platforms") or {}).get(platform) or {}
+    ev = (f"adotado_sem_reenvio: submission_id={sid} ({fonte})" if sid
+          else f"adotado_sem_reenvio: envio ja cadastrado ({fonte})")
+    at = em_iso if em_iso and PF._dt(em_iso) else agora_iso
+    ctx = PJ.JobContext(job=job, platform=platform, perfil=perfil or {}, mp4=None,
+                        evidencia=ev, at=at, submission_id=sid)
+    r = PJ.run_phase(ctx, "submit")
+    if r.state == "done":
+        PJ.save_job(state_dir, job)
+        return True, r.note + " [adotado_sem_reenvio]"
+    if r.state == "skipped":
+        return True, r.note + " [adotado_sem_reenvio]"
+    if "expirada" not in r.note:
+        # I2: bloqueio cedo (submit_agendado) NUNCA registra — item scheduled
+        # não é marcado done por adoção nesta run.
+        return False, r.note
+    # fato já evidenciado fora da janela atual: registra sem novo envio
+    plat = job["platforms"][platform]
+    pub = str(plat.get("published_at") or plat.get("uploaded_at") or "")
+    dentro = PF.dentro_janela(pub, at) if pub else False
+    plat.update(submitted_at=at, evidencia=ev, dentro_janela=bool(dentro),
+                submit_atrasado=not bool(dentro), submit_adotado=True)
+    if sid:
+        plat["submission_id"] = sid
+    PJ.mark_phase(job, platform, "submit", state="done",
+                  note=f"{ev}; registro de fato ja evidenciado (gate atual: {r.note[:160]})")
+    job["platforms"][platform]["status"] = "submitted"
+    PJ.save_job(state_dir, job)
+    return True, f"adotado_sem_reenvio (registro direto do fato evidenciado; gate: {r.note[:160]})"
+
+
+def cmd_submit_queue(a, campanha=None, *, submit_fn=None, state_dir=None,
+                     perfil=None, posts_path=None) -> dict:
+    """Lista a fila (default) ou submete só os due (com --submit).
+
+    Stateless: relê todo o estado a cada run. Sem --submit: zero escrita,
+    zero rede. Com --submit: no máximo 1 tentativa por item por run,
+    isolamento por item (crash de um não afeta os outros nem desfaz o que
+    já foi provado e salvo), evidência real obrigatória p/ marcar done."""
+    if campanha is None:
+        from core.paths import Campaign
+        campanha = Campaign.find(a.campaign)
+    c = campanha
+    agora = _agora_iso(str(getattr(a, "at", "") or ""))
+    _sd = str(state_dir) if state_dir else str(getattr(a, "state_dir", "") or "").strip()
+    if _sd:
+        state_p = Path(_sd)
+    elif getattr(c, "interno", None):
+        state_p = Path(c.interno) / "post"
+    else:
+        state_p = Path(c.root) / ".clippia" / "post"
+    perfil_r = perfil
+    if perfil_r is None:
+        try:
+            from factories.campaign.postflow import resolver_perfil
+            perfil_r = resolver_perfil(a, c) or {}
+        except Exception:
+            perfil_r = {}
+    clip_f = _clip_filtro(str(getattr(a, "clip", "") or ""))
+    plat_f = str(getattr(a, "platform", "") or "").strip().lower()
+    if plat_f and plat_f not in PLATAFORMAS:
+        raise SystemExit(f"--platform inválido: {plat_f!r} (use {', '.join(PLATAFORMAS)})")
+    submit = bool(getattr(a, "submit", False))
+    force = bool(getattr(a, "force_expired", False))
+    fn = submit_fn if submit_fn is not None else SUBMIT_FN
+
+    fila = listar_fila(state_p, perfil_r, agora, clip_f, plat_f)
+    indice_p = None
+    teve_ok = False
+    falhas_destino: list[str] = []  # M3: SystemExit de destino por item, agregado no fim
+
+    if not submit:
+        for e in fila:
+            e["resultado"] = "listado"
+            e["nota"] = _nota_listagem(e)
+    else:
+        for e in fila:
+            clip, pl = e["clip"], e["platform"]
+            try:
+                job = PJ.load_job(state_p, clip)  # relê antes de qualquer ação
+                plat = (job.get("platforms") or {}).get(pl) or {}
+                if PJ.phase_done(job, pl, "submit") or plat.get("status") == "submitted":
+                    e["resultado"] = "ja_submetido_pulado"
+                    e["nota"] = "submit ja provado no estado relido; zero chamadas externas"
+                    continue
+                if plat.get("status") == "deleted":
+                    e["resultado"] = "pulado_deletado"
+                    e["nota"] = "status deleted no estado relido; nada submetido"
+                    continue
+                url = str(plat.get("url") or e["url"])
+                e["url"] = url
+                # I2: scheduled NUNCA é marcado done nesta run — nem por
+                # adoção. Pula adoção inteira; run depois do submit_at adota.
+                if e["estado"] == "scheduled":
+                    e["resultado"] = "pulado_agendado"
+                    e["nota"] = (f"submit_agendado_para {e['submit_at']} (faltam {e['faltam_s']}s; "
+                                 "nada enviado nem adotado)")
+                    continue
+                # Dedupe (due/expired): fato já evidenciado com URL igual é
+                # adotado com zero chamadas — registrar envio real passado
+                # não é envio novo; force-expired não se aplica à adoção.
+                ledger = PJ._submissoes_cr(state_p)
+                sid_ex, fonte_ex, em_ex = _fonte_adocao(clip, pl, url, plat, ledger)
+                if fonte_ex:
+                    ok_ad, nota_ad = _adotar(state_p, perfil_r, clip, pl, sid_ex,
+                                             fonte_ex, em_ex, agora)
+                    e["resultado"] = "adotado" if ok_ad else "bloqueado"
+                    e["nota"] = nota_ad
+                    teve_ok = teve_ok or ok_ad
+                    continue
+                if e["estado"] == "expired" and not force:
+                    e["resultado"] = "bloqueado_expirado"
+                    e["nota"] = ("janela do CR expirada (published+30min); nada submetido — "
+                                 "aceite explícito com --force-expired exigido")
+                    continue
+                gate = PJ.submit_gate(job, pl, now_ts=PJ._parse_iso(agora))
+                if gate and not (force and e["estado"] == "expired" and "expirada" in gate):
+                    e["resultado"] = "bloqueado"
+                    e["nota"] = gate
+                    continue
+                # exatamente 1 tentativa externa neste run p/ este item
+                if fn is not None:
+                    res = fn(clip, pl, url, "")
+                else:
+                    res = _submeter_real(a, c, state_p, clip, pl, url)
+                ok, ev, sid, erro = _extrair_resultado(res)
+                if not ok:
+                    e["resultado"] = "falhou"
+                    e["nota"] = f"submit_falhou: {erro or 'sem ok do destino'}"
+                    continue
+                if not ev.strip():
+                    e["resultado"] = "bloqueado"
+                    e["nota"] = ("sem_evidencia: submit nao provado sem confirmacao lida; "
+                                 "nada marcado (item segue due p/ a proxima run)")
+                    continue
+                ctx = PJ.JobContext(
+                    job=job, platform=pl, perfil=perfil_r or {}, mp4=None,
+                    evidencia=ev, at=agora, submission_id=sid,
+                    submit_force_expired=bool(force and e["estado"] == "expired"))
+                r = PJ.run_phase(ctx, "submit")
+                if r.state == "done":
+                    PJ.save_job(state_p, job)  # persiste este item antes do próximo
+                    e["resultado"] = "done"
+                    e["nota"] = r.note
+                    teve_ok = True
+                elif r.state == "skipped":
+                    e["resultado"] = "ja_submetido_pulado"
+                    e["nota"] = r.note
+                else:
+                    # blocked em memória NÃO é salvo: disco segue due (nunca half-marked)
+                    e["resultado"] = "bloqueado"
+                    e["nota"] = r.note
+            except SystemExit as exc:
+                # M3: destino/config nomeado marca SÓ este item bloqueado e
+                # segue os demais; índice regenera ao fim e a run agrega a
+                # falha nomeada no final (fail-closed overall, nada half-marked).
+                e["resultado"] = "bloqueado"
+                e["nota"] = f"destino_falhou: {exc}"
+                falhas_destino.append(f"{clip}/{pl}: {exc}")
+                continue
+            except Exception as exc:  # isolamento por item: crash de um não derruba os outros
+                e["resultado"] = "falhou"
+                e["nota"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+                continue
+        if teve_ok:
+            if posts_path is not None:
+                destino_idx = Path(posts_path)
+            else:
+                doc = getattr(c, "documentos", None)
+                destino_idx = (Path(doc) if doc else Path(c.root) / "documentos") / "posts.yaml"
+            indice_p = PJ.atualizar_indice_posts(state_p, perfil_r, destino_idx)
+
+    print(f"=== submit-queue campanha={getattr(a, 'campaign', '')} agora={agora} "
+          f"submit={submit} force_expired={force} ===")
+    for e in fila:
+        print(f"  {e['clip']} {e['platform']} estado={e['estado']} resultado={e['resultado']} "
+              f"url={e['url'] or '-'} published_at={e['published_at'] or '-'} "
+              f"submit_at={e['submit_at'] or '-'} faltam_s={e['faltam_s'] if e['faltam_s'] is not None else '-'} "
+              f"restantes_s={e['restantes_s'] if e['restantes_s'] is not None else '-'} — {e['nota']}")
+    if not fila:
+        print("  (fila vazia: nenhum (clipe, plataforma) com verify done, URL viva e submit pendente)")
+    if indice_p is not None:
+        print(f"  indice_posts: {indice_p}")
+    dados = {"fila": fila, "agora": agora, "state_dir": str(state_p),
+             "submit": submit, "force_expired": force,
+             "indice_path": str(indice_p) if indice_p is not None else None,
+             "falhas_destino": list(falhas_destino),
+             "campanha": str(getattr(a, "campaign", "") or getattr(c, "name", "") or "")}
+    if falhas_destino:
+        # M3 fail-closed overall DEPOIS de processar todos + regenerar índice.
+        exc = SystemExit("submit-queue destino falhou em "
+                         f"{len(falhas_destino)} item(ns): " + "; ".join(falhas_destino)
+                         + " (itens nomeados nao marcados; demais itens processados)")
+        exc.dados = dados  # molde postsend: cli preserva dados no exit != 0
+        raise exc
+    return dados
+
+
+def _add_args(p) -> None:
+    """Flags do submit-queue (uma definição só: CLI registrada + standalone)."""
+    p.add_argument("--campaign", required=True, help="apelido de settings/campaigns.yaml (ex.: kazlic)")
+    p.add_argument("--clip", default="", help="filtro opcional: ex.: C001 (vazio = todos os clipes)")
+    p.add_argument("--platform", default="", help="filtro opcional: youtube|instagram|x|tiktok|facebook")
+    p.add_argument("--submit", action="store_true",
+                   help="submete SÓ os itens due (evidência real obrigatória); sem esta flag só lista, zero escrita")
+    p.add_argument("--force-expired", action="store_true",
+                   help="aceite explícito p/ submeter item fora da janela de 30min (registrado no job como submit_force_expired)")
+    p.add_argument("--at", default="", help="ISO 8601 do agora (default: relógio real) — relógio injetado p/ testes")
+    p.add_argument("--state-dir", default="", help="override de testes (default: <campanha>/.clippia/post)")
+    p.add_argument("--browser", choices=("auto", "extension", "cdp", "profile"), default="auto",
+                   help="só p/ submit real (seam None): sessão do browser, molde contentrewards-links (default auto)")
+    p.add_argument("--browser-id", default="", help="browser browse explícito do submit real (sem fallback silencioso)")
+    p.add_argument("--headless", action="store_true", help="submit real sem janela visível (exige login já feito)")
+    p.add_argument("--cr-cdp-url", nargs="?", const="auto", default="",
+                   help="submit real via CDP em navegador já aberto (porta, 'auto' ou vazio)")
+    p.set_defaults(fn=cmd_submit_queue)
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("submit-queue",
+                       help="fila desacoplada de submit CR/Whop: atraso é só "
+                            "submit_at em disco (nenhuma guia espera); sem --submit só "
+                            "lista due/scheduled/expired (zero escrita); com --submit "
+                            "submete só os due com evidência real (idempotente, adotando ledger)")
+    _add_args(p)
+
+
+def main(argv=None) -> int:
+    """Standalone (`python -m factories.campaign.submitqueue ...`): as MESMAS
+    flags do comando. Os testes chamam direto."""
+    import argparse
+    ap = argparse.ArgumentParser(prog="clippia submit-queue")
+    _add_args(ap)
+    args = ap.parse_args(argv)
+    args.fn(args)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

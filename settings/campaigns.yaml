@@ -94,6 +94,7 @@ posting_profiles:
     cr_browser: "personal"
     platforms: [youtube, instagram, x]
     tiktok_exists: false
+    submit_delay_min: 20
     handles:
       youtube: "@KazliccMindset"
       instagram: "@kazliccmindset"

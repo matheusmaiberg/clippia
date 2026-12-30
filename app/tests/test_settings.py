@@ -323,5 +323,77 @@ class PostizWorkspacesTests(unittest.TestCase):
         self.assertNotIn("business", settings.load().campaigns.postiz_workspaces)
 
 
+class PostingProfilesSubmitDelayTests(unittest.TestCase):
+    """`submit_delay_min` do perfil de postagem: default 20 explícito no item,
+    int 0..25 (margem dentro da janela de 30min do CR); fora disso = erro nomeado."""
+
+    def _swap(self, campaigns_yaml: str):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "paths.yaml").write_text(
+            "roots: {saida: 'C:/x', legado: 'C:/y', biblioteca: ''}\n"
+            "pastas: {bruto: bruto, cortes: cortes, transcricao: transcricao, documentos: documentos}\n"
+            "interno: .clippia\ninternas: {runs: runs, avaliacao: avaliacao, cameras: cameras, identidade: identidade, cache: cache}\n",
+            encoding="utf-8")
+        (root / "naming.yaml").write_text(
+            "fontes: {download: raw.mp4, exportado: edited.mp4}\n"
+            "clipes: {prefixo: C, metadados: _fontes, assets: assets, manifesto: _manifest}\n"
+            "documentos: {regras: REGRAS.md, fontes: fontes.yaml}\n", encoding="utf-8")
+        (root / "campaigns.yaml").write_text(campaigns_yaml, encoding="utf-8")
+        antigo = settings.SETTINGS_ROOT
+        settings.SETTINGS_ROOT = root
+        self.addCleanup(self._restore, antigo)
+        settings.reload()
+
+    def _restore(self, antigo):
+        settings.SETTINGS_ROOT = antigo
+        settings.reload()
+
+    def _yaml(self, extra: str = "") -> str:
+        return (
+            "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"
+            "posting_profiles:\n"
+            "  camp:\n"
+            "    browser: b1\n"
+            "    cr_browser: b2\n" + extra)
+
+    def test_default_20_quando_ausente(self):
+        self._swap(self._yaml())
+        self.assertEqual(settings.posting_profile("camp")["submit_delay_min"], 20)
+
+    def test_explicito_25_ok(self):
+        self._swap(self._yaml("    submit_delay_min: 25\n"))
+        self.assertEqual(settings.posting_profile("camp")["submit_delay_min"], 25)
+
+    def test_explicito_0_ok(self):
+        self._swap(self._yaml("    submit_delay_min: 0\n"))
+        self.assertEqual(settings.posting_profile("camp")["submit_delay_min"], 0)
+
+    def test_26_e_erro_nomeado(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._swap(self._yaml("    submit_delay_min: 26\n"))
+        self.assertIn("submit_delay_min", str(cm.exception))
+
+    def test_menos_1_e_erro_nomeado(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._swap(self._yaml("    submit_delay_min: -1\n"))
+        self.assertIn("submit_delay_min", str(cm.exception))
+
+    def test_nao_int_e_erro_nomeado(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._swap(self._yaml("    submit_delay_min: '20'\n"))
+        self.assertIn("submit_delay_min", str(cm.exception))
+
+    def test_float_e_erro_nomeado(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._swap(self._yaml("    submit_delay_min: 20.5\n"))
+        self.assertIn("submit_delay_min", str(cm.exception))
+
+    def test_kazlic_yaml_real_parseia_20(self):
+        # settings/campaigns.yaml real declara submit_delay_min: 20 para kazlic.
+        self.assertEqual(settings.posting_profile("kazlic")["submit_delay_min"], 20)
+
+
 if __name__ == "__main__":
     unittest.main()

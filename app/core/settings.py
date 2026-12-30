@@ -577,7 +577,7 @@ def _posting_profiles_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
         if not isinstance(v, dict):
             raise SystemExit(f"{rot} deve ser mapa {{browser, cr_browser, platforms, handles, ...}}")
         desconhecidos = sorted(set(v) - {"browser", "cr_browser", "platforms", "tiktok_exists",
-                                         "handles", "caption_requires", "postiz"})
+                                         "handles", "caption_requires", "postiz", "submit_delay_min"})
         if desconhecidos:
             raise SystemExit(f"{rot} campos desconhecidos: {desconhecidos}")
         item: dict[str, Any] = {
@@ -634,6 +634,14 @@ def _posting_profiles_campanhas(campaigns: dict[str, Any]) -> dict[str, dict]:
         }
         if habilitado and not item["postiz"]["api_key_env"]:
             raise SystemExit(f"{rot}.postiz.enabled=true exige api_key_env (nome da env com a chave do Postiz próprio)")
+        # submit_delay_min: atraso (só estado em disco) entre publicar e submeter
+        # no CR — default 20min, teto 25 p/ deixar margem dentro da janela de 30min.
+        # Ausente = 20 explícito no item (leitura uniforme); não-int/fora de 0..25 = erro nomeado.
+        delay_bruto = v.get("submit_delay_min", 20)
+        if type(delay_bruto) is not int or not (0 <= delay_bruto <= 25):
+            raise SystemExit(f"{rot}.submit_delay_min deve ser int entre 0 e 25 (default 20; "
+                             "margem dentro da janela de 30min do CR)")
+        item["submit_delay_min"] = delay_bruto
         out[chave.lower()] = item
     return out
 
