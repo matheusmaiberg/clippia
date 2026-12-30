@@ -1709,6 +1709,47 @@ def cmd_warmup_status(a, *, config_path=None, warmup_root=None, clock=None) -> d
     return saida
 
 
+def cmd_warmup_run(a, *, config_path=None, warmup_root=None, sessao_factory=None,
+                   dormir=None, clock=None) -> dict:
+    """F2 (RF6): re-planeja com a mesma seed do ``plan`` e executa só com
+    ``--confirm <plan_sha1>`` batendo — sem/divergente = erro nomeado em
+    JSON + exit 1 com ZERO sessões (comando de ação real, default off).
+    ``sessao_factory``/``dormir``/``clock`` são costura de teste, não flag.
+    Com o sha batendo, delega ao executor (1-4 abas no browser declarado)
+    e imprime o dict do run (``warmup-run/1``) em JSON.
+    """
+    from factories.campaign.warmup import WarmupExecError, executar_warmup
+    from scraper.warmup.models import plan_sha1
+    from scraper.warmup.planner import WarmupPlanError, planejar
+
+    config, estado, conta_id, data_ref = _warmup_contexto(
+        a, config_path=config_path, warmup_root=warmup_root)
+    seed = f"{data_ref.isoformat()}:{conta_id}"
+    try:
+        plano = planejar(conta_id, config, estado, data=data_ref, seed=seed)
+    except WarmupPlanError as exc:
+        _warmup_erro(exc.code)
+    sha1 = plan_sha1(plano)
+    confirm = str(getattr(a, "confirm", "") or "").strip()
+    if not confirm:
+        _warmup_erro("confirmacao_ausente", plan_sha1=sha1)
+    if confirm != sha1:
+        _warmup_erro("confirmacao_divergente", plan_sha1=sha1)
+    try:
+        abas = int(getattr(a, "tabs", 1) or 1)
+    except (TypeError, ValueError):
+        _warmup_erro("plano_invalido")
+    try:
+        resultado = executar_warmup(
+            conta_id=conta_id, config=config, estado=estado, plano=plano,
+            warmup_root=warmup_root, abas=abas, sessao_factory=sessao_factory,
+            dormir=dormir, clock=clock)
+    except WarmupExecError as exc:
+        _warmup_erro(exc.code)
+    print(json.dumps(resultado, ensure_ascii=False))
+    return resultado
+
+
 def register(sub) -> None:
     sp = sub.add_parser(
         "scraper",
@@ -1893,7 +1934,7 @@ def register(sub) -> None:
     pdec.set_defaults(fn=cmd_decide)
     pwarm = subs.add_parser(
         "warmup",
-        help="aquecimento de contas (F1: plan/status puros, zero escrita e zero sessão; sem run)",
+        help="aquecimento de contas (plan/status puros; run = ação real só com --confirm <plan_sha1>)",
     )
     wsubs = pwarm.add_subparsers(dest="warmup_cmd", required=True)
     pwplan = wsubs.add_parser(
@@ -1912,3 +1953,16 @@ def register(sub) -> None:
     pwstatus.add_argument("--date", metavar="AAAA-MM-DD", default=None,
                           help="data de referência de hoje (default: hoje)")
     pwstatus.set_defaults(fn=cmd_warmup_status)
+    pwrun = wsubs.add_parser(
+        "run",
+        help="executa o plano re-planejado (mesma seed do plan) em 1-4 abas no browser declarado; "
+             "exige --confirm <plan_sha1> (sem ele = recusa nomeada, zero sessões)",
+    )
+    pwrun.add_argument("--account", required=True, help="id da conta em warmup.contas (settings/scraper.yaml)")
+    pwrun.add_argument("--confirm", metavar="SHA1", default=None,
+                       help="plan_sha1 impresso pelo `warmup plan`; sem ele NADA executa")
+    pwrun.add_argument("--date", metavar="AAAA-MM-DD", default=None,
+                       help="data do plano (default: hoje)")
+    pwrun.add_argument("--tabs", type=int, choices=(1, 2, 3, 4), default=1,
+                       help="abas paralelas no mesmo browser declarado (default 1)")
+    pwrun.set_defaults(fn=cmd_warmup_run)
