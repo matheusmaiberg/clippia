@@ -1006,5 +1006,202 @@ class TestUltimaLinhaEErrosNomeados(unittest.TestCase):
         self.assertIn("rode:", txt)
 
 
+# --- fila única todas as campanhas (--all-campaigns) + cr_browser do perfil
+class TestTodasCampanhas(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        SQ.SUBMIT_FN = None
+        self.addCleanup(setattr, SQ, "SUBMIT_FN", None)
+
+    def _args(self, at, submit=False, campaign="", all_campaigns=True):
+        return argparse.Namespace(
+            campaign=campaign, all_campaigns=all_campaigns, clip="", platform="",
+            submit=submit, force_expired=False, at=at, state_dir="",
+            browser="auto", browser_id="", headless=False, cr_cdp_url="")
+
+    def _camp(self, nome, sub):
+        root = self.tmp / sub
+        camp = _Campanha(root)
+        camp.name = nome
+        state = root / ".clippia" / "post"
+        state.mkdir(parents=True)
+        return camp, state
+
+    def _duas(self):
+        camp_a, state_a = self._camp("camp-a", "a")
+        camp_b, state_b = self._camp("camp-b", "b")
+        _job(state_a, "C001", published_at="2026-12-29T10:04:00+00:00",
+             submit_at="2026-12-29T10:24:00+00:00")   # due às 10:25, deadline 10:34 (540s)
+        _job(state_b, "C001", published_at="2026-12-29T10:00:00+00:00",
+             submit_at="2026-12-29T10:20:00+00:00",
+             url="https://youtube.com/shorts/BB1234567-_")  # due, deadline 10:30 (300s)
+        resolvidas = [("camp-a", camp_a, state_a, {}), ("camp-b", camp_b, state_b, {})]
+        return camp_a, state_a, camp_b, state_b, (lambda: (list(resolvidas), []))
+
+    def _json_bytes(self):
+        return {str(p): p.read_bytes() for p in sorted(self.tmp.rglob("*.json"))
+                if p.is_file() and ".clippia" in str(p)}
+
+    def test_all_list_only_agrega_duas_zero_escrita_uma_ultima_linha(self):
+        _ca, _sa, _cb, _sb, resolver = self._duas()
+        antes = self._json_bytes()
+        chamadas = []
+        fake = lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"}  # noqa: E731
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            dados = SQ.cmd_submit_queue(
+                self._args("2026-12-29T10:25:00+00:00"), submit_fn=fake,
+                resolver_todas=resolver)
+        self.assertEqual(len(dados["fila"]), 2)
+        self.assertEqual({c["campanha"] for c in dados["campanhas"]},
+                         {"camp-a", "camp-b"})
+        self.assertEqual(chamadas, [])
+        self.assertEqual(self._json_bytes(), antes)
+        self.assertIn("TODAS", out.getvalue())
+        self.assertEqual(out.getvalue().count("proximo passo:"), 1)
+
+    def test_all_submit_ordena_por_deadline_e_submete_as_duas(self):
+        camp_a, state_a, camp_b, state_b, resolver = self._duas()
+        chamadas = []
+
+        def fake(clip, platform, url, evidencia):
+            chamadas.append(url)
+            return {"ok": True, "evidencia": "Clipe enviado",
+                    "submission_id": f"sid-{len(chamadas)}"}
+
+        dados = SQ.cmd_submit_queue(
+            self._args("2026-12-29T10:25:00+00:00", submit=True),
+            submit_fn=fake, resolver_todas=resolver)
+        # deadline menor primeiro: B (restam 300s) antes de A (540s)
+        self.assertEqual(chamadas[0], "https://youtube.com/shorts/BB1234567-_")
+        self.assertEqual(chamadas[1], URL)
+        self.assertTrue(PJ.phase_done(PJ.load_job(state_a, "C001"), "youtube", "submit"))
+        self.assertTrue(PJ.phase_done(PJ.load_job(state_b, "C001"), "youtube", "submit"))
+        self.assertEqual([e["resultado"] for e in dados["fila"]].count("done"), 2)
+
+    def test_all_submit_idle_so_scheduled_zero_chamadas_zero_escrita(self):
+        camp_a, state_a = self._camp("camp-a", "a2")
+        camp_b, state_b = self._camp("camp-b", "b2")
+        for state in (state_a, state_b):
+            _job(state, "C001", published_at="2026-12-29T10:10:00+00:00",
+                 submit_at="2026-12-29T10:30:00+00:00")  # scheduled às 10:25
+        resolver = lambda: ([("camp-a", camp_a, state_a, {}),  # noqa: E731
+                             ("camp-b", camp_b, state_b, {})], [])
+        antes = self._json_bytes()
+        chamadas = []
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            dados = SQ.cmd_submit_queue(
+                self._args("2026-12-29T10:25:00+00:00", submit=True),
+                submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"},
+                resolver_todas=resolver)
+        self.assertEqual(chamadas, [])
+        self.assertEqual(self._json_bytes(), antes)  # idle nem abre lock/loop
+        self.assertNotIn("done", [e["resultado"] for e in dados["fila"]])
+        self.assertIn("aguarde até 2026-12-29T10:30:00+00:00", out.getvalue())
+
+    def test_all_isolamento_destino_uma_campanha_outra_submete(self):
+        camp_a, state_a, camp_b, state_b, resolver = self._duas()
+
+        def fake(clip, platform, url, evidencia):
+            if url == URL:
+                raise SystemExit("destino_desconhecido: boom camp-a")
+            return {"ok": True, "evidencia": "Clipe enviado", "submission_id": "sid-b"}
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                SQ.cmd_submit_queue(
+                    self._args("2026-12-29T10:25:00+00:00", submit=True),
+                    submit_fn=fake, resolver_todas=resolver)
+        self.assertIn("camp-a", str(cm.exception))
+        self.assertFalse(PJ.phase_done(PJ.load_job(state_a, "C001"), "youtube", "submit"))
+        self.assertTrue(PJ.phase_done(PJ.load_job(state_b, "C001"), "youtube", "submit"))
+        por_camp = {e["campanha"]: e for e in cm.exception.dados["fila"]}
+        self.assertEqual(por_camp["camp-b"]["resultado"], "done")
+
+    def test_all_conflito_e_sem_alvo_nomeados(self):
+        with self.assertRaises(SystemExit) as cm:
+            SQ.cmd_submit_queue(self._args("2026-12-29T10:25:00+00:00",
+                                           campaign="kazlic", all_campaigns=True))
+        self.assertIn("mutuamente exclusivos", str(cm.exception))
+        with self.assertRaises(SystemExit) as cm:
+            SQ.cmd_submit_queue(self._args("2026-12-29T10:25:00+00:00",
+                                           campaign="", all_campaigns=False))
+        self.assertIn("--campaign obrigatório", str(cm.exception))
+
+    def test_all_dedup_alias_mesma_raiz_uma_vez(self):
+        camp_a, state_a = self._camp("camp-a", "a3")
+        _job(state_a, "C001")
+        resolver = lambda: ([("alias-1", camp_a, state_a, {}),  # noqa: E731
+                             ("alias-2", camp_a, state_a, {})], [])
+        chamadas = []
+        dados = SQ.cmd_submit_queue(
+            self._args("2026-12-29T10:25:00+00:00", submit=True),
+            submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"},
+            resolver_todas=resolver)
+        self.assertEqual(len(chamadas), 1)
+        self.assertEqual(len(dados["campanhas"]), 1)
+
+
+class TestCrBrowserPerfil(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.state_dir = self.tmp / "post"
+        self.state_dir.mkdir(parents=True)
+        self.camp = _Campanha(self.tmp)
+
+    def _args_real(self, browser_id=""):
+        return argparse.Namespace(browser="auto", cr_profile="", headless=False,
+                                  cr_cdp_url="", browser_id=browser_id)
+
+    def _patches(self, capturado):
+        from unittest.mock import patch
+
+        def fake_factory(**kw):
+            capturado.append(kw)
+            return (lambda: None, "extension")
+
+        def fake_submeter(cid, itens, **kw):
+            return {"resultados": [{"plataforma": "youtube", "url": URL, "ok": True,
+                                     "evidencia": "Clipe enviado",
+                                     "submission_id": "sid-1"}]}
+
+        return [
+            patch("factories.campaign.contentrewards.destino_submissao",
+                  return_value={"campaign_id": "cid-1", "tipo": "cr"}),
+            patch("factories.campaign.contentrewards.perfil_padrao",
+                  return_value=self.tmp),
+            patch("factories.campaign.contentrewards.submeter",
+                  side_effect=fake_submeter),
+            patch("factories.campaign.crsubmit.criar_sessao_factory",
+                  side_effect=fake_factory),
+        ]
+
+    def test_perfil_cr_browser_vira_browser_id_da_sessao(self):
+        capturado = []
+        patches = self._patches(capturado)
+        for p in patches:
+            p.start()
+        self.addCleanup(lambda: [p.stop() for p in patches])
+        res = SQ._submeter_real(self._args_real(), self.camp, self.state_dir,
+                                "C001", "youtube", URL,
+                                perfil={"cr_browser": "perfil-b"})
+        self.assertTrue(res["ok"])
+        self.assertEqual(capturado[0]["browser_id"], "perfil-b")
+
+    def test_browser_id_cli_divergente_do_perfil_bloqueia_nomeado(self):
+        capturado = []
+        patches = self._patches(capturado)
+        for p in patches:
+            p.start()
+        self.addCleanup(lambda: [p.stop() for p in patches])
+        with self.assertRaises(SystemExit) as cm:
+            SQ._submeter_real(self._args_real(browser_id="perfil-outro"), self.camp,
+                              self.state_dir, "C001", "youtube", URL,
+                              perfil={"cr_browser": "perfil-b"})
+        self.assertIn("browser_divergente", str(cm.exception))
+        self.assertEqual(capturado, [])  # nenhuma sessão criada
+
+
 if __name__ == "__main__":
     unittest.main()

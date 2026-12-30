@@ -44,6 +44,13 @@ Crash-safety do submit (evidence-first, idempotente):
   `tentativas >= submit_max_attempts` (default 3) o item é
   `bloqueado_stuck` com zero chamadas — adoção por URL continua primeiro.
 
+`--all-campaigns` (mutuamente exclusivo com `--campaign`): fila ÚNICA de
+todas as campanhas com `posting_profiles` declarado — loop sequencial
+isolado por campanha (lock/intent/teto/adoção de cada uma intactos, perfil
+Edge de submit = `cr_browser` do perfil dela), ordenado pelo deadline do
+CR; sem nenhum due, com `--submit` = idle barato (zero browser, zero
+escrita). É o alvo do agendador único.
+
 Sem `--submit`: só LISTA a fila — zero escrita, zero rede.
 O submit real (seam None) reutiliza o dono único
 `contentrewards.submeter` (roteia p/ crsubmit ou whopsubmit conforme o
@@ -52,6 +59,7 @@ SystemExit nomeado, nunca sucesso silencioso.
 """
 from __future__ import annotations
 
+import copy
 import os
 import re
 from pathlib import Path
@@ -222,10 +230,25 @@ def _extrair_resultado(res):
     return False, "", "", f"retorno de seam inesperado: {type(res).__name__}"
 
 
-def _submeter_real(a, campanha, state_dir, clip: str, platform: str, url: str) -> dict:
+def _submeter_real(a, campanha, state_dir, clip: str, platform: str, url: str,
+                   perfil=None) -> dict:
     """Caminho REAL pelo dono único: destino_submissao -> contentrewards.
     submeter (crsubmit p/ CR, whopsubmit p/ Whop/Reach). Destino não
-    resolvido levanta SystemExit nomeado (nada é submetido)."""
+    resolvido levanta SystemExit nomeado (nada é submetido).
+
+    Perfil Edge do submit = `posting_profiles.<campanha>.cr_browser` (outro
+    perfil, sempre o da campanha dona do item): sem --browser-id explícito
+    ele manda; --browser-id divergente do perfil = `browser_divergente`
+    nomeado antes de qualquer sessão."""
+    _cr_perfil = str((perfil or {}).get("cr_browser") or "").strip() \
+        if isinstance(perfil, dict) else ""
+    _browser_cli = str(getattr(a, "browser_id", "") or "").strip()
+    if _browser_cli and _cr_perfil and _browser_cli != _cr_perfil:
+        raise SystemExit(
+            f"browser_divergente: --browser-id {_browser_cli!r} != "
+            f"posting_profiles.cr_browser {_cr_perfil!r} da campanha; "
+            "nada enviado (sem --browser-id o perfil manda)")
+    _browser_id_final = _browser_cli or _cr_perfil
     from factories.campaign.contentrewards import (
         destino_submissao, perfil_padrao, submeter as cr_submeter)
     root = Path(campanha.root) if getattr(campanha, "root", None) else None
@@ -251,7 +274,7 @@ def _submeter_real(a, campanha, state_dir, clip: str, platform: str, url: str) -
         perfil=perfil_padrao(str(getattr(a, "cr_profile", "") or "")),
         headless=bool(getattr(a, "headless", False)),
         cdp_url=_cdp,
-        browser_id=str(getattr(a, "browser_id", "") or ""))
+        browser_id=_browser_id_final)
     # ledger_norm espelhando o postsend: só ok, só desta campaign_id (legado sem id conta)
     ledger_norm = {normalizar_url(s.get("url", ""))
                    for s in PJ._submissoes_cr(state_dir).values()
@@ -433,7 +456,8 @@ def _resolver_contexto_submit_queue(a, campanha, perfil, state_dir):
 
 
 def cmd_submit_queue(a, campanha=None, *, submit_fn=None, state_dir=None,
-                     perfil=None, posts_path=None) -> dict:
+                     perfil=None, posts_path=None, resolver_todas=None,
+                     imprimir=True) -> dict:
     """Lista a fila (default) ou submete só os due (com --submit).
 
     Stateless: relê todo o estado a cada run. Sem --submit: zero escrita,
@@ -446,6 +470,17 @@ def cmd_submit_queue(a, campanha=None, *, submit_fn=None, state_dir=None,
     segura a trava cross-processo ANTES de qualquer leitura/envio;
     indisponível = SystemExit nomeado (`submit_queue_lock: ...; nada
     enviado`), sem polling. Listagem nunca trava nem escreve o lock."""
+    _todas = bool(getattr(a, "all_campaigns", False))
+    _camp_raw = str(getattr(a, "campaign", "") or "").strip()
+    if _todas and _camp_raw:
+        raise SystemExit("--campaign e --all-campaigns são mutuamente "
+                         "exclusivos (escolha um alvo; nada enviado)")
+    if _todas:
+        return _cmd_submit_queue_todas(a, submit_fn=submit_fn,
+                                       resolver_todas=resolver_todas)
+    if not _camp_raw and campanha is None:
+        raise SystemExit("--campaign obrigatório sem --all-campaigns "
+                         "(ou declare --all-campaigns; nada enviado)")
     c_r, state_r, perfil_r = _resolver_contexto_submit_queue(
         a, campanha, perfil, state_dir)
     lock_on = (perfil_r.get("submit_lock", True) is not False
@@ -458,20 +493,21 @@ def cmd_submit_queue(a, campanha=None, *, submit_fn=None, state_dir=None,
             _causa = str(exc).splitlines()[0][:200] if str(exc) else "lock indisponível"
             if _causa.startswith("submit_queue_lock:"):
                 _causa = _causa[len("submit_queue_lock:"):].strip()
-            print(f"ERRO submit_queue_lock: {_causa}. "
-                  f"rode: clippia submit-queue --campaign {getattr(a, 'campaign', '<campanha>')} "
-                  "--submit (aguarde a run atual terminar; nada foi enviado)")
+            if imprimir:
+                print(f"ERRO submit_queue_lock: {_causa}. "
+                      f"rode: clippia submit-queue --campaign {getattr(a, 'campaign', '<campanha>')} "
+                      "--submit (aguarde a run atual terminar; nada foi enviado)")
             raise
     try:
         return _cmd_submit_queue_corpo(
             a, c_r, submit_fn=submit_fn, state_dir=state_r, perfil=perfil_r,
-            posts_path=posts_path)
+            posts_path=posts_path, imprimir=imprimir)
     finally:
         _liberar_lock_fila(lock_fh)
 
 
 def _cmd_submit_queue_corpo(a, campanha, *, submit_fn=None, state_dir=None,
-                            perfil=None, posts_path=None) -> dict:
+                            perfil=None, posts_path=None, imprimir=True) -> dict:
     """Corpo de `cmd_submit_queue` (chamado já com a trava adquirida quando
     aplicável; a resolução abaixo é idempotente p/ valores já resolvidos)."""
     c, state_p, perfil_r = _resolver_contexto_submit_queue(
@@ -586,7 +622,8 @@ def _cmd_submit_queue_corpo(a, campanha, *, submit_fn=None, state_dir=None,
                 if fn is not None:
                     res = fn(clip, pl, url, "")
                 else:
-                    res = _submeter_real(a, c, state_p, clip, pl, url)
+                    res = _submeter_real(a, c, state_p, clip, pl, url,
+                                         perfil=perfil_r)
                 ok, ev, sid, erro = _extrair_resultado(res)
                 if not ok:
                     e["resultado"] = "falhou"
@@ -635,34 +672,39 @@ def _cmd_submit_queue_corpo(a, campanha, *, submit_fn=None, state_dir=None,
                 destino_idx = (Path(doc) if doc else Path(c.root) / "documentos") / "posts.yaml"
             indice_p = PJ.atualizar_indice_posts(state_p, perfil_r, destino_idx)
 
-    print(f"=== submit-queue campanha={getattr(a, 'campaign', '')} agora={agora} "
-          f"submit={submit} force_expired={force} ===")
-    for e in fila:
-        print(f"  {e['clip']} {e['platform']} estado={e['estado']} resultado={e['resultado']} "
-              f"url={e['url'] or '-'} published_at={e['published_at'] or '-'} "
-              f"submit_at={e['submit_at'] or '-'} faltam_s={e['faltam_s'] if e['faltam_s'] is not None else '-'} "
-              f"restantes_s={e['restantes_s'] if e['restantes_s'] is not None else '-'} — {e['nota']}")
-    if not fila:
-        print("  (fila vazia: nenhum (clipe, plataforma) com verify done, URL viva e submit pendente)")
-    if indice_p is not None:
-        print(f"  indice_posts: {indice_p}")
+    if imprimir:
+        print(f"=== submit-queue campanha={getattr(a, 'campaign', '')} agora={agora} "
+              f"submit={submit} force_expired={force} ===")
+        for e in fila:
+            print(f"  {e['clip']} {e['platform']} estado={e['estado']} resultado={e['resultado']} "
+                  f"url={e['url'] or '-'} published_at={e['published_at'] or '-'} "
+                  f"submit_at={e['submit_at'] or '-'} faltam_s={e['faltam_s'] if e['faltam_s'] is not None else '-'} "
+                  f"restantes_s={e['restantes_s'] if e['restantes_s'] is not None else '-'} — {e['nota']}")
+        if not fila:
+            print("  (fila vazia: nenhum (clipe, plataforma) com verify done, URL viva e submit pendente)")
+        if indice_p is not None:
+            print(f"  indice_posts: {indice_p}")
     dados = {"fila": fila, "agora": agora, "state_dir": str(state_p),
              "submit": submit, "force_expired": force,
              "indice_path": str(indice_p) if indice_p is not None else None,
              "falhas_destino": list(falhas_destino),
              "campanha": str(getattr(a, "campaign", "") or getattr(c, "name", "") or "")}
-    if falhas_destino:
+    if falhas_destino and imprimir:
         _primeira = str(falhas_destino[0]).splitlines()[0][:200]
         print(f"ERRO destino_falhou: {_primeira} (nada marcado nos itens nomeados). "
               f"rode: clippia submit-queue --campaign {dados['campanha']} "
               "(corrija o destino/campaign_id e rode de novo; já cadastrado pula pelo ledger)")
     # Dono único (preguiçoso: nextstep importa este módulo): última linha —
     # também no raise agregado abaixo — e dados["proximo_passo"].
-    from factories.campaign import nextstep as NS
-    NS.imprimir_proximo_passo(dados["campanha"] or c, state_p,
-                              clip=clip_f or None, platform=plat_f or None,
-                              agora_iso=agora, dados=dados, perfil=perfil_r)
-    if falhas_destino:
+    # Modo quieto (--all-campaigns): quem imprime o resumo é o loop, 1x só.
+    if imprimir:
+        from factories.campaign import nextstep as NS
+        NS.imprimir_proximo_passo(dados["campanha"] or c, state_p,
+                                  clip=clip_f or None, platform=plat_f or None,
+                                  agora_iso=agora, dados=dados, perfil=perfil_r)
+    else:
+        dados["proximo_passo"] = None
+    if falhas_destino and imprimir:
         # M3 fail-closed overall DEPOIS de processar todos + regenerar índice.
         exc = SystemExit("submit-queue destino falhou em "
                          f"{len(falhas_destino)} item(ns): " + "; ".join(falhas_destino)
@@ -672,9 +714,200 @@ def _cmd_submit_queue_corpo(a, campanha, *, submit_fn=None, state_dir=None,
     return dados
 
 
+def _resolver_todas():
+    """(resolvidas, falhas) do modo --all-campaigns: 1 entrada
+    (apelido, campanha, state_p, perfil) por RAIZ de campanha com
+    `posting_profiles` declarado no settings — sem perfil = fora da fila
+    única (nunca adivinha campanha). Alias duplicado p/ a mesma raiz conta
+    1x. Falha de resolução de UMA campanha vira string nomeada em falhas,
+    nunca derruba as demais."""
+    try:
+        from core.settings import load as _load_settings
+        perfis = dict(_load_settings().campaigns.posting_profiles or {})
+    except SystemExit:
+        raise
+    except Exception as exc:
+        raise SystemExit(f"sem_posting_profiles: settings ilegível "
+                         f"({type(exc).__name__}: {exc}); nada enviado")
+    resolvidas, falhas, seen = [], [], set()
+    for alias in sorted(perfis.keys()):
+        try:
+            from core.paths import Campaign
+            c = Campaign.find(alias)
+            chave = str(Path(getattr(c, "root", "") or alias)).lower()
+            if chave in seen:
+                continue
+            seen.add(chave)
+            state_p = Path(c.interno) / "post" if getattr(c, "interno", None) \
+                else Path(c.root) / ".clippia" / "post"
+            resolvidas.append((alias, c, state_p, dict(perfis.get(alias) or {})))
+        except SystemExit as exc:
+            falhas.append(f"{alias}: {exc}")
+        except Exception as exc:
+            falhas.append(f"{alias}: {type(exc).__name__}: {exc}")
+    return resolvidas, falhas
+
+
+def _cmd_submit_queue_todas(a, *, submit_fn=None, resolver_todas=None) -> dict:
+    """Fila ÚNICA de todas as campanhas com posting_profile: loop sequencial
+    isolado por campanha reusando `cmd_submit_queue` quieto (lock/intent/
+    teto/adoção de cada uma intactos; perfil Edge de submit = cr_browser
+    do perfil dela). Fase barata primeiro: listar todas e ordenar pelo
+    deadline (menor restantes_s entre os due); com --submit e ZERO due
+    (nem expired com force) nada abre browser nem entra no loop — idle
+    = zero escrita. Falha de 1 campanha = nomeada no agregado, as outras
+    rodam; resumo único impresso 1x no fim."""
+    agora = _agora_iso(str(getattr(a, "at", "") or ""))
+    clip_f = _clip_filtro(str(getattr(a, "clip", "") or ""))
+    plat_f = str(getattr(a, "platform", "") or "").strip().lower()
+    if plat_f and plat_f not in PLATAFORMAS:
+        raise SystemExit(f"--platform inválido: {plat_f!r} "
+                         f"(use {', '.join(PLATAFORMAS)})")
+    submit = bool(getattr(a, "submit", False))
+    force = bool(getattr(a, "force_expired", False))
+    resolvidas, falhas_resolucao = (resolver_todas() if resolver_todas
+                                    else _resolver_todas())
+    dedup, seen = [], set()
+    for alias, c, state_p, perfil in resolvidas:
+        chave = str(Path(getattr(c, "root", "") or alias)).lower()
+        if chave in seen:
+            continue
+        seen.add(chave)
+        dedup.append((alias, c, state_p, perfil))
+    resolvidas = dedup
+
+    def _resumo(alias, fila_c):
+        return {"campanha": alias, "itens": len(fila_c),
+                "due": sum(1 for e in fila_c if e["estado"] == "due"),
+                "scheduled": sum(1 for e in fila_c if e["estado"] == "scheduled"),
+                "expired": sum(1 for e in fila_c if e["estado"] == "expired"),
+                "invalido": sum(1 for e in fila_c if e["estado"] == "invalido"),
+                "done": sum(1 for e in fila_c
+                            if e.get("resultado") in ("done", "adotado"))}
+
+    def _imprimir_resumo(fila_all, camp_resumos, falhas_all):
+        print(f"=== submit-queue TODAS campanhas={len(camp_resumos)} "
+              f"agora={agora} submit={submit} force_expired={force} ===")
+        for cr in camp_resumos:
+            print(f"  campanha={cr['campanha']} due={cr['due']} "
+                  f"scheduled={cr['scheduled']} expired={cr['expired']} "
+                  f"invalido={cr['invalido']} done={cr['done']}")
+        for e in fila_all:
+            print(f"  {e.get('campanha', '')} {e['clip']} {e['platform']} "
+                  f"estado={e['estado']} resultado={e.get('resultado', '')} "
+                  f"url={e['url'] or '-'} submit_at={e['submit_at'] or '-'} "
+                  f"restantes_s={e['restantes_s'] if e['restantes_s'] is not None else '-'} "
+                  f"— {e.get('nota', '')}")
+        if not fila_all:
+            print("  (fila vazia em todas as campanhas: nenhum item devido)")
+        pendente_due = any(e["estado"] == "due" and e.get("resultado") in
+                           ("falhou", "bloqueado", "bloqueado_stuck")
+                           for e in fila_all)
+        agendados = [e["submit_at"] for e in fila_all
+                     if e["estado"] == "scheduled" and e["submit_at"]]
+        if falhas_all or pendente_due:
+            print("proximo passo: corrija o item nomeado e rode de novo: "
+                  "clippia submit-queue --all-campaigns --submit "
+                  "(intent/tentativas em disco; adoção por URL evita duplicar)")
+        elif agendados:
+            print(f"proximo passo: aguarde até {min(agendados)} e rode: "
+                  "clippia submit-queue --all-campaigns --submit")
+        else:
+            print("proximo passo: nada devido agora; rode de novo após "
+                  "publicar: clippia submit-queue --all-campaigns --submit")
+
+    def _dados(fila_all, camp_resumos, falhas_all, falhas_destino_all):
+        return {"fila": fila_all, "campanhas": camp_resumos, "agora": agora,
+                "submit": submit, "force_expired": force,
+                "falhas": list(falhas_all),
+                "falhas_destino": list(falhas_destino_all),
+                "falhas_resolucao": list(falhas_resolucao)}
+
+    def _raise_agregado(dados, falhas_all):
+        exc = SystemExit("submit-queue --all-campaigns falhou: "
+                         + "; ".join(falhas_all)
+                         + " (demais campanhas/itens processados)")
+        exc.dados = dados
+        raise exc
+
+    if not resolvidas:
+        _imprimir_resumo([], [], list(falhas_resolucao))
+        dados = _dados([], [], list(falhas_resolucao), [])
+        _raise_agregado(
+            dados,
+            [f"sem_posting_profiles: --all-campaigns sem campanha "
+             f"resolvível ({'; '.join(falhas_resolucao)}); nada enviado"])
+
+    # Fase barata (só JSON em disco): pré-lista tudo e ordena por deadline.
+    pre, ordem = {}, []
+    por_alias = {}
+    for alias, c, state_p, perfil in resolvidas:
+        fila_c = listar_fila(state_p, perfil, agora, clip_f, plat_f)
+        pre[alias] = fila_c
+        por_alias[alias] = (c, state_p, perfil)
+        dues = [e["restantes_s"] for e in fila_c
+                if e["estado"] == "due" and e["restantes_s"] is not None]
+        ordem.append((min(dues) if dues else float("inf"), alias))
+    ordenadas = [alias for _chave, alias in sorted(ordem)]
+
+    falhas_all = list(falhas_resolucao)
+    if submit:
+        acionavel = any(e["estado"] == "due" for f in pre.values() for e in f) or \
+            (force and any(e["estado"] == "expired"
+                           for f in pre.values() for e in f))
+        if not acionavel:
+            # Idle do agendador: nenhum browser abre, nenhum lock/loop entra.
+            fila_all, camp_resumos = [], []
+            for alias in ordenadas:
+                for e in pre[alias]:
+                    e2 = dict(e)
+                    e2["campanha"] = alias
+                    e2["resultado"] = "listado"
+                    e2["nota"] = _nota_listagem(e)
+                    fila_all.append(e2)
+                camp_resumos.append(_resumo(alias, pre[alias]))
+            _imprimir_resumo(fila_all, camp_resumos, falhas_all)
+            dados = _dados(fila_all, camp_resumos, falhas_all, [])
+            if falhas_all:
+                _raise_agregado(dados, falhas_all)
+            return dados
+
+    fila_all, camp_resumos, falhas_destino_all = [], [], []
+    for alias in ordenadas:
+        c, state_p, perfil = por_alias[alias]
+        a2 = copy.copy(a)
+        a2.campaign = alias
+        a2.all_campaigns = False
+        try:
+            dados_c = cmd_submit_queue(a2, campanha=c, submit_fn=submit_fn,
+                                       state_dir=state_p, perfil=perfil,
+                                       imprimir=False)
+        except SystemExit as exc:
+            dados_c = getattr(exc, "dados", None)
+            if dados_c is None:
+                falhas_all.append(f"{alias}: {exc}")
+                camp_resumos.append(_resumo(alias, []))
+                continue
+        for e in dados_c.get("fila", []):
+            e2 = dict(e)
+            e2["campanha"] = alias
+            fila_all.append(e2)
+        camp_resumos.append(_resumo(alias, dados_c.get("fila", [])))
+        falhas_destino_all.extend(f"{alias}/{f}"
+                                  for f in dados_c.get("falhas_destino") or [])
+    falhas_all.extend(falhas_destino_all)
+    _imprimir_resumo(fila_all, camp_resumos, falhas_all)
+    dados = _dados(fila_all, camp_resumos, falhas_all, falhas_destino_all)
+    if falhas_all:
+        _raise_agregado(dados, falhas_all)
+    return dados
+
+
 def _add_args(p) -> None:
     """Flags do submit-queue (uma definição só: CLI registrada + standalone)."""
-    p.add_argument("--campaign", required=True, help="apelido de settings/campaigns.yaml (ex.: kazlic)")
+    p.add_argument("--campaign", default="", help="apelido de settings/campaigns.yaml (ex.: kazlic); obrigatório sem --all-campaigns")
+    p.add_argument("--all-campaigns", action="store_true",
+                   help="fila ÚNICA: todas as campanhas com posting_profiles declarado (loop sequencial isolado por campanha, perfil Edge cr_browser de cada uma; mutuamente exclusivo com --campaign)")
     p.add_argument("--clip", default="", help="filtro opcional: ex.: C001 (vazio = todos os clipes)")
     p.add_argument("--platform", default="", help="filtro opcional: youtube|instagram|x|tiktok|facebook")
     p.add_argument("--submit", action="store_true",
