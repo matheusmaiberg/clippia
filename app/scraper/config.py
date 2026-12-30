@@ -7,7 +7,7 @@ nunca silêncio nem chute. Dinheiro em centavos inteiros, progresso em bps.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,81 @@ DEFAULT_BROWSER_STARTUP_TIMEOUT_MS = 15_000
 DEFAULT_BROWSER_PROFILE_DIR = "data/browser-profile"
 DEFAULT_BROWSER_CHANNEL = "msedge"
 DEFAULT_BROWSER_HEADLESS = True
+# F1 aquecimento: plano puro por conta (warmup-plan/1); seção ausente =
+# desligado/vazio. Defaults conservadores (§7.2 do PRD aquecimento-contas).
+WARMUP_PLATAFORMAS: tuple[str, ...] = ("tiktok", "instagram", "youtube", "x")
+
+
+@dataclass(frozen=True)
+class WarmupFaixas:
+    """Faixas de sorteio do aquecimento (§7.2): pares [min, max] em segundos."""
+
+    gap_entre_acoes_s: tuple[int, int] = (6, 40)
+    dwell_watch_s: tuple[int, int] = (15, 90)
+    dwell_scroll_s: tuple[int, int] = (3, 12)
+    duracao_sessao_min_s: tuple[int, int] = (480, 900)
+
+
+@dataclass(frozen=True)
+class WarmupTetos:
+    """Tetos globais do aquecimento (§7.2, RF13); defaults conservadores."""
+
+    max_sessoes_dia: int = 1
+    gap_min_horas_entre_sessoes: int = 20
+    dias_descanso_prob: float = 0.15
+    max_like_sessao: int = 1
+    max_follow_sessao: int = 1
+    cooldown_like_h: int = 72
+    cooldown_follow_h: int = 8760
+
+
+# Alias descritivo do bloco `tetos_globais:` na config.
+WarmupTetosGlobais = WarmupTetos
+
+
+@dataclass(frozen=True)
+class WarmupComentarios:
+    """Comentários F2b (§7.7): nasce desligado; tetos próprios por conta."""
+
+    enabled: bool = False
+    max_por_sessao: int = 1
+    max_por_dia: int = 1
+    cooldown_alvo_h: int = 168
+    reply_so_criador_ou_pinado: bool = True
+    max_comentarios_contexto: int = 10
+    validade_rascunho_h: int = 24
+    dwell_ler_comentarios_s: tuple[int, int] = (20, 60)
+
+
+@dataclass(frozen=True)
+class WarmupAlvo:
+    """Um alvo oficial da allowlist de uma conta de aquecimento."""
+
+    handle: str = ""
+    url: str = ""
+
+
+@dataclass(frozen=True)
+class WarmupConta:
+    """Conta aquecível: trava browser+username (RF1) e allowlist de oficiais."""
+
+    plataforma: str = ""
+    browser: str = ""
+    username_esperado: str = ""
+    enabled: bool = True
+    allowlist: tuple[WarmupAlvo, ...] = ()
+
+
+@dataclass(frozen=True)
+class WarmupConfig:
+    """Seção ``warmup:`` inteira; ausente no YAML = desligada/sem contas."""
+
+    enabled: bool = False
+    passivo_pct: int = 80
+    faixas: WarmupFaixas = field(default_factory=WarmupFaixas)
+    tetos_globais: WarmupTetos = field(default_factory=WarmupTetos)
+    comentarios: WarmupComentarios = field(default_factory=WarmupComentarios)
+    contas: dict[str, WarmupConta] = field(default_factory=dict)
 
 
 class ScraperConfigError(ValueError):
@@ -79,6 +154,8 @@ class ScraperConfig:
     # (a resolução/validação de slug vive em sources/org.py, não aqui).
     # `clippia scraper collect-org` sem argumentos roda esta lista.
     collect_organizations: tuple[str, ...] = ()
+    # `warmup:` (aquecimento de contas, §7.2): ausente = desligado/sem contas.
+    warmup: WarmupConfig = field(default_factory=WarmupConfig)
 
 
 def _mapa(valor: Any, campo: str) -> dict:
@@ -210,6 +287,195 @@ def _status_in(valor: Any) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _rejeitar_desconhecidos(mapa: dict, permitidos: set[str], prefixo: str) -> None:
+    for chave in sorted(mapa, key=str):
+        if chave not in permitidos:
+            raise ScraperConfigError(f"{prefixo}.{chave}", "campo desconhecido")
+
+
+def _faixa_warmup(valor: Any, campo: str) -> tuple[int, int]:
+    """Faixa [min, max] de inteiros com 0 < min <= max; tipo errado = erro."""
+    if not isinstance(valor, (list, tuple)) or len(valor) != 2:
+        raise ScraperConfigError(campo, f"esperada faixa [min, max] de 2 inteiros, veio {valor!r}")
+    lo = _inteiro(valor[0], campo, minimo=1)
+    hi = _inteiro(valor[1], campo, minimo=1)
+    if lo > hi:
+        raise ScraperConfigError(campo, f"mínimo maior que o máximo: [{lo}, {hi}]")
+    return (lo, hi)
+
+
+def _probabilidade(valor: Any, campo: str) -> float:
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
+        raise ScraperConfigError(campo, f"esperado número entre 0 e 1, veio {type(valor).__name__}: {valor!r}")
+    prob = float(valor)
+    if not 0.0 <= prob <= 1.0:
+        raise ScraperConfigError(campo, f"fora da faixa (entre 0 e 1): {valor!r}")
+    return prob
+
+
+def _texto_obrigatorio(mapa: dict, chave: str, campo: str) -> str:
+    valor = mapa.get(chave)
+    if not isinstance(valor, str) or not valor.strip():
+        raise ScraperConfigError(campo, "é obrigatório e deve ser texto não vazio")
+    return valor.strip()
+
+
+def _warmup_de(valor: Any) -> WarmupConfig:
+    """Seção ``warmup:`` (§7.2): ausente = desligada/vazia; inválida = erro nomeado."""
+    mapa = _mapa(valor, "warmup")
+    _rejeitar_desconhecidos(
+        mapa, {"enabled", "passivo_pct", "faixas", "tetos_globais", "comentarios", "contas"},
+        "warmup")
+    padrao = WarmupConfig()
+
+    def inteiro(m: dict, chave: str, campo: str, atual: int) -> int:
+        return _inteiro(m[chave], campo, minimo=0) if chave in m else atual
+
+    faixas_mapa = _mapa(mapa.get("faixas"), "warmup.faixas")
+    _rejeitar_desconhecidos(
+        faixas_mapa,
+        {"gap_entre_acoes_s", "dwell_watch_s", "dwell_scroll_s", "duracao_sessao_min_s"},
+        "warmup.faixas")
+
+    def faixa(m: dict, chave: str, campo: str, atual: tuple[int, int]) -> tuple[int, int]:
+        return _faixa_warmup(m[chave], campo) if chave in m else atual
+
+    tetos_mapa = _mapa(mapa.get("tetos_globais"), "warmup.tetos_globais")
+    _rejeitar_desconhecidos(
+        tetos_mapa,
+        {"max_sessoes_dia", "gap_min_horas_entre_sessoes", "dias_descanso_prob",
+         "max_like_sessao", "max_follow_sessao", "cooldown_like_h", "cooldown_follow_h"},
+        "warmup.tetos_globais")
+    com_mapa = _mapa(mapa.get("comentarios"), "warmup.comentarios")
+    _rejeitar_desconhecidos(
+        com_mapa,
+        {"enabled", "max_por_sessao", "max_por_dia", "cooldown_alvo_h",
+         "reply_so_criador_ou_pinado", "max_comentarios_contexto",
+         "validade_rascunho_h", "dwell_ler_comentarios_s"},
+        "warmup.comentarios")
+
+    contas_raw = mapa.get("contas")
+    if contas_raw is None:
+        contas_raw = {}
+    if not isinstance(contas_raw, dict):
+        raise ScraperConfigError(
+            "warmup.contas", f"esperado mapa de contas, veio {type(contas_raw).__name__}")
+    contas: dict[str, WarmupConta] = {}
+    for conta_id, bruto in contas_raw.items():
+        if not isinstance(conta_id, str) or not conta_id.strip():
+            raise ScraperConfigError("warmup.contas", "id de conta deve ser texto não vazio")
+        campo_conta = f"warmup.contas.{conta_id.strip()}"
+        conta_mapa = _mapa(bruto, campo_conta)
+        _rejeitar_desconhecidos(
+            conta_mapa,
+            {"plataforma", "browser", "username_esperado", "enabled", "allowlist"},
+            campo_conta)
+        plataforma = _texto_obrigatorio(conta_mapa, "plataforma", f"{campo_conta}.plataforma").lower()
+        if plataforma not in WARMUP_PLATAFORMAS:
+            raise ScraperConfigError(
+                f"{campo_conta}.plataforma",
+                f"esperado uma de {WARMUP_PLATAFORMAS}, veio {plataforma!r}")
+        if "allowlist" not in conta_mapa:
+            raise ScraperConfigError(f"{campo_conta}.allowlist", "allowlist é obrigatória e não vazia")
+        allowlist_raw = conta_mapa["allowlist"]
+        if not isinstance(allowlist_raw, list) or not allowlist_raw:
+            raise ScraperConfigError(
+                f"{campo_conta}.allowlist", "esperada lista não vazia de {handle, url}")
+        alvos: list[WarmupAlvo] = []
+        for i, item in enumerate(allowlist_raw):
+            campo_item = f"{campo_conta}.allowlist[{i}]"
+            if not isinstance(item, dict):
+                raise ScraperConfigError(campo_item, "esperado mapa {handle, url}")
+            _rejeitar_desconhecidos(item, {"handle", "url"}, campo_item)
+            alvos.append(WarmupAlvo(
+                handle=_texto_obrigatorio(item, "handle", f"{campo_item}.handle"),
+                url=_texto_obrigatorio(item, "url", f"{campo_item}.url"),
+            ))
+        contas[conta_id.strip()] = WarmupConta(
+            plataforma=plataforma,
+            browser=_texto_obrigatorio(conta_mapa, "browser", f"{campo_conta}.browser"),
+            username_esperado=_texto_obrigatorio(
+                conta_mapa, "username_esperado", f"{campo_conta}.username_esperado"),
+            enabled=_booleano(conta_mapa, "enabled", f"{campo_conta}.enabled", True),
+            allowlist=tuple(alvos),
+        )
+
+    return WarmupConfig(
+        enabled=_booleano(mapa, "enabled", "warmup.enabled", padrao.enabled),
+        passivo_pct=inteiro(mapa, "passivo_pct", "warmup.passivo_pct", padrao.passivo_pct)
+        if "passivo_pct" not in mapa else _inteiro(
+            mapa["passivo_pct"], "warmup.passivo_pct", minimo=0, maximo=100),
+        faixas=WarmupFaixas(
+            gap_entre_acoes_s=faixa(
+                faixas_mapa, "gap_entre_acoes_s", "warmup.faixas.gap_entre_acoes_s",
+                padrao.faixas.gap_entre_acoes_s),
+            dwell_watch_s=faixa(
+                faixas_mapa, "dwell_watch_s", "warmup.faixas.dwell_watch_s",
+                padrao.faixas.dwell_watch_s),
+            dwell_scroll_s=faixa(
+                faixas_mapa, "dwell_scroll_s", "warmup.faixas.dwell_scroll_s",
+                padrao.faixas.dwell_scroll_s),
+            duracao_sessao_min_s=faixa(
+                faixas_mapa, "duracao_sessao_min_s", "warmup.faixas.duracao_sessao_min_s",
+                padrao.faixas.duracao_sessao_min_s),
+        ),
+        tetos_globais=WarmupTetos(
+            max_sessoes_dia=inteiro(
+                tetos_mapa, "max_sessoes_dia", "warmup.tetos_globais.max_sessoes_dia",
+                padrao.tetos_globais.max_sessoes_dia),
+            gap_min_horas_entre_sessoes=inteiro(
+                tetos_mapa, "gap_min_horas_entre_sessoes",
+                "warmup.tetos_globais.gap_min_horas_entre_sessoes",
+                padrao.tetos_globais.gap_min_horas_entre_sessoes),
+            dias_descanso_prob=_probabilidade(
+                tetos_mapa["dias_descanso_prob"], "warmup.tetos_globais.dias_descanso_prob")
+            if "dias_descanso_prob" in tetos_mapa else padrao.tetos_globais.dias_descanso_prob,
+            max_like_sessao=inteiro(
+                tetos_mapa, "max_like_sessao", "warmup.tetos_globais.max_like_sessao",
+                padrao.tetos_globais.max_like_sessao),
+            max_follow_sessao=inteiro(
+                tetos_mapa, "max_follow_sessao", "warmup.tetos_globais.max_follow_sessao",
+                padrao.tetos_globais.max_follow_sessao),
+            cooldown_like_h=inteiro(
+                tetos_mapa, "cooldown_like_h", "warmup.tetos_globais.cooldown_like_h",
+                padrao.tetos_globais.cooldown_like_h),
+            cooldown_follow_h=inteiro(
+                tetos_mapa, "cooldown_follow_h", "warmup.tetos_globais.cooldown_follow_h",
+                padrao.tetos_globais.cooldown_follow_h),
+        ),
+        comentarios=WarmupComentarios(
+            enabled=_booleano(
+                com_mapa, "enabled", "warmup.comentarios.enabled",
+                padrao.comentarios.enabled),
+            max_por_sessao=inteiro(
+                com_mapa, "max_por_sessao", "warmup.comentarios.max_por_sessao",
+                padrao.comentarios.max_por_sessao),
+            max_por_dia=inteiro(
+                com_mapa, "max_por_dia", "warmup.comentarios.max_por_dia",
+                padrao.comentarios.max_por_dia),
+            cooldown_alvo_h=inteiro(
+                com_mapa, "cooldown_alvo_h", "warmup.comentarios.cooldown_alvo_h",
+                padrao.comentarios.cooldown_alvo_h),
+            reply_so_criador_ou_pinado=_booleano(
+                com_mapa, "reply_so_criador_ou_pinado",
+                "warmup.comentarios.reply_so_criador_ou_pinado",
+                padrao.comentarios.reply_so_criador_ou_pinado),
+            max_comentarios_contexto=inteiro(
+                com_mapa, "max_comentarios_contexto",
+                "warmup.comentarios.max_comentarios_contexto",
+                padrao.comentarios.max_comentarios_contexto),
+            validade_rascunho_h=inteiro(
+                com_mapa, "validade_rascunho_h", "warmup.comentarios.validade_rascunho_h",
+                padrao.comentarios.validade_rascunho_h),
+            dwell_ler_comentarios_s=faixa(
+                com_mapa, "dwell_ler_comentarios_s",
+                "warmup.comentarios.dwell_ler_comentarios_s",
+                padrao.comentarios.dwell_ler_comentarios_s),
+        ),
+        contas=contas,
+    )
+
+
 def load_scraper_config(path: Path | str | None = None) -> ScraperConfig:
     """Lê ``settings/scraper.yaml``; ausente (ou ``path=None``) = defaults."""
     padrao = ScraperConfig()
@@ -292,4 +558,5 @@ def load_scraper_config(path: Path | str | None = None) -> ScraperConfig:
             padrao.browser_channel, obrigatorio=True),
         browser_headless=_booleano(browser, "headless", "browser.headless", padrao.browser_headless),
         collect_organizations=_collect_organizations(collect_org.get("organizations")),
+        warmup=_warmup_de(dados.get("warmup")),
     )

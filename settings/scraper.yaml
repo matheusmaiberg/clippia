@@ -37,3 +37,38 @@ browser:                            # F1: adaptador live do Edge pareado (CDP)
   profile_dir: "data/browser-profile"  # F12: perfil dedicado Playwright (sessão do CR; login via `scraper login`)
   channel: "msedge"                    # canal Chromium do Playwright (usa o Edge instalado, sem `playwright install`)
   headless: true                       # tick desassistido roda sem janela; login sempre abre headed
+
+warmup:                                # aquecimento de contas (PRD aquecimento-contas §7.2)
+  enabled: true
+  passivo_pct: 80                    # regra 80/20 (RF3)
+  faixas:                            # segundos, sorteio uniforme inteiro
+    gap_entre_acoes_s: [6, 40]
+    dwell_watch_s: [15, 90]          # assistir vídeo/post
+    dwell_scroll_s: [3, 12]
+    duracao_sessao_min_s: [480, 900] # 8–15 min
+  tetos_globais:
+    max_sessoes_dia: 1
+    gap_min_horas_entre_sessoes: 20
+    dias_descanso_prob: 0.15         # sorteado por dia+conta (seed)
+    max_like_sessao: 1
+    max_follow_sessao: 1
+    cooldown_like_h: 72
+    cooldown_follow_h: 8760          # ~1 ano: na prática, nunca repetir follow
+  comentarios:                       # F2b: nasce DESLIGADO; ligar é decisão por conta
+    enabled: false
+    max_por_sessao: 1
+    max_por_dia: 1                   # por conta, não global
+    cooldown_alvo_h: 168             # 7 dias sem comentar de novo no mesmo post/alvo
+    reply_so_criador_ou_pinado: true
+    max_comentarios_contexto: 10
+    validade_rascunho_h: 24
+    dwell_ler_comentarios_s: [20, 60]
+  contas:
+    kazlic-tiktok:
+      plataforma: tiktok
+      browser: clippia-kazlic-gmail-com
+      username_esperado: "@kazliccmindset"
+      enabled: true
+      allowlist:                     # só oficiais/fontes confirmadas
+        - handle: "@Kazlic"
+          url: "https://www.tiktok.com/@Kazlic"

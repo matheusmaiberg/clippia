@@ -60,7 +60,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 from core.atomicio import write_bytes
@@ -1559,6 +1559,156 @@ def cmd_promote(a, *, shelf_root=None, saida_root=None, clock=None) -> dict:
     }
 
 
+def _warmup_erro(codigo: str, **extra) -> None:
+    """Erro nomeado do warmup: JSON ``{erro: <code>}`` no stdout + exit 1."""
+    print(json.dumps({"erro": codigo, **extra}, ensure_ascii=False))
+    raise SystemExit(1)
+
+
+def _warmup_parse_dt(valor) -> datetime | None:
+    if isinstance(valor, datetime):
+        dt = valor
+    elif isinstance(valor, date):
+        dt = datetime.combine(valor, time.min)
+    elif isinstance(valor, str) and valor.strip():
+        texto = valor.strip()
+        if texto.endswith(("Z", "z")):
+            texto = texto[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(texto)
+        except ValueError:
+            try:
+                dt = datetime.combine(date.fromisoformat(texto), time.min)
+            except ValueError:
+                return None
+    else:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _warmup_contexto(a, *, config_path=None, warmup_root=None):
+    """Carrega config+estado do warmup (só leitura); erro vira JSON nomeado."""
+    from core.settings import SETTINGS_ROOT
+    from scraper.config import ScraperConfigError, load_scraper_config
+    from scraper.warmup.state import WarmupStateError, carregar_estado
+
+    conta_id = str(getattr(a, "account", "") or "").strip()
+    if not conta_id:
+        _warmup_erro("conta_nao_encontrada")
+    caminho_cfg = Path(config_path) if config_path is not None else SETTINGS_ROOT / "scraper.yaml"
+    try:
+        config = load_scraper_config(caminho_cfg)
+    except ScraperConfigError as exc:
+        _warmup_erro("scraper_config_invalido", campo=getattr(exc, "campo", "raiz"))
+    except OSError:
+        _warmup_erro("config_ilegivel")
+    data_txt = getattr(a, "date", None)
+    if data_txt:
+        try:
+            data_ref = date.fromisoformat(str(data_txt))
+        except ValueError:
+            _warmup_erro("data_invalida")
+    else:
+        data_ref = date.today()
+    try:
+        estado = carregar_estado(conta_id, warmup_root)
+    except WarmupStateError as exc:
+        _warmup_erro(exc.code or "estado_ilegivel")
+    return config, estado, conta_id, data_ref
+
+
+def cmd_warmup_plan(a, *, config_path=None, warmup_root=None) -> dict:
+    """F1 (RF5): imprime o plano ``warmup-plan/1`` + ``plan_sha1`` em JSON.
+
+    Zero escrita (nem estado, nem log) e zero sessão: só config + estado são
+    lidos. A seed é derivada de data+conta (mesma data = mesmo plano, como o
+    replanejamento conferido por sha1 da F2). Sem subcomando ``run`` na F1.
+    """
+    from scraper.warmup.models import plan_sha1
+    from scraper.warmup.planner import WarmupPlanError, planejar
+
+    config, estado, conta_id, data_ref = _warmup_contexto(
+        a, config_path=config_path, warmup_root=warmup_root)
+    seed = f"{data_ref.isoformat()}:{conta_id}"
+    try:
+        plano = planejar(conta_id, config, estado, data=data_ref, seed=seed)
+    except WarmupPlanError as exc:
+        _warmup_erro(exc.code)
+    saida = {**plano, "plan_sha1": plan_sha1(plano)}
+    print(json.dumps(saida, ensure_ascii=False))
+    return saida
+
+
+def cmd_warmup_status(a, *, config_path=None, warmup_root=None, clock=None) -> dict:
+    """F1 (RF12): próximo horário elegível, tetos de hoje e cooldowns, em JSON.
+
+    Lê só config+estado (zero escrita, sem browser). ``hoje`` vem de ``--date``
+    quando dado, senão do relógio injetado/``now`` local.
+    """
+    config, estado, conta_id, data_ref = _warmup_contexto(
+        a, config_path=config_path, warmup_root=warmup_root)
+    contas = config.warmup.contas if isinstance(config.warmup.contas, dict) else {}
+    if conta_id not in contas:
+        _warmup_erro("conta_nao_encontrada")
+    if getattr(a, "date", None):
+        hoje = data_ref
+        referencia = datetime.combine(hoje, time.min, tzinfo=timezone.utc)
+    elif clock is not None:
+        agora = clock()
+        referencia = _warmup_parse_dt(agora) or datetime.now(timezone.utc)
+        hoje = referencia.date()
+    else:
+        referencia = datetime.now().astimezone()
+        hoje = referencia.date()
+    tetos = config.warmup.tetos_globais
+    sessoes_hoje = estado.sessoes_por_dia.get(hoje.isoformat(), 0)
+    cooldown_h = {
+        "like": tetos.cooldown_like_h,
+        "follow": tetos.cooldown_follow_h,
+        "comment": config.warmup.comentarios.cooldown_alvo_h,
+    }
+    cooldowns: list[dict] = []
+    for chave, entrada in (estado.acoes or {}).items():
+        if "|" not in str(chave):
+            continue
+        alvo, tipo = str(chave).rsplit("|", 1)
+        horas = cooldown_h.get(tipo)
+        if horas is None:
+            continue
+        bruto = entrada.get("ultima_vez") if isinstance(entrada, dict) else entrada
+        ultima_dt = _warmup_parse_dt(bruto)
+        if ultima_dt is None:
+            continue
+        libera = ultima_dt + timedelta(hours=float(horas))
+        if libera > referencia:
+            cooldowns.append({
+                "alvo": alvo,
+                "tipo": tipo,
+                "ultima_vez": ultima_dt.isoformat(),
+                "cooldown_h": horas,
+                "libera_em": libera.isoformat(),
+            })
+    cooldowns.sort(key=lambda c: c["libera_em"])
+    ultima_dt = _warmup_parse_dt(estado.ultima_sessao_at)
+    proxima = (
+        (ultima_dt + timedelta(hours=float(tetos.gap_min_horas_entre_sessoes))).isoformat()
+        if ultima_dt is not None else None)
+    saida = {
+        "conta": conta_id,
+        "data": hoje.isoformat(),
+        "sessoes_hoje": sessoes_hoje,
+        "teto_diario": tetos.max_sessoes_dia,
+        "teto_restante": max(0, tetos.max_sessoes_dia - sessoes_hoje),
+        "ultima_sessao_at": estado.ultima_sessao_at,
+        "proxima_sessao_elegivel": proxima,
+        "gap_min_horas_entre_sessoes": tetos.gap_min_horas_entre_sessoes,
+        "comentarios_hoje": estado.comentarios_por_dia.get(hoje.isoformat(), 0),
+        "cooldowns": cooldowns,
+    }
+    print(json.dumps(saida, ensure_ascii=False))
+    return saida
+
+
 def register(sub) -> None:
     sp = sub.add_parser(
         "scraper",
@@ -1741,3 +1891,24 @@ def register(sub) -> None:
     pdec.add_argument("--dry-run", action="store_true",
                       help="mostra o que mudaria; zero escrita")
     pdec.set_defaults(fn=cmd_decide)
+    pwarm = subs.add_parser(
+        "warmup",
+        help="aquecimento de contas (F1: plan/status puros, zero escrita e zero sessão; sem run)",
+    )
+    wsubs = pwarm.add_subparsers(dest="warmup_cmd", required=True)
+    pwplan = wsubs.add_parser(
+        "plan",
+        help="imprime o plano warmup-plan/1 + plan_sha1 em JSON (zero escrita, zero navegação)",
+    )
+    pwplan.add_argument("--account", required=True, help="id da conta em warmup.contas (settings/scraper.yaml)")
+    pwplan.add_argument("--date", metavar="AAAA-MM-DD", default=None,
+                        help="data do plano (default: hoje)")
+    pwplan.set_defaults(fn=cmd_warmup_plan)
+    pwstatus = wsubs.add_parser(
+        "status",
+        help="próximo horário elegível, tetos de hoje e cooldowns em JSON (sem browser)",
+    )
+    pwstatus.add_argument("--account", required=True, help="id da conta em warmup.contas (settings/scraper.yaml)")
+    pwstatus.add_argument("--date", metavar="AAAA-MM-DD", default=None,
+                          help="data de referência de hoje (default: hoje)")
+    pwstatus.set_defaults(fn=cmd_warmup_status)
