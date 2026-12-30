@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -195,12 +196,148 @@ def caminho_lock() -> Path:
 
 
 def _runner_padrao(ns):
-    return SQ.cmd_submit_queue_todas(ns)
+    # Dono único da fila única é o corpo `_cmd_submit_queue_todas` de
+    # submitqueue (o `cmd_submit_queue` público só despacha p/ ele com
+    # --all-campaigns); usar o privado entre factories irmãs tem precedente
+    # (postsend importa `submitqueue._add_args`).
+    return SQ._cmd_submit_queue_todas(ns)
+
+
+def _adquirir_lock_tray(lock_path):
+    """Trava NÃO-bloqueante de instância única do tray (molde da fila):
+    `msvcrt.locking` LK_NBLCK no Windows / `fcntl.flock` LOCK_EX|LOCK_NB
+    no POSIX. Ocupado = SystemExit nomeado `submit_tray_lock` (o `main`
+    loga e sai 2, sem ícone). Morte do processo libera sozinha."""
+    path = Path(lock_path)
+    fh = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(path, "a+b")
+        fh.seek(0)
+        if not fh.read(1):
+            fh.write(b"\0")
+            fh.flush()
+        fh.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if fh is not None:
+            try:
+                fh.close()
+            except OSError:
+                pass
+        raise SystemExit(
+            f"submit_tray_lock: outra instancia do tray ativa em {path}; "
+            f"nada iniciado [{exc}]") from exc
+    return fh
+
+
+def _liberar_lock_tray(fh) -> None:
+    if fh is None:
+        return
+    try:
+        try:
+            fh.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+    finally:
+        try:
+            fh.close()
+        except OSError:
+            pass
+
+
+def _criar_icone(estado: EstadoTray, parar: threading.Event,
+                 rodar: threading.Event, log_path):
+    """Monta o `pystray.Icon` com o menu. Os callbacks só setam eventos/
+    estado (o runner roda sempre na thread do loop): Rodar agora acorda o
+    loop; Pausar/Retomar troca estado+imagem+tooltip; Abrir log abre o
+    arquivo; Sair acorda o loop, para o ícone e fecha tudo."""
+    import pystray
+
+    def _atualizar(icon):
+        icon.icon = icone_imagem(estado.pausado)
+        icon.title = estado.resumo()
+        try:
+            icon.update_menu()
+        except Exception:
+            pass
+
+    def _rodar_agora(icon, item):
+        rodar.set()
+
+    def _pausar(icon, item):
+        estado.pausado = not estado.pausado
+        _atualizar(icon)
+
+    def _abrir_log(icon, item):
+        try:
+            os.startfile(str(Path(log_path)))
+        except Exception:
+            pass
+
+    def _sair(icon, item):
+        parar.set()
+        rodar.set()
+        icon.stop()
+
+    menu = pystray.Menu(
+        pystray.MenuItem(lambda item: estado.status_texto(), None, enabled=False),
+        pystray.MenuItem("Rodar agora", _rodar_agora),
+        pystray.MenuItem(lambda item: "Retomar" if estado.pausado else "Pausar",
+                         _pausar),
+        pystray.MenuItem("Abrir log", _abrir_log),
+        pystray.MenuItem("Sair", _sair),
+    )
+    return pystray.Icon("clippia-submit", icone_imagem(estado.pausado),
+                        title=estado.resumo(), menu=menu)
+
+
+def _iniciar_loop(estado: EstadoTray, runner, log_path, intervalo_s: float,
+                  parar: threading.Event, rodar: threading.Event):
+    """Thread daemon do loop; devolve (thread, estado) p/ o `main`."""
+    th = threading.Thread(
+        target=loop_tray, daemon=True,
+        args=(estado, runner, Path(log_path)),
+        kwargs={"intervalo_s": float(intervalo_s),
+                "parar_evento": parar, "rodar_evento": rodar})
+    th.start()
+    return th, estado
+
+
+def _montar_icone(estado: EstadoTray, runner, log_path, intervalo_s: float,
+                  parar: threading.Event, rodar: threading.Event):
+    """Cria o ícone (via `_criar_icone` injetável em teste) e sobe o loop."""
+    icon = _criar_icone(estado, parar, rodar, log_path)
+    thread, est = _iniciar_loop(estado, runner, log_path, intervalo_s,
+                                parar, rodar)
+    eventos = {"parar": parar, "rodar": rodar}
+    return icon, thread, est, eventos
 
 
 def _rodar_tray(estado: EstadoTray, runner, log_path, intervalo_s: float) -> int:
-    raise SystemExit("submit_tray_indisponivel: ícone ainda não montado "
-                     "(use --once nesta etapa)")
+    """Ícone + loop na thread: `icon.run()` bloqueia até Sair; ao sair,
+    acorda o loop e espera a thread encerrar antes de devolver."""
+    parar, rodar = threading.Event(), threading.Event()
+    icon, thread, _est, _eventos = _montar_icone(
+        estado, runner, log_path, intervalo_s, parar, rodar)
+    try:
+        icon.run()
+    finally:
+        parar.set()
+        rodar.set()
+        thread.join(timeout=10)
+    return 0
 
 
 def main(argv=None, *, runner=None) -> int:
@@ -217,7 +354,16 @@ def main(argv=None, *, runner=None) -> int:
         executar_ciclo(estado, fn, caminho_log())
         print(estado.resumo())
         return 0
-    return _rodar_tray(estado, fn, caminho_log(), args.interval_min * 60)
+    lock_path, log_path = caminho_lock(), caminho_log()
+    try:
+        lock_fh = _adquirir_lock_tray(lock_path)
+    except SystemExit as exc:
+        _gravar_bloco(log_path, SQ._agora_iso(""), f"ERRO {exc}\n")
+        return 2
+    try:
+        return _rodar_tray(estado, fn, log_path, args.interval_min * 60)
+    finally:
+        _liberar_lock_tray(lock_fh)
 
 
 if __name__ == "__main__":
