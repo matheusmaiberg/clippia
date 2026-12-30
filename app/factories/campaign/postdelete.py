@@ -1275,10 +1275,25 @@ def cmd_delete_post(a, campanha=None, *, sessao_factory=None, sessao=None,
         print(_fmt_ledger(ledger))
         print(f"  ledger_path: {ledger_path(delete_root_p, clip, platform)}")
         print(f"  proxima_fase: {next_phase(ledger) or '-'}")
-        return {"ledger": ledger, "phase": "status", "platform": platform,
-                "clip": clip, "results": resultados, "plan": ledger.get("plan") or {},
-                "next_phase": next_phase(ledger),
-                "ledger_path": str(ledger_path(delete_root_p, clip, platform))}
+        _dados_status = {"ledger": ledger, "phase": "status", "platform": platform,
+                         "clip": clip, "results": resultados, "plan": ledger.get("plan") or {},
+                         "next_phase": next_phase(ledger),
+                         "ledger_path": str(ledger_path(delete_root_p, clip, platform))}
+        # Última linha (bônus): resume exato da próxima fase do ledger, via
+        # impressora do dono único (import preguiçoso, molde do resume abaixo).
+        _prox_status = next_phase(ledger)
+        if _prox_status:
+            _res_status = {"texto": (f"rode `clippia delete-post --campaign {a.campaign} "
+                                     f"--clip {clip} --platform {platform} --phase {_prox_status}` (resume)"),
+                           "comando": (f"clippia delete-post --campaign {a.campaign} "
+                                       f"--clip {clip} --platform {platform} --phase {_prox_status}"),
+                           "estado": "delete_pendente"}
+        else:
+            _res_status = {"texto": "exclusão concluída; nada a fazer",
+                           "comando": "", "estado": "concluido"}
+        from factories.campaign import nextstep as NS
+        NS.imprimir_proximo_passo(a.campaign, None, dados=_dados_status, resultado=_res_status)
+        return _dados_status
     if phase_arg:
         resultados.append(_executar_fase(ctx, phase_arg))
     elif ctx.dry_run:

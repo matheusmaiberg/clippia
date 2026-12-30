@@ -1631,10 +1631,18 @@ def _executar_envio(plano: dict, a) -> None:
         raise erro_browser if isinstance(erro_browser, BaseException) else SystemExit(str(erro_browser))
 
 
-def cmd_post_send(a, campanha=None) -> None:
+def cmd_post_send(a, campanha=None) -> dict:
     global VIA
     definir_workspace_postiz(None)  # contexto limpo; resolver_plano define o da campanha
-    plano = resolver_plano(a, campanha)
+    try:
+        plano = resolver_plano(a, campanha)
+    except SystemExit as exc:
+        _msg = str(exc)
+        if "episode" in _msg and "obrigat" in _msg:
+            print(f"ERRO episodio_obrigatorio: {_msg.splitlines()[0][:200]}. "
+                  f"rode: clippia post-send --campaign {getattr(a, 'campaign', '<campanha>')} "
+                  f"--clip {getattr(a, 'clip', '<C##>')} --episode <id-da-lista>")
+        raise
     canais = plano["canais"]
     plats = plano["plats"]
     textos = plano["textos"]
@@ -1662,12 +1670,58 @@ def cmd_post_send(a, campanha=None) -> None:
           + ")")
     for _linha in _texto_rota_paralelo(plats, metodos, a):
         print(_linha)
+    def _confirm_cmd_ps() -> str:
+        """Molde `_confirm_cmd` do post-upload (:2225): comando exato com
+        --confirm, preservando as flags desta chamada."""
+        parts = ["clippia", "post-send", "--campaign", str(getattr(a, "campaign", "") or ""),
+                 "--clip", str(getattr(a, "clip", "") or "")]
+        for k in ("episode", "platforms", "versions", "integration"):
+            v = str(getattr(a, k, "") or "").strip()
+            if v:
+                parts += [f"--{k}", v]
+        when = str(getattr(a, "when", "+12m") or "+12m").strip()
+        if when and when != "+12m":
+            parts += ["--when", when]
+        via = str(getattr(a, "via", "auto") or "auto").strip()
+        if via and via != "auto":
+            parts += ["--via", via]
+        for k in ("public", "private", "draft", "again", "ignore_preflight",
+                  "no_tiktok_browser", "no_x_browser", "no_instagram_browser",
+                  "no_youtube_browser", "no_facebook_browser", "no_browser_fallback"):
+            if getattr(a, k, False):
+                parts += [f"--{k.replace('_', '-')}"]
+        if getattr(a, "no_parallel", False):
+            parts.append("--no-parallel")
+        _pto = float(getattr(a, "parallel_timeout", 0) or 0)
+        if _pto > 0:
+            parts += ["--parallel-timeout", str(_pto)]
+        parts.append("--confirm")
+        return " ".join(parts)
+
     if not a.confirm:
         if VIA != "cli" and _api_creds()[1]:
             print(f"payload API: POST /public/v1/posts tipo={tipo_post} data={data} integrações={len(canais)} (1 chamada agrupada; mídia sobe só com --confirm)")
         print("DRY-RUN: nada enviado. Use --confirm para postar.")
-        return
+        _prox = _confirm_cmd_ps()
+        _dados = {"proximo_passo": _prox}
+        from factories.campaign import nextstep as NS
+        NS.imprimir_proximo_passo(_prox, None, dados=_dados,
+                                  resultado={"texto": _prox, "comando": _prox,
+                                             "estado": "pendente_confirm"})
+        return _dados
     _executar_envio(plano, a)
+    # Pós-envio: aponta coleta+submit no molde `_cmd_submit` do
+    # contentrewards-links (:1956); retorno dict mínimo (callers ignoram o
+    # retorno hoje — conferido: só CLI/testes chamam cmd_post_send).
+    _prox = ("clippia contentrewards-links --campaign "
+             f"{str(getattr(a, 'campaign', '') or '')} --clip "
+             f"{str(getattr(a, 'clip', '') or '')} --submit")
+    _dados = {"proximo_passo": _prox}
+    from factories.campaign import nextstep as NS
+    NS.imprimir_proximo_passo(_prox, None, dados=_dados,
+                              resultado={"texto": _prox, "comando": _prox,
+                                         "estado": "pos_envio"})
+    return _dados
 
 # Núcleo CR em factories/campaign/contentrewards.py; daqui só o adapter CLI
 # (Postiz via _postiz/RUN, argv/flags, prints) e os seams/aliases _cr_* abaixo.
@@ -1977,6 +2031,10 @@ def cmd_contentrewards(a, campanha=None) -> dict:
             dados["erro_submissao"] = cod
             dados["erro_submissao_codigo"] = cod
             print(f"ERRO submissão: {cod}: {exc} (nada submetido)")
+            print(f"ERRO destino_nao_resolvido: {str(exc).splitlines()[0][:200]} (nada submetido). "
+                  f"rode: clippia contentrewards-links --campaign {a.campaign} --clip {clip_id} "
+                  "--submit --campaign-id <uuid-do-destino> "
+                  "(ou configure external_id/url em documentos/campanha.yaml)")
             e = SystemExit(1)
             e.dados = dados
             raise e
@@ -2143,6 +2201,19 @@ def cmd_contentrewards(a, campanha=None) -> dict:
         print(f"OK: dry-run montou as submissões no {nome_destino}; rode sem --dry-run até {prazo.get('deadline_local', '?')}")
     else:
         print(f"OK: todos os links coletados; cadastre no {nome_destino} até {prazo.get('deadline_local', '?')} (ou rode com --submit)")
+    # Última linha (bônus): dono único imprime; comando do molde `_cmd_submit`
+    # quando ainda há o que submeter, texto de conclusão quando não há.
+    from factories.campaign import nextstep as NS
+    if (submit and getattr(a, "dry_run", False)) or \
+            (not submit and any(i["acao"] == "submeter" for i in dados["plano_cr"])):
+        _res = {"texto": _cmd_submit, "comando": _cmd_submit, "estado": "pendente_submit"}
+    elif submit:
+        _res = {"texto": f"links coletados e submetidos ao {nome_destino}; nada a coletar/submeter para {clip_id}",
+                "comando": "", "estado": "concluido"}
+    else:
+        _res = {"texto": f"todos os links já cadastrados no {nome_destino} para {clip_id}; nada a submeter",
+                "comando": "", "estado": "concluido"}
+    NS.imprimir_proximo_passo(a.campaign, None, dados=dados, resultado=_res)
     return dados
 
 
@@ -2610,7 +2681,13 @@ def add_parser(sub) -> None:
     # ele só agenda o submit (submit_at no post-job) — flag mora no post-job
     # (e o perfil vem de posting_profiles.submit_delay_min).
     from factories.campaign.submitqueue import _add_args as _sq_add_args
-    sq = sub.add_parser("submit-queue", help="fila desacoplada de submit CR/Whop: atraso é só submit_at em disco (nenhuma guia espera); sem --submit só lista due/scheduled/expired (zero escrita); com --submit submete só os due com evidência real (idempotente, adota ledger sem reenviar)")
+    sq = sub.add_parser("submit-queue", help="fila desacoplada de submit CR/Whop: atraso é só submit_at em disco (nenhuma guia espera); sem --submit só lista due/scheduled/expired (zero escrita); com --submit submete só os due com evidência real (idempotente, adota ledger sem reenviar)",
+                        description="Fluxo: lista/submete a fila de submit CR/Whop pelo "
+                                    "submit_at em disco (nenhuma guia espera); próximo comando "
+                                    "típico: siga a última linha `proximo passo:` impressa "
+                                    "(due -> com --submit; scheduled -> rode de novo após o "
+                                    "submit_at). NÃO faça: não submeta antes do submit_at e "
+                                    "não force expired sem OK explícito (--force-expired).")
     _sq_add_args(sq)
     sq.set_defaults(fn=_cmd_submit_queue)
 

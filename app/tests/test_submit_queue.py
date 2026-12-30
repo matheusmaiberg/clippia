@@ -7,6 +7,8 @@ submission_id preexistente no ledger é adotado com zero chamadas ao seam;
 listing sem --submit é zero-escrita repetível (matar/relançar = retomar).
 """
 import argparse
+import contextlib
+import io
 import json
 import os
 import sys
@@ -895,6 +897,113 @@ class TestSubmitQueue(unittest.TestCase):
                         or "external_id" in msg, msg)
         self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
                                        "youtube", "submit"))
+
+
+# --- Task 2 (nextstep nas bordas): última linha + dados + erros nomeados
+class TestUltimaLinhaEErrosNomeados(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.state_dir = self.tmp / ".clippia" / "post"
+        self.state_dir.mkdir(parents=True)
+        self.camp = _Campanha(self.tmp)
+        self.posts_path = self.tmp / "documentos" / "posts.yaml"
+        SQ.SUBMIT_FN = None
+        self.addCleanup(setattr, SQ, "SUBMIT_FN", None)
+
+    def _args(self, at, submit=False, clip="", platform="", force_expired=False):
+        return argparse.Namespace(
+            campaign="kazlic", clip=clip, platform=platform, submit=submit,
+            force_expired=force_expired, at=at, state_dir=str(self.state_dir),
+            browser="auto", browser_id="", headless=False, cr_cdp_url="")
+
+    def _cmd(self, a, **kw):
+        kw.setdefault("campanha", self.camp)
+        kw.setdefault("perfil", {})
+        kw.setdefault("posts_path", self.posts_path)
+        kw.setdefault("state_dir", self.state_dir)
+        return SQ.cmd_submit_queue(a, **kw)
+
+    @staticmethod
+    def _ultima(txt):
+        return [l for l in txt.splitlines() if l.strip()][-1]
+
+    def test_list_only_due_ultima_linha_e_dados(self):
+        _job(self.state_dir, "C001")  # due às 10:25
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            dados = self._cmd(self._args("2026-12-29T10:25:00+00:00"))
+        ultima = self._ultima(out.getvalue())
+        self.assertTrue(ultima.startswith("proximo passo: "), ultima)
+        self.assertIn("clippia submit-queue --campaign kazlic --clip C001 "
+                      "--platform youtube --submit", ultima)
+        self.assertIn("--submit", dados["proximo_passo"])
+
+    def test_list_only_scheduled_ultima_linha_nomeia_instante(self):
+        _job(self.state_dir, "C002", published_at="2026-12-29T10:10:00+00:00",
+             submit_at="2026-12-29T10:30:00+00:00")  # scheduled às 10:25
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            dados = self._cmd(self._args("2026-12-29T10:25:00+00:00"))
+        ultima = self._ultima(out.getvalue())
+        self.assertTrue(ultima.startswith("proximo passo: "), ultima)
+        self.assertIn("aguarde até 2026-12-29T10:30:00+00:00", ultima)
+        self.assertIn("2026-12-29T10:30:00+00:00", dados["proximo_passo"])
+
+    def test_destino_agregado_erro_nomeado_antes_da_ultima_linha(self):
+        _job(self.state_dir, "C001")
+        _job(self.state_dir, "C002", published_at="2026-12-29T10:10:00+00:00",
+             submit_at="2026-12-29T10:30:00+00:00")
+
+        def fake(clip, platform, url, evidencia):
+            if clip == "C001":
+                raise SystemExit("destino_desconhecido: sem id de campanha")
+            return {"ok": True, "evidencia": "Clipe enviado", "submission_id": "sid-x"}
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit) as cm:
+                self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake)
+        txt = out.getvalue()
+        self.assertIn("ERRO destino", txt)
+        self.assertIn("rode:", txt)
+        self.assertTrue(self._ultima(txt).startswith("proximo passo: "), txt)
+        self.assertIn("proximo_passo", cm.exception.dados)
+
+    def test_lock_ocupado_imprime_erro_nomeado_com_rode(self):
+        _job(self.state_dir, "C001")
+        path = self.state_dir / "submit-queue.lock"
+        fh = open(path, "a+b")
+        fh.seek(0)
+        if not fh.read(1):
+            fh.write(b"\0")
+            fh.flush()
+        fh.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.addCleanup(fh.close)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit):
+                self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=lambda *a: {"ok": True, "evidencia": "x"})
+        txt = out.getvalue()
+        self.assertIn("ERRO submit_queue_lock:", txt)
+        self.assertIn("rode:", txt)
+        self.assertIn("submit-queue", txt)
+
+    def test_plataforma_invalida_imprime_erro_nomeado_com_rode(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit):
+                self._cmd(self._args("2026-12-29T10:25:00+00:00", platform="orkut"))
+        txt = out.getvalue()
+        self.assertIn("ERRO plataforma_invalida:", txt)
+        self.assertIn("rode:", txt)
 
 
 if __name__ == "__main__":

@@ -310,6 +310,44 @@ class T(unittest.TestCase):
         self.assertEqual(self.chamadas[1][1:], ["--group", "cust-1"])
         self.assertEqual(self.uploads, 0)
 
+    def test_dry_run_termina_com_proximo_passo_confirm_e_retorna_dict(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            r = PS.cmd_post_send(self.args(), self.c)
+        ultima = [l for l in out.getvalue().splitlines() if l.strip()][-1]
+        self.assertTrue(ultima.startswith("proximo passo: "), ultima)
+        self.assertIn("post-send", ultima)
+        self.assertIn("--confirm", ultima)
+        self.assertIn("--campaign x", ultima)
+        self.assertIn("--clip C20", ultima)
+        self.assertEqual(r["proximo_passo"], ultima[len("proximo passo: "):])
+
+    def test_confirm_termina_apontando_coleta_submit_e_retorna_dict(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            r = PS.cmd_post_send(self.args(confirm=True), self.c)
+        ultima = [l for l in out.getvalue().splitlines() if l.strip()][-1]
+        self.assertTrue(ultima.startswith("proximo passo: "), ultima)
+        self.assertIn("contentrewards-links", ultima)
+        self.assertIn("--submit", ultima)
+        self.assertIn("contentrewards-links", r["proximo_passo"])
+
+    def test_episodio_obrigatorio_imprime_erro_nomeado_com_rode(self):
+        orig = PS.resolver_plano
+
+        def explode(a, campanha=None, **kw):
+            raise SystemExit("2 lives nesta campanha; --episode é obrigatório. Opções: ep1, ep2")
+        PS.resolver_plano = explode
+        self.addCleanup(lambda: setattr(PS, "resolver_plano", orig))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit):
+                PS.cmd_post_send(self.args(), self.c)
+        txt = out.getvalue()
+        self.assertIn("ERRO episodio_obrigatorio:", txt)
+        self.assertIn("rode:", txt)
+        self.assertIn("--episode", txt)
+
     def test_confirm_retry_upload_youtube_publico_e_registro(self):
         self.roda(confirm=True)
         self.assertEqual(self.uploads, 2)

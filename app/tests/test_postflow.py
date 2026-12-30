@@ -288,6 +288,66 @@ class TestPortas(BasePostflow):
                 PF.cmd_post(self.args(dry_run=True, init=True, caption="Kazlic x #Kazlic"), campanha=self.c)
 
 
+# --- Task 2 (nextstep nas bordas): modos terminam com `proximo passo:` + erros nomeados
+class TestUltimaLinhaModos(BasePostflow):
+    @staticmethod
+    def _ultima(txt):
+        return [l for l in txt.splitlines() if l.strip()][-1]
+
+    def _init(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            PF.cmd_post(self.args(init=True, caption="Kazlic humbled them #Kazlic"), campanha=self.c)
+
+    def test_status_termina_com_proximo_passo(self):
+        self._init()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            dados = PF.cmd_post(self.args(status=True, caption="Kazlic humbled them #Kazlic"), campanha=self.c)
+        ultima = self._ultima(out.getvalue())
+        self.assertTrue(ultima.startswith("proximo passo: "), ultima)
+        self.assertIn("--mark-uploaded youtube" if "--mark-uploaded" in ultima
+                      else "proximo passo", ultima)
+        self.assertEqual(dados["proximo_passo"], ultima[len("proximo passo: "):])
+
+    def test_mark_uploaded_termina_com_proximo_passo(self):
+        self._init()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            PF.cmd_post(self.args(mark_uploaded="youtube", platform="youtube", url=URL_YT, at=T0,
+                                  caption="Kazlic humbled them #Kazlic"), campanha=self.c)
+        ultima = self._ultima(out.getvalue())
+        self.assertTrue(ultima.startswith("proximo passo: "), ultima)
+        self.assertIn("--mark-submitted youtube", ultima)
+
+    def test_check_profiles_ok_termina_com_proximo_passo(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            PF.cmd_post(self.args(check_profiles=True), campanha=self.c)
+        ultima = self._ultima(out.getvalue())
+        self.assertTrue(ultima.startswith("proximo passo: "), ultima)
+        self.assertIn("--dry-run", ultima)
+
+    def test_platforms_invalida_imprime_erro_nomeado_com_rode(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit):
+                PF.cmd_post(self.args(platforms="facebook"), campanha=self.c)
+        txt = out.getvalue()
+        self.assertIn("ERRO plataforma_invalida:", txt)
+        self.assertIn("rode:", txt)
+        self.assertIn("--platforms youtube", txt)
+
+    def test_mark_plataforma_invalida_imprime_erro_nomeado_com_rode(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit):
+                PF.cmd_post(self.args(mark_uploaded="facebook", platform="facebook", url=URL_YT, at=T0),
+                            campanha=self.c)
+        txt = out.getvalue()
+        self.assertIn("ERRO plataforma_invalida:", txt)
+        self.assertIn("rode:", txt)
+
+
 class TestSettingsLoader(unittest.TestCase):
     def test_loader_valida_e_normaliza(self):
         from core.settings import _posting_profiles_campanhas

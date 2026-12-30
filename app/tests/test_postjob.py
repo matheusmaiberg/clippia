@@ -2,10 +2,13 @@
 (nunca reenvia), upload não bloqueia >5MiB (ponte real sem esse teto nesta
 máquina), submit exige verify e respeita a janela de 30min, resume
 idempotente, dry-run sem escrita. Sem ponte real."""
+import contextlib
+import io
 import json
 import sys
 import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -354,6 +357,66 @@ class TestPostJob(unittest.TestCase):
         self.assertFalse(PF.vencido("2026-12-29T10:20:00+00:00",
                                     "2026-12-29T10:19:00+00:00"))
         self.assertEqual(PF.JANELA_SUBMIT_MIN, 30)  # janela inalterada
+
+
+# --- Task 2 (nextstep nas bordas): última linha `proximo passo:` + erros nomeados
+class TestCmdUltimaLinha(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.state_dir = self.tmp / "state"
+        self.state_dir.mkdir(parents=True)
+        root = self.tmp / "entertainment" / "kazlic" / "kazlic"
+        pasta = root / "cortes" / "003 Teste"
+        pasta.mkdir(parents=True)
+        (pasta / "C3.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+        (root / ".clippia").mkdir(parents=True)
+        (root / ".clippia" / "campanha.json").write_text(json.dumps({"nome": "kazlic"}), encoding="utf-8")
+        from core.paths import Campaign
+        from factories.campaign import postflow as PF
+        self.camp = Campaign(root)
+        self._res_orig, self._browse_orig = PF.resolver_perfil, PF.BROWSE_STATUS_FN
+        PF.resolver_perfil = lambda a, c: {"platforms": ["youtube", "instagram", "x"],
+                                           "tiktok_exists": False, "handles": {}}
+        PF.BROWSE_STATUS_FN = lambda: {}
+        self.addCleanup(self._restaura_pf)
+
+    def _restaura_pf(self):
+        from factories.campaign import postflow as PF
+        PF.resolver_perfil, PF.BROWSE_STATUS_FN = self._res_orig, self._browse_orig
+
+    def _args(self, **kw):
+        base = dict(campaign="kazlic", clip="C003", phase="status", platform="youtube",
+                    state_dir=str(self.state_dir), dry_run=False, ignore_preflight=False,
+                    mp4="", caption="", title="", url="", video_id="", evidence="",
+                    videos_json="", submission_id="", submit_delay_min=-1, at="2026-12-29T10:05:00+00:00")
+        return Namespace(**{**base, **kw})
+
+    def _seed_discover(self):
+        job = PJ.load_job(self.state_dir, "C003")
+        PJ.mark_phase(job, "youtube", "discover")
+        PJ.save_job(self.state_dir, job)
+
+    def test_status_termina_com_proximo_passo_e_dados(self):
+        self._seed_discover()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            dados = PJ.cmd_post_job(self._args(), campanha=self.camp)
+        linhas = [l for l in out.getvalue().splitlines() if l.strip()]
+        self.assertTrue(linhas[-1].startswith("proximo passo: "), linhas)
+        self.assertIn("clippia post-job --campaign kazlic --clip C003 "
+                      "--platform youtube --phase upload", linhas[-1])
+        self.assertNotIn("  próximo:", out.getvalue())  # linha antiga saiu (dono único)
+        self.assertIn("--phase upload", dados["proximo_passo"])
+
+    def test_plataforma_invalida_imprime_erro_nomeado_com_rode(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit):
+                PJ.cmd_post_job(self._args(platform="facebook"), campanha=self.camp)
+        txt = out.getvalue()
+        self.assertIn("ERRO plataforma_invalida:", txt)
+        self.assertIn("rode:", txt)
+        self.assertIn("--platform youtube", txt)
 
 
 if __name__ == "__main__":

@@ -452,7 +452,16 @@ def cmd_submit_queue(a, campanha=None, *, submit_fn=None, state_dir=None,
                if isinstance(perfil_r, dict) else True)
     lock_fh = None
     if bool(getattr(a, "submit", False)) and lock_on:
-        lock_fh = _adquirir_lock_fila(state_r)
+        try:
+            lock_fh = _adquirir_lock_fila(state_r)
+        except SystemExit as exc:
+            _causa = str(exc).splitlines()[0][:200] if str(exc) else "lock indisponível"
+            if _causa.startswith("submit_queue_lock:"):
+                _causa = _causa[len("submit_queue_lock:"):].strip()
+            print(f"ERRO submit_queue_lock: {_causa}. "
+                  f"rode: clippia submit-queue --campaign {getattr(a, 'campaign', '<campanha>')} "
+                  "--submit (aguarde a run atual terminar; nada foi enviado)")
+            raise
     try:
         return _cmd_submit_queue_corpo(
             a, c_r, submit_fn=submit_fn, state_dir=state_r, perfil=perfil_r,
@@ -471,6 +480,11 @@ def _cmd_submit_queue_corpo(a, campanha, *, submit_fn=None, state_dir=None,
     clip_f = _clip_filtro(str(getattr(a, "clip", "") or ""))
     plat_f = str(getattr(a, "platform", "") or "").strip().lower()
     if plat_f and plat_f not in PLATAFORMAS:
+        _clip_part = f" --clip {clip_f}" if clip_f else ""
+        _sub_part = " --submit" if bool(getattr(a, "submit", False)) else ""
+        print(f"ERRO plataforma_invalida: {plat_f!r} não é {', '.join(PLATAFORMAS)}. "
+              f"rode: clippia submit-queue --campaign {getattr(a, 'campaign', '<campanha>')}"
+              f"{_clip_part} --platform youtube{_sub_part}")
         raise SystemExit(f"--platform inválido: {plat_f!r} (use {', '.join(PLATAFORMAS)})")
     submit = bool(getattr(a, "submit", False))
     force = bool(getattr(a, "force_expired", False))
@@ -638,6 +652,17 @@ def _cmd_submit_queue_corpo(a, campanha, *, submit_fn=None, state_dir=None,
              "falhas_destino": list(falhas_destino),
              "campanha": str(getattr(a, "campaign", "") or getattr(c, "name", "") or "")}
     if falhas_destino:
+        _primeira = str(falhas_destino[0]).splitlines()[0][:200]
+        print(f"ERRO destino_falhou: {_primeira} (nada marcado nos itens nomeados). "
+              f"rode: clippia submit-queue --campaign {dados['campanha']} "
+              "(corrija o destino/campaign_id e rode de novo; já cadastrado pula pelo ledger)")
+    # Dono único (preguiçoso: nextstep importa este módulo): última linha —
+    # também no raise agregado abaixo — e dados["proximo_passo"].
+    from factories.campaign import nextstep as NS
+    NS.imprimir_proximo_passo(dados["campanha"] or c, state_p,
+                              clip=clip_f or None, platform=plat_f or None,
+                              agora_iso=agora, dados=dados, perfil=perfil_r)
+    if falhas_destino:
         # M3 fail-closed overall DEPOIS de processar todos + regenerar índice.
         exc = SystemExit("submit-queue destino falhou em "
                          f"{len(falhas_destino)} item(ns): " + "; ".join(falhas_destino)
@@ -672,7 +697,13 @@ def add_parser(sub) -> None:
                        help="fila desacoplada de submit CR/Whop: atraso é só "
                             "submit_at em disco (nenhuma guia espera); sem --submit só "
                             "lista due/scheduled/expired (zero escrita); com --submit "
-                            "submete só os due com evidência real (idempotente, adotando ledger)")
+                            "submete só os due com evidência real (idempotente, adotando ledger)",
+                       description="Fluxo: lista/submete a fila de submit CR/Whop pelo "
+                                   "submit_at em disco (nenhuma guia espera); próximo comando "
+                                   "típico: siga a última linha `proximo passo:` impressa "
+                                   "(due -> com --submit; scheduled -> rode de novo após o "
+                                   "submit_at). NÃO faça: não submeta antes do submit_at e "
+                                   "não force expired sem OK explícito (--force-expired).")
     _add_args(p)
 
 

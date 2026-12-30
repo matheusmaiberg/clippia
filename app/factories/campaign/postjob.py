@@ -778,9 +778,17 @@ def cmd_post_job(a, campanha=None) -> dict:
     clip_label = f"C{clip_ref.number:03d}"
     platform = str(getattr(a, "platform", "") or "youtube").strip().lower()
     if platform not in ("youtube", "instagram", "x", "tiktok"):
+        print(f"ERRO plataforma_invalida: {platform!r} não é youtube|instagram|x|tiktok. "
+              f"rode: clippia post-job --campaign {getattr(a, 'campaign', '')} "
+              f"--clip {getattr(a, 'clip', '<C##>')} --platform youtube")
         raise SystemExit(f"--platform inválido: {platform!r} (use youtube, instagram, x, tiktok)")
     fila = montar_fila(perfil, None, [platform])
     if not fila:
+        _plats = [p for p in (perfil.get("platforms") or []) if p in ("youtube", "instagram", "x", "tiktok")]
+        _corr = _plats[0] if _plats else "youtube"
+        print(f"ERRO plataforma_invalida: {platform!r} fora da fila paga do perfil. "
+              f"rode: clippia post-job --campaign {getattr(a, 'campaign', '')} "
+              f"--clip {getattr(a, 'clip', '<C##>')} --platform {_corr}")
         raise SystemExit(f"plataforma {platform} fora da fila paga do perfil (platforms={perfil.get('platforms')})")
     dry = bool(getattr(a, "dry_run", False))
     ignore_pf = bool(getattr(a, "ignore_preflight", False))
@@ -870,8 +878,6 @@ def cmd_post_job(a, campanha=None) -> dict:
           f"(dry_run={dry}) ===")
     if resultado:
         print(f"  {resultado.phase}: {resultado.state} — {resultado.note}")
-        if resultado.next_action:
-            print(f"  próximo: {resultado.next_action}")
     if mp4 is not None:
         print(f"  mp4: {mp4}")
     held = upload_blocker(mp4) if (phase == "upload" and mp4 is not None
@@ -882,9 +888,17 @@ def cmd_post_job(a, campanha=None) -> dict:
     print(f"  estado_path: {estado_p} (existe={estado_p.is_file()})")
     if indice_p is not None:
         print(f"  indice_posts: {indice_p}")
-    return {"job": job, "phase": phase, "platform": platform,
-            "result": resultado, "estado_path": str(estado_p),
-            "indice_path": str(indice_p) if indice_p is not None else None}
+    dados = {"job": job, "phase": phase, "platform": platform,
+             "result": resultado, "estado_path": str(estado_p),
+             "indice_path": str(indice_p) if indice_p is not None else None}
+    # Dono único (import preguiçoso: nextstep importa este módulo; sem ciclo
+    # na importação): última linha + dados["proximo_passo"], em todo modo.
+    from factories.campaign import nextstep as NS
+    NS.imprimir_proximo_passo(getattr(a, "campaign", "") or c, state_dir,
+                              clip=clip_label, platform=platform,
+                              agora_iso=str(getattr(a, "at", "") or ""),
+                              dados=dados, perfil=perfil)
+    return dados
 
 
 def _add_args(p) -> None:
@@ -914,7 +928,13 @@ def _add_args(p) -> None:
 def add_parser(sub) -> None:
     p = sub.add_parser("post-job", help="UM comando, fases desacopladas por plataforma "
                                         "(discover->upload->details->checks->publish->verify->submit); "
-                                        "sem --phase roda a próxima pendente (resume); --dry-run sem escrita")
+                                        "sem --phase roda a próxima pendente (resume); --dry-run sem escrita",
+                       description="Fluxo: publica fase a fase por plataforma "
+                                   "(discover->upload->details->checks->publish->verify->submit) "
+                                   "gravando o job em disco; próximo comando típico: siga a última "
+                                   "linha `proximo passo:` impressa (sem --phase = resume da pendente). "
+                                   "NÃO faça: não submeta antes do submit_at (quem submete é o "
+                                   "submit-queue no horário) e não force expired sem OK explícito.")
     _add_args(p)
 
 

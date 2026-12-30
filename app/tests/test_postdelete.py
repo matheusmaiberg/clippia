@@ -6,7 +6,9 @@ zero cliques; conta errada bloqueia antes do menu; verify falho nunca
 re-clica o delete.
 """
 import argparse
+import contextlib
 import inspect
+import io
 import sys
 import tempfile
 import unittest
@@ -672,6 +674,22 @@ class TestMinorFixes(Base):
         self.assertEqual(len(chamadas), 1)  # sem retry cego
         self.assertEqual(self.fase(led, "cr_remove")["state"], "blocked")
         self.assertIn("não repetida", self.fase(led, "cr_remove").get("note", ""))
+
+
+class TestStatusUltimaLinha(Base):
+    """Task 2: `--phase status` termina com `proximo passo:` (bônus 1 linha)."""
+
+    def test_status_termina_com_proximo_passo_e_dados(self):
+        self.semear_post("C001", "instagram", URL_IG_CORRETO, ID_IG_CORRETO)
+        fake = FakeSessaoDelInstagram()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            r = self.cmd(fake, self.args(phase="status"), conta_esperada="kazliccmindset")
+        ultima = [l for l in out.getvalue().splitlines() if l.strip()][-1]
+        self.assertTrue(ultima.startswith("proximo passo: "), ultima)
+        self.assertIn("delete-post", ultima)
+        self.assertIn("--phase discover", ultima)  # ledger novo: próxima fase é discover
+        self.assertEqual(r["proximo_passo"], ultima[len("proximo passo: "):])
 
 
 class TestAjuda(Base):

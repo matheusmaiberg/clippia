@@ -432,6 +432,33 @@ class Submit(unittest.TestCase):
             PS.cmd_contentrewards(self.args(login=True), self.c)
         self.assertFalse(cm.exception.dados["login"])
 
+    # --- Task 2: caminho OK termina com a linha final; destino nomeado no erro
+    def test_submit_ok_termina_com_proximo_passo_e_dados(self):
+        def fake_submit(cid, itens, **kw):
+            return {"plano": [], "resultados": [
+                {"plataforma": p, "url": u, "acao": "submeter", "ok": True, "http": 201,
+                 "submission_id": f"sub-{p}", "erro": ""} for p, u in itens]}
+        PS.CR_SUBMIT = fake_submit
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            dados = PS.cmd_contentrewards(
+                self.args(submit=True, tiktok_url="https://www.tiktok.com/@casts/video/123"), self.c)
+        ultima = [l for l in out.getvalue().splitlines() if l.strip()][-1]
+        self.assertTrue(ultima.startswith("proximo passo: "), ultima)
+        self.assertIn("proximo_passo", dados)
+        self.assertEqual(dados["proximo_passo"], ultima[len("proximo passo: "):])
+
+    def test_destino_nao_resolvido_imprime_erro_nomeado_com_rode(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            with self.assertRaises(SystemExit) as cm:
+                PS.cmd_contentrewards(self.args(submit=True, campaign_id=""), self.c)
+        self.assertEqual(cm.exception.code, 1)
+        txt = out.getvalue()
+        self.assertIn("ERRO destino_nao_resolvido:", txt)
+        self.assertIn("rode:", txt)
+        self.assertIn("contentrewards-links", txt)
+
 
 class Helpers(unittest.TestCase):
     def test_deadline_30min_utc_e_local(self):

@@ -548,6 +548,8 @@ def cmd_post(a, campanha=None) -> dict:
     if override:
         ruins = [p for p in override if p not in ORDEM_PLATAFORMAS]
         if ruins:
+            print(f"ERRO plataforma_invalida: {ruins} fora da fila paga {ORDEM_PLATAFORMAS}. "
+                  f"rode: clippia post --campaign {a.campaign} --clip {clip_label} --platforms youtube")
             raise SystemExit(f"--platforms: {ruins} fora da fila paga {ORDEM_PLATAFORMAS} "
                              "(facebook fora do payout não entra na fila do CR)")
     plataformas_fila = [s["plataforma"] for s in montar_fila(perfil, estado, override)]
@@ -599,10 +601,22 @@ def cmd_post(a, campanha=None) -> dict:
         if bloqueios_perfil:
             for b in bloqueios_perfil:
                 print(f"BLOQUEADO [{b['perfil']}]: {b['motivo']} — {b['acao']}")
+            print(f"ERRO perfil_bloqueado: {bloqueios_perfil[0]['perfil']} não conectado "
+                  f"({bloqueios_perfil[0]['motivo']}). "
+                  f"rode: clippia post --campaign {a.campaign} --clip {clip_label} "
+                  "--check-profiles (de novo, após conectar o perfil no browse)")
             raise SystemExit(f"check_profiles: {bloqueios_perfil[0]['perfil']} BLOQUEADO: "
                              f"{bloqueios_perfil[0]['motivo']} (conectados: "
                              f"{', '.join(bloqueios_perfil[0]['conectados']) or 'nenhum'}); nada postado/submetido")
         print("OK: os dois perfis (postagem e CR) estão conectados no browse status")
+        # O helper (job/índice) não cobre o assert de perfis: imprime o
+        # fallback do próprio cálculo (:698) pela impressora do dono único.
+        dados["proximo_passo"] = (f"rode `clippia post --campaign {a.campaign} --clip {clip_label} --dry-run` "
+                                  "e siga a fila (postar -> URL viva -> CR em <=30min)")
+        from factories.campaign import nextstep as NS
+        NS.imprimir_proximo_passo(a.campaign, None, dados=dados,
+                                  resultado={"texto": dados["proximo_passo"], "comando": "",
+                                             "estado": "check_profiles"})
         return dados
 
     def _garantir_estado() -> dict:
@@ -640,6 +654,9 @@ def cmd_post(a, campanha=None) -> dict:
     if modo in ("mark_uploaded", "mark_submitted", "record_failure", "mark_blocked"):
         pl_alvo = str(getattr(a, "platform", "") or getattr(a, modo, "") or "").strip().lower()
         if pl_alvo not in ORDEM_PLATAFORMAS:
+            print(f"ERRO plataforma_invalida: {pl_alvo!r} não é {ORDEM_PLATAFORMAS}. "
+                  f"rode: clippia post --campaign {a.campaign} --clip {clip_label} "
+                  f"--{modo.replace('_', '-')} youtube")
             raise SystemExit(f"--platform/--{modo.replace('_', '-')} inválido: {pl_alvo!r} (use {ORDEM_PLATAFORMAS})")
         est = _garantir_estado()
         handle = (perfil.get("handles") or {}).get(pl_alvo, "")
@@ -708,8 +725,19 @@ def cmd_post(a, campanha=None) -> dict:
                   f"deadline={s['deadline'] or '-'} restantes_s={rest if rest is not None else '-'}"
                   + (f" motivo={s['motivo']}" if s["motivo"] else ""))
         dados["estado"] = estado
+        # Última linha reusando o cálculo acima (:676-699) via impressora do
+        # dono único — o helper job/índice não cobre o post-state daqui.
+        from factories.campaign import nextstep as NS
+        NS.imprimir_proximo_passo(a.campaign, None, dados=dados,
+                                  resultado={"texto": dados["proximo_passo"], "comando": "",
+                                             "estado": "post_status"})
     elif modo in ("dry_run", "init", "next", "status"):
         _imprimir_plano(dados, passos, bloqueios)
+    elif modo in ("mark_uploaded", "mark_submitted", "record_failure", "mark_blocked"):
+        from factories.campaign import nextstep as NS
+        NS.imprimir_proximo_passo(a.campaign, None, dados=dados,
+                                  resultado={"texto": dados["proximo_passo"], "comando": "",
+                                             "estado": "post_mark"})
     return dados
 
 

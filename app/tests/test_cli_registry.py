@@ -75,6 +75,20 @@ class TestContratoReal(unittest.TestCase):
         self.assertTrue(callable(analyze))
 
 
+class TestHelpFluxo(unittest.TestCase):
+    """Task 2: helps de post-job/submit-queue ganham a seção Fluxo."""
+
+    def test_fluxo_nos_helps_registrados(self):
+        p = climain.build_parser()
+        sub = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
+        for nome in ("post-job", "submit-queue"):
+            with self.subTest(cmd=nome):
+                texto = sub.choices[nome].format_help()
+                self.assertIn("Fluxo:", texto)
+                self.assertIn("submit_at", texto)
+                self.assertIn("expired", texto)
+
+
 class TestValidador(unittest.TestCase):
     def test_validate(self):
         self.assertEqual(fc.validate(doc("a", ["x"]), "a"), [])
