@@ -38,6 +38,11 @@ Crash-safety do submit (evidence-first, idempotente):
   (lock de SO não-bloqueante, uma tentativa sem polling; a morte do
   processo libera sozinho, sem PID/stale) e, sem a trava, levanta
   SystemExit nomeado antes de qualquer envio. Listagem nunca trava.
+- intent/outbox: após o gate aprovado e antes da única chamada externa,
+  persiste `submit_intent`+incrementa `tentativas` (save atômico); falha
+  mantém o intent, sucesso/adoção o limpa (preservando tentativas). Com
+  `tentativas >= submit_max_attempts` (default 3) o item é
+  `bloqueado_stuck` com zero chamadas — adoção por URL continua primeiro.
 
 Sem `--submit`: só LISTA a fila — zero escrita, zero rede.
 O submit real (seam None) reutiliza o dono único
@@ -286,6 +291,21 @@ def _nota_listagem(e: dict) -> str:
     return "due: dentro da janela e no horario agendado; submeta com --submit"
 
 
+def _max_tentativas_submit(perfil) -> int:
+    """Teto `submit_max_attempts` do perfil (loader valida 1..10 no YAML;
+    ausente/direto inválido = default 3)."""
+    v = perfil.get("submit_max_attempts", 3) if isinstance(perfil, dict) else 3
+    return v if type(v) is int and v >= 1 else 3
+
+
+def _limpar_submit_intent(job: dict, platform: str) -> None:
+    """Limpa o intent (None) preservando `tentativas` — chamar ANTES do
+    save_job final do caminho que marca done (sucesso ou adoção)."""
+    plat = (job.get("platforms") or {}).get(platform)
+    if isinstance(plat, dict):
+        plat["submit_intent"] = None
+
+
 def _adotar(state_dir, perfil, clip: str, platform: str, sid: str, fonte: str,
             em_iso: str, agora_iso: str):
     """Marca submit done a partir da evidência já existente (ledger/job),
@@ -301,6 +321,7 @@ def _adotar(state_dir, perfil, clip: str, platform: str, sid: str, fonte: str,
                         evidencia=ev, at=at, submission_id=sid)
     r = PJ.run_phase(ctx, "submit")
     if r.state == "done":
+        _limpar_submit_intent(job, platform)
         PJ.save_job(state_dir, job)
         return True, r.note + " [adotado_sem_reenvio]"
     if r.state == "skipped":
@@ -314,7 +335,8 @@ def _adotar(state_dir, perfil, clip: str, platform: str, sid: str, fonte: str,
     pub = str(plat.get("published_at") or plat.get("uploaded_at") or "")
     dentro = PF.dentro_janela(pub, at) if pub else False
     plat.update(submitted_at=at, evidencia=ev, dentro_janela=bool(dentro),
-                submit_atrasado=not bool(dentro), submit_adotado=True)
+                submit_atrasado=not bool(dentro), submit_adotado=True,
+                submit_intent=None)
     if sid:
         plat["submission_id"] = sid
     PJ.mark_phase(job, platform, "submit", state="done",
@@ -337,9 +359,10 @@ def _adquirir_lock_fila(state_dir):
     qualquer envio. A morte do processo libera o lock de SO sozinho —
     sem lógica de PID/stale."""
     path = _lock_path(state_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fh = open(path, "a+b")
+    fh = None
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(path, "a+b")
         fh.seek(0)
         if not fh.read(1):
             fh.write(b"\0")
@@ -352,7 +375,11 @@ def _adquirir_lock_fila(state_dir):
             import fcntl
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
-        fh.close()
+        if fh is not None:
+            try:
+                fh.close()
+            except OSError:
+                pass
         raise SystemExit(
             f"submit_queue_lock: lock indisponivel em {path} "
             f"(outra instancia do submit-queue ativa); nada enviado [{exc}]") from exc
@@ -375,7 +402,10 @@ def _liberar_lock_fila(fh) -> None:
         except OSError:
             pass
     finally:
-        fh.close()
+        try:
+            fh.close()
+        except OSError:
+            pass
 
 
 def _resolver_contexto_submit_queue(a, campanha, perfil, state_dir):
@@ -418,7 +448,7 @@ def cmd_submit_queue(a, campanha=None, *, submit_fn=None, state_dir=None,
     enviado`), sem polling. Listagem nunca trava nem escreve o lock."""
     c_r, state_r, perfil_r = _resolver_contexto_submit_queue(
         a, campanha, perfil, state_dir)
-    lock_on = (bool(perfil_r.get("submit_lock", True))
+    lock_on = (perfil_r.get("submit_lock", True) is not False
                if isinstance(perfil_r, dict) else True)
     lock_fh = None
     if bool(getattr(a, "submit", False)) and lock_on:
@@ -506,6 +536,38 @@ def _cmd_submit_queue_corpo(a, campanha, *, submit_fn=None, state_dir=None,
                     e["resultado"] = "bloqueado"
                     e["nota"] = gate
                     continue
+                # Intent/outbox + teto de tentativas (gate já aprovado):
+                # relê o job, barra stuck ANTES de qualquer chamada externa
+                # e, senão, persiste intent+tentativas ANTES de chamar —
+                # falha/sem-evidência mantém o intent em disco (prova da
+                # janela de tentativa); na próxima run a adoção por URL
+                # continua primeiro e, sem evidência, tenta de novo até o teto.
+                job = PJ.load_job(state_p, clip)
+                plat = PJ._platform(job, pl)
+                try:
+                    tentativas = int(plat.get("tentativas") or 0)
+                except (TypeError, ValueError):
+                    tentativas = 0
+                max_tent = _max_tentativas_submit(perfil_r)
+                if tentativas >= max_tent:
+                    e["resultado"] = "bloqueado_stuck"
+                    e["nota"] = (f"bloqueado_stuck: tentativas={tentativas} >= "
+                                 f"submit_max_attempts={max_tent} (teto atingido; "
+                                 "nada enviado — adoção por URL com evidência "
+                                 "continua sendo tentada antes deste bloqueio)")
+                    continue
+                url = str(plat.get("url") or url)
+                e["url"] = url
+                plat["submit_intent"] = {"clip": clip, "platform": pl, "url": url,
+                                         "at": agora, "attempt": tentativas + 1}
+                plat["tentativas"] = tentativas + 1
+                hist = plat.get("historico")
+                if not isinstance(hist, list):
+                    hist = []
+                    plat["historico"] = hist
+                hist.append({"em": agora, "evento": "submit_intent",
+                             "detalhe": f"tentativa {tentativas + 1}/{max_tent} url={url}"})
+                PJ.save_job(state_p, job)
                 # exatamente 1 tentativa externa neste run p/ este item
                 if fn is not None:
                     res = fn(clip, pl, url, "")
@@ -527,6 +589,7 @@ def _cmd_submit_queue_corpo(a, campanha, *, submit_fn=None, state_dir=None,
                     submit_force_expired=bool(force and e["estado"] == "expired"))
                 r = PJ.run_phase(ctx, "submit")
                 if r.state == "done":
+                    _limpar_submit_intent(job, pl)
                     PJ.save_job(state_p, job)  # persiste este item antes do próximo
                     e["resultado"] = "done"
                     e["nota"] = r.note

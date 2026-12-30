@@ -86,6 +86,7 @@ def _platform_new() -> dict:
             "published_at": "", "submitted_at": "", "submit_at": "",
             "submit_delay_min": None, "evidencia": "",
             "dentro_janela": None, "submit_atrasado": None, "tentativas": 0,
+            "submit_intent": None,
             "verificacao_falhas": 0, "bloqueado_motivo": "", "atualizado_em": "",
             "phases": {}, "historico": []}
 

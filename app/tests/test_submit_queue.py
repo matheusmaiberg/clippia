@@ -652,6 +652,238 @@ class TestSubmitQueue(unittest.TestCase):
         self.assertEqual(chamadas, ["C001"])
         self.assertEqual(dados["fila"][0]["resultado"], "done")
 
+    # ------------------------------------------- intent/outbox + stuck (Task 3)
+    def test_intent_gravado_antes_do_seam_visivel_no_disco_durante_chamada(self):
+        # Intent/outbox: DURANTE a única chamada externa o disco já tem
+        # intent (clip/platform/url/at/attempt=1) + tentativas=1 + historico.
+        _job(self.state_dir, "C001")
+        visto = {}
+
+        def fake(clip, platform, url, evidencia):
+            plat = PJ.load_job(self.state_dir, clip)["platforms"][platform]
+            visto["intent"] = dict(plat.get("submit_intent") or {})
+            visto["tentativas"] = plat.get("tentativas")
+            visto["historico"] = list(plat.get("historico") or [])
+            return {"ok": True, "evidencia": "Clipe enviado",
+                    "submission_id": "sid-intent-1"}
+
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake)
+        self.assertEqual(dados["fila"][0]["resultado"], "done")
+        self.assertEqual(visto["intent"], {
+            "clip": "C001", "platform": "youtube", "url": URL,
+            "at": "2026-12-29T10:25:00+00:00", "attempt": 1})
+        self.assertEqual(visto["tentativas"], 1)
+        self.assertEqual(visto["historico"][-1]["evento"], "submit_intent")
+        self.assertEqual(visto["historico"][-1]["em"], "2026-12-29T10:25:00+00:00")
+
+    def test_sucesso_limpa_intent_preservando_tentativas(self):
+        _job(self.state_dir, "C001")
+        dados = self._cmd(
+            self._args("2026-12-29T10:25:00+00:00", submit=True),
+            submit_fn=lambda *a: {"ok": True, "evidencia": "Clipe enviado",
+                                  "submission_id": "sid-ok-1"})
+        self.assertEqual(dados["fila"][0]["resultado"], "done")
+        plat = PJ.load_job(self.state_dir, "C001")["platforms"]["youtube"]
+        self.assertIsNone(plat.get("submit_intent"))
+        self.assertEqual(plat.get("tentativas"), 1)
+
+    def test_seam_excecao_intent_persiste_no_disco(self):
+        # Falha: o intent PERMANECE (prova da janela de tentativa).
+        _job(self.state_dir, "C001")
+
+        def fake(clip, platform, url, evidencia):
+            raise RuntimeError("guia fechou no meio do submit")
+
+        dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake)
+        self.assertEqual(dados["fila"][0]["resultado"], "falhou")
+        plat = PJ.load_job(self.state_dir, "C001")["platforms"]["youtube"]
+        self.assertEqual((plat.get("submit_intent") or {}).get("attempt"), 1)
+        self.assertEqual(plat.get("tentativas"), 1)
+        eventos = [h.get("evento") for h in (plat.get("historico") or [])]
+        self.assertIn("submit_intent", eventos)
+        self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                       "youtube", "submit"))
+
+    def test_rerun_com_evidencia_ledger_adota_zero_seam_e_limpa_intent(self):
+        # Intent existente NÃO trava o retry: rerun adota por URL (ledger)
+        # com zero seam e limpa o intent ao marcar done.
+        _job(self.state_dir, "C001")
+
+        def fake_falha(*a):
+            raise RuntimeError("destino fora do ar")
+
+        self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                  submit_fn=fake_falha)
+        plat1 = PJ.load_job(self.state_dir, "C001")["platforms"]["youtube"]
+        self.assertIsNotNone(plat1.get("submit_intent"))
+        self._gravar_ledger("C001", {"plataforma": "youtube", "url": URL,
+                                     "ok": True, "submission_id": "sid-ledger-9",
+                                     "em": "2026-12-29T10:26:00+00:00"})
+        chamadas = []
+        dados = self._cmd(
+            self._args("2026-12-29T10:27:00+00:00", submit=True),
+            submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"})
+        self.assertEqual(chamadas, [])
+        self.assertEqual(dados["fila"][0]["resultado"], "adotado")
+        plat = PJ.load_job(self.state_dir, "C001")["platforms"]["youtube"]
+        self.assertIsNone(plat.get("submit_intent"))
+        self.assertEqual(plat.get("tentativas"), 1)
+        self.assertEqual(plat.get("submission_id"), "sid-ledger-9")
+
+    def test_tres_falhas_quarta_bloqueado_stuck_seam_total_3(self):
+        _job(self.state_dir, "C001")
+        chamadas = []
+
+        def fake_falha(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            raise RuntimeError("destino fora do ar")
+
+        for _ in range(3):
+            dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                              submit_fn=fake_falha)
+            self.assertEqual(dados["fila"][0]["resultado"], "falhou")
+        self.assertEqual(len(chamadas), 3)
+        dados4 = self._cmd(
+            self._args("2026-12-29T10:25:00+00:00", submit=True),
+            submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"})
+        e = dados4["fila"][0]
+        self.assertEqual(e["resultado"], "bloqueado_stuck")
+        self.assertIn("bloqueado_stuck", e["nota"])
+        self.assertEqual(len(chamadas), 3)  # zero chamada externa na 4ª run
+        plat = PJ.load_job(self.state_dir, "C001")["platforms"]["youtube"]
+        self.assertEqual(plat.get("tentativas"), 3)
+        self.assertEqual((plat.get("submit_intent") or {}).get("attempt"), 3)
+
+    def test_submit_max_attempts_do_perfil_define_teto_stuck(self):
+        # Knob consumido: teto 2 -> 3ª run bloqueado_stuck com 2 chamadas.
+        _job(self.state_dir, "C001")
+        chamadas = []
+
+        def fake_falha(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            raise RuntimeError("destino fora do ar")
+
+        perfil = {"submit_max_attempts": 2}
+        for _ in range(2):
+            self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                      submit_fn=fake_falha, perfil=perfil)
+        dados3 = self._cmd(
+            self._args("2026-12-29T10:25:00+00:00", submit=True),
+            submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"},
+            perfil=perfil)
+        self.assertEqual(dados3["fila"][0]["resultado"], "bloqueado_stuck")
+        self.assertEqual(len(chamadas), 2)
+
+    # ------------------------------------------- carry-over Task 1 (Minor)
+    def test_adocao_bloqueada_com_published_invalido_mesmo_com_force(self):
+        # Evidência prévia (ledger URL+sid) NÃO pode furar o gate invalido:
+        # bloqueado nomeado, sid NÃO registrado, zero seam — nem com force.
+        _job(self.state_dir, "C001", published_at="lixo-nao-e-iso", submit_at="")
+        self._gravar_ledger("C001", {"plataforma": "youtube", "url": URL,
+                                     "ok": True, "submission_id": "sid-nao-adotar",
+                                     "em": "2026-12-29T10:21:00+00:00"})
+        chamadas = []
+        fake = lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"}  # noqa: E731
+        for force in (False, True):
+            dados = self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True,
+                                         force_expired=force), submit_fn=fake)
+            e = dados["fila"][0]
+            self.assertEqual(e["estado"], "invalido")
+            self.assertEqual(e["resultado"], "bloqueado")
+            self.assertIn("published_at_invalido", e["nota"])
+            plat = PJ.load_job(self.state_dir, "C001")["platforms"]["youtube"]
+            self.assertFalse(plat.get("submission_id"))
+            self.assertNotEqual(plat.get("submission_id"), "sid-nao-adotar")
+            self.assertFalse(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                           "youtube", "submit"))
+        self.assertEqual(chamadas, [])
+
+    # ------------------------------------------- fix-loop Task 2 (Minors)
+    def test_lock_state_dir_inacessivel_falha_nomeado_nao_oserror_cru(self):
+        # M-T2a: mkdir/open do lock dentro do try -> OSError vira o
+        # SystemExit nomeado submit_queue_lock (fail-closed, nada enviado).
+        arquivo_state = self.tmp / "estado-bloqueado"
+        arquivo_state.write_text("nao sou diretorio", encoding="utf-8")
+        chamadas = []
+        with self.assertRaises(SystemExit) as cm:
+            self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                      submit_fn=lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"},
+                      state_dir=arquivo_state)
+        self.assertIn("submit_queue_lock", str(cm.exception))
+        self.assertIn("nada enviado", str(cm.exception))
+        self.assertEqual(chamadas, [])
+
+    def test_submit_lock_none_zero_ou_vazio_ainda_trava(self):
+        # M-T2b: semântica do brief = trava a menos que o knob seja
+        # literalmente False; None/0/"" (caller direto) continuam travando.
+        _job(self.state_dir, "C001")
+        chamadas = []
+        fake = lambda *a: chamadas.append(a) or {"ok": True, "evidencia": "x"}  # noqa: E731
+        for valor in (None, 0, ""):
+            fh = self._segurar_lock_externo()
+            with self.assertRaises(SystemExit) as cm:
+                self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                          submit_fn=fake, perfil={"submit_lock": valor})
+            self.assertIn("submit_queue_lock", str(cm.exception), repr(valor))
+            self._liberar_lock_externo(fh)
+        self.assertEqual(chamadas, [])
+
+    def test_close_do_handle_do_lock_que_falha_nao_mascara_nada(self):
+        # M-T2c: fh.close() com OSError é suprimido nos dois pontos —
+        # não mascara o SystemExit nomeado nem o resultado da liberação.
+        class _FhQuebraClose:
+            def seek(self, *a):
+                pass
+
+            def read(self, n=-1):
+                return b"x"
+
+            def write(self, b):
+                return 1
+
+            def flush(self):
+                pass
+
+            def fileno(self):
+                raise OSError("fileno fake")
+
+            def close(self):
+                raise OSError("close fake")
+
+        # _liberar_lock_fila: close falhando não propaga
+        SQ._liberar_lock_fila(_FhQuebraClose())
+        # _adquirir_lock_fila (except): close falhando não mascara o nomeado
+        from unittest.mock import patch
+        with patch("builtins.open", return_value=_FhQuebraClose()):
+            with self.assertRaises(SystemExit) as cm:
+                SQ._adquirir_lock_fila(self.state_dir)
+        self.assertIn("submit_queue_lock", str(cm.exception))
+
+    def test_run_systemexit_do_corpo_libera_lock_e_rerun_prossegue(self):
+        # M-T2d: SystemExit do corpo (destino agregado) libera a trava;
+        # rerun na MESMA state_dir prossegue e submete normal.
+        _job(self.state_dir, "C001")
+        chamadas = []
+
+        def fake_destino(clip, platform, url, evidencia):
+            chamadas.append(clip)
+            raise SystemExit("destino_desconhecido: sem id de campanha")
+
+        with self.assertRaises(SystemExit) as cm:
+            self._cmd(self._args("2026-12-29T10:25:00+00:00", submit=True),
+                      submit_fn=fake_destino)
+        self.assertIn("destino_desconhecido", str(cm.exception))
+        dados = self._cmd(
+            self._args("2026-12-29T10:26:00+00:00", submit=True),
+            submit_fn=lambda *a: chamadas.append(a) or {
+                "ok": True, "evidencia": "Clipe enviado",
+                "submission_id": "sid-rerun-1"})
+        self.assertEqual(dados["fila"][0]["resultado"], "done")
+        self.assertTrue(PJ.phase_done(PJ.load_job(self.state_dir, "C001"),
+                                      "youtube", "submit"))
+
     def test_seam_none_sem_destino_falha_nomeado_sem_marcar(self):
         _job(self.state_dir, "C001")
         SQ.SUBMIT_FN = None
