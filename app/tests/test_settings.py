@@ -261,6 +261,14 @@ class PostizWorkspacesTests(unittest.TestCase):
         self.assertEqual(cfg["browser"], "double-coverage")
         self.assertEqual(cfg["tiktok_username"], "therealcastclipps")
 
+    def test_yaml_real_declara_kazlic_tiktok_sem_workspace(self):
+        # Chave kazlic = influenciador (pasta da campanha); o grupo Postiz
+        # é games, então a trava resolve pelo 3º candidato no autoposter.
+        self.assertNotIn("kazlic", settings.load().campaigns.postiz_workspaces)
+        cfg = settings.tiktok_browser_do_grupo("kazlic")
+        self.assertEqual(cfg["browser"], "clippia-kazlic-gmail-com")
+        self.assertEqual(cfg["tiktok_username"], "kazliccmindset")
+
     def test_x_browsers_parseia_e_normaliza(self):
         self._swap(
             "schema: clippia/campaigns/1\naliases: {camp: a/b}\n"

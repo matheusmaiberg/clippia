@@ -1,0 +1,21 @@
+# Perfil de identidade (versionado): só dados públicos/operacionais.
+# Dados da máquina (perfil do navegador, item_ids) ficam no .local.yaml
+# ao lado, ignorado pelo git. Senhas nunca ficam em YAML (ver README.md).
+# kazlic.local.yaml: pendente (ids de pareamento/Bitwarden ainda não
+# capturados); só entram aqui contas verificadas ao vivo (2026-12-29).
+schema: clippia/profiles/1
+id: kazlic
+name: Kazlic Mindset
+local_config: kazlic.local.yaml
+accounts:
+  google:
+    email: clippia.kazlic@gmail.com
+  tiktok:
+    username: kazliccmindset
+    handle: "@kazliccmindset"
+    url: https://www.tiktok.com/@kazliccmindset
+    email: clippia.kazlic@gmail.com
+  instagram:
+    username: kazliccmindset
+    handle: "@kazliccmindset"
+    url: https://www.instagram.com/kazliccmindset

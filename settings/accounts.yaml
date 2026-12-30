@@ -2,7 +2,7 @@
 # NÃO é config operacional: settings/campaigns.yaml (tiktok_browsers) continua a fonte que o autoposter lê.
 # Sem senhas/cookies/tokens. E-mail só hint exibido em página de conta ou fornecido pelo usuário.
 schema: accounts-inventory/1
-updated_at: "2026-12-27T18:59:51-03:00"
+updated_at: "2026-12-29T23:23:34-03:00"
 profiles:
   personal:
     browse_id: personal
@@ -61,3 +61,36 @@ profiles:
         username: unknown
         source: "não checado (opcional; sem sessão web óbvia verificada)"
         verified_at: "2026-12-27T18:59:51-03:00"
+  clippia-kazlic-gmail-com:
+    browse_id: clippia-kazlic-gmail-com
+    default: false
+    label: Kazlic Mindset
+    label_source: "seletor de conta do Google exibiu 'Kazlic Mindset clippia.kazlic@gmail.com'"
+    email_hint: clippia.kazlic@gmail.com
+    email_source: "conta Google selecionada no signup do TikTok (exibida no seletor); nenhuma senha registrada"
+    accounts:
+      tiktok:
+        status: logged_in
+        username: "@kazliccmindset"
+        source: "conta criada via Continuar com Google em 2026-12-29; /@kazliccmindset exibiu 'Editar Perfil' (dono)"
+        verified_at: "2026-12-29T23:23:34-03:00"
+      instagram:
+        status: logged_in
+        username: "@kazliccmindset"
+        source: "feed logado como kazliccmindset; post /p/DhjiFRPN_3A/ publicado em 2026-12-29"
+        verified_at: "2026-12-29T23:23:34-03:00"
+      whop:
+        status: unknown
+        username: unknown
+        source: "não checado nesta sessão"
+        verified_at: "2026-12-29T23:23:34-03:00"
+      contentrewards:
+        status: unknown
+        username: unknown
+        source: "não checado nesta sessão (cr_browser do kazlic é personal, ver campaigns.yaml)"
+        verified_at: "2026-12-29T23:23:34-03:00"
+      postiz:
+        status: unknown
+        username: unknown
+        source: "não checado (posting_profiles.kazlic.postiz.enabled=false)"
+        verified_at: "2026-12-29T23:23:34-03:00"

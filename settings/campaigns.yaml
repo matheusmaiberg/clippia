@@ -70,6 +70,10 @@ tiktok_browsers:
   double-coverage:
     browser: double-coverage
     tiktok_username: "@therealcastclipps"
+  # chave = influenciador (pasta kazlic); grupo Postiz é games
+  kazlic:
+    browser: clippia-kazlic-gmail-com
+    tiktok_username: "@kazliccmindset"
 
 # Browser browse do X por grupo (método 2, via Bridge): com entrada, o X do
 # grupo sai pelo browser declarado em vez do Postiz (composer do X no Edge
@@ -93,7 +97,7 @@ posting_profiles:
     browser: "clippia-kazlic-gmail-com"
     cr_browser: "personal"
     platforms: [youtube, instagram, x]
-    tiktok_exists: false
+    tiktok_exists: true
     submit_delay_min: 20
     submit_lock: true
     submit_max_attempts: 3

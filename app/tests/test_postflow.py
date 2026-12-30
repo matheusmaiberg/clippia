@@ -319,6 +319,8 @@ class TestSettingsLoader(unittest.TestCase):
         self.assertEqual(p.get("browser"), "clippia-kazlic-gmail-com")
         self.assertEqual(p.get("cr_browser"), "personal")
         self.assertEqual(p.get("handles", {}).get("instagram"), "@kazliccmindset")
+        self.assertTrue(p.get("tiktok_exists"))
+        self.assertEqual(p.get("handles", {}).get("tiktok"), "@kazliccmindset")
         self.assertFalse(p.get("postiz", {}).get("enabled", True))
 
 
