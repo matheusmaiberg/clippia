@@ -163,6 +163,42 @@ class TestPostJob(unittest.TestCase):
         self.assertEqual(plat["submit_at"], "2026-12-29T10:20:00+00:00")
         self.assertEqual(plat.get("submit_delay_min"), 20)
 
+    def _job_facebook_pronto_p_verify(self, url):
+        job = PJ.load_job(self.tmp, "C003")
+        for ph in ("discover", "upload", "details", "checks", "publish"):
+            PJ.mark_phase(job, "facebook", ph)
+        PJ.set_platform_field(job, "facebook", "url", url)
+        PJ.set_platform_field(job, "facebook", "published_at",
+                              "2026-12-29T10:00:00+00:00")
+        return job
+
+    def _ctx_facebook(self, job, url):
+        return PJ.JobContext(job=job, platform="facebook", perfil={},
+                             mp4=None, at="2026-12-29T10:01:00+00:00", url=url)
+
+    def test_verify_facebook_reel_e_watch_validos(self):
+        for url, vid in (("https://www.facebook.com/reel/123456789012345/",
+                          "123456789012345"),
+                         ("https://facebook.com/reel/1783176099447233",
+                          "1783176099447233"),
+                         ("https://www.facebook.com/watch?v=123456789012345",
+                          "123456789012345")):
+            job = self._job_facebook_pronto_p_verify(url)
+            r = PJ.run_phase(self._ctx_facebook(job, url), "verify")
+            self.assertEqual(r.state, "done", (url, r.note))
+            self.assertTrue(PJ.phase_done(job, "facebook", "verify"))
+            self.assertEqual(PJ._video_id_da_url(url, "facebook"), vid)
+
+    def test_verify_facebook_lixo_rejeitado_nomeado(self):
+        for url in ("https://www.facebook.com/home",
+                    "https://www.facebook.com/profile.php?id=123",
+                    "https://www.youtube.com/shorts/abc123XYZ9"):
+            job = self._job_facebook_pronto_p_verify(url)
+            r = PJ.run_phase(self._ctx_facebook(job, url), "verify")
+            self.assertEqual(r.state, "blocked", (url, r.note))
+            self.assertIn("url_publica_invalida:facebook", r.note)
+            self.assertFalse(PJ.phase_done(job, "facebook", "verify"))
+
     def test_submit_at_gravado_no_publish_e_override_ctx_vence_perfil(self):
         job = PJ.load_job(self.tmp, "C003")
         for ph in ("discover", "upload", "details", "checks"):
@@ -412,11 +448,22 @@ class TestCmdUltimaLinha(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             with self.assertRaises(SystemExit):
-                PJ.cmd_post_job(self._args(platform="facebook"), campanha=self.camp)
+                PJ.cmd_post_job(self._args(platform="orkut"), campanha=self.camp)
         txt = out.getvalue()
         self.assertIn("ERRO plataforma_invalida:", txt)
         self.assertIn("rode:", txt)
         self.assertIn("--platform youtube", txt)
+        self.assertIn("facebook", txt)  # facebook aceito na borda (msg o lista)
+
+    def test_facebook_aceito_no_post_job_sem_systemexit_de_plataforma(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            dados = PJ.cmd_post_job(self._args(platform="facebook"),
+                                    campanha=self.camp)
+        self.assertEqual(dados["platform"], "facebook")
+        linhas = [l for l in out.getvalue().splitlines() if l.strip()]
+        self.assertTrue(linhas[-1].startswith("proximo passo: "), linhas)
+        self.assertNotIn("ERRO plataforma_invalida", out.getvalue())
 
 
 if __name__ == "__main__":

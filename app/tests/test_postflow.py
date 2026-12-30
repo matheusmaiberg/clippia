@@ -168,6 +168,31 @@ class TestFilaEIdempotencia(BasePostflow):
         self.assertFalse(PF.validar_url_publica("x", "https://x.com/outro/status/123", handle="@KazliccMindset"))
         self.assertTrue(PF.validar_url_publica("x", "https://x.com/KazliccMindset/status/123", handle="@KazliccMindset"))
 
+    def test_url_facebook_reel_e_watch_validas_lixo_rejeitado(self):
+        for url in ("https://www.facebook.com/reel/123456789012345/",
+                    "https://facebook.com/reel/1783176099447233",
+                    "https://www.facebook.com/watch?v=123456789012345",
+                    "https://facebook.com/watch?v=987654321&ref=share"):
+            self.assertTrue(PF.validar_url_publica("facebook", url), url)
+        for url in ("https://www.facebook.com/",
+                    "https://www.facebook.com/home",
+                    "https://www.facebook.com/reel/",
+                    "https://www.facebook.com/profile.php?id=123",
+                    "https://www.facebook.com/watch",
+                    "https://www.youtube.com/shorts/abc123XYZ9",
+                    ""):
+            self.assertFalse(PF.validar_url_publica("facebook", url), url)
+        # aceita nos comandos, mas FORA da fila paga por padrão.
+        self.assertNotIn("facebook", PF.ORDEM_PLATAFORMAS)
+        est = PF.estado_novo("C002", ["facebook"])
+        PF.aplicar_uploaded(est, "facebook",
+                            "https://www.facebook.com/reel/123456789012345/", T0)
+        est2 = PF.estado_novo("C002", ["facebook"])
+        with self.assertRaises(ValueError) as cm:
+            PF.aplicar_uploaded(est2, "facebook",
+                                "https://www.facebook.com/home", T0)
+        self.assertIn("url_publica_invalida:facebook", str(cm.exception))
+
 
 class TestRelogio30Min(BasePostflow):
     def test_deadline_e_dentro_da_janela(self):

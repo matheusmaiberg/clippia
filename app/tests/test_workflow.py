@@ -109,6 +109,37 @@ class TestWorkflow(Base):
         for n in ("download", "captions", "transcribe", "units", "episode_map", "pool", "nota", "moments", "clip_json", "broll", "preflight", "render"):
             self.assertIn(n, nomes)
 
+    def test_submit_queue_depois_do_post_send_manual(self):
+        fases = W._fases()
+        nomes = [f["nome"] for f in fases]
+        self.assertIn("submit_queue", nomes)
+        self.assertLess(nomes.index("post_send"), nomes.index("submit_queue"))
+        f = fases[nomes.index("submit_queue")]
+        self.assertEqual(f["comando"], ["submit-queue", "--campaign", "{campaign}"])
+        self.assertEqual(f["precisa"], ["documentos/posts.yaml"])
+        self.assertEqual(f["gera"], ["documentos/posts.yaml"])
+        self.assertIs(f["manual"], True)
+        self.assertIn("submit no CR/Whop apos o atraso", f["motivo"])
+        # trava: fase manual nunca executa o subprocesso (workflow run/phase
+        # só imprime) — submit real jamais sai do workflow sozinho.
+        r, out = self.rodar(W.cmd_phase, self.args(nome="submit_queue"))
+        self.assertEqual(r["parou_em"], "submit_queue")
+        self.assertEqual(self.chamadas, [])
+        self.assertIn("comando que falta: clippia submit-queue --campaign camp", out)
+
+    def test_status_mostra_submit_queue_como_manual(self):
+        r, out = self.rodar(W.cmd_status, self.args())
+        estados = {l["fase"]: l["estado"] for l in r["fases"]}
+        self.assertEqual(estados["submit_queue"], "manual")
+        self.assertIn("[manual] submit_queue", out)
+        cmd = {l["fase"]: l["comando"] for l in r["fases"]}["submit_queue"]
+        self.assertEqual(cmd, "clippia submit-queue --campaign camp")
+
+    def test_post_documenta_passo_real_post_job(self):
+        post = next(f for f in W._fases() if f["nome"] == "post")
+        self.assertIn("post-job", post["motivo"])
+        self.assertEqual(post["gera"], [])  # semântica de `pronta` global intocada
+
     def test_g91_artefato_velho_nao_e_pronto(self):
         self.touch("transcricao/ep1.json", time.time())
         self.touch("runs/r1_swarm/episode_map.phase.json", time.time() - 500)

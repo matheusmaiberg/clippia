@@ -88,6 +88,21 @@ class TestHelpFluxo(unittest.TestCase):
                 self.assertIn("submit_at", texto)
                 self.assertIn("expired", texto)
 
+    def test_docs_apontam_fluxo_novo_post_job_submit_queue(self):
+        raiz = Path(__file__).resolve().parents[2]
+        agents = (raiz / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("post-job", agents)
+        self.assertIn("submit-queue --campaign <c> --submit", agents)
+        self.assertIn("2026-12-30-next-command-helper-design", agents)
+        manual = (raiz / "docs" / "planejamento" / "arquitetura"
+                  / "23-manual-operacional-agente.md").read_text(encoding="utf-8")
+        self.assertIn("Fluxo novo (kazlic e marcas browse)", manual)
+        self.assertIn("não submeter antes do `submit_at`", manual)
+        self.assertIn("não forçar expired sem OK", manual)
+        self.assertIn("não usar `post-send` como caminho da marca", manual)
+        # fluxo velho preservado (Postiz segue válido p/ outras campanhas)
+        self.assertIn("post-send/post-upload", manual)
+
 
 class TestValidador(unittest.TestCase):
     def test_validate(self):

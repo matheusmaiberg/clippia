@@ -67,6 +67,7 @@ _URL_RES = {
     "instagram": re.compile(r"^https://(?:www\.)?instagram\.com/(?:[\w.]+/)?(reel|p)/[\w-]+/?(?:[?#].*)?$"),
     "x": re.compile(r"^https://x\.com/([A-Za-z0-9_]{1,15})/status/\d+"),
     "tiktok": re.compile(r"^https://(?:www\.)?tiktok\.com/@([\w.]+)/video/\d+"),
+    "facebook": re.compile(r"^https://(?:www\.)?facebook\.com/(?:reel/[\w-]+/?(?:[?#].*)?|watch\?[^#]*\bv=[\w-]+)"),
 }
 
 # Seam de teste: callable() -> dict do `browse status --json`; None = subprocesso real.

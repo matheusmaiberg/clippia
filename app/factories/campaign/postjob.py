@@ -158,6 +158,9 @@ def _video_id_da_url(url: str, platform: str = "") -> str:
     if pl == "tiktok":
         m = re.search(r"/video/(\d+)", u) or re.search(r"/video/([\w-]+)", u)
         return m.group(1) if m else ""
+    if pl == "facebook":
+        m = re.search(r"(?:/reel/|watch\?v=)([\w-]+)", u)
+        return m.group(1) if m else ""
     return ""
 
 
@@ -777,13 +780,16 @@ def cmd_post_job(a, campanha=None) -> dict:
     folder = Path(clip_ref.folder)
     clip_label = f"C{clip_ref.number:03d}"
     platform = str(getattr(a, "platform", "") or "youtube").strip().lower()
-    if platform not in ("youtube", "instagram", "x", "tiktok"):
-        print(f"ERRO plataforma_invalida: {platform!r} não é youtube|instagram|x|tiktok. "
+    if platform not in ("youtube", "instagram", "x", "tiktok", "facebook"):
+        print(f"ERRO plataforma_invalida: {platform!r} não é youtube|instagram|x|tiktok|facebook. "
               f"rode: clippia post-job --campaign {getattr(a, 'campaign', '')} "
               f"--clip {getattr(a, 'clip', '<C##>')} --platform youtube")
-        raise SystemExit(f"--platform inválido: {platform!r} (use youtube, instagram, x, tiktok)")
+        raise SystemExit(f"--platform inválido: {platform!r} (use youtube, instagram, x, tiktok, facebook)")
     fila = montar_fila(perfil, None, [platform])
-    if not fila:
+    # facebook: aceito na borda (mesma tupla do submitqueue), mas FORA da fila
+    # paga — `montar_fila`/`ORDEM_PLATAFORMAS` devolvem [] de propósito e isso
+    # NÃO é erro aqui (publica direto; o helper nunca o sugere como etapa paga).
+    if not fila and platform != "facebook":
         _plats = [p for p in (perfil.get("platforms") or []) if p in ("youtube", "instagram", "x", "tiktok")]
         _corr = _plats[0] if _plats else "youtube"
         print(f"ERRO plataforma_invalida: {platform!r} fora da fila paga do perfil. "
@@ -907,7 +913,7 @@ def _add_args(p) -> None:
     p.add_argument("--clip", required=True, help="ex.: C003, 003 ou 3")
     p.add_argument("--phase", default="", choices=["", *PHASES, "status"],
                    help="fase a executar (vazio = próxima pendente da plataforma)")
-    p.add_argument("--platform", default="youtube", help="youtube|instagram|x|tiktok")
+    p.add_argument("--platform", default="youtube", help="youtube|instagram|x|tiktok|facebook")
     p.add_argument("--mp4", default="", help="nome do MP4 em cortes/<clipe>/ (vazio = promovido/mais recente)")
     p.add_argument("--caption", default="", help="legenda autoral (valida caption_requires)")
     p.add_argument("--title", default="", help="título (discover casa por ele)")

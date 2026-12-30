@@ -17,7 +17,8 @@
     {"nome": "preflight", "comando": ["swarm", "make", "--campaign", "{campaign}", "--episode", "{episode}", "--ids", "{ids}"], "precisa": ["cortes/**/clip.*"], "gera": ["cortes/**/preflight.md"], "manual": true, "motivo": "LEGADO (recipes/swarm make, sob demanda explícita): ler preflight.md; rascunho de IA exige OK do usuario antes de renderizar"},
     {"nome": "render", "comando": ["swarm", "make", "--campaign", "{campaign}", "--episode", "{episode}", "--ids", "{ids}", "--render"], "precisa": ["cortes/**/preflight.md"], "gera": ["cortes/**/*.mp4"], "manual": true, "motivo": "LEGADO (recipes/swarm make, sob demanda explícita): render so com `workflow make --render`, depois do OK do usuario no pre-voo"},
     {"nome": "review", "comando": ["clip-review", "--campaign", "{campaign}"], "precisa": ["cortes/**/*.mp4"], "gera": [], "manual": true, "motivo": "clip-review e decisao do usuario (a IA nunca roda clip-review)"},
-    {"nome": "post", "comando": ["swarm", "post", "--campaign", "{campaign}", "--clip", "<C##>"], "precisa": ["cortes/**/*.mp4"], "gera": [], "manual": true, "motivo": "postagem e decisao do usuario"},
-    {"nome": "post_send", "comando": ["post-upload", "--campaign", "{campaign}", "--clip", "<C##>"], "precisa": ["cortes/**/*.mp4"], "gera": [], "manual": true, "motivo": "postagem publica: so com --confirm do usuario"}
+    {"nome": "post", "comando": ["swarm", "post", "--campaign", "{campaign}", "--clip", "<C##>"], "precisa": ["cortes/**/*.mp4"], "gera": [], "manual": true, "motivo": "postagem e decisao do usuario; passo real do fluxo novo = `post-job` (o status imprime o comando valido; esta fase legada nao avanca o job)"},
+    {"nome": "post_send", "comando": ["post-upload", "--campaign", "{campaign}", "--clip", "<C##>"], "precisa": ["cortes/**/*.mp4"], "gera": [], "manual": true, "motivo": "postagem publica: so com --confirm do usuario"},
+    {"nome": "submit_queue", "comando": ["submit-queue", "--campaign", "{campaign}"], "precisa": ["documentos/posts.yaml"], "gera": ["documentos/posts.yaml"], "manual": true, "motivo": "submit no CR/Whop apos o atraso (publicacao ja feita)"}
   ]
 }

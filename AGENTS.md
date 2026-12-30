@@ -4,6 +4,7 @@ Português (Brasil), direto, sem suavizar. Carregado em toda sessão: só segura
 
 ## 0. Entrada
 - Fluxo completo: `clippia workflow status` (próximo passo exato) e `clippia workflow run`; comando avulso: `clippia <comando>` (skill `/clippia`; `--compact`/`--json`), nunca `py -3.12 ... app/run.py`. `workflow` para nas fases manuais e nunca roda `clip-review`, `gatilhos-approve` nem render sem `--render`.
+- Fluxo novo de postagem (marcas browse): `clippia post-job --campaign <c> --clip C## --platform <p>` publica fase a fase e grava `submit_at` (~20min, atraso só em disco) → `clippia submit-queue --campaign <c> --submit` só após o `submit_at`. Spec: `docs/superpowers/specs/2026-12-30-next-command-helper-design.md`; detalhe operacional no manual §2.
 - `download-episode`, `transcribe`, `units`, `align`, `clip`, `render` não aparecem na `--help` (cobertos por `workflow`), mas funcionam: `clippia <comando> --help`.
 - Tarefa -> arquivo: `docs/planejamento/AGENTS.md` (roteador). Arquivo > 40 KB tem `.resumo.md`/índice: leia antes.
 - Com `graphify-out/graph.json`: `graphify query "<pergunta>"` antes de buscar em arquivos.
