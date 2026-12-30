@@ -74,7 +74,7 @@ class FakeSession:
                  login=False, bloqueado=False, like_state=False, follow_state=False,
                  video_url="", barrier=None, bloquear_apos_like=False,
                  bloquear_apos_follow=False, bloquear_apos_scroll=False,
-                 avaliar_quebra_sonda=False,
+                 avaliar_quebra_sonda=False, identidade_apos_leituras=0,
                  browser_id_visivel=None, barreira_no_scroll=False):
         self.grupo = grupo
         self.browser_id = browser_id_visivel if browser_id_visivel is not None else browser_id
@@ -85,6 +85,8 @@ class FakeSession:
         self.bloquear_apos_follow = bloquear_apos_follow
         self.bloquear_apos_scroll = bloquear_apos_scroll
         self.avaliar_quebra_sonda = avaliar_quebra_sonda
+        self.identidade_apos_leituras = int(identidade_apos_leituras)
+        self._leituras_conta = 0
         self.like_state = like_state
         self.follow_state = follow_state
         self.video_url = video_url
@@ -133,7 +135,11 @@ class FakeSession:
         if self.avaliar_quebra_sonda and (":login" in e or "warmup-tiktok:bloqueio" in e):
             raise RuntimeError("avaliar quebrado (fake)")
         if ":conta" in e:
-            return self.identidade
+            self._leituras_conta += 1
+            if self._leituras_conta <= self.identidade_apos_leituras:
+                return ""
+            por_url = getattr(self, "identidade_por_url", None) or {}
+            return por_url.get(self.url_atual, self.identidade)
         if "warmup-tiktok:bloqueio" in e:
             return self.bloqueado
         if ":login" in e:
@@ -682,18 +688,46 @@ class LanesConservacaoTests(unittest.TestCase):
 
 
 class TikTokAdapterTests(unittest.TestCase):
-    def test_identidade_normaliza_e_navega_para_studio_content(self):
+    def test_identidade_normaliza_e_navega_para_foryou(self):
         sessao = FakeSession(identidade="@KazlicCMindset")
         adapter = TikTokAdapter(dormir=lambda s: None)
         self.assertEqual(adapter.ler_identidade(sessao), "kazliccmindset")
         self.assertEqual(sessao.navegadas[-1],
-                         "https://www.tiktok.com/tiktokstudio/content")
+                         "https://www.tiktok.com/foryou")
         self.assertTrue(any(":conta" in e for e in sessao.avaliadas))
 
     def test_identidade_vazia_devolve_vazio(self):
         sessao = FakeSession(identidade="")
         adapter = TikTokAdapter(dormir=lambda s: None)
         self.assertEqual(adapter.ler_identidade(sessao), "")
+
+    def test_identidade_foryou_primeiro_sem_studio(self):
+        # Live 2026-12-30: /foryou expõe o perfil logado no header; é a
+        # superfície primária (Studio de conta nova nem tem @ p/ ler).
+        sessao = FakeSession(identidade="@KazlicCMindset")
+        adapter = TikTokAdapter(dormir=lambda s: None)
+        self.assertEqual(adapter.ler_identidade(sessao), "kazliccmindset")
+        self.assertEqual(sessao.navegadas,
+                         ["https://www.tiktok.com/foryou"])
+
+    def test_identidade_foryou_tardia_ate_oitava_leitura(self):
+        # Timing live 2026-12-30: header do /foryou só expôs o handle na
+        # 8ª leitura (~7,4s); 6 tentativas antigas podiam recusar à toa.
+        sessao = FakeSession(
+            identidade="@KazlicCMindset", identidade_apos_leituras=7)
+        adapter = TikTokAdapter(dormir=lambda s: None)
+        self.assertEqual(adapter.ler_identidade(sessao), "kazliccmindset")
+        self.assertEqual(sessao.navegadas,
+                         ["https://www.tiktok.com/foryou"])
+
+    def test_identidade_foryou_vazio_cai_para_studio(self):
+        sessao = FakeSession(identidade="")
+        sessao.identidade_por_url = {
+            "https://www.tiktok.com/tiktokstudio/content": "@KazlicCMindset"}
+        adapter = TikTokAdapter(dormir=lambda s: None, tentativas=2)
+        self.assertEqual(adapter.ler_identidade(sessao), "kazliccmindset")
+        self.assertEqual(sessao.navegadas[-1],
+                         "https://www.tiktok.com/tiktokstudio/content")
 
     def test_login_levanta_sessao_bloqueada(self):
         adapter = TikTokAdapter(dormir=lambda s: None)

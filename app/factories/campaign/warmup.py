@@ -233,7 +233,7 @@ class TikTokAdapter:
 
     plataforma = "tiktok"
 
-    def __init__(self, *, dormir=None, tentativas: int = 6, espera_s: float = 0.5):
+    def __init__(self, *, dormir=None, tentativas: int = 12, espera_s: float = 0.5):
         self._dormir = dormir or time.sleep
         self._tentativas = max(1, int(tentativas))
         self._espera_s = float(espera_s or 0.5)
@@ -257,22 +257,28 @@ class TikTokAdapter:
                 "sessao_bloqueada", "sessão não logada no TikTok (login necessário)")
 
     def ler_identidade(self, sessao) -> str | None:
-        """Navega à superfície do Studio content e lê o dono via ``_JS_CONTA``.
-
-        Normalizado (sem @, minúsculo); "" = identidade não exposta na
-        página (o executor distingue de conta divergente)."""
-        sessao.navegar(TIKTOK_CONTENT_URL)
-        lida = ""
-        for i in range(self._tentativas):
-            try:
-                lida = _norm_handle(sessao.avaliar(_JS_CONTA, timeout=15) or "")
-            except Exception:
-                lida = ""
+        """Identidade do dono via ``_JS_CONTA``: /foryou primeiro (header
+        expõe o link do perfil logado — provado live 2026-12-30; o handle
+        só apareceu na 8ª leitura, ~7,4s após navegar, por isso o default
+        é 12 tentativas); Studio só como fallback (aí o link/@ aparece
+        quando há vídeos). Normalizado (sem @, minúsculo); "" = identidade
+        não exposta em nenhuma superfície (executor recusa fail-closed;
+        divergente vira ``conta_errada`` lá)."""
+        for url in (TIKTOK_FEED_URL, TIKTOK_CONTENT_URL):
+            sessao.navegar(url)
+            lida = ""
+            for i in range(self._tentativas):
+                try:
+                    lida = _norm_handle(sessao.avaliar(_JS_CONTA, timeout=15) or "")
+                except Exception:
+                    lida = ""
+                if lida:
+                    break
+                if i + 1 < self._tentativas:
+                    self._dormir(max(0.01, self._espera_s))
             if lida:
-                break
-            if i + 1 < self._tentativas:
-                self._dormir(max(0.01, self._espera_s))
-        return lida or ""
+                return lida
+        return ""
 
     def sinal_bloqueio(self, sessao) -> bool:
         # Fail-closed: avaliação quebrada levanta sessao_bloqueada em vez
