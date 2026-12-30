@@ -45,6 +45,9 @@ labs/
 *.log
 *.tmp
 *.bak
+# backups datados dos editores/agentes: settings.py.bak-2026-12-23-1417, backfill.py.bak-20261223-154141.py
+*.bak-*
+*.bak-*.*
 *.swp
 tmp/
 
