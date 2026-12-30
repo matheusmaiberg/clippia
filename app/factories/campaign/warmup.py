@@ -9,13 +9,20 @@ nunca fallback p/ browser padrão — o pai fail-closed já mora em
 ``crsubmit.BrowseSessao``).
 
 Travas duras (fail-closed, sem retry cego):
-- sonda pré-ação em TODAS as abas (browser declarado quando o atributo
-  existe, login, bloqueio/bot-check e identidade lida na superfície da
-  plataforma == ``username_esperado`` normalizado) — qualquer aba
-  falhando aborta o run inteiro antes da primeira ação ativa;
-- ativa só com alvo na allowlist da conta e estado visível lido antes:
-  já curtido/seguindo pula, desconhecido pula (nunca clique cego);
-- ``comment`` na F2 é sempre pulado (``comentario_f2b``) — nada é digitado;
+- sonda pré-ação em TODAS as abas (browser declarado OBRIGATÓRIO e
+  visível na sessão, login, bloqueio/bot-check — falha de avaliação
+  recusa — e identidade lida na superfície da plataforma ==
+  ``username_esperado`` normalizado) — qualquer aba falhando aborta o
+  run inteiro antes da primeira ação; identidade é RECHECADA antes de
+  cada ação ativa (mesmo as puladas) e ``stop`` é rechecado ali;
+- allowlist só aceita handle ou URL TikTok válida (host tiktok.com e
+  path ``/@handle`` ou ``/@handle/video/<id>``) — URL de outro host
+  nunca normaliza p/ handle permitido;
+- ``comment``, ``like`` e ``follow`` em run são sempre pulados
+  (``comentario_f2b`` / ``like_pulado_live`` / ``follow_pulado_live``)
+  — nada digitado/clicado: seletores de like e targeting de follow
+  (página de perfil validada + botão escopado) NÃO estão provados em
+  live (revisão de segurança 2026-12-30);
 - fatal no meio (login/bot-check/conta trocada/erro de execução) liga o
   evento de parada: nenhuma ação NOVA começa nas outras abas; o parcial
   confirmado já está em ``estado.json`` e no log do run.
@@ -30,6 +37,8 @@ import re
 import tempfile
 import threading
 import time
+import unicodedata
+from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time as _time, timezone
 from pathlib import Path
@@ -56,11 +65,43 @@ _JS_PAUSA = """/*clippia-warmup-tiktok:pause*/ (() => {
   document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} });
   return true;
 })()"""
+_JS_DADOS_EMBUTIDOS = """/*clippia-warmup-tiktok:dados-embutidos*/ (() => {
+  const out = {videos: [], usuario: '', seguindo: null, curtiu: null};
+  const coletar = (no) => {
+    if (!no || typeof no !== 'object') return;
+    if (Array.isArray(no)) { no.forEach(coletar); return; }
+    if (no.id && (no.desc !== undefined || no.video !== undefined)) {
+      const autor = (no.author && (no.author.uniqueId || no.author.id))
+        || (no.authorUniqueId) || '';
+      if (autor) out.videos.push({id: String(no.id), autor: String(autor).replace(/^@/, '')});
+    }
+    if (no.uniqueId) out.usuario = String(no.uniqueId).replace(/^@/, '');
+    for (const v of Object.values(no)) coletar(v);
+  };
+  for (const s of document.querySelectorAll('script')) {
+    const t = s.textContent || '';
+    if (!t.includes('__')) continue;
+    // JSON aninhado no payload da página: tenta só o texto inteiro de
+    // cada script; se falhar, cai p/ o href via JS no Python.
+    try { coletar(JSON.parse(t)); } catch (e) {}
+  }
+  const vistos = new Set();
+  out.videos = out.videos.filter(v => {
+    const k = v.autor + '/' + v.id;
+    if (vistos.has(k)) return false;
+    vistos.add(k);
+    return true;
+  }).slice(0, 20);
+  return out;
+})()"""
 _JS_PRIMEIRO_VIDEO = """/*clippia-warmup-tiktok:primeiro-video*/ (() => {
   const a = [...document.querySelectorAll('a[href]')]
     .find(x => /@[^/]+\\/video\\/\\d+/.test(x.href || ''));
   return a ? a.href : '';
 })()"""
+# Sem fonte JS provada p/ "viewer segue o alvo?" (followingCount do PERFIL
+# é contagem do alvo, não relação viewer->alvo) nem p/ clique de follow
+# escopado ao perfil: follow fica pulado em run (ver _executar_ativa).
 _JS_LIKE_STATE = """/*clippia-warmup-tiktok:like-state*/ (() => {
   const b = document.querySelector('[data-e2e="like-icon"]')
     || document.querySelector('[data-e2e="like"]');
@@ -76,14 +117,8 @@ _JS_LIKE_STATE = """/*clippia-warmup-tiktok:like-state*/ (() => {
   if (/^curtir\\b|\\blike\\b/.test(s.trim())) return false;
   return null;
 })()"""
-_JS_LIKE_CLICK = """/*clippia-warmup-tiktok:like-click*/ (() => {
-  const b = document.querySelector('[data-e2e="like-icon"]')
-    || document.querySelector('[data-e2e="like"]');
-  if (!b) return false;
-  const el = b.closest('button') || b;
-  el.click();
-  return true;
-})()"""
+# _JS_LIKE_STATE é só LEITURA (diagnóstico); clique de like removido de
+# propósito — like pula em run até o seletor ser provado em live.
 # Conceito de browser_edge.py: frases fortes de login/bot-check = sessão
 # bloqueada (sonda leve por avaliar, sem retry).
 _JS_BLOQUEIO = """/*clippia-warmup-tiktok:bloqueio*/ (() => {
@@ -109,12 +144,39 @@ class WarmupExecError(RuntimeError):
         self.code = code
 
 
+_HANDLE_RE = re.compile(r"[\w.]+")
+_TIKTOK_PATH_RE = re.compile(r"/@([\w.]+)(?:/(?:video/\d+/?)?)?")
+
+
+def _handle_de_url_tiktok(texto: str) -> str:
+    """Handle de uma URL TikTok válida (host ``*.tiktok.com`` + path
+    ``/@handle`` ou ``/@handle/video/<id>``); "" p/ qualquer outra forma
+    — host de terceiros NUNCA vira handle permitido."""
+    try:
+        parsed = urlparse(texto)
+    except Exception:
+        return ""
+    host = (parsed.hostname or "").lower()
+    if host != "tiktok.com" and not host.endswith(".tiktok.com"):
+        return ""
+    m = _TIKTOK_PATH_RE.fullmatch(parsed.path or "")
+    if not m:
+        return ""
+    return unicodedata.normalize("NFKC", m.group(1)).lower()
+
+
 def _norm_handle(valor: Any) -> str:
+    """Normaliza handle (“@User”, “user”, URL TikTok válida) p/ minúsculo
+    sem @; "" = forma inválida/não-TikTok (fail-closed nos chamadores)."""
     texto = str(valor or "").strip()
     if texto.lower().startswith(("http://", "https://")):
-        m = re.search(r"/@([\w.]+)", texto)
-        return m.group(1).lower() if m else texto.lower()
-    return texto.lstrip("@").lower()
+        return _handle_de_url_tiktok(texto)
+    if "://" in texto or "/" in texto or "\\" in texto:
+        return ""
+    handle = unicodedata.normalize("NFKC", texto).lstrip("@").lower()
+    if not handle or not _HANDLE_RE.fullmatch(handle):
+        return ""
+    return handle
 
 
 def _eh_feed(alvo: Any) -> bool:
@@ -158,22 +220,15 @@ def _rotulos_snapshot(sessao) -> list[tuple[str, str]]:
     return saida
 
 
-def _ref_por_prefixo(sessao, prefixos: tuple[str, ...]) -> str:
-    for rotulo, ref in _rotulos_snapshot(sessao):
-        if ref and any(rotulo == p or rotulo.startswith(p + " ") for p in prefixos):
-            return ref
-    return ""
-
 
 class TikTokAdapter:
     """TikTok via browse: identidade no Studio content (mesma trava do
     ``browserpost._checar_conta``), feed em /foryou.
 
-    Like é CONSERVADOR: estado só de rótulo visível do snapshot
-    (Curtir/Curtido...) ou ``data-e2e`` like-icon com aria-pressed —
-    nenhum padrão de like está provado em uso real no repo, então na
-    dúvida é ``None`` e o executor pula (nunca clique cego). Follow é
-    por rótulo Seguir/Seguindo (Follow/Following).
+    Like/follow são CONSERVADORES e sem clique: ``estado_*`` só lê
+    (JS de estado p/ like, rótulos p/ follow — diagnósticos não provados
+    em live) e ``clicar_*`` sempre devolve ``False``. O executor pula
+    like/follow em run antes de chamar qualquer um dos quatro.
     """
 
     plataforma = "tiktok"
@@ -194,8 +249,9 @@ class TikTokAdapter:
                 "sessao_bloqueada", "página de login do TikTok na aba de aquecimento")
         try:
             res = sessao.avaliar(_JS_LOGIN, timeout=15)
-        except Exception:
-            return
+        except Exception as exc:  # fail-closed: avaliação quebrada != logado
+            raise WarmupExecError(
+                "sessao_bloqueada", "falha ao avaliar login na aba de aquecimento") from exc
         if isinstance(res, dict) and res.get("login"):
             raise WarmupExecError(
                 "sessao_bloqueada", "sessão não logada no TikTok (login necessário)")
@@ -219,22 +275,25 @@ class TikTokAdapter:
         return lida or ""
 
     def sinal_bloqueio(self, sessao) -> bool:
+        # Fail-closed: avaliação quebrada levanta sessao_bloqueada em vez
+        # de fingir "sem bloqueio" (sonda e lane tratam como fatal).
         try:
             return bool(sessao.avaliar(_JS_BLOQUEIO, timeout=15))
-        except Exception:
-            return False
+        except Exception as exc:
+            raise WarmupExecError(
+                "sessao_bloqueada", "falha ao avaliar bloqueio/bot-check") from exc
 
     # -- navegação/feed -----------------------------------------------------
     def abrir_feed(self, sessao) -> None:
         sessao.navegar(TIKTOK_FEED_URL)
 
     def abrir_perfil(self, sessao, alvo) -> None:
-        texto = str(alvo or "").strip()
-        if texto.lower().startswith(("http://", "https://")):
-            url = texto
-        else:
-            url = f"https://www.tiktok.com/@{texto.lstrip('@')}"
-        sessao.navegar(url)
+        handle = _norm_handle(alvo)
+        if not handle:
+            raise WarmupExecError(
+                "alvo_fora_da_allowlist",
+                "alvo não é handle nem URL TikTok válida")
+        sessao.navegar(f"https://www.tiktok.com/@{handle}")
 
     def proximo_conteudo(self, sessao, alvo) -> None:
         if _eh_feed(alvo):
@@ -244,13 +303,29 @@ class TikTokAdapter:
                 pass
             return
         self.abrir_perfil(sessao, alvo)
+        # 1º JS/dados embutidos (rápido, sem snapshot DOM).
         url_video = ""
         try:
-            achado = sessao.avaliar(_JS_PRIMEIRO_VIDEO, timeout=15)
-            if isinstance(achado, str):
-                url_video = achado.strip()
+            dados = sessao.avaliar(_JS_DADOS_EMBUTIDOS, timeout=15)
+            if isinstance(dados, dict):
+                handle = _norm_handle(alvo)
+                for video in dados.get("videos") or []:
+                    if isinstance(video, dict) and _norm_handle(video.get("autor")) == handle:
+                        vid = str(video.get("id") or "")
+                        if vid:
+                            url_video = f"https://www.tiktok.com/@{handle}/video/{vid}"
+                            break
         except Exception:
             url_video = ""
+        # 2º hrefs da página via JS (ainda sem snapshot).
+        if not url_video:
+            try:
+                achado = sessao.avaliar(_JS_PRIMEIRO_VIDEO, timeout=15)
+                if isinstance(achado, str):
+                    url_video = achado.strip()
+            except Exception:
+                url_video = ""
+        # Fallback DOM/snapshot só se o JS não achou nada.
         if not url_video:
             try:
                 snap = sessao.snapshot()
@@ -259,11 +334,16 @@ class TikTokAdapter:
                 url_video = m.group(0) if m else ""
             except Exception:
                 url_video = ""
+        # Autor validado p/ TODAS as fontes (dados/href/snapshot): vídeo de
+        # outro autor é descartado — fica no perfil, nunca navega errado.
+        if url_video and _norm_handle(url_video) != _norm_handle(alvo):
+            url_video = ""
         if url_video:
             try:
                 sessao.navegar(url_video)
-            except Exception:
-                pass
+            except Exception as exc:
+                raise WarmupExecError(
+                    "erro_execucao", "falha ao navegar p/ vídeo do alvo") from exc
 
     def assistir(self, sessao, alvo) -> None:
         """Garante o alvo aberto (dormir é do executor). Feed: só garante."""
@@ -291,6 +371,9 @@ class TikTokAdapter:
 
     # -- ativas -------------------------------------------------------------
     def estado_follow(self, sessao) -> bool | None:
+        # Sem fonte JS provada de relação viewer->alvo: só rótulos
+        # visíveis — diagnóstico; o executor NÃO chama isto em run
+        # (follow pula antes, como like).
         rotulos = [r for r, _ in _rotulos_snapshot(sessao)]
         if any(r == "seguindo" or r.startswith("seguindo ") or r == "following"
                or r.startswith("following ") for r in rotulos):
@@ -301,13 +384,21 @@ class TikTokAdapter:
         return None
 
     def clicar_follow(self, sessao) -> bool:
-        ref = _ref_por_prefixo(sessao, ("seguir", "follow"))
-        if not ref:
-            return False
-        sessao.click(ref=ref)
-        return True
+        # PROIBIDO até provar em live: página é o perfil do ALVO validado
+        # (handle atual == alvo) + botão Seguir escopado ao header do
+        # perfil. Clique no 1º "Seguir" da página pode seguir conta de
+        # sugestão/vídeo alheio — irreversível, sem desfazer.
+        return False
 
     def estado_like(self, sessao) -> bool | None:
+        # Primário: JS de estado (data-e2e/aria). Fallback DOM por rótulo.
+        # (O executor pula like em run antes de chamar isto — decisão do operador.)
+        try:
+            valor_js = sessao.avaliar(_JS_LIKE_STATE, timeout=15)
+            if isinstance(valor_js, bool):
+                return valor_js
+        except Exception:
+            pass
         rotulos = [r for r, _ in _rotulos_snapshot(sessao)]
         if any(r in {"curtido", "descurtir", "liked", "unlike"}
                or r.startswith("curtido ") for r in rotulos):
@@ -315,21 +406,12 @@ class TikTokAdapter:
         if any(r == "curtir" or r.startswith("curtir ") or r == "like"
                or r.startswith("like ") for r in rotulos):
             return False
-        try:
-            valor = sessao.avaliar(_JS_LIKE_STATE, timeout=15)
-        except Exception:
-            return None
-        return valor if isinstance(valor, bool) else None
+        return None
 
     def clicar_like(self, sessao) -> bool:
-        ref = _ref_por_prefixo(sessao, ("curtir", "like"))
-        if ref:
-            sessao.click(ref=ref)
-            return True
-        try:
-            return bool(sessao.avaliar(_JS_LIKE_CLICK, timeout=15))
-        except Exception:
-            return False
+        # PROIBIDO até o seletor ser provado em live (decisão do operador):
+        # like pula em run antes de qualquer leitura/clique.
+        return False
 
 
 ADAPTERS: dict[str, type] = {"tiktok": TikTokAdapter}
@@ -506,6 +588,9 @@ def _dividir_lanes(acoes: list[dict], abas: int):
                     if prox is not None:
                         seq.append(prox)
             seq.append(ativa)
+        # Conservação: passiva reservada mas não consumida pelo
+        # espaçamento volta como trailing — nunca some em silêncio.
+        seq.extend(list(reservas))
         seq.extend(extras[lane])
         lanes.append(seq)
     return lanes, puladas
@@ -619,7 +704,11 @@ def executar_warmup(*, conta_id: str, config: Any, estado: Any, plano: Any,
         "erro": None,
     }
 
+    resultados: list[dict[str, Any]] = []
+
     def _fechar_log(status: str, erro: str | None) -> dict:
+        # Centraliza: TODO caminho de saída carrega as ações já registradas.
+        log["acoes"] = list(resultados)
         log["status"] = status
         log["erro"] = erro
         log["finished_at"] = _agora(clock).isoformat()
@@ -629,12 +718,8 @@ def executar_warmup(*, conta_id: str, config: Any, estado: Any, plano: Any,
     if plano.get("dia_de_descanso"):
         return _fechar_log("dia_de_descanso", None)
 
-    tetos = warmup_cfg.tetos_globais
-    caps = {
-        "like": int(getattr(tetos, "max_like_sessao", 0) or 0),
-        "follow": int(getattr(tetos, "max_follow_sessao", 0) or 0),
-        "comment": 0,  # F2: comentário é F2b; teto zero aqui.
-    }
+    # Tetos por sessão já foram aplicados pelo planner; no executor toda
+    # ativa pula (like/follow/comment) — nenhum slot é consumido aqui.
     allow_handles = set()
     allow_urls = set()
     for alvo_cfg in getattr(conta_cfg, "allowlist", ()) or ():
@@ -644,23 +729,32 @@ def executar_warmup(*, conta_id: str, config: Any, estado: Any, plano: Any,
             handle = getattr(alvo_cfg, "handle", "")
             url = getattr(alvo_cfg, "url", "")
         if str(handle or "").strip():
-            allow_handles.add(_norm_handle(handle))
+            h = _norm_handle(handle)
+            if h:
+                allow_handles.add(h)
         if str(url or "").strip():
-            allow_urls.add(str(url).strip().lower())
-            allow_handles.add(_norm_handle(url))
+            # URL de host/path não-TikTok nunca entra (nem como handle
+            # extraído, nem como match exato).
+            h_url = _handle_de_url_tiktok(str(url).strip())
+            if h_url:
+                allow_urls.add(str(url).strip().lower())
+                allow_handles.add(h_url)
 
+    # Gate de allowlist (host/path validados acima): o caminho de clique
+    # futuro TEM de consultar isto antes de reservar — hoje as ativas
+    # pulam antes de qualquer clique, então ele só documenta a trava.
     def _alvo_permitido(alvo: Any) -> bool:
         texto = str(alvo or "").strip()
-        return _norm_handle(texto) in allow_handles or texto.lower() in allow_urls
+        norm = _norm_handle(texto)
+        if norm and norm in allow_handles:
+            return True
+        return texto.lower() in allow_urls
 
     lanes, puladas_espacamento = _dividir_lanes(list(plano.get("acoes") or []), abas)
 
     lock = threading.Lock()
     stop = threading.Event()
-    resultados: list[dict[str, Any]] = []
     fatal: dict[str, str | None] = {"codigo": None}
-    reservados: set[tuple[str, str]] = set()
-    contadores = {"like": 0, "follow": 0}
 
     def _registrar(aba: int, acao: dict, status: str, motivo: str) -> None:
         registro = {
@@ -687,92 +781,51 @@ def executar_warmup(*, conta_id: str, config: Any, estado: Any, plano: Any,
     def _salvar_estado() -> None:
         salvar_estado(str(conta_id), estado, base=raiz)
 
-    def _confirmar(aba: int, acao: dict, tipo: str) -> None:
-        """Persiste a ação CONFIRMADA (estado + disco) e registra ok."""
-        alvo = str(acao.get("alvo") or "")
-        instante = _agora(clock).isoformat()
-        with lock:
-            acoes_estado = _estado_get(estado, "acoes", None)
-            if not isinstance(acoes_estado, dict):
-                acoes_estado = {}
-                _estado_set(estado, "acoes", acoes_estado)
-            acoes_estado[f"{alvo}|{tipo}"] = {"ultima_vez": instante}
-            if tipo == "follow":
-                seguindo = _estado_get(estado, "seguindo", None)
-                if not isinstance(seguindo, list):
-                    seguindo = []
-                    _estado_set(estado, "seguindo", seguindo)
-                if _norm_handle(alvo) not in {_norm_handle(h) for h in seguindo}:
-                    seguindo.append(alvo)
-            _salvar_estado()
-        _registrar(aba, acao, "ok", "")
-
-    def _reservar(tipo: str, alvo: Any) -> str | None:
-        """Reserva slot global (tipo+alvo único, teto por sessão); None = ok."""
-        chave = (tipo, _norm_handle(alvo))
-        with lock:
-            if chave in reservados:
-                return "alvo_duplicado_no_run"
-            if contadores.get(tipo, 0) >= caps.get(tipo, 0):
-                return "teto_sessao_excedido"
-            reservados.add(chave)
-            contadores[tipo] = contadores.get(tipo, 0) + 1
-            return None
+    def _rechecar_identidade(sessao) -> None:
+        """Identidade revalidada na superfície da plataforma; divergente/
+        não exposta levanta o código nomeado (lane vira fatal)."""
+        identidade = _norm_handle(adapter.ler_identidade(sessao) or "")
+        if not identidade:
+            raise WarmupExecError(
+                f"identidade_nao_exposta:{plataforma}",
+                "identidade não exposta na rechecagem pré-ativa")
+        if identidade != esperado_norm:
+            raise WarmupExecError(
+                "conta_errada",
+                f"conta lida @{identidade} != esperado @{esperado_norm}")
 
     def _executar_ativa(aba: int, sessao, acao: dict) -> None:
+        # Guardas rechecadas MESMO p/ ativas puladas: stop (fatal em outra
+        # aba pode ter ligado durante gap/dwell alheio) e identidade
+        # (troca de conta no meio do run vira fatal, não clique).
+        # Qualquer clique futuro TEM de passar por estas duas guardas
+        # imediatamente antes — hoje não há clique nenhum em run.
         tipo = str(acao.get("tipo") or "")
-        alvo = acao.get("alvo") or ""
+        if stop.is_set():
+            _registrar(aba, acao, "pulado", "parada_fatal")
+            return
+        _rechecar_identidade(sessao)
+        if stop.is_set():
+            _registrar(aba, acao, "pulado", "parada_fatal")
+            return
         if tipo == "comment":
             _registrar(aba, acao, "pulado", "comentario_f2b")
             return
-        if not _alvo_permitido(alvo):
-            _registrar(aba, acao, "pulado", "alvo_fora_da_allowlist")
-            return
-        motivo_reserva = _reservar(tipo, alvo)
-        if motivo_reserva:
-            _registrar(aba, acao, "pulado", motivo_reserva)
-            return
-        gap = int(acao.get("gap_s") or 0)
-        dwell = int(acao.get("dwell_s") or 0)
-        if gap:
-            dormir_fn(gap)
-        adapter.proximo_conteudo(sessao, alvo)
-        if dwell:
-            dormir_fn(dwell)
-        if adapter.sinal_bloqueio(sessao):
-            raise WarmupExecError(
-                "sessao_bloqueada", f"bloqueio detectado antes de {tipo} em {alvo}")
         if tipo == "like":
-            antes = adapter.estado_like(sessao)
-            if antes is True:
-                _registrar(aba, acao, "pulado", "ja_curtido")
-                return
-            if antes is None:
-                _registrar(aba, acao, "pulado", "estado_desconhecido")
-                return
-            if not adapter.clicar_like(sessao):
-                _registrar(aba, acao, "pulado", "like_nao_encontrado")
-                return
-            if adapter.estado_like(sessao) is not True:
-                _registrar(aba, acao, "erro", "estado_nao_confirmado_pos_clique")
-                return
-            _confirmar(aba, acao, "like")
+            # Decisão do operador (2026-12-30): em run, like pula sempre sem
+            # tentar clicar — seletor de like do TikTok não está provado
+            # em uso real. Nada de estado_like/clicar_like aqui.
+            _registrar(aba, acao, "pulado", "like_pulado_live")
             return
-        # follow
-        antes = adapter.estado_follow(sessao)
-        if antes is True:
-            _registrar(aba, acao, "pulado", "ja_seguindo")
+        if tipo == "follow":
+            # Revisão de segurança (2026-12-30): targeting de follow NÃO
+            # está provado (perfil validado + botão escopado) e a leitura
+            # via API era semanticamente errada — pula como like até
+            # provar em fixture/live supervisionado. Nada de navegar ao
+            # alvo, ler estado ou clicar por aqui.
+            _registrar(aba, acao, "pulado", "follow_pulado_live")
             return
-        if antes is None:
-            _registrar(aba, acao, "pulado", "estado_desconhecido")
-            return
-        if not adapter.clicar_follow(sessao):
-            _registrar(aba, acao, "pulado", "follow_nao_encontrado")
-            return
-        if adapter.estado_follow(sessao) is not True:
-            _registrar(aba, acao, "erro", "estado_nao_confirmado_pos_clique")
-            return
-        _confirmar(aba, acao, "follow")
+        _registrar(aba, acao, "pulado", "tipo_ativo_nao_suportado")
 
     def _executar_passiva(sessao, acao: dict) -> None:
         tipo = str(acao.get("tipo") or "")
@@ -796,25 +849,22 @@ def executar_warmup(*, conta_id: str, config: Any, estado: Any, plano: Any,
 
     def _sondar(sessao, _idx: int) -> None:
         """Probe pré-ação: browser declarado, login, bloqueio, identidade."""
-        visivel = getattr(sessao, "browser_id", None)
-        if visivel is not None and str(visivel).strip() \
-                and str(visivel).strip().lower() != declarado.lower():
+        # Browser visível OBRIGATÓRIO e igual ao declarado: atributo
+        # ausente/vazio recusa (nunca fail-open em sessão customizada).
+        try:
+            visivel = getattr(sessao, "browser_id", None)
+        except Exception:
+            visivel = None
+        if not visivel or not str(visivel).strip() \
+                or str(visivel).strip().lower() != declarado.lower():
             raise WarmupExecError(
                 "browser_errado",
-                f"aba abriu no browser {visivel!r}, declarado é {declarado!r}")
+                f"aba sem browser declarado visível {visivel!r}, esperado {declarado!r}")
         adapter.verificar_login(sessao)
         if adapter.sinal_bloqueio(sessao):
             raise WarmupExecError(
                 "sessao_bloqueada", "sinal de login/bot-check na sonda pré-ação")
-        identidade = _norm_handle(adapter.ler_identidade(sessao) or "")
-        if not identidade:
-            raise WarmupExecError(
-                f"identidade_nao_exposta:{plataforma}",
-                "identidade não exposta na superfície da plataforma")
-        if identidade != esperado_norm:
-            raise WarmupExecError(
-                "conta_errada",
-                f"conta lida @{identidade} != esperado @{esperado_norm}")
+        _rechecar_identidade(sessao)
 
     def _codigo_de(exc: BaseException, padrao: str) -> str:
         code = str(getattr(exc, "code", "") or getattr(exc, "codigo", "") or "")

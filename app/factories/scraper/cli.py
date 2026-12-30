@@ -1716,7 +1716,9 @@ def cmd_warmup_run(a, *, config_path=None, warmup_root=None, sessao_factory=None
     JSON + exit 1 com ZERO sessões (comando de ação real, default off).
     ``sessao_factory``/``dormir``/``clock`` são costura de teste, não flag.
     Com o sha batendo, delega ao executor (1-4 abas no browser declarado)
-    e imprime o dict do run (``warmup-run/1``) em JSON.
+    e imprime o dict do run (``warmup-run/1``) em JSON. ``ok``/``parcial``/
+    ``recusado`` do executor são DADO do run (exit 0); erro nomeado +
+    exit 1 fica reservado às recusas pré-execução acima.
     """
     from factories.campaign.warmup import WarmupExecError, executar_warmup
     from scraper.warmup.models import plan_sha1
@@ -1735,8 +1737,9 @@ def cmd_warmup_run(a, *, config_path=None, warmup_root=None, sessao_factory=None
         _warmup_erro("confirmacao_ausente", plan_sha1=sha1)
     if confirm != sha1:
         _warmup_erro("confirmacao_divergente", plan_sha1=sha1)
+    abas_bruto = getattr(a, "tabs", 1)
     try:
-        abas = int(getattr(a, "tabs", 1) or 1)
+        abas = int(abas_bruto) if abas_bruto is not None else 1
     except (TypeError, ValueError):
         _warmup_erro("plano_invalido")
     try:
@@ -1746,6 +1749,8 @@ def cmd_warmup_run(a, *, config_path=None, warmup_root=None, sessao_factory=None
             dormir=dormir, clock=clock)
     except WarmupExecError as exc:
         _warmup_erro(exc.code)
+    except OSError:
+        _warmup_erro("erro_execucao")
     print(json.dumps(resultado, ensure_ascii=False))
     return resultado
 

@@ -27,6 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from factories.campaign.warmup import (  # noqa: E402
     TikTokAdapter,
     WarmupExecError,
+    _dividir_lanes,
+    _norm_handle,
     avancar_todas,
     executar_warmup,
 )
@@ -71,6 +73,8 @@ class FakeSession:
     def __init__(self, *, grupo="", browser_id="", identidade="kazliccmindset",
                  login=False, bloqueado=False, like_state=False, follow_state=False,
                  video_url="", barrier=None, bloquear_apos_like=False,
+                 bloquear_apos_follow=False, bloquear_apos_scroll=False,
+                 avaliar_quebra_sonda=False,
                  browser_id_visivel=None, barreira_no_scroll=False):
         self.grupo = grupo
         self.browser_id = browser_id_visivel if browser_id_visivel is not None else browser_id
@@ -78,6 +82,9 @@ class FakeSession:
         self.login = login
         self.bloqueado = bloqueado
         self.bloquear_apos_like = bloquear_apos_like
+        self.bloquear_apos_follow = bloquear_apos_follow
+        self.bloquear_apos_scroll = bloquear_apos_scroll
+        self.avaliar_quebra_sonda = avaliar_quebra_sonda
         self.like_state = like_state
         self.follow_state = follow_state
         self.video_url = video_url
@@ -99,9 +106,12 @@ class FakeSession:
             self.threads.add(threading.get_ident())
 
     def _barreira_navegar(self, url):
-        if self.barrier is None:
+        # Barreira só na 1ª ida ao Studio por sessão (sonda das 4 abas);
+        # rechecagens pré-ativa não participam (seriam <4 threads).
+        if self.barrier is None or getattr(self, "_barreira_usada", False):
             return
         if "/tiktokstudio/content" in url:
+            self._barreira_usada = True
             try:
                 self.barrier.wait(timeout=5)
             except threading.BrokenBarrierError:
@@ -120,6 +130,8 @@ class FakeSession:
         self._notar_thread()
         e = str(expr or "")
         self.avaliadas.append(e)
+        if self.avaliar_quebra_sonda and (":login" in e or "warmup-tiktok:bloqueio" in e):
+            raise RuntimeError("avaliar quebrado (fake)")
         if ":conta" in e:
             return self.identidade
         if "warmup-tiktok:bloqueio" in e:
@@ -132,6 +144,8 @@ class FakeSession:
                     self.barrier.wait(timeout=5)
                 except threading.BrokenBarrierError:
                     pass
+            if self.bloquear_apos_scroll:
+                self.bloqueado = True
             return True
         if "warmup-tiktok:pause" in e:
             return True
@@ -144,6 +158,21 @@ class FakeSession:
                 self.like_state = True
                 return True
             return self.like_state is True
+        if "follow-api" in e:
+            return self.follow_state if isinstance(self.follow_state, bool) else None
+        if "follow-click" in e:
+            if self.follow_state is False:
+                self.follow_state = True
+                self.clicks.append("e-follow-js")
+                if self.bloquear_apos_follow:
+                    self.bloqueado = True
+                return True
+            return False
+        if "dados-embutidos" in e:
+            m = re.search(r"/@([\w.]+)/video/(\d+)", self.video_url or "")
+            videos = [{"id": m.group(2), "autor": m.group(1)}] if m else []
+            return {"videos": videos,
+                    "usuario": "", "seguindo": None, "curtiu": None}
         return None
 
     def snapshot(self, find="", timeout=30.0, **kw):
@@ -171,6 +200,8 @@ class FakeSession:
                 self.bloqueado = True
         elif ref == "e-follow":
             self.follow_state = True
+            if self.bloquear_apos_follow:
+                self.bloqueado = True
         return {"clicked": True}
 
     def fill(self, ref=None, selector=None, value="", **kw):
@@ -365,6 +396,34 @@ class ConfirmacaoCliTests(unittest.TestCase):
             self.assertTrue(all(s.fechada for s in fabrica.sessoes))
 
 
+    def test_tabs_zero_e_recusado_zero_sessoes(self):
+        from factories.scraper.cli import cmd_warmup_plan, cmd_warmup_run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg = self._cfg_yaml(tmp_path)
+            raiz = tmp_path / "warmup"
+            saida = io.StringIO()
+            with redirect_stdout(saida):
+                cmd_warmup_plan(
+                    SimpleNamespace(account=CONTA, date=DATA),
+                    config_path=cfg, warmup_root=raiz)
+            sha_valido = json.loads(saida.getvalue())["plan_sha1"]
+            fabrica = FabricaFake()
+            saida2 = io.StringIO()
+            with redirect_stdout(saida2):
+                with self.assertRaises(SystemExit) as ctx:
+                    cmd_warmup_run(
+                        SimpleNamespace(account=CONTA, date=DATA,
+                                        confirm=sha_valido, tabs=0),
+                        config_path=cfg, warmup_root=raiz,
+                        sessao_factory=fabrica,
+                        dormir=GravadorSleep(), clock=relogio_fixo)
+            self.assertEqual(ctx.exception.code, 1)
+            self.assertEqual(json.loads(saida2.getvalue())["erro"], "plano_invalido")
+            self.assertEqual(fabrica.chamadas, [])
+
+
 class SondaIdentidadeTests(ExecutorBase):
     def test_identidade_divergente_ou_vazia_aborta_antes_de_qualquer_clique(self):
         for identidade, erro in (("outraconta", "conta_errada"),
@@ -393,6 +452,18 @@ class SondaIdentidadeTests(ExecutorBase):
         self.assertEqual(fab.total_clicks, 0)
         self.assertTrue(all(s.fechada for s in fab.sessoes))
 
+    def test_browser_visivel_ausente_ou_vazio_recusa(self):
+        # Fail-closed: sem browser_id visível na sessão, nunca prossegue.
+        for visivel in ("", "   "):
+            with self.subTest(visivel=visivel):
+                fabrica = FabricaFake(browser_id_visivel=visivel)
+                resultado, fab, estado, _, _ = self.rodar(
+                    plano_padrao(), abas=1, fabrica=fabrica)
+                self.assertEqual((resultado["status"], resultado["erro"]),
+                                 ("recusado", "browser_errado"))
+                self.assertEqual(fab.total_clicks, 0)
+                self.assertTrue(all(s.fechada for s in fab.sessoes))
+
 
 class ParalelismoTests(ExecutorBase):
     def test_quatro_abas_paralelas_caps_e_alvo_unico(self):
@@ -412,8 +483,11 @@ class ParalelismoTests(ExecutorBase):
         self.assertGreater(len(threads), 1)
         likes_ok = [r for r in records_por(resultado, "like") if r["status"] == "ok"]
         follows_ok = [r for r in records_por(resultado, "follow") if r["status"] == "ok"]
-        self.assertEqual(len(likes_ok), 1)
-        self.assertEqual(len(follows_ok), 1)
+        self.assertEqual(likes_ok, [])  # like pula em run (decisão do operador)
+        self.assertEqual(follows_ok, [])  # follow pula em run (revisão de segurança)
+        self.assertTrue(all(r["motivo"] == "follow_pulado_live"
+                            for r in records_por(resultado, "follow")))
+        self.assertEqual(estado.acoes, {})
         # Unicidade global vale p/ ativas (passiva "feed" abre por aba, por design).
         chaves_ok = [(r["tipo"], r["alvo"]) for r in resultado["acoes"]
                      if r["status"] == "ok" and r["tipo"] in ATIVAS]
@@ -434,67 +508,98 @@ class ParalelismoTests(ExecutorBase):
 
 
 class AcoesAtivasTests(ExecutorBase):
-    def test_ja_curtido_e_ja_seguindo_nao_clicam(self):
-        fabrica = FabricaFake(like_state=True, follow_state=True)
-        resultado, fab, estado, _, _ = self.rodar(plano_padrao(), fabrica=fabrica)
-        self.assertEqual(fab.total_clicks, 0)
-        like = records_por(resultado, "like")[0]
-        follow = records_por(resultado, "follow")[0]
-        self.assertEqual((like["status"], like["motivo"]), ("pulado", "ja_curtido"))
-        self.assertEqual((follow["status"], follow["motivo"]), ("pulado", "ja_seguindo"))
-        self.assertEqual(estado.acoes, {})
-        self.assertEqual(estado.sessoes_por_dia.get(DATA), 1)
-        self.assertTrue(all(s.fechada for s in fab.sessoes))
+    def test_like_pula_sempre_sem_tentar_clicar(self):
+        # Decisão do operador: em run, like pula imediatamente (live ou fake)
+        # sem ler estado nem clicar — seletor não está provado em live.
+        for like_state in (True, False, None):
+            with self.subTest(like_state=like_state):
+                fabrica = FabricaFake(like_state=like_state, follow_state=True)
+                resultado, fab, estado, _, _ = self.rodar(
+                    plano_padrao(), fabrica=fabrica)
+                rec = records_por(resultado, "like")[0]
+                self.assertEqual((rec["status"], rec["motivo"]),
+                                 ("pulado", "like_pulado_live"))
+                self.assertNotIn("e-like", [
+                    c for s in fab.sessoes for c in s.clicks])
+                avaliadas = [e for s in fab.sessoes for e in s.avaliadas]
+                self.assertFalse(any("like-state" in e or "like-click" in e
+                                     for e in avaliadas))
+                self.assertFalse(any("/@a" in url.lower()
+                                     for s in fab.sessoes for url in s.navegadas))
+                self.assertNotIn("@A|like", estado.acoes)
 
-    def test_estado_desconhecido_nao_clica(self):
-        fabrica = FabricaFake(like_state=None, follow_state=None)
-        resultado, fab, estado, _, _ = self.rodar(plano_padrao(), fabrica=fabrica)
-        self.assertEqual(fab.total_clicks, 0)
-        for tipo in ("like", "follow"):
-            rec = records_por(resultado, tipo)[0]
-            self.assertEqual((rec["status"], rec["motivo"]),
-                             ("pulado", "estado_desconhecido"))
-        self.assertEqual(estado.acoes, {})
-
-    def test_like_e_follow_confirmados_atualizam_estado(self):
-        fabrica = FabricaFake(like_state=False, follow_state=False)
-        resultado, fab, estado, raiz, _ = self.rodar(plano_padrao(), fabrica=fabrica)
-        self.assertEqual(resultado["status"], "ok")
-        self.assertEqual(estado.acoes["@A|like"]["ultima_vez"], AGORA.isoformat())
-        self.assertEqual(estado.acoes["@B|follow"]["ultima_vez"], AGORA.isoformat())
-        self.assertIn("@B", estado.seguindo)
-        salvo = json.loads((raiz / CONTA / "estado.json").read_text(encoding="utf-8"))
-        self.assertEqual(salvo["sessoes_por_dia"][DATA], 1)
-        self.assertEqual(salvo["ultima_sessao_at"], AGORA.isoformat())
+    def test_follow_pula_sempre_sem_tentar_clicar(self):
+        # Revisão de segurança: follow pula em run como like — targeting
+        # não provado em live. Em qualquer estado fake: sem navegação ao
+        # alvo, sem leitura de estado, sem clique, sem escrita de estado.
+        for follow_state in (True, False, None):
+            with self.subTest(follow_state=follow_state):
+                fabrica = FabricaFake(follow_state=follow_state)
+                resultado, fab, estado, raiz, _ = self.rodar(
+                    plano_padrao(), fabrica=fabrica)
+                self.assertEqual(resultado["status"], "ok")
+                rec = records_por(resultado, "follow")[0]
+                self.assertEqual((rec["status"], rec["motivo"]),
+                                 ("pulado", "follow_pulado_live"))
+                self.assertEqual(fab.total_clicks, 0)
+                self.assertEqual(fab.total_types, 0)
+                avaliadas = [e for s in fab.sessoes for e in s.avaliadas]
+                self.assertFalse(any("follow-api" in e or "follow-click" in e
+                                     for e in avaliadas))
+                self.assertFalse(any("/@b" in url.lower()
+                                     for s in fab.sessoes for url in s.navegadas))
+                self.assertEqual(estado.acoes, {})
+                self.assertEqual(estado.seguindo, [])
+                self.assertEqual(estado.sessoes_por_dia.get(DATA), 1)
+                self.assertTrue(all(s.fechada for s in fab.sessoes))
+                salvo = json.loads(
+                    (raiz / CONTA / "estado.json").read_text(encoding="utf-8"))
+                self.assertEqual(salvo["sessoes_por_dia"][DATA], 1)
+                self.assertEqual(salvo["ultima_sessao_at"], AGORA.isoformat())
 
     def test_alvo_fora_da_allowlist_e_pulado_sem_clique(self):
         plano = plano_manual([
             acao("open_feed"), acao("watch"), acao("scroll"),
-            acao("like", "@ForaDaAllowlist"), acao("scroll"),
+            acao("follow", "@ForaDaAllowlist"), acao("scroll"),
         ])
-        fabrica = FabricaFake(like_state=False)
+        fabrica = FabricaFake(follow_state=False)
         resultado, fab, _, _, _ = self.rodar(plano, fabrica=fabrica)
-        rec = records_por(resultado, "like")[0]
+        rec = records_por(resultado, "follow")[0]
+        # Follow pula antes da checagem de allowlist (como like): o pulo
+        # nomeado vale também p/ alvo fora — nunca navega nem clica.
         self.assertEqual((rec["status"], rec["motivo"]),
-                         ("pulado", "alvo_fora_da_allowlist"))
+                         ("pulado", "follow_pulado_live"))
         self.assertEqual(fab.total_clicks, 0)
 
 
 class FatalMidRunTests(ExecutorBase):
     def test_bloqueio_no_meio_para_e_persiste_so_confirmados(self):
-        fabrica = FabricaFake(like_state=False, follow_state=False,
-                              bloquear_apos_like=True)
+        # Bloqueio surge após o scroll: a próxima ação vira erro fatal
+        # nomeado e o resto do run é parada_fatal — nada clicado, e o
+        # estado persistido só tem a sessão contada (nenhuma ativa é
+        # confirmável em run na F2 atual: like/follow/comment pulam).
+        fabrica = FabricaFake(bloquear_apos_scroll=True)
         resultado, fab, estado, raiz, _ = self.rodar(plano_padrao(), fabrica=fabrica)
         self.assertEqual(resultado["status"], "parcial")
         self.assertEqual(resultado["erro"], "sessao_bloqueada")
-        self.assertEqual(set(estado.acoes), {"@A|like"})
+        self.assertEqual(estado.acoes, {})
         self.assertEqual(estado.seguindo, [])
-        self.assertEqual(fab.sessoes[0].clicks, ["e-like"])
+        self.assertEqual(estado.sessoes_por_dia.get(DATA), 1)
+        self.assertEqual(fab.total_clicks, 0)
+        # Na lane única o like vem ANTES do scroll que bloqueia: pula
+        # nomeado; o fatal estoura na passiva seguinte ao bloqueio.
+        like = records_por(resultado, "like")[0]
+        self.assertEqual((like["status"], like["motivo"]),
+                         ("pulado", "like_pulado_live"))
+        erros = [r for r in resultado["acoes"] if r["status"] == "erro"]
+        self.assertEqual([(r["tipo"], r["motivo"]) for r in erros],
+                         [("watch", "sessao_bloqueada")])
+        follow = records_por(resultado, "follow")[0]
+        self.assertEqual((follow["status"], follow["motivo"]),
+                         ("pulado", "parada_fatal"))
         self.assertTrue(all(s.fechada for s in fab.sessoes))
         log = json.loads((raiz / CONTA / "runs" / "run-teste.json").read_text(encoding="utf-8"))
         self.assertEqual((log["status"], log["erro"]), ("parcial", "sessao_bloqueada"))
-        follow = records_por(resultado, "follow")[0]
-        self.assertEqual((follow["status"], follow["motivo"]), ("pulado", "parada_fatal"))
 
     def test_login_falha_no_probe_e_recusado(self):
         fabrica = FabricaFake(login=True)
@@ -558,6 +663,24 @@ class DescansoESuporteTests(ExecutorBase):
         self.assertTrue(all(s.fechada for s in fab.sessoes))
 
 
+class LanesConservacaoTests(unittest.TestCase):
+    def test_passiva_reservada_nao_consumida_volta_como_trailing(self):
+        # 2 passivas p/ 2 ativas em 1 lane: a 2ª ativa não tem espaçamento
+        # (pula nomeada) e a passiva reservada não consumida NÃO some —
+        # volta como trailing na lane.
+        acoes = [
+            acao("open_feed"), acao("watch"), acao("scroll"),
+            acao("follow", "@B"), acao("follow", "@C"),
+        ]
+        lanes, puladas = _dividir_lanes(acoes, 1)
+        presentes = [(a["tipo"], a["alvo"]) for lane in lanes for a in lane]
+        presentes += [(a["tipo"], a["alvo"]) for _aba, a in puladas]
+        self.assertEqual(sorted(presentes), sorted(
+            (a["tipo"], a["alvo"]) for a in acoes))
+        self.assertEqual(len(puladas), 1)
+        self.assertEqual(puladas[0][1]["tipo"], "follow")
+
+
 class TikTokAdapterTests(unittest.TestCase):
     def test_identidade_normaliza_e_navega_para_studio_content(self):
         sessao = FakeSession(identidade="@KazlicCMindset")
@@ -578,20 +701,62 @@ class TikTokAdapterTests(unittest.TestCase):
             adapter.verificar_login(FakeSession(login=True))
         self.assertEqual(ctx.exception.code, "sessao_bloqueada")
 
-    def test_follow_por_rotulo_clica_seguir_e_le_seguindo(self):
+    def test_follow_sem_api_falsa_e_clique_proibido(self):
+        # followingCount do perfil NÃO é relação viewer->alvo: nenhuma
+        # leitura via API pode devolver False por perfil carregado.
+        # estado_follow fica só nos rótulos (diagnóstico) e clicar_follow
+        # é proibido até targeting provado em live.
         sessao = FakeSession(follow_state=False)
         adapter = TikTokAdapter(dormir=lambda s: None)
         self.assertIs(adapter.estado_follow(sessao), False)
-        self.assertTrue(adapter.clicar_follow(sessao))
-        self.assertEqual(sessao.clicks, ["e-follow"])
-        self.assertIs(adapter.estado_follow(sessao), True)
+        self.assertFalse(any("follow-api" in e or "follow-click" in e
+                               for e in sessao.avaliadas))
+        self.assertFalse(adapter.clicar_follow(sessao))
+        self.assertFalse(adapter.clicar_like(sessao))
+        self.assertEqual(sessao.clicks, [])
+
+    def test_login_e_bloqueio_avaliar_quebrado_falha_fechado(self):
+        adapter = TikTokAdapter(dormir=lambda s: None)
+        sessao = FakeSession(avaliar_quebra_sonda=True)
+        with self.assertRaises(WarmupExecError) as ctx:
+            adapter.verificar_login(sessao)
+        self.assertEqual(ctx.exception.code, "sessao_bloqueada")
+        with self.assertRaises(WarmupExecError) as ctx:
+            adapter.sinal_bloqueio(sessao)
+        self.assertEqual(ctx.exception.code, "sessao_bloqueada")
+
+    def test_norm_handle_exige_host_e_path_tiktok(self):
+        self.assertEqual(_norm_handle("@Alvo"), "alvo")
+        self.assertEqual(_norm_handle("https://www.tiktok.com/@Alvo"), "alvo")
+        self.assertEqual(
+            _norm_handle("https://m.tiktok.com/@Alvo/video/123"), "alvo")
+        self.assertEqual(_norm_handle("http://evil.example/@alvo"), "")
+        self.assertEqual(
+            _norm_handle("https://www.tiktok.com.evil.example/@alvo"), "")
+        self.assertEqual(_norm_handle("https://www.tiktok.com/@alvo/extra"), "")
+        self.assertEqual(_norm_handle("alvo/extra"), "")
+
+    def test_abrir_perfil_recusa_url_de_outro_host(self):
+        adapter = TikTokAdapter(dormir=lambda s: None)
+        sessao = FakeSession()
+        with self.assertRaises(WarmupExecError) as ctx:
+            adapter.abrir_perfil(sessao, "http://evil.example/@alvo")
+        self.assertEqual(ctx.exception.code, "alvo_fora_da_allowlist")
+        self.assertEqual(sessao.navegadas, [])
+
+    def test_proximo_conteudo_descarta_video_de_outro_autor(self):
+        sessao = FakeSession(video_url="https://www.tiktok.com/@outra/video/999")
+        adapter = TikTokAdapter(dormir=lambda s: None)
+        adapter.proximo_conteudo(sessao, "@A")
+        self.assertIn("@a", sessao.navegadas[-1].lower())
+        self.assertNotIn("/video/", sessao.navegadas[-1])
 
     def test_proximo_conteudo_perfil_abre_video_quando_existe(self):
         url_video = "https://www.tiktok.com/@A/video/123"
         sessao = FakeSession(video_url=url_video)
         adapter = TikTokAdapter(dormir=lambda s: None)
         adapter.proximo_conteudo(sessao, "@A")
-        self.assertEqual(sessao.navegadas[-1], url_video)
+        self.assertEqual(sessao.navegadas[-1].lower(), url_video.lower())
         sessao2 = FakeSession(video_url="")
         adapter.proximo_conteudo(sessao2, "@A")
         self.assertIn("@a", sessao2.navegadas[-1].lower())
